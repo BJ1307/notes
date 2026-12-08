@@ -155,130 +155,173 @@ slack=1 时接受率很低：每一"轮"都要等最慢的那一格被碰到，�
 
 仓库里的 `tests/test_uniform_resampler.py` 就是按这个思路写的。
 
-# 二、实际用途
+# 二、实际用途：用第 4 题的真实订单簿数据来看 {#hft}
+
+```{python}
+#| include: false
+sys.path.insert(0, "../lob-code-test/code")
+import pandas as pd
+import data as lob
+from data import DAYS, DEV, TEST
+G, _ = lob.grid_tables(); S = lob.trade_table()
+```
+
+这一节不用人造数据，直接用[第 4 题](../lob-code-test/index.qmd)那 5 天的逐单数据（一个大 tick 期货品种，价差大多 1 tick）。两种样本：**每秒样本**（每秒取一次盘口，`{python} f"{len(G):,}"` 个）和**成交时刻样本**（每笔推断出的主动单之后一个，`{python} f"{len(S):,}"` 个）。
 
 ## 它在干什么：多练难题
 
-考试里 90% 是简单题，难题只有 10%。按真实比例练习，就会把 90% 的时间花在简单题上，难题几乎没练过。聪明的做法是多练难题，让各种难度练得差不多多。
+考试里 90% 是简单题，只按真实比例练，难题几乎练不到。做法是多练难题，让各种难度练得差不多多。市场数据也是这样：大部分时间盘口很平静，极端失衡很少，而很多钱恰恰在这些时刻赚或亏。按某个**状态变量** $x$ 把常见状态的样本多丢一些，让每种状态的样本一样多，这就是这道题的算法在量化里的用法。
 
-市场数据也是这样，几乎所有你关心的状态变量，分布都很偏：
+**它只改变"每种状态出现多少次"，不改变"每种状态下会发生什么"。** 留不留只看 $x$，不看之后发生了什么（$y$）：同一个 $x$ 上所有样本被留下的概率都是 $p(x)$，跟 $y$ 无关，所以
 
-- **盘口**（top of book，买一卖一）：大部分时间买卖挂单量差不多、价差 1 个 tick，极端失衡、宽价差很少见。
-- **期权**：报价和成交集中在平值、近月，深虚值的翼部很稀。
-- **日内时间**：成交量 U 形，开盘收盘多，午盘少。
-- **波动率**：平静的日子占绝大多数。
+$$P(y\mid x,\ \text{留下})=\frac{P(y\mid x)\,p(x)}{p(x)}=P(y\mid x)$$
 
-拿原始数据训练，损失函数几乎全被常见状态贡献，模型在最要紧的少见状态里反而最不准。这个方法按某个状态变量 $x$ 把常见状态的样本多丢一些，让每种状态的样本一样多。
+所以**只能按 $x$ 筛，不能看 $y$**：只留"后来价格真的动了"的样本，模型会以为信号比实际强（选择偏差）。$x$ 也必须是**决策那一刻已经知道**的量。
 
-## 它改变了什么、没改变什么
+## 真实数据 1：盘口状态的分布很偏
 
-样本留不留只看 $x$，不看之后发生了什么（$y$）。在同一个 $x$ 上，所有样本被留下的概率都是 $p(x)$，跟 $y$ 是多少无关，所以
-
-$$P(y\mid x,\ \text{留下})=\frac{P(y\mid x)\cdot p(x)}{p(x)}=P(y\mid x)$$
-
-- **改变了**：每种状态出现的频率 $P(x)$。
-- **没改变**：每种状态下会发生什么 $P(y\mid x)$，也就是模型要学的规律。
-
-所以**只能按 $x$ 筛，不能看 $y$**。比如只留"后来价格真的动了"的样本，模型会以为信号比实际强，这是选择偏差。
-
-## 一个能跑的例子：盘口不平衡
-
-**盘口不平衡**（order book imbalance）
-
-$$I=\frac{\text{买一量}-\text{卖一量}}{\text{买一量}+\text{卖一量}}$$
-
-买一 80 手、卖一 20 手时 $I=0.6$，买方明显更强。$I$ 天然落在 $[-1,1]$。下面是**人工构造的数据**，只为看清机制：100 万个盘口事件，90% 的 $I$ 挤在 0 附近、10% 均匀铺开；$y$ 是下一跳中间价变动（tick），真实关系是 $0.5\tanh(3I)$（中间陡、两端饱和），再加标准差 1 tick 的噪声。
-
-```{python}
-rng = np.random.default_rng(0)
-N = 1_000_000
-I = np.where(rng.random(N) < 0.9, 2 * rng.beta(4, 4, N) - 1, rng.uniform(-1, 1, N))
-true = lambda x: 0.5 * np.tanh(3 * x)
-y = true(I) + rng.normal(0, 1.0, N)
-rs = UniformResampler(-1.0, 1.0, k=20, seed=1)
-keep = np.array([rs.offer(v) for v in I])
-edges = [-1, -0.5, 0, 0.5, 1]
-raw_share = np.histogram(I, edges)[0] / N
-kept_share = np.histogram(I[keep], edges)[0] / keep.sum()
-print(f"留下 {keep.sum():,} / {N:,} = {keep.mean():.3f}")
-print("四个区间 [-1,-.5) [-.5,0) [0,.5) [.5,1] 的占比")
-print("  原始：", np.round(raw_share, 3))
-print("  留下：", np.round(kept_share, 3))
-```
-
-**条件关系有没有被保留？** 在很窄的区间里比较 $y$ 的均值：
+状态变量用[第 4 题](../lob-code-test/round1.qmd)里最强的特征：买一卖一的**挂单笔数不平衡** $(n_b-n_a)/(n_b+n_a)$，落在 $[-1,1]$。
 
 ```{python}
 #| output: asis
-rows = []
-for lo_, hi_ in [(0.0, 0.05), (0.8, 0.85)]:
-    m = (I >= lo_) & (I < hi_)
-    rows.append([f"[{lo_}, {hi_})", f"{m.sum():,} / {y[m].mean():.3f}", f"{(m & keep).sum():,} / {y[m & keep].mean():.3f}", f"{true((lo_ + hi_) / 2):.3f}"])
-nb.table(["I 区间", "原始：样本数 / y 均值", "留下：样本数 / y 均值", "真值"], rows)
-resid = (y[keep] - true(I[keep]))
-print(f"留下样本的残差 y − 真值 的均值：{resid.mean():.4f}（标准误约 {resid.std() / math.sqrt(len(resid)):.4f}），没有系统性偏移。")
+x = G.norders_imb.to_numpy(); bins = np.linspace(-1, 1, 11)
+raw_sh = np.histogram(x, bins=bins)[0] / len(x)
+nb.table(["笔数不平衡区间"] + [f"{bins[i]:+.1f}" for i in range(10)], [["每秒样本里的占比"] + [f"{v:.1%}" for v in raw_sh]], ["l"] + ["r"] * 10)
+print(f"最多的一档是最少的 {raw_sh.max() / raw_sh.min():.0f} 倍。买一的单比卖一少得多（接近 −1）的时刻最少见，而这正是"
+      f"[第 4 题](../lob-code-test/round1.qmd)里价格最容易往下走的时候。\n")
 ```
 
-**对模型有什么影响。** 故意用一条直线去拟合这条 S 形曲线（真实情况总比模型复杂）：
+## 真实数据 2：分布会漂移，计数要衰减
+
+按时间顺序把 5 天的每秒样本喂进 `UniformResampler(-1, 1, k=20)`：
 
 ```{python}
 #| output: asis
-def fit(x, t):
-    b_, a_ = np.polyfit(x, t, 1); return a_, b_
-grid = np.linspace(-1, 1, 2001)
-w = np.histogram(I, bins=2000, range=(-1, 1))[0]; gm = (grid[:-1] + grid[1:]) / 2
+class DecayResampler(UniformResampler):
+    """追问 6 的实现：每 half_life 个样本把所有计数减半（用浮点数存计数，衰减后重扫最小值）。"""
+    def __init__(self, lo, hi, k, half_life, seed=None):
+        super().__init__(lo, hi, k, seed); self.counts = [0.0] * k; self.n, self.half_life = 0, half_life
+    def offer(self, x_):
+        self.n += 1
+        if self.n % self.half_life == 0:
+            self.counts = [c / 2 for c in self.counts]
+        j = self._bin(x_); self.counts[j] += 1
+        return self.rng.random() < min(self.counts) / self.counts[j]
 rows = []
-preds = {}
-for name, mask in [("原始数据", np.ones(N, bool)), ("均匀重采样", keep)]:
-    a_, b_ = fit(I[mask], y[mask])
-    e = (a_ + b_ * grid - true(grid)) ** 2
-    rows.append([name, f"{b_:.3f}", f"{e[np.abs(grid) < 0.25].mean():.4f}", f"{e[np.abs(grid) > 0.75].mean():.4f}",
-                 f"{np.average((a_ + b_ * gm - true(gm)) ** 2, weights=w):.4f}", f"{a_ + b_ * 0.9:.3f}"])
-nb.table(["训练集", "斜率", "中间 |I|<0.25 的误差", "两端 |I|>0.75 的误差", "按真实分布加权的平均误差", "I = 0.9 时的预测"], rows)
-print(f"I = 0.9 时的真值是 {true(0.9):.3f}。")
+for nm, r in [("累计计数（主讲义的版本）", UniformResampler(-1, 1, 20, seed=1))] + [(f"计数每 {hl // 60} 分钟减半", DecayResampler(-1, 1, 20, hl, seed=1)) for hl in (1800, 3600, 36000)]:
+    keep = np.array([r.offer(v) for v in x]); sh = np.histogram(x[keep], bins=bins)[0] / keep.sum()
+    rows.append([nm, f"{keep.mean():.1%}", f"{np.abs(sh - 0.1).max():.1%}", " ".join(f"{v:.3f}" for v in sh)])
+nb.table(["做法", "接受率", "各档占比离 10% 最远差多少", "留下样本在 10 档里的占比"], rows, ["l", "r", "r", "l"])
+day_neg = G.groupby("day").norders_imb.apply(lambda s_: (s_ < -0.6).mean())
+print("每天笔数不平衡 < −0.6 的秒数占比：" + "、".join(f"6/{d[-2:]} {v:.1%}" for d, v in day_neg.items()) + "。\n")
 ```
 
-- **原始分布训练**：平均起来最准，但被中间的数据带着走，到 $I=0.9$ 时严重高估。换到策略里，就是**在你最想激进下单的时候，最高估自己的优势**。
-- **均匀重采样训练**：两端误差降到原来的约六分之一，代价是中间误差翻倍、平均误差变大。
+累计计数时，留下的样本离均匀差了好几个百分点。原因是**分布在漂移**：第一天几乎没有买一很薄的时刻，之后几天多得多；累计计数记着旧的分布，留下概率跟不上。计数每小时减半（追问 6）以后，各档都在 10% ± 1% 以内。这是在真实数据上非做不可的一步。
 
-所以这是取舍，不是免费的改进：在乎"平均最准"用原始分布；在乎"每种状态都靠得住"（钱集中在少见状态里）就拉平；也可以**部分拉平**，令 $p\propto\hat f(x)^{-\alpha}$，$\alpha=1$ 完全均匀，$\alpha=0$ 不动，$\alpha=0.5$ 折中（相当于追问 7 里取 $g\propto f^{1-\alpha}$）。
-
-## 算真实世界的平均量时，要加权还原
-
-期望收益、命中率、平均交易成本都不能直接在拉平后的样本上算。每个留下的样本带上权重 $1/p_j=n_j/n_{\min}$，它代表原始数据里的这么多个样本：
+## 真实数据 3：条件关系不变
 
 ```{python}
-c = np.array(rs.counts); jj = np.minimum(((I[keep] + 1) / 0.1).astype(int), 19)
-wt = c[jj] / c.min()
-print("加权后的四区间占比：", np.round(np.histogram(I[keep], edges, weights=wt)[0] / wt.sum(), 3))
-print("原始的四区间占比：  ", np.round(raw_share, 3))
+#| output: asis
+r = DecayResampler(-1, 1, 20, 3600, seed=1); keep_g = np.array([r.offer(v) for v in x])
+b_ = np.clip(np.digitize(x, bins) - 1, 0, 9); yv = G.y5.to_numpy()
+rows = []
+for j in (0, 2, 5, 9):
+    m = b_ == j
+    rows.append([f"[{bins[j]:+.1f}, {bins[j + 1]:+.1f})", f"{m.sum():,} / {yv[m].mean():+.3f}", f"{(m & keep_g).sum():,} / {yv[m & keep_g].mean():+.3f}"])
+nb.table(["笔数不平衡", "全部样本：个数 / 5 秒中点变化均值", "留下的样本：个数 / 均值"], rows)
 ```
 
-如果数据能全部存下，直接给每个样本加权重 $1/\hat f(x)$ 训练，在数学上和这个方法等价。流式"留或丢"是给存不下、或者想要一份小而均衡的数据集快速迭代的情况用的。
+每一档里留下的样本少了很多，但 $y$ 的均值和全部样本一致（差别在噪声范围内）：规律没被改动，改动的只是各档的样本数。
 
-## 在量化里具体用在哪
+## 真实数据 4：拿来训练模型，换来什么、付出什么
 
-1. **执行模型、短周期信号的训练集**：成交概率、逆向选择、下一跳方向这类模型的特征很多天然有界（不平衡 ∈ [−1, 1]，队列位置占比 ∈ [0, 1]，日内时间）。放在订单簿回放程序里，就接在写特征之前：训练集各状态均衡；写特征是回放里最贵的一步，只写留下的那部分，这块耗时也按比例降下来。
-2. **期权**：沿 delta 或 moneyness 拉平，否则翼部的结论基本是外推。
-3. **日内季节性**：按日内时间拉平，午盘的规律不被开收盘淹没。
-4. **存不下全量时留一份均衡样本**：用 $O(k)$ 内存实时保留一份各状态均衡的样本，供以后研究，或者做模型校准监控（检查"预测 0.9 的时候实际是不是 0.9"，那一档必须有足够样本）。
+前 4 天训练、第 5 天测试，用直线 $y\approx a+b\,x$ 拟合"笔数不平衡 → 5 秒中点变化"。真实关系在两端更陡，直线是一个故意简化的模型；再用三次多项式作对照：
+
+```{python}
+#| output: asis
+y_c = np.clip(yv, -3, 3); dev = G.day.isin(DEV).to_numpy(); te = (G.day == TEST).to_numpy()
+truth = pd.Series(yv[te]).groupby(b_[te]).mean(); w_te = pd.Series(b_[te]).value_counts().sort_index() / te.sum()
+rng = np.random.default_rng(0); idx = np.flatnonzero(dev); perm = rng.permutation(idx)
+rr = UniformResampler(-1, 1, 20, seed=1); kept = perm[[rr.offer(v) for v in x[perm]]]
+rows = []
+for nm, ii in [("前 4 天全部样本", idx), ("随机抽同样多", rng.choice(idx, len(kept), replace=False)), ("按笔数不平衡均匀重采样", kept)]:
+    for deg in (1, 3):
+        co = np.polyfit(x[ii], y_c[ii], deg); err = (pd.Series(np.polyval(co, (bins[:-1] + bins[1:]) / 2)) - truth) ** 2
+        rows.append([nm, "直线" if deg == 1 else "三次", f"{len(ii):,}", f"{np.corrcoef(np.polyval(co, x[te]), yv[te])[0, 1]:.3f}",
+                     f"{err.iloc[:2].mean() * 1e4:.0f}", f"{err.iloc[-2:].mean() * 1e4:.0f}", f"{np.average(err, weights=w_te) * 1e4:.0f}"])
+nb.table(["训练样本", "模型", "样本数", "测试日 IC", "最稀两档的误差", "最密两档的误差", "按真实分布加权的误差"], rows, ["l", "l", "r", "r", "r", "r", "r"])
+print("（误差是每档预测和测试日该档真实均值之差的平方，单位 10⁻⁴ tick²。）\n")
+```
+
+- **模型简化（直线）时**：均匀重采样让最稀的两档（买一很薄）误差降到约三分之一，代价是最密的两档变差；按真实分布加权的总误差、整体 IC 几乎不变。也就是把准确度从常见状态挪到了少见状态。
+- **模型足够灵活（三次）时**：几种训练集差别很小。拉平主要在"模型装不下全部规律"时有用，而真实模型总是装不下。
+
+## 真实数据 5：做市的逆向选择曲线
+
+做市商最关心的是：**刚被打了一笔之后，如果我继续在被打的那一侧挂着、并且被成交，平均赚多少？** 用第 4 题的成交时刻样本：每手盈亏 ≈ 成交后的半个价差 − 价格沿主动方方向的后续变化（5 秒）。按"被打那一侧的挂单笔数有多薄"分档：
+
+```{python}
+#| output: asis
+xs_ = S.count_imb.to_numpy(); mk = (S.half_spread - S.y5).to_numpy()
+bt = np.clip(np.digitize(xs_, bins) - 1, 0, 9)
+full = pd.DataFrame({"b": bt, "mk": mk}).groupby("b").mk.agg(["size", "mean"])
+rr = DecayResampler(-1, 1, 20, 3600, seed=1); keep_t = np.array([rr.offer(v) for v in xs_]); M = keep_t.sum()
+rng = np.random.default_rng(0); er, eu = [], []
+for rep in range(200):
+    ii = rng.choice(len(xs_), M, replace=False)
+    er.append((pd.Series(mk[ii]).groupby(bt[ii]).mean() - full["mean"]).abs())
+    pm = rng.permutation(len(xs_)); r2 = UniformResampler(-1, 1, 20, seed=rep + 10)
+    kk = pm[[r2.offer(v) for v in xs_[pm]]][:M]
+    eu.append((pd.Series(mk[kk]).groupby(bt[kk]).mean() - full["mean"]).abs())
+er = pd.concat(er, axis=1).mean(axis=1); eu = pd.concat(eu, axis=1).mean(axis=1)
+rows = [[f"[{bins[j]:+.1f}, {bins[j + 1]:+.1f})", f"{int(full.loc[j, 'size']):,}", f"{full.loc[j, 'mean']:+.3f}", f"{er[j]:.4f}", f"{eu[j]:.4f}"] for j in range(10)]
+nb.table(["被打一侧有多薄（笔数不平衡，越大越薄）", "全部样本数", "每手盈亏（tick）", f"随机抽 {M:,} 个：估计误差", f"均匀重采样 {M:,} 个：估计误差"], rows)
+print(f"两种做法各档估计误差的平均：随机 {er.mean():.4f}，均匀 {eu.mean():.4f}；最差一档：随机 {er.max():.4f}，均匀 {eu.max():.4f}。\n")
+```
+
+```{python}
+#| label: fig-adverse
+#| fig-cap: "成交之后继续在被打的一侧挂单，每手的平均盈亏随被打一侧的薄厚变化（5 天全部成交样本）。被打的一侧越薄，接下来越可能被打穿，挂单的盈亏从约 0.7 tick 掉到接近 0。"
+fig, ax = ps.small((6.4, 3.0))
+mids = (bins[:-1] + bins[1:]) / 2
+ax.plot(mids, full["mean"].to_numpy(), color=ps.BLUE, marker="o", ms=5)
+ax.axhline(0, color=ps.TEXT2, lw=1)
+ax.set_xlabel("被打一侧的笔数不平衡（越往右越薄）"); ax.set_ylabel("每手盈亏（tick）")
+plt.show()
+```
+
+**这条曲线直接决定报价**：右端（被打的一侧已经很薄）挂单几乎不赚钱，应该撤单或者退到下一档；左端可以放心挂。而曲线的右端恰恰是样本最多、左端最少的地方（不同品种、不同时段情况不同）。如果只能存一个固定预算的样本来估这条曲线，均匀重采样让**每一档的误差差不多大**：稀的几档误差减半，密的几档变差。做市的决策在哪一档都要准，所以要的正是这种"每档一样准"。
+
+## 加权还原：算真实世界的平均量时
+
+拉平后的样本不能直接算平均盈亏、平均成交率。每个留下的样本带权重 $1/p_j=n_j/n_{\min}$，它代表原始数据里这么多个样本：
+
+```{python}
+kp = np.flatnonzero(keep_t); c_ = np.array(rr.counts); jj = np.array([rr._bin(v) for v in xs_[kp]])
+wt = c_[jj] / c_.min()
+print(f"每手盈亏的平均值：全部样本 {mk.mean():+.3f}；拉平后的样本直接平均 {mk[kp].mean():+.3f}；拉平后按 1/p 加权 {np.average(mk[kp], weights=wt):+.3f}")
+```
+
+直接平均会把少见状态（在这里恰好是盈亏高的那一端）的权重放大，加权后回到真实值附近。（权重用的是最终计数，衰减版本里只是近似。）
+
+## 高频和做市里具体怎么用
+
+1. **训练执行模型和短周期信号**："这一档会不会被吃空"、"下一次中点往哪走"、"挂单多久能成交"这类模型，按队伍状态（笔数不平衡、价差、队伍长度）拉平训练集，让模型在最薄、最失衡的状态里也学得准。这些状态正是撤单、改价最频繁的时候。
+2. **估计逆向选择曲线、撤单阈值**：上面的曲线决定"什么时候撤单"。决策落在曲线的每一段，每一段都要准。
+3. **校准监控**：成交概率、吃空概率这类模型的输出落在 $[0,1]$，大多挤在某个基准附近。要检查"预测 0.9 时实际是不是 0.9"，按预测概率拉平，每一档才有足够样本。
+4. **在回放或采集端存一份均衡样本**：全量逐单数据很大。在[订单簿回放程序](engineering.qmd#bench)写出特征之前过一遍重采样器，每行只多花约 16 纳秒（C++），而只写留下的那部分，写出这一步（回放里最贵的一步）的耗时按比例下降，训练集还是均衡的。
+5. **采样就是加权**：第 4 题里"每秒采样还是按事件采样"是同一个数学问题。按事件采样时，忙的时段样本多；每秒采样等于给每条消息乘"1 / 消息密度"的权重，就是 $p\propto1/f$（见[第一轮第 33 题](../lob-code-test/round1.qmd)）。
+6. **期权**：沿 delta 或 moneyness 拉平，深虚值的翼部才有足够样本，否则翼部的结论基本是外推。
 
 ## 要注意的
 
-- **只能按预测时刻已知、并且是模型输入的变量来筛。** 按未来才知道的量筛（比如之后一小时的已实现波动率），就是前视偏差。
-- **稀有状态往往扎堆。** 极端时刻可能全来自少数几天，拉到 25% 看起来样本很多，有效的独立信息很少。验证要按天分组交叉验证。
-- **市场会变**：计数要衰减（追问 6）。
-- **只对一两个关键变量做**（追问 8）。
+- **分布会漂移**：真实数据上计数必须衰减（真实数据 2）。
+- **只按决策时刻已知、并且是模型输入的变量来筛**，不能按 $y$ 或未来的量筛。
+- **少见状态往往扎堆**：极端时刻可能集中在少数几天，拉平以后样本看起来多，独立信息其实少。验证要按天分组。
+- **只对一两个关键变量做**：多维会遇到维数灾难（追问 8）。
 
-## 量化之外
-
-本质都是同一件事：**少数情况样本太少，就按状态拉平；需要真实世界的平均数时，再加权还原。**
-
-- **机器学习的类别不平衡**：欺诈交易只占千分之一，把多数类丢掉一部分（欠采样），等于这道题的离散版本。
-- **抽样调查的分层抽样**：人口少的群体刻意多抽，算全国平均时按真实人口比例加权还原。
-- **多语言大模型的数据配比**：按各语种数据量的某个小于 1 的次方来采样，压低大语种、抬高小语种，就是部分拉平。
-- **分子模拟的增强采样**（伞形采样、元动力学）：让体系在反应坐标上的各个状态都被充分访问，事后再按权重还原真实分布。
+**量化之外**，同一个"先拉平、再加权还原"的套路随处可见：机器学习的类别不平衡（欺诈交易只占千分之一，欠采样多数类）、抽样调查的分层抽样、多语言大模型的数据配比（按数据量的小于 1 的次方采样，压低大语种）、分子模拟的增强采样（伞形采样让各个状态都被充分访问，事后按权重还原）。
 
 ::: {.oneliner}
-它是在流式数据上按状态变量做分层均衡。因为只按 $x$ 筛，$y$ 在给定 $x$ 下的分布不变，但每种状态的样本一样多，模型在稀有却往往最关键的状态里准得多；代价是平均误差变大、吞吐率受 $\min f$ 限制。估计真实分布下的平均量时，用 $1/p$ 加权还原。
+它是在流式数据上按状态变量做分层均衡。只按决策时刻已知的 $x$ 筛，所以 $y$ 在给定 $x$ 下的分布不变，但每种状态的样本一样多。在做市里，我会按队伍状态（比如被打一侧的笔数不平衡）拉平，用来估逆向选择曲线、训练"会不会被吃空"的模型、做校准监控：决策落在每一种状态上，每一种都要准。真实数据会漂移，所以计数要衰减；算真实世界的平均量时用 $1/p$ 加权还原。
 :::

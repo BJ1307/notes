@@ -1,45 +1,49 @@
 ---
 title: "订单簿 code test"
-subtitle: "题目与已有结论；完整讲义待写（需要原始数据）"
+subtitle: "从逐单更新重建订单簿，再用 Lasso 做一个短期预测信号"
 ---
 
-::: {.callout-note}
-完整讲义要在原始数据上重新跑一遍才能写（数据每一步长什么样、每个数字的来源）。下面先放题目概要和讨论过的结论，数字来自之前的分析。
-:::
+## 题目
 
-## 题目概要（按题目文档转述）
+原始材料在仓库的 `data/` 里：`QTCodeTest.docx` 和 5 天的订单更新（2019-06-10 到 06-14）。
 
-- **数据**：5 天的逐单更新（2019-06-10 到 06-14），字段 `timestamp`（当天开盘后的微秒数）、`side`（b 买 / a 卖）、`action`（a 新增 / d 删除 / m 修改）、`id`、`price`、`quantity`。价格是 5 的倍数，最小价位变动（tick）是 5。
-- **Part 1**：逐行读更新、重建订单簿，每行输出最优 5 档的价格和数量。建议用 C++。允许输出额外字段。
-- **Part 2**：用 Python 读 Part 1 的输出，自己构造特征、选预测目标、可以子采样，用 Lasso 合成一个预测信号；每个选择都要说明理由，代码写成可复用的研究库。
-- **面试追问（第 32–39 题）**：markout 目标和期限怎么选；为什么每秒采样；对高频策略来说这样采样的利弊、还能怎么采；数据里有没有成交；FIFO 市场里怎么识别成交；怎么用它构造特征；同样大量买入，推动了价格和没推动有什么不同，线性模型能不能表达；有了模型怎么交易。
+**Part 1: Generating order book data from raw updates**
 
-## 关于数据的关键事实
+> Each csv represents order updates for single date. Each row contains a single order update in the market. Your task is to write a program which reads an input csv, builds/updates the aggregate order book for each order update, and outputs a new csv. The output csv should contain one row per input row and, at a minimum, have the timestamp of each update, the price and total quantity of the best 5 levels with non-zero quantity on each side of the book, and the price and side of the update. … For this part, c++ is preferred … You are free to add any fields you think might be useful on top of these (see part 2).
 
-- 订单簿从来没有交叉过，数据里也没有成交记录：成交只表现为挂单被删除或减量。
-- 最优档的删除有 29.6% 发生在队首，更深的档只有 0.3%。深档不可能成交，所以多出来的那一截基本就是成交。
-- 价差 76.5% 的时间是 1 tick；每秒采样时 88% 的 5 秒目标是 0。
+字段：`timestamp`（当天开盘后的微秒数）、`side`（b 买 / a 卖）、`action`（a 新增 / d 删除 / m 修改）、`id`（每天每边唯一）、`price`、`quantity`。每天从空的订单簿开始。
 
-## 第一轮：每秒采样 + 5 秒中点变化 + Lasso（加改进）
+**Part 2: Modelling and signal generation**
 
-- 最强的单个特征是**挂单笔数不平衡**（开发期平均 IC 0.229），比数量不平衡（0.222）还强：价位消失按"笔"发生，同样的手数，笔数越少越容易被吃空。
-- 测试日 IC：只用数量不平衡 0.188 → Lasso 0.242 → Lasso 与梯度提升树平均 0.248。梯度提升树没有赢过 Lasso，说明关系基本是线性可加的。
-- 每秒样本训练（0.252）好于按事件训练（0.236），因为评估和决策都按秒进行。
-- 强流量之后：价格已经跟着动了 → 之后反转 0.057 tick；还没动 → 之后继续 0.101 tick。把"已发生的价格变化"作为特征，样本外 IC 从 0.008 升到 0.088。
-- 5 秒信号远小于半个价差（约 0.5 tick），只能用于调整报价，不能拿来吃单。
+> In python, using the data you output in part 1, you will be creating a predictive model. You should write a program which, at a minimum, should:
+>
+> - Load the data your program output from part 1
+> - Calculate a collection of predictive features. A very simple example might be "bq0 − aq0" …
+> - Choose and generate data for a prediction target in the future that you think would be useful for trading the product. Document what options you considered and why you chose what you did.
+> - Optionally subsample the data — document why you decide to do/not do this
+> - Use Lasso to predict your chosen target and combine the features into a final predictive signal
+>
+> We'd like you to demonstrate how you would write reusable library code if you were building your own research library.
 
-## 第二轮：面试官期望的做法
+面试官随后就 Part 2 的选择追问了 8 个问题（第 32–39 题），见[第一轮](round1.qmd)。
 
-1. 逐单重建订单簿，保留排队顺序。
-2. FIFO 规则下只有队首能被成交：把最优档队首的删除或减量视为成交，同一时刻同一方向合成一笔主动单。
-3. 在每笔成交之后采样（高频策略在事件上做决定）。
-4. 目标定义成从能行动那一刻起、沿主动方方向的 markout，并和要付出或赚到的半个价差比较。
-5. 用交互项区分"推动了价格的流量"和"被吸收的流量"。
-6. 用 markout 和精确排队模拟评估做市盈亏。
+## 这几页怎么读
 
-结果：
+| 页面 | 内容 |
+|---|---|
+| [数据全貌（EDA）](eda.qmd) | 5 天数据每一步长什么样：动作、价格数量、订单簿重建、队首删除、价差、队伍、消息节奏、订单寿命、目标分布 |
+| [第一轮](round1.qmd) | 原来的做法（每秒采样 + 5 秒中点 + Lasso），8 个追问逐题在数据上验证，再在这个框架下比较特征和模型 |
+| [第二轮](round2.qmd) | 从追问倒推面试官想要的做法：用订单编号推断成交、在成交时刻采样、markout 目标、精确排队模拟 |
+| [质疑与改进](improve.qmd) | 对照文献，检验两轮的关键假设，再试几种改进 |
 
-- 成交时刻 5 秒后中点没动的比例 47%（每秒采样 88%）。成交没吃空这一档，之后再延续 +0.337 tick；已经吃空，只剩 +0.011 tick。期限 1 秒时 IC 最高（0.347）。
-- 测试日 Lasso 0.287，只用笔数不平衡 0.256。
-- 跟着吃单永远亏（成交后平均半价差 0.65 tick）。排在队首的挂单每次成交约 +0.058 tick；成交后排到队尾的约 +0.016，逐天看基本是 0。这就是排队位置的价值。
-- 新方向："这一档 5 秒内会不会被吃空"的预测 AUC 0.754，且预测概率和实际频率对得上。
+第一轮和第二轮严格按讨论过的做法复现，代码在 `code/`（`book.py` 是 Part 1，`lobfeat.py` 是第一轮的特征库，`pipeline.py` 是第二轮的流程），数字和当时的结果逐项一致。
+
+## 结论速览
+
+**数据**：订单簿从不交叉、没有成交记录；最优档的删除约三成在队首，深档只有千分之几；价差大多是 1 tick（大 tick 品种）；一笔单中位数 1 手。
+
+**第一轮（每秒采样）**：最强的单个特征是挂单笔数不平衡。测试日 IC：只用数量不平衡 0.188 → Lasso 0.242 → Lasso 与梯度提升树平均 0.248。换模型几乎不涨。信号付不起价差，只能用来调报价；对延迟很稳健。
+
+**第二轮（成交时刻）**：队首推断成交很可靠（误判约 2%）。成交后价格沿成交方向平均再走 0.25 tick、IC 约 0.29。排在队首的挂单每次成交约 +0.06 tick，排到队尾的约 0，这就是排队位置的价值。
+
+**质疑后的修正**：第二轮的 0.25 tick 延续几乎全在成交后 1 毫秒内完成，相当一部分是同一笔主动单被拆开的剩余部分；目标起点推后 1 毫秒，IC 就从 0.29 掉到约 0.05。所以成交时刻的信号只对亚毫秒级的做市有用，目标必须从自己能行动的时刻算起。查表（micro-price 思路）、Ridge、Elastic Net、梯度提升树都没有超过 Lasso：剩下的提升要靠新信息，而不是新模型。

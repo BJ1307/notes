@@ -1,0 +1,359 @@
+---
+title: "数据全貌（EDA）"
+subtitle: "5 天逐单数据：每一步先看数据长什么样，再看它说明了什么"
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np, pandas as pd
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import data
+from data import DAYS, TICK
+pd.set_option("display.width", 160); pd.set_option("display.max_columns", 30)
+RAW = {d: data.raw(d) for d in DAYS}
+BOOK = {d: data.book(d) for d in DAYS}          # (Part 1 输出, 每行的排队信息)
+DAYLAB = {d: f"6/{d[-2:]}" for d in DAYS}
+```
+
+这一页只做一件事：在建任何模型之前，把数据看清楚。结论汇总在[最后一节](#summary)。
+
+## 1 原始数据长什么样
+
+每个 CSV 是一天的订单更新，一行一条。第一天的前 8 行：
+
+```{python}
+print(RAW[DAYS[0]].head(8).to_string(index=False))
+```
+
+| 字段 | 意思 |
+|---|---|
+| `timestamp` | 当天开盘后的微秒数 |
+| `side` | `b` 买单，`a` 卖单 |
+| `action` | `a` 新增，`d` 删除，`m` 修改 |
+| `id` | 订单编号，同一天同一边内唯一；靠它知道删的是哪一张单 |
+| `price` | 价格 |
+| `quantity` | 数量（手） |
+
+开头这几行的时间戳都是 0：开盘时已经挂着的单，一次性全部"新增"进来，相当于开盘快照。
+
+**5 天各有多少行，各种动作占多少：**
+
+```{python}
+#| output: asis
+rows = []
+for d in DAYS:
+    r = RAW[d]
+    ac = r.action.value_counts()
+    rows.append([DAYLAB[d], f"{len(r):,}", f"{ac.get('a', 0):,}", f"{ac.get('d', 0):,}", f"{ac.get('m', 0):,}",
+                 f"{(r.side == 'b').mean():.0%}", f"{(r.timestamp == 0).sum():,}", f"{r.timestamp.max() / 3.6e9:.2f}"])
+nb.table(["日期", "行数", "新增", "删除", "修改", "买单占比", "开盘快照行数", "最后一行（小时）"], rows)
+```
+
+- 新增和删除几乎一样多，修改很少（不到 2%）。
+- 每天交易约 10 小时。第一天消息最少，约为其他几天的一半。
+
+## 2 价格和数量
+
+```{python}
+#| output: asis
+allr = pd.concat(RAW.values())
+pr = np.sort(allr.price.unique())
+print(f"- 价格范围 {allr.price.min()} 到 {allr.price.max()}，一共 {len(pr)} 个不同的价格；"
+      f"相邻价格的最小差是 {np.diff(pr).min()}，所有价格的最大公约数是 {np.gcd.reduce(pr)}。"
+      f"所以**最小价位变动（tick）是 5**，下文价格变化都换算成 tick。")
+q = allr.quantity
+print(f"- 数量：中位数 {q.median():.0f} 手，平均 {q.mean():.1f} 手，最大 {q.max()} 手；"
+      f"{(q == 1).mean():.0%} 的行是 1 手，{(q <= 5).mean():.0%} 的行不超过 5 手。\n")
+```
+
+```{python}
+#| label: fig-qty
+#| fig-cap: "订单数量的分布（5 天合计，纵轴是对数）。绝大多数是 1 手的小单，少数大单拉出长尾。"
+fig, ax = ps.small((6.4, 2.8))
+vc = q.value_counts().sort_index()
+ax.bar(vc.index, vc.values, width=0.85, color=ps.BLUE)
+ax.set_yscale("log"); ax.set_xlabel("数量（手）"); ax.set_ylabel("行数")
+plt.show()
+```
+
+**修改到底改了什么。** 题目说修改可能改价格或数量。实际：
+
+```{python}
+#| output: asis
+rows = []
+for d in DAYS:
+    info = BOOK[d][1]
+    m = [e for e in info if e and e[0] == "m"]
+    pc = sum(e[4] != e[5] for e in m); dn = sum(e[4] == e[5] and e[6] < e[3] for e in m); up = sum(e[4] == e[5] and e[6] > e[3] for e in m)
+    rows.append([DAYLAB[d], len(m), pc, dn, up, len(m) - pc - dn - up])
+nb.table(["日期", "修改次数", "改价格", "数量变小", "数量变大", "什么都没变"], rows)
+```
+
+5 天里**修改从来没有改过价格**，绝大多数是数量变小。"数量变小"很可能就是**部分成交**：挂单被吃掉一部分，剩下的继续挂着（第 4 节会验证它也集中在队首）。
+
+## 3 从订单到订单簿（Part 1）
+
+**聚合订单簿**：同一边、同一价格上所有挂单的数量加在一起。买方按价格从高到低排，卖方从低到高排，各取前 5 档。题目文档里的例子，用 `code/book.py` 跑一遍：
+
+```{python}
+from book import replay
+ex = pd.DataFrame({"timestamp": [0, 1, 2, 3, 4], "side": ["b", "b", "b", "a", "b"], "action": ["a", "a", "m", "a", "d"],
+                   "id": [1, 2, 1, 3, 2], "price": [15, 15, 20, 30, 15], "quantity": [3, 5, 3, 1, 5]})
+print(replay(ex, levels=2).to_string(index=False))
+```
+
+和文档给的答案逐行一致：第 2 行两张单合成 15 价位的 8 手；第 3 行 1 号单改价到 20，变成新的买一；第 5 行删掉 2 号单，15 价位清空（数量记 0）。
+
+**真实数据里的一个时刻**（第一天第 50,000 行之后）：
+
+```{python}
+#| label: fig-depth
+#| fig-cap: "第一天第 50,000 行更新之后的 5 档订单簿。左边（蓝）是买方，右边（橙）是卖方，柱子长度是挂单数量。"
+b = BOOK[DAYS[0]][0].iloc[50_000]
+fig, ax = ps.small((6.4, 3.0))
+bp = [b[f"bp{k}"] for k in range(5)]; bq = [b[f"bq{k}"] for k in range(5)]
+ap = [b[f"ap{k}"] for k in range(5)]; aq = [b[f"aq{k}"] for k in range(5)]
+ax.barh([str(p) for p in bp][::-1], [-v for v in bq][::-1], color=ps.BLUE, height=0.7)
+ax.barh([str(p) for p in ap], aq, color=ps.ORANGE, height=0.7)
+for p, v in zip(bp, bq): ax.text(-v - 2, str(p), f"{v}", ha="right", va="center", fontsize=9, color=ps.TEXT)
+for p, v in zip(ap, aq): ax.text(v + 2, str(p), f"{v}", ha="left", va="center", fontsize=9, color=ps.TEXT)
+ax.axvline(0, color=ps.TEXT2, lw=1)
+ax.set_xlabel("← 买方挂单（手）     卖方挂单（手）→"); ax.set_ylabel("价格")
+lim = max(max(bq), max(aq)) * 1.25; ax.set_xlim(-lim, lim); ax.grid(axis="y", visible=False)
+plt.show()
+print(f"买一 {bp[0]}（{bq[0]} 手），卖一 {ap[0]}（{aq[0]} 手），价差 {(ap[0] - bp[0]) // TICK} tick，中点 {(bp[0] + ap[0]) / 2}")
+```
+
+买一只剩 1 手，卖一有 20 手：买方这边很薄。直觉上，这一刻中点更可能往下走。
+
+**健全性检查：**
+
+```{python}
+#| output: asis
+rows = []
+for d in DAYS:
+    bk = BOOK[d][0]; live = bk[bk.timestamp > 0]
+    both = (live.bq0 > 0) & (live.aq0 > 0)
+    crossed = int(((live.bp0 >= live.ap0) & both).sum())
+    rows.append([DAYLAB[d], f"{both.mean():.4f}", crossed])
+nb.table(["日期", "两边都有挂单的行占比", "买一 ≥ 卖一（交叉）的行数"], rows)
+```
+
+**订单簿从来没有交叉过。** 这件事很关键：如果一张主动单以"新增"的形式进来，它在被撮合掉之前一定会短暂地和对面交叉。从没交叉，说明**主动成交从来不以新增的形式出现**，成交只表现为对面挂单的删除或减量。数据里也没有单独的成交记录。
+
+## 4 删除发生在队伍的哪里
+
+每个价位上的挂单按先来后到排队。用订单编号，可以知道每次删除删的是队伍里的第几张（0 = 队首）。
+
+```{python}
+#| output: asis
+rows = []
+pos_best = []
+for d in DAYS:
+    info = BOOK[d][1]
+    dl = [e for e in info if e and e[0] == "d"]
+    best = [e for e in dl if e[1]]; deep = [e for e in dl if not e[1]]
+    sd = [e for e in info if e and e[0] == "m" and e[5] == e[4] and e[6] < e[3]]
+    pos_best += [e[2] for e in best]
+    rows.append([DAYLAB[d], f"{len(dl):,}", f"{len(best) / len(dl):.0%}",
+                 f"{np.mean([e[2] == 0 for e in best]):.1%}", f"{np.mean([e[2] == 0 for e in deep]):.1%}",
+                 f"{np.mean([e[1] and e[2] == 0 for e in sd]):.1%}"])
+nb.table(["日期", "删除次数", "发生在最优档的比例", "最优档的删除里，在队首的比例", "深档的删除里，在队首的比例", "最优档减量里，在队首的比例"], rows)
+```
+
+```{python}
+#| label: fig-pos
+#| fig-cap: "最优档上被删订单的排队位置（5 天合计）。0 是队首。队首有一个明显的尖峰。"
+fig, ax = ps.small((6.4, 2.8))
+pb = np.minimum(np.array(pos_best), 20)
+vc = pd.Series(pb).value_counts().sort_index() / len(pb)
+ax.bar(vc.index, vc.values, color=[ps.ORANGE if i == 0 else ps.BLUE for i in vc.index], width=0.8)
+ax.set_xticks([0, 5, 10, 15, 20]); ax.set_xticklabels(["0（队首）", "5", "10", "15", "≥20"])
+ax.set_xlabel("被删订单在队伍里的位置"); ax.set_ylabel("占比")
+plt.show()
+```
+
+**怎么读：** 先进先出的规则下，主动单只能从队首开始吃。更深的档不可能有成交，那里的删除全是撤单，队首占比只有千分之几。最优档的队首占比高得多，多出来的那一截基本就是成交。这是第二轮"用订单编号推断成交"的依据。
+
+## 5 价格走势和价差
+
+```{python}
+#| label: fig-mid
+#| fig-cap: "5 天的中点走势（横轴是开盘后的小时数）。每天都在几十个 tick 的范围内波动。"
+fig, axes = plt.subplots(1, 5, figsize=(10, 2.6), sharey=True, layout="constrained")
+for ax, d in zip(axes, DAYS):
+    bk = BOOK[d][0]; live = bk[(bk.timestamp > 0) & (bk.bq0 > 0) & (bk.aq0 > 0)]
+    mid = (live.bp0 + live.ap0) / 2
+    ax.plot(live.timestamp / 3.6e9, mid, color=ps.BLUE, lw=1)
+    ax.set_title(DAYLAB[d], fontsize=10); ax.set_xlabel("小时")
+axes[0].set_ylabel("中点")
+plt.show()
+```
+
+```{python}
+#| output: asis
+rows = []
+for d in DAYS:
+    bk = BOOK[d][0]; live = bk[(bk.timestamp > 0) & (bk.bq0 > 0) & (bk.aq0 > 0)]
+    sp = (live.ap0 - live.bp0) // TICK
+    ts = live.timestamp.to_numpy(); dt = np.diff(np.append(ts, ts[-1]))
+    tw = pd.Series(dt).groupby(sp.to_numpy()).sum() / dt.sum()
+    mid = (live.bp0 + live.ap0) / 2
+    nchg = int((mid.diff() != 0).sum())
+    rows.append([DAYLAB[d], f"{(sp == 1).mean():.1%}", f"{tw.get(1, 0):.1%}", f"{(sp >= 2).mean():.1%}", f"{tw.drop(1, errors='ignore').sum():.1%}",
+                 f"{nchg:,}", f"{len(live) / nchg:.0f}", f"{(mid.max() - mid.min()) / TICK:.0f}"])
+nb.table(["日期", "价差 1 tick（按行）", "价差 1 tick（按时间）", "价差 ≥2 tick（按行）", "价差 ≥2 tick（按时间）",
+          "中点变化次数", "平均几行换一次中点", "全天中点极差（tick）"], rows)
+```
+
+- **价差大多是 1 tick**：按时间算，第一天 89%，其他几天 92% 到 99%。第一天和最后一天 2 tick 更常见。按行算 2 tick 的比例更高，按时间算低得多：价差变宽的时刻消息特别密，但持续时间很短（有人很快往价差里补单）。**同一个量按行数和按时间算会差很多**，这正是"采样就是加权"的例子。
+- **价格很少动**：几十条消息才换一次中点。这是一个大 tick 品种：价差被 1 tick 卡住，信息主要体现在两边队伍的长短上。
+
+## 6 最优档的队伍
+
+```{python}
+#| label: fig-queue
+#| fig-cap: "每秒取一次盘口时，买一、卖一的挂单数量（左）和挂单笔数（右）的分布（5 天合计）。"
+G, E = data.grid_tables()
+fig, axes = plt.subplots(1, 2, figsize=(9, 2.9), layout="constrained")
+ev0 = {d: data.events(d) for d in DAYS}
+qb, qa, nbv, nav = [], [], [], []
+for d in DAYS:
+    ev = ev0[d]; ts = ev["ts"]; t = G.loc[G.day == d, "t"].to_numpy(); i = np.searchsorted(ts, t, side="right") - 1
+    qb.append(ev["bq"][i, 0]); qa.append(ev["aq"][i, 0]); nbv.append(ev["nb"][i]); nav.append(ev["na"][i])
+qb, qa, nbv, nav = map(np.concatenate, (qb, qa, nbv, nav))
+bins = np.arange(0, 121, 4)
+axes[0].hist(qb, bins=bins, histtype="step", color=ps.BLUE, lw=2, label="买一"); axes[0].hist(qa, bins=bins, histtype="step", color=ps.ORANGE, lw=2, label="卖一")
+axes[0].set_xlabel("挂单数量（手）"); axes[0].set_ylabel("秒数"); axes[0].legend()
+bins = np.arange(0, 61, 2)
+axes[1].hist(nbv, bins=bins, histtype="step", color=ps.BLUE, lw=2, label="买一"); axes[1].hist(nav, bins=bins, histtype="step", color=ps.ORANGE, lw=2, label="卖一")
+axes[1].set_xlabel("挂单笔数"); axes[1].legend()
+plt.show()
+print(f"每秒样本：买一中位数 {np.median(qb):.0f} 手 / {np.median(nbv):.0f} 笔，卖一中位数 {np.median(qa):.0f} 手 / {np.median(nav):.0f} 笔")
+```
+
+```{python}
+#| label: fig-imb
+#| fig-cap: "两种不平衡的分布（每秒样本）。蓝：数量不平衡 (bq0−aq0)/(bq0+aq0)；橙：笔数不平衡。两者都整体偏正（买方挂得更多）；最负的一端（买一很薄）最少见。"
+fig, ax = ps.small((6.4, 2.9))
+bins = np.linspace(-1, 1, 41)
+ax.hist(G.imb1, bins=bins, histtype="step", color=ps.BLUE, lw=2, density=True, label="数量不平衡")
+ax.hist(G.norders_imb, bins=bins, histtype="step", color=ps.ORANGE, lw=2, density=True, label="笔数不平衡")
+ax.set_xlabel("不平衡"); ax.set_ylabel("密度"); ax.legend(loc="upper left")
+plt.show()
+print(f"数量不平衡均值 {G.imb1.mean():+.3f}，笔数不平衡均值 {G.norders_imb.mean():+.3f}；两者相关系数 {np.corrcoef(G.imb1, G.norders_imb)[0, 1]:.2f}")
+for c, name in (("imb1", "数量不平衡"), ("norders_imb", "笔数不平衡")):
+    h = np.histogram(G[c], bins=np.linspace(-1, 1, 11))[0] / len(G)
+    print(f"{name}：最负的一档 [−1, −0.8) 占 {h[0]:.1%}，最正的一档 [0.8, 1] 占 {h[-1]:.1%}，最多的一档是最少的 {h.max() / h.min():.1f} 倍")
+```
+
+不平衡的分布明显偏向买方，"买一很薄、卖一很厚"（不平衡接近 −1）的时刻最少见。第 1 题（均匀重采样）的[实际用途](../uniform-resampler/followups.qmd#hft)就是在这个分布上演示的。
+
+## 7 消息什么时候来
+
+```{python}
+#| label: fig-intensity
+#| fig-cap: "每分钟的消息数（5 天，横轴是开盘后的小时）。每天开头一两个小时明显安静，之后更忙，而且忙闲起伏很大。"
+fig, axes = plt.subplots(5, 1, figsize=(9, 5.6), sharex=True, layout="constrained")
+for ax, d in zip(axes, DAYS):
+    r = RAW[d]; m = (r.timestamp[r.timestamp > 0] // 60_000_000).value_counts().sort_index()
+    ax.bar(m.index / 60, m.values, width=1 / 60, color=ps.BLUE)
+    ax.set_ylabel(DAYLAB[d], rotation=0, ha="right", va="center")
+axes[-1].set_xlabel("开盘后的小时")
+plt.show()
+```
+
+```{python}
+#| output: asis
+rows = []
+for d in DAYS:
+    r = RAW[d]; live = r[r.timestamp > 0]
+    per_min = (live.timestamp // 60_000_000).value_counts()
+    top = per_min.sort_values(ascending=False); k = int(0.1 * len(per_min))
+    dup = live.timestamp.duplicated(keep=False).mean()
+    gaps = np.diff(np.unique(live.timestamp)) / 1e3
+    rows.append([DAYLAB[d], f"{len(live) / (live.timestamp.max() / 1e6):.1f}", f"{top.iloc[:k].sum() / per_min.sum():.1%}",
+                 f"{dup:.1%}", f"{np.median(gaps):.0f}"])
+nb.table(["日期", "平均每秒消息数", "最忙 10% 的分钟里的消息占比", "和别的行共用同一时间戳的比例", "相邻不同时间戳的间隔中位数（毫秒）"], rows)
+```
+
+- 最忙的 10% 分钟装着四分之一以上的消息。**每条消息算一个样本**（事件时间）时，这些时段会被放大好几倍；**每秒一个样本**（时钟时间）时，各时段按时间长短计权。
+- 约五分之一的行和别的行共用同一个微秒：同一时刻连着发生好几件事，典型的就是一笔主动单一口气吃掉好几张挂单。
+
+## 8 订单活多久
+
+```{python}
+#| label: fig-life
+#| fig-cap: "订单从新增到删除经过的时间（5 天合计，横轴对数）。有一大批订单在 1 毫秒内就被删掉，另一批能活几十秒到几分钟。"
+lives, alive_end = [], 0
+for d in DAYS:
+    r = RAW[d]
+    add = r[r.action == "a"].groupby(["side", "id"]).timestamp.first()
+    dele = r[r.action == "d"].groupby(["side", "id"]).timestamp.first()
+    j = add.to_frame("t_add").join(dele.rename("t_del"), how="left")
+    alive_end += j.t_del.isna().sum()
+    lives.append((j.t_del - j.t_add).dropna().to_numpy())
+lives = np.concatenate(lives)
+fig, ax = ps.small((6.4, 2.9))
+ax.hist(np.log10(np.maximum(lives, 1) / 1e6), bins=np.linspace(-6, 4.5, 64), color=ps.BLUE)
+ax.set_xticks(range(-6, 5)); ax.set_xticklabels(["1µs", "10µs", "0.1ms", "1ms", "10ms", "0.1s", "1s", "10s", "100s", "1000s", "10⁴s"], fontsize=8.5)
+ax.set_xlabel("订单寿命"); ax.set_ylabel("订单数")
+plt.show()
+print(f"被删除的订单 {len(lives):,} 张：寿命中位数 {np.median(lives) / 1e6:.2f} 秒；"
+      f"{(lives < 1e3).mean():.1%} 不到 1 毫秒，{(lives > 60e6).mean():.1%} 超过 1 分钟。收盘时仍挂着的订单 {alive_end:,} 张。")
+```
+
+寿命极短的订单多半是很快撤掉重挂的报价（做市商随盘口调整），能活很久的是排在深档、耐心等待的挂单。
+
+## 9 预测目标：未来的中点变化
+
+每秒取一个时刻（取那一刻及之前最后的盘口），看 $h$ 秒后中点变了多少：
+
+```{python}
+#| output: asis
+rows = []
+for h in (1, 5, 10, 30):
+    y = G[f"y{h}"]
+    rows.append([f"{h} 秒", f"{(y == 0).mean():.1%}", f"{y.std():.2f}", f"{y.abs().mean():.2f}"])
+nb.table(["期限", "中点没动的比例", "变化的标准差（tick）", "平均绝对变化（tick）"], rows)
+same = (G.groupby("day")[["imb1"]].diff().abs().sum(axis=1) == 0).mean()
+```
+
+```{python}
+#| label: fig-target
+#| fig-cap: "5 秒后中点变化的分布（每秒样本，纵轴对数）。近九成是 0，其余集中在 ±0.5 和 ±1 tick。"
+fig, ax = ps.small((6.4, 2.8))
+vc = G.y5.clip(-4, 4).value_counts().sort_index()
+ax.bar(vc.index, vc.values, width=0.4, color=[ps.ORANGE if v == 0 else ps.BLUE for v in vc.index])
+ax.set_yscale("log"); ax.set_xlabel("5 秒后中点变化（tick，两端截在 ±4）"); ax.set_ylabel("秒数")
+plt.show()
+```
+
+半 tick 的变化来自价差在 1 tick 和 2 tick 之间切换：一边被打空、价差变宽，中点就挪半个 tick。
+
+**相邻的每秒样本高度相关**：5 秒目标在相邻两秒之间有 4 秒是重叠的。
+
+```{python}
+print("5 秒目标在每秒网格上的自相关（滞后 1 到 6 秒）：", ", ".join(f"{G.y5.autocorr(k):.2f}" for k in range(1, 7)))
+```
+
+自相关在滞后 4 秒以内都明显为正，有效样本数只有名义样本数的几分之一。所以做显著性检验时要按块重抽样，训练集和测试集之间也要留出间隔。
+
+## 10 EDA 的结论和对建模的含义 {#summary}
+
+| 观察 | 对建模的含义 |
+|---|---|
+| 订单簿从不交叉，没有成交记录 | 成交只能从删除和减量里推断 |
+| 最优档的删除有约三成在队首，深档只有千分之几 | 队首删除基本就是成交：订单编号是推断成交的钥匙 |
+| 修改从不改价，多是减量，也集中在队首 | 减量多半是部分成交 |
+| 价差几乎总是 1 tick，几十条消息才换一次中点 | 大 tick 品种：信息在队伍长短里，不在价格里 |
+| 一笔单中位数 1 手；笔数和手数的不平衡相关但不相同 | "几张单撑着这一档"可能比"多少手"更有信息 |
+| 消息忙闲起伏大，最忙 10% 分钟装着四分之一以上的消息 | 按事件采样和按时间采样，相当于给样本不同的权重 |
+| 每秒采样时近九成目标是 0，相邻样本高度重叠 | 目标定义和采样方式要和交易决策对齐；显著性要考虑重叠 |
+| 不平衡偏向买方，买一很薄的状态最少见 | 少见的状态样本少，而它们往往正是最需要准的地方 |
+
+接下来的两页按讨论过的顺序建模：[第一轮](round1.qmd)用每秒采样，[第二轮](round2.qmd)按面试官引导的方向，在推断出的成交时刻采样。

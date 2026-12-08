@@ -1,0 +1,294 @@
+---
+title: "第二轮：在成交时刻采样，目标用 markout"
+subtitle: "从面试官的追问倒推他想要的做法，再从原始数据开始完整做一遍"
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np, pandas as pd
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import data
+from data import DAYS, DEV, TEST, TICK
+from models import *
+from pipeline import infer_trades
+from lobfeat import REM_FRONT
+pd.set_option("display.width", 200); pd.set_option("display.max_columns", 40)
+S = data.trade_table(); S2 = data.trade_table_with_join(); G, _ = data.grid_tables()
+```
+
+::: {.callout-note}
+下面"面试官想要什么"是根据追问的顺序和题目文档做的推断，不是面试官的原话。为了不停留在推测，整条路线在数据上完整跑了一遍。
+:::
+
+## 0 从提示倒推：每个追问在指向什么
+
+| 题 | 面试官的原话 | 背后的意思 | 他希望听到的 |
+|---|---|---|---|
+| 32 | "how you chose your target **markout**" | 他用的词是 markout，本来指"一笔成交之后价格往哪走"，他是从成交的角度在想目标 | 目标是某个事件（尤其是成交）之后的价格变化，期限按信号衰减和成本来选 |
+| 33–34 | "For a **high-frequency** strategy, pros and cons of sampling this way? How else?" | 高频策略不是每秒醒来看一次，而是每来一条行情就决定一次 | 按事件采样：每次成交、每次最优价变化；同时说清重叠、去重、加权 |
+| 35 | "Did you see any **trades**?" | 他知道数据里没有成交标记，看你有没有意识到 | "没有显式成交，但可以推断" |
+| 36 | "In a **FIFO** market, how would you **detect** trades?" | **整道题的核心提示**：给订单编号，就是为了让你重建排队顺序、推断成交 | 只能先吃队首：队首消失多半是成交，队中消失一定是撤单，同一时刻连续打穿几档是扫单 |
+| 37 | "How would you **construct features** using this?" | 推断出成交以后，最自然的特征是成交流 | 带方向的成交量、扫过的档数、撤单不平衡、补单速度 |
+| 38 | "...moves the price vs. leaves it unchanged? Can a **linear** model capture it?" | 题目规定用 Lasso（线性），他在考：线性模型怎么表达"同一信号在不同状态下作用不同" | 把流量和价格已有的反应分开，用交互项让线性模型学到非线性 |
+| 39 | "How would you **trade** on this model?" | 预测要落到交易上 | 调整公允价值和报价倾斜；优势超过所有成本才吃单 |
+
+**面试官心中的解法**：
+
+1. Part 1 正确重建订单簿，**保留逐单信息**（题目给了订单编号，而且允许输出额外字段）。
+2. 从 FIFO 排队**推断成交**。
+3. 在**成交发生的时刻**采样：这正是高频策略要做决定的时刻（跟不跟、撤不撤、要不要调价）。
+4. 特征：盘口不平衡（题目示例 `bq0 − aq0`）加上推断出的成交流、扫单、撤单。
+5. 用交互项区分"被吸收的流量"和"推动了价格的流量"，弥补 Lasso 的线性。
+6. 用 markout 评估做市盈亏。
+
+**和第一轮相比**：
+
+| | 原来的做法 | 第一轮改进版 | 面试官期望的做法 |
+|---|---|---|---|
+| 什么时候采样 | 每秒一个 | 每秒一个 | **每笔推断出的成交之后一个** |
+| 目标 | 5 秒后中点变化 | 同左 | **成交之后价格沿成交方向又走了多少（markout）** |
+| 订单编号 | 只用来重建订单簿 | 用来算挂单笔数 | **用来判断哪次消失是成交** |
+| 特征 | 盘口不平衡等 | 加笔数不平衡、排队竞赛 | 加这笔成交本身的信息：多大、吃空了没有、之前的成交流 |
+| 落到交易 | 没有 | 吃单不划算 | 吃单、挂单分别算账；挂单考虑排队位置 |
+
+## 1 第 1 步：逐单重建，记下排队信息
+
+除了题目要求的 5 档，每一行还记：买一卖一的**挂单笔数**（`nb0`、`na0`）、被删的单在最优档队伍里的**位置**（`pos`，0 是队首，−1 表示不是最优档的删除）、删掉的数量（`rm_qty`）、这一档是否**被删空**（`cleared`）。代码见 `code/pipeline.py` 的 `replay_l3`。
+
+第一天那个扫单附近的几行：
+
+```{python}
+ev = data.l3(DAYS[0])
+k = ev.index[ev.ts == 7432392580]
+cols = ["ts", "side", "action", "id", "price", "qty", "pos", "rm_qty", "cleared", "bp0", "bq0", "ap0", "aq0", "nb0", "na0"]
+print(ev.loc[k.min() - 1:k.max(), cols].astype({"pos": int, "rm_qty": int, "cleared": int, "bp0": int, "bq0": int, "ap0": int, "aq0": int, "nb0": int, "na0": int}).to_string(index=False))
+```
+
+同一微秒里，先吃空 10050（`cleared` = 1，卖一升到 10055），又吃到 10055 的队首。
+
+## 2 第 2 步：利用订单编号推断成交 {#infer}
+
+**最简单的例子。** 卖一 10050 按先后排着 A、B、C 三张单，A 在最前。数据里只会出现"删除某个编号"，不说原因。
+
+- 删的是 **B**，A 还在：B 一定是自己撤单。先进先出，成交只能从 A 开始，轮不到 B。
+- 删的是 **A**：多半是有人主动买把 A 吃掉了，但也可能是 A 自己撤了。
+
+**规则：最优档队首的删除或减量视为成交，队伍中间的删除视为撤单。同一时间戳、同一方向的队首删除合成一笔"主动单"**（它可能扫过好几档）。
+
+```{python}
+best = ev.pos >= 0
+print(f"第一天：最优档的删除和减量 {best.sum():,} 次，其中在队首 {(ev.pos == 0).sum():,} 次（{(ev.pos == 0).mean() / best.mean():.1%}）")
+tr0 = infer_trades(ev)
+print("\n合成出来的主动单（前 6 笔；s = +1 表示买方主动，即卖单被吃）：")
+print(tr0.head(6)[["ts", "s", "qty", "orders", "levels_cleared", "first_px", "last_px", "q_before"]].astype({"levels_cleared": int, "q_before": int, "qty": int}).to_string(index=False))
+```
+
+```{python}
+#| output: asis
+rows = []
+for d in DAYS:
+    tr = infer_trades(data.l3(d))
+    rows.append([f"6/{d[-2:]}", f"{len(tr):,}", f"{(tr.s == 1).mean():.2f}", f"{tr.qty.median():.0f}", f"{(tr.levels_cleared > 0).mean():.0%}"])
+nb.table(["日期", "推断出的主动单", "买方主动的比例", "中位数大小（手）", "吃空了一整档的比例"], rows)
+fr = ev[ev.pos == 0]; gap = fr.groupby("side").ts.diff()
+print(f"局限：同一方向的相邻两次队首删除，有 {np.mean((gap > 0) & (gap <= 1000)):.0%} 相隔不到 1 毫秒（第一天），一笔主动单可能被拆成了几个时间戳。\n")
+```
+
+**要承认的三个局限：**
+
+1. 队首的单也可能自己撤，所以这是成交的**代理**。它有多可靠，[质疑与改进](improve.qmd#trade-inference)一页做了专门的估计。
+2. 一笔主动单可能被拆成几个时间戳。可以把"相隔 1 毫秒以内"合成一笔，但目标的起点也要相应推后，否则用到了一点未来信息。
+3. 买方主动的比例每天差别很大。
+
+## 3 第 3 步：在成交时刻采样
+
+高频策略每来一条行情就决定一次，最要紧的时刻是刚刚发生一笔成交：要不要跟，自己挂着的单要不要撤。数据也说明信息集中在这些时刻：
+
+```{python}
+#| output: asis
+nb.table(["", "每秒采一个", "每笔成交后采一个"],
+         [["5 秒后中点没动的比例", f"{(G.y5 == 0).mean():.1%}", f"**{(S.y5 == 0).mean():.1%}**"],
+          ["5 秒内中点的平均绝对变化（tick）", f"{G.y5.abs().mean():.2f}", f"**{S.y5.abs().mean():.2f}**"]], ["l", "r", "r"])
+```
+
+每秒采样时近九成目标是 0，模型大部分时间在学"什么都没发生"；在成交时刻采样，几乎每个样本都有东西可学。
+
+**特征全部统一换算到"成交方向"**，买和卖可以放在一起学，数据量翻倍，系数直接读作"延续还是反转"。两个方向的平均 markout 差不多，所以合并是合理的：
+
+```{python}
+print("沿主动方方向的平均 5 秒 markout：", {("买方主动" if k_ == 1 else "卖方主动"): round(v, 3) for k_, v in S.groupby("s").y5.mean().items()})
+```
+
+| 类别 | 特征 |
+|---|---|
+| 这笔成交本身 | 多大（`size`）、吃了几张（`orders_hit`）、吃掉这一档的几成（`frac_queue_eaten`）、有没有吃空（`cleared`）、价格因此动了多少（`moved`） |
+| 成交之后的队伍 | 被打一侧与另一侧的手数不平衡（`qty_imb`）、**笔数不平衡**（`count_imb`）、被打一侧还剩多少（`log_hit_q`）、价差是否 2 tick |
+| 之前的历史 | 过去 5 / 30 秒同方向成交量、离上一笔成交多久、上一笔是否同方向、之前价格怎么走、队伍后面的撤单 |
+| 交互项 | 吃空 × 大小、价差 2 tick × 笔数不平衡 |
+
+样本表的前 5 行（每笔主动单一行）：
+
+```{python}
+show = ["day", "t", "s", "size", "cleared", "moved", "qty_imb", "count_imb", "log_hit_q", "flow_5s", "past_move_5s", "half_spread", "y1", "y5", "clear5"]
+print(S[show].head(5).round(3).to_string(index=False))
+print(f"\n5 天一共 {len(S):,} 笔（每天 {', '.join(str(v) for v in S.groupby('day').size())}）")
+```
+
+## 4 第 4 步：目标要和交易动作对齐
+
+**例子。** 价差 1 tick，中点 10052.5，卖一 10055，刚有人主动买了一笔。你此刻有两种动作：
+
+- **跟着买（吃单）**：付 10055，比中点多付半个 tick。模型预测 5 秒后中点沿买的方向涨 0.3 tick，盈亏是 0.3 − 0.5 = −0.2 tick，加上平仓更差。**不该做。**
+- **继续在卖一挂着（做市）**：被成交就赚到半个 tick，但价格随后涨 0.3 tick 对你不利，盈亏 0.5 − 0.3 = +0.2 tick。**可以继续挂**；如果预测涨 0.7 tick，就该撤单或上调价格。
+
+所以"对齐"有两层：**第一层**，目标定义成"从能行动那一刻起，价格沿成交方向又走了多少"（带方向的 markout），并和要付出或赚到的半个价差比较；**第二层**，目标直接定义成"做这个动作实际赚多少"，挂单要算上能不能成交。第 6 节做了第二层。
+
+**期限怎么选**（Lasso，开发期留一天交叉验证）：
+
+```{python}
+#| output: asis
+X = trade_X(S); rows = []
+for h in [1, 2, 5, 10, 30]:
+    s_, _ = lodo(lasso(0.001), X, S, y=f"y{h}")
+    rows.append([f"{h} 秒", f"{s_.mean():.3f}", f"{S[f'y{h}'].mean():+.3f}", f"{S[f'y{h}'].abs().mean():.3f}"])
+nb.table(["期限", "Lasso 的 IC", "平均 markout（tick）", "平均绝对值"], rows)
+```
+
+成交之后价格平均沿成交方向继续走，**大部分延续在 1 秒内就完成**。对这个品种，有用的期限是 1 到 5 秒。
+
+**成交吃没吃空这一档，后面完全不同**（这就是第 38 题的数据答案）：
+
+```{python}
+#| output: asis
+nb.table(["成交之后", "次数", "接下来 5 秒沿成交方向（tick）"],
+         [["没有吃空这一档", f"{(S.cleared == 0).sum():,}", f"{S.y5[S.cleared == 0].mean():+.3f}"],
+          ["已经吃空、价格跳过", f"{(S.cleared == 1).sum():,}", f"{S.y5[S.cleared == 1].mean():+.3f}"]])
+```
+
+没吃空的：这一档的队伍被吃短了，接下来更容易被打穿。已经吃空的：价格已经反应过，几乎不再延续。
+
+## 5 第 5 步：Lasso
+
+```{python}
+#| output: asis
+rows = []
+for nm, fit, cols in [("只用挂单笔数不平衡", ols, ["count_imb"]), ("只用手数不平衡", ols, ["qty_imb"]),
+                      ("只用成交本身（大小、是否吃空、价格是否已动）", ols, ["size", "cleared", "moved"]),
+                      ("Lasso，全部特征", lasso(0.001), TRADE_FEATS), ("梯度提升树", gbm(300), TRADE_FEATS)]:
+    s_, _ = lodo(fit, X[cols], S)
+    _, p_ = fit_test(fit, X[cols], S)
+    rows.append([nm, " / ".join(f"{v:.3f}" for v in s_), f"{s_.mean():.3f}", f"{ic(p_, S.loc[S.day == TEST, 'y5']):.3f}"])
+nb.table(["模型", "开发期每天的 IC", "开发期平均", "测试日 IC"], rows, ["l", "r", "r", "r"])
+```
+
+这里的 IC 衡量的是"延续多少"的相对高低：平均会延续 0.25 tick 这件事被截距吸收了，所以这些数字不能和每秒采样的 IC 直接比大小（早先一版没按成交方向取符号，算出约 0.42，口径不同）。
+
+**读法**：成交之后最有用的仍然是**挂单笔数不平衡**；其他特征在开发期几乎没有额外增益，只在测试日多了约 0.03。梯度提升树在这里很不稳定。
+
+```{python}
+#| output: asis
+f_, p_lasso = fit_test(lasso(0.001), X, S)
+coef = pd.Series(f_.model.coef_, index=f_.cols); nz = coef[coef != 0].sort_values(key=abs, ascending=False)
+nb.table(["特征", "系数（每个标准差，tick）"], [[k_, f"{v:+.4f}"] for k_, v in nz.head(8).items()], ["l", "r"])
+```
+
+趋势中的成交更容易延续（过去 5 秒价格沿成交方向的变化为正）；被打一侧笔数少更容易被吃空；已经推动了价格的，后面延续得少；同方向成交已经很多时后劲反而小。这几个量彼此相关，单个系数的符号不要过度解读。
+
+## 6 第 6 步：落到交易
+
+### 吃单：跟随主动方
+
+```{python}
+#| output: asis
+te = (S.day == TEST).to_numpy(); y = S.loc[te, "y5"].to_numpy(); hs = S.loc[te, "half_spread"].to_numpy()
+rows = []
+for qq in [0.5, 0.9, 0.99]:
+    m = p_lasso >= np.quantile(p_lasso, qq)
+    rows.append([f"前 {100 * (1 - qq):.0f}%", f"{y[m].mean():+.3f}", f"{(y[m] - hs[m]).mean():+.3f}", f"{(y[m] - 2 * hs[m]).mean():+.3f}"])
+nb.table(["只在预测最强的部分跟", "实际 markout", "扣掉进场的半个价差", "再扣掉出场"], rows)
+print(f"测试日成交之后的平均半价差是 {hs.mean():.2f} tick（吃空一档后价差会变宽），所以**跟着吃单始终亏钱**。\n")
+```
+
+### 挂单：排队位置的价值
+
+**排在队首的挂单**：直接用数据里推断出的队首成交，站在被成交的挂单一方，每手盈亏 = 赚到的半个价差 − 之后价格对你不利的移动（5 天合计，按手数加权）：
+
+```{python}
+#| output: asis
+rows_m = []
+for d in DAYS:
+    evd = data.events(d); ts = evd["ts"]; mid = (evd["bp"][:, 0] + evd["ap"][:, 0]) / 2; end = ts.max()
+    k_ = np.flatnonzero(evd["cat"] == REM_FRONT); k_ = k_[(ts[k_] >= 60_000_000) & (ts[k_] < end - 60_000_000)]
+    s_ = np.where(evd["side"][k_] == "a", 1, -1)
+    fill_px = np.where(s_ == 1, evd["ap"][k_ - 1, 0], evd["bp"][k_ - 1, 0])
+    r = {"q": evd["qty"][k_], "swept": evd["depleted"][k_], "hs": (evd["ap"][k_ - 1, 0] - evd["bp"][k_ - 1, 0]) / 10}
+    for h in (1, 5, 30):
+        j = np.searchsorted(ts, ts[k_] + h * 1_000_000, side="right") - 1
+        r[f"m{h}"] = s_ * (fill_px - mid[j]) / TICK
+    rows_m.append(pd.DataFrame(r))
+M = pd.concat(rows_m, ignore_index=True); w = M.q
+rows = [[f"{h} 秒", f"{np.average(M[f'm{h}'], weights=w):+.3f}", f"{np.average(M.loc[M.swept == 0, f'm{h}'], weights=w[M.swept == 0]):+.3f}",
+         f"{np.average(M.loc[M.swept == 1, f'm{h}'], weights=w[M.swept == 1]):+.3f}"] for h in (1, 5, 30)]
+nb.table(["成交后多久按中点计", "平均每手盈亏（tick）", "这一档没被吃空", "这一档被吃空"], rows)
+print(f"队首成交 {len(M):,} 次；成交时平均半价差 {M.hs.mean():.2f} tick。半个价差的大部分被之后的不利移动吃掉，这就是**逆向选择**。\n")
+```
+
+**成交后排到队尾**：订单编号的另一个用处是知道每张单什么时候进、什么时候走，所以能**精确模拟一张虚拟挂单的排队**：每笔成交后，在被打那一侧的最优价排到队尾；只有前面的人全部离开、又有同方向主动单打到这个价位才算成交；成交 5 秒后按中点计盈亏（`code/pipeline.py` 的 `simulate_join`）。
+
+```{python}
+#| output: asis
+rows = []
+for d in DAYS:
+    sd_ = S2[S2.day == d]
+    rows.append([f"6/{d[-2:]}", f"{sd_.filled.mean():.1%}", f"{sd_.join_pnl[sd_.filled].mean():+.3f}", f"{sd_.join_pnl.mean():+.4f}"])
+nb.table(["日期", "10 秒内成交的比例", "每次成交的盈亏（tick）", "每次决策的平均盈亏"], rows)
+```
+
+排在队首每次成交约 +0.06 tick，排到队尾的基本在 0 附近正负波动。**这就是排队位置的价值**：排在队尾的单，只有前面的人都走光、这一档快被吃空时才轮得到，而那恰恰是价格要往不利方向走的时候。所以做市最需要的模型，是**预测这一档会不会被吃空**。
+
+### 第二层对齐：直接学"什么时候值得去挂"
+
+把"排到队尾的实际盈亏（没成交记 0）"直接当目标，用 Lasso 学，只在预测盈亏 > 0 时去挂：
+
+```{python}
+#| output: asis
+X2 = trade_X(S2); rows = []
+for d in DEV:
+    trm = (S2.day.isin(DEV) & (S2.day != d)).to_numpy(); tem = (S2.day == d).to_numpy()
+    pr = lasso(0.001)(X2[trm], clip(S2.loc[trm, "join_pnl"]))(X2[tem]); yj = S2.loc[tem, "join_pnl"].to_numpy()
+    rows.append([f"验证 6/{d[-2:]}", f"{yj.mean():+.4f}", f"{np.where(pr > 0, yj, 0).mean():+.4f}", f"{np.mean(pr > 0):.0%}"])
+trm = S2.day.isin(DEV).to_numpy(); tem = (S2.day == TEST).to_numpy()
+pr = lasso(0.001)(X2[trm], clip(S2.loc[trm, "join_pnl"]))(X2[tem]); yj = S2.loc[tem, "join_pnl"].to_numpy()
+rows.append([f"**测试 6/{TEST[-2:]}**", f"{yj.mean():+.4f}", f"{np.where(pr > 0, yj, 0).mean():+.4f}", f"{np.mean(pr > 0):.0%}"])
+nb.table(["", "每次都去挂（每次决策）", "有选择地挂", "去挂的比例"], rows)
+```
+
+测试日有提升，但 4 个验证日里只有一半变好。**结论：方向对，但 5 天数据不够，结果在噪声范围内**，面试时要照实说。
+
+## 7 新灵感：预测"这一档会不会被吃空"
+
+做市商最需要的信息是"被打的这一档 5 秒内会不会被吃空"（决定要不要撤单、要不要排到下一档）。用 L1 逻辑回归：
+
+```{python}
+#| output: asis
+trm = S.day.isin(DEV).to_numpy(); tem = (S.day == TEST).to_numpy()
+pc = l1_logistic(X[trm], S.loc[trm, "clear5"])(X[tem]); yc = S.loc[tem, "clear5"].to_numpy()
+print(f"测试日：基准比例 {yc.mean():.1%}，AUC {roc_auc_score(yc, pc):.3f}\n")
+rows = []
+for lo, hi in [(0, .2), (.2, .5), (.5, .8), (.8, 1.01)]:
+    m = (pc >= lo) & (pc < hi)
+    if m.sum(): rows.append([f"{lo:.1f}–{min(hi, 1):.1f}", f"{m.sum():,}", f"{yc[m].mean():.1%}"])
+nb.table(["预测概率", "样本数", "实际被吃空的比例"], rows)
+```
+
+预测概率和实际频率大致对得上（校准良好）。
+
+**其他灵感**：按主动方方向统一特征和目标（数据翻倍、系数可读）；期限要短（延续主要在 1 秒内）；用订单编号做精确排队模拟（L2 数据做不到，它不知道撤单的人排在你前面还是后面）；合并被拆开的主动单；每一天都单独看，只有 5 天时所有结论都按天报告。
+
+::: {.oneliner}
+高频策略在事件上做决定，所以我在推断出的成交时刻采样，不是每秒采样。成交靠订单编号推断：先进先出规则下只有队首会被成交，最优档队首的删除就是成交，队中的删除是撤单；证据是最优档有三成删除在队首，深档只有千分之三。目标定义成从我能行动那一刻起、价格沿成交方向的 markout，并和要付出或赚到的半个价差比较。成交后平均延续 0.25 tick，大部分在 1 秒内完成，笔数不平衡是最强的预测因子。跟着吃单永远付不起价差；挂单的话，排在队首的成交每次赚约 0.06 tick，成交后排到队尾的基本是 0，这就是排队位置的价值。所以模型最该做的是预测这一档会不会被吃空，AUC 约 0.75，用来决定要不要撤单、要不要排队。
+:::
