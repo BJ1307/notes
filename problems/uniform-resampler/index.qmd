@@ -1,0 +1,636 @@
+---
+title: "均匀重采样 UniformResampler"
+subtitle: "主讲义：从一张面积图出发，到代码、三笔误差账和怎么选格子数"
+---
+
+```{python}
+#| include: false
+import sys, random, math
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+from uniform_resampler import UniformResampler, sample_skewed
+from analysis import F, f, bin_probs, kept_density, errors, pure_bias, simulate, BIAS_CONST, NOISE_CONST, G
+```
+
+## 0 题干、先问清的问题、符号表
+
+> Suppose you have an unknown probability distribution supported on a finite interval, and you receive one sample from this distribution at a time. Implement a class called UniformResampler that accepts or rejects each incoming sample with some probability p in [0, 1], such that the distribution of the retained samples converges to a uniform distribution as the number of samples increases.
+>
+> Note that: Your space is limited (O(k), k << N)
+
+**题意用大白话说一遍。** 有一条数据流，每次来一个数，这些数落在一个有限区间里，但它们服从什么分布你不知道。每来一个数，你当场决定留下还是丢掉（可以掷骰子决定）。要求是：数据越来越多时，**被留下的那些数**看起来越来越像均匀分布。内存只能用 $O(k)$，$k$ 远小于样本总数 $N$，所以存不下历史数据。
+
+**动手之前值得问清的四件事**（面试官的追问大多从这里来）：
+
+1. 区间 $[a,b]$ 是已知的吗？下面先假设已知，未知的情况见[追问](followups.qmd#interval)。
+2. "收敛到均匀"指什么：留下的那一堆整体均匀，还是每个留下的样本都独立地服从均匀分布？两种理解对应两种解法，见[追问](followups.qmd#independent)。
+3. 样本独立同分布吗？分布会不会随时间变？
+4. 留下的比例（吞吐率）重要吗？
+
+**符号表。** 这一页只用下面这些符号，第一次出现的地方都会再解释一遍。全页只用一个例子：区间是 $[0,1]$，未知分布的密度是 $f(x)=(1+3x)/2.5$，越往右越密（左端 0.4，右端 1.6，右边的样本是左边的 4 倍）。
+
+| 符号 | 是什么 | 在例子里 |
+|---|---|---|
+| $[a,b]$，$L=b-a$ | 样本所在的区间和它的长度 | $[0,1]$，$L=1$ |
+| $f(x)$ | 未知分布的**密度**：曲线越高，样本越容易落在那里；曲线下总面积是 1 | $(1+3x)/2.5$ |
+| $N$ | 到目前为止一共来了多少个样本 | 1 万到 1000 万 |
+| $k$，$h=L/k$ | 把区间等分成 $k$ 个格子，每格宽 $h$ | 常用 $k=20$，$h=0.05$ |
+| $P_j$ | 第 $j$ 格的**真实**概率：一个样本落进这格的可能性，也就是这格里 $f$ 曲线下的面积 | $k=20$ 时最左一格 0.0215 |
+| $n_j$，$n_{\min}$ | 第 $j$ 格实际数到的样本个数；所有格子里最小的那个计数 | |
+| $p_j$ | 落在第 $j$ 格的样本被留下的概率 | $n_{\min}/n_j$ |
+| 接受率（吞吐率） | 每来一个样本，平均留下几个 | 约 0.43 |
+| TV | 总变差距离：留下的分布和均匀分布相比，有多少概率质量放错了地方。0 表示完全一样 | |
+| KS | 两条累积分布曲线之间最大的竖直差距 | |
+
+::: {.callout-tip}
+## 30 秒答案
+把区间等分成 $k$ 格，每格记一个计数。来一个样本：先给它所在格子 $j$ 的计数加 1，再以概率 $p_j=n_{\min}/n_j$ 留下它。内存是 $k$ 个计数，$O(k)$；维护最小值的技巧让每个样本摊还 $O(1)$。格子数取 $N^{1/3}$ 量级，并保证最稀的格子至少有一两百个样本。
+:::
+
+## 1 最小的例子：两个格子
+
+假设 25% 的样本落在左半边，75% 落在右半边。我们想让留下的样本左右各一半。
+
+| | 来的比例 | 留下的概率 | 留下的比例 |
+|---|---:|---:|---:|
+| 左半边 | 25% | 1 | 25% × 1 = 25% |
+| 右半边 | 75% | 1/3 | 75% × 1/3 = 25% |
+
+左右相等，目的达到，总共留下 50%。
+
+**还能留得更多吗？** 想让右边多留，左边也得跟着多留才能保持相等，但左边已经全留了，没法再多。所以**最稀的那个区域决定了整体能留多少**：它的样本只能全留，其他区域都得向它看齐。
+
+**换成计数，四个格子。** 来了 100 个样本，四格的计数是 [10, 20, 30, 40]，最小的是 10：
+
+| 格子 | 计数 $n_j$ | 留下概率 $p_j=10/n_j$ | 期望留下几个 |
+|---|---:|---:|---:|
+| 1 | 10 | 1 | 10 |
+| 2 | 20 | 1/2 | 10 |
+| 3 | 30 | 1/3 | 10 |
+| 4 | 40 | 1/4 | 10 |
+
+每格都留下 10 个，共 40 个，接受率 40%。整道题的核心就是这张表，剩下的内容都在回答三个问题：它为什么对，哪里会不对，格子该分多细。
+
+## 2 一张图讲完原理
+
+下面这张图把"密度""留下的概率""接受率上限""拒绝采样"放在一起。先看图，再一步步读。
+
+```{python}
+#| label: fig-area
+#| fig-cap: "黑线是数据的密度 f(x)。按 p = min f / f 筛选，相当于把每根竖条都削到虚线的高度：蓝色部分留下，橙色部分丢掉。"
+xs = np.linspace(0, 1, 400)
+fig, ax = ps.small((6.6, 3.8))
+ax.fill_between(xs, 0, 0.4, color=ps.BLUE, alpha=0.22, lw=0)
+ax.fill_between(xs, 0.4, f(xs), color=ps.ORANGE, alpha=0.20, lw=0)
+ax.plot(xs, f(xs), color=ps.TEXT, lw=2)
+ax.axhline(0.4, color=ps.BLUE, lw=2, ls="--")
+x0, w = 0.70, 0.022
+ax.add_patch(plt.Rectangle((x0 - w/2, 0), w, 0.4, color=ps.BLUE, alpha=0.85, lw=0))
+ax.add_patch(plt.Rectangle((x0 - w/2, 0.4), w, f(x0) - 0.4, color=ps.ORANGE, alpha=0.85, lw=0))
+ax.annotate(f"x = 0.7 处的一根竖条\n来的 ∝ f = {f(x0):.2f}，留下的 ∝ 0.4\np = 0.4 / {f(x0):.2f} = {0.4/f(x0):.2f}",
+            xy=(x0, 0.85), xytext=(0.30, 1.30), fontsize=9.5, color=ps.TEXT,
+            arrowprops=dict(arrowstyle="->", color=ps.TEXT2, lw=1))
+ax.text(0.03, 0.17, "留下：面积 = L × min f = 0.40", color="#1b64be", fontsize=10)
+ax.text(0.55, 0.52, "丢掉：面积 = 1 − 0.40 = 0.60", color="#b8501c", fontsize=10)
+ax.text(0.80, 1.47, "f(x) = (1+3x)/2.5", color=ps.TEXT, fontsize=10)
+ax.text(1.01, 0.4, "min f = 0.4", color="#1b64be", fontsize=9.5, va="center")
+ax.set_xlim(0, 1.0); ax.set_ylim(0, 1.7)
+ax.set_xlabel("x"); ax.set_ylabel("密度")
+plt.show()
+```
+
+**第 1 步：面积就是概率。** 把区间切成很多根很细的竖条。一个样本落在 $x$ 附近那根竖条里的概率，等于竖条的面积：高 $f(x)$ 乘宽 $dx$。所有竖条的面积加起来是 1，因为样本总得落在某个地方。
+
+**第 2 步：留下样本的分布是什么。** 落在 $x$ 附近的样本，以概率 $p(x)$ 留下。所以"落在那里**并且**被留下"的概率是 $f(x)\,p(x)\,dx$：相当于把这根竖条从高度 $f(x)$ 削到 $f(x)p(x)$。只看留下的样本，它们的分布就是**削完以后的形状**，再除以削完后的总面积（让总面积重新等于 1）：
+
+$$g(x)=\frac{f(x)\,p(x)}{\int f(y)\,p(y)\,dy}$$
+
+分母里的积分 $\int f\,p\,dy$ 没有任何神秘的地方：它就是把所有削完的竖条面积加起来，也就是"一个样本被留下的总概率"，即接受率。
+
+**第 3 步：要均匀，就把所有竖条削到同一高度 $c$。** 均匀分布的密度是一条水平线，所以削完的形状必须是水平线：$f(x)p(x)=c$，也就是
+
+$$p(x)=\frac{c}{f(x)}$$
+
+密的地方多丢，稀的地方多留。图里 $x=0.7$ 那根竖条，来的高度是 1.24，要削到 0.4，所以留下的概率是 $0.4/1.24=0.32$。
+
+**第 4 步：$c$ 最大能取多少。** "留下"只能削，不能补：概率不能超过 1，所以 $p(x)=c/f(x)\le1$，也就是 $c\le f(x)$ 对每个 $x$ 都成立。最矮的那根竖条决定上限：$c\le\min f$。
+
+**第 5 步：接受率就是蓝色矩形的面积。** 削完后是一个高 $c$、宽 $L$ 的矩形，面积是 $c\cdot L$：
+
+$$\text{接受率}=\int f\,p\,dx=c\cdot L\ \le\ L\cdot\min f$$
+
+在例子里 $\min f=0.4$、$L=1$，**上限是 0.40**。这个结论对任何"只靠留或丢、要得到精确均匀"的方法都成立，因为谁都不能把最矮的竖条补高。取 $c=\min f$ 就正好达到上限，所以这是最优的。
+
+**第 6 步：这就是拒绝采样。** 教科书里的拒绝采样（rejection sampling）是这样的：想从目标分布 $g$ 抽样，但只会从另一个"提议分布" $f$ 抽；先把 $f$ 整体放大 $M$ 倍，让 $Mf\ge g$ 处处成立（放大后的曲线罩住目标），从 $f$ 抽一个 $x$，以概率 $g(x)/(Mf(x))$ 接受。接受率是 $1/M$。套到本题：
+
+| | 教科书拒绝采样 | 本题 |
+|---|---|---|
+| 目标 $g$ | 任意 | 均匀，$g=1/L$ |
+| 提议 $f$ | 自己挑一个好抽的，公式已知 | 数据流本身，公式**未知** |
+| 怎么拿到候选 | 想抽多少抽多少 | 只能被动地一个个接收 |
+| 放大倍数 $M$ | 事先算好 | 最小取 $1/(L\min f)$，但 $\min f$ 只能边看边估 |
+| 接受概率 | $g/(Mf)$ | 代入得 $\min f/f$，就是上面的 $p$ |
+
+最后一行说明两条路得到同一个答案。真正的难点只在于 $f$ 不知道。
+
+## 3 f 不知道：用直方图去估它
+
+**思路。** 把区间分成 $k$ 个等宽格子，数每格来过几个样本。第 $j$ 格的计数 $n_j$ 大约是 $N\cdot P_j$，而 $P_j$ 约等于"这一格的平均高度 × 格宽 $h$"。所以这一格的密度大约是
+
+$$f_j\approx\frac{n_j}{N\,h},\qquad \min f\approx\frac{n_{\min}}{N\,h}$$
+
+代进 $p=\min f/f$，分子分母里的 $N$ 和 $h$ 都约掉了：
+
+$$p_j=\frac{n_{\min}}{n_j}$$
+
+这就是为什么代码里既不需要知道 $N$，也不需要做归一化：只要 $k$ 个计数。
+
+**数据一行行进来时长什么样。** 用 $k=4$、从头开始喂样本。`u` 是那一刻掷出的 $[0,1)$ 均匀随机数，`u < p` 就留下：
+
+```{python}
+#| output: asis
+src = random.Random(0)
+rs = UniformResampler(0.0, 1.0, 4, seed=1)
+shadow = random.Random(1)                      # 和 rs 内部用同一个种子，用来读出那一刻的 u
+rows = []
+for i in range(1, 13):
+    x = sample_skewed(src)
+    keep = rs.offer(x)
+    u = shadow.random()
+    j = rs._bin(x)
+    p = rs.min_count / rs.counts[j]
+    rows.append([i, f"{x:.3f}", j, str(rs.counts), rs.min_count, f"{p:.2f}", f"{u:.2f}", "留" if keep else "丢"])
+nb.table(["第几个", "x", "格子 j", "计数（加完之后）", "n_min", "p = n_min/n_j", "u", "决定"], rows,
+         ["r", "r", "r", "l", "r", "r", "r", "c"])
+```
+
+前几个样本全被丢掉，因为还有格子一个样本都没见过，$n_{\min}=0$，$p=0$。这叫**冷启动保护**：还没见过的区域，我们没法替它保留名额。等四个格子都见过样本，$n_{\min}$ 变成 1，才开始留。
+
+**样本多了以后，计数和留下概率：**
+
+```{python}
+#| output: asis
+src = random.Random(0)
+rs = UniformResampler(0.0, 1.0, 4, seed=1)
+P4 = bin_probs(4)
+rows = []
+n = 0
+for target in (100, 1_000, 10_000, 100_000):
+    while n < target:
+        rs.offer(sample_skewed(src)); n += 1
+    c = np.array(rs.counts)
+    rows.append([f"{target:,}", str(list(c)), int(c.min()), "[" + ", ".join(f"{v:.2f}" for v in c.min() / c) + "]"])
+nb.table(["N", "四格计数", "n_min", "四格的留下概率 p_j"], rows, ["r", "l", "r", "l"])
+print(f"真实的四格概率 P_j = [{', '.join(f'{v:.3f}' for v in P4)}]，"
+      f"所以 N 很大时 p_j 趋向 P_min / P_j = [{', '.join(f'{v:.2f}' for v in P4.min() / P4)}]。")
+```
+
+**跑 100 万个样本看结果**（$k=20$）：
+
+```{python}
+src = random.Random(0)
+rs = UniformResampler(0.0, 1.0, k=20, seed=1)
+N = 1_000_000
+raw = np.array([sample_skewed(src) for _ in range(N)])
+keep = np.array([rs.offer(x) for x in raw])
+kept = raw[keep]
+acc_1m = keep.mean()
+shares = np.histogram(kept, bins=10, range=(0, 1))[0] / len(kept)
+print(f"N = {N:,}，留下 {len(kept):,} 个，接受率 = {acc_1m:.4f}")
+print("留下的样本在 10 个区段里各占：", np.round(shares, 4))
+```
+
+```{python}
+#| label: fig-before-after
+#| fig-cap: "同一批 100 万个样本：原始数据左稀右密（橙），留下的样本在各处一样多（蓝）。纵轴是密度，1 表示均匀。"
+fig, ax = ps.small((6.4, 3.2))
+edges = np.linspace(0, 1, 41)
+for data, col, name in [(raw, ps.ORANGE, "原始数据"), (kept, ps.BLUE, "留下的样本")]:
+    h, _ = np.histogram(data, bins=edges, density=True)
+    ax.stairs(h, edges, color=col, lw=2, label=name)
+ax.set_ylim(0, 1.8); ax.set_xlabel("x"); ax.set_ylabel("密度")
+ax.legend(loc="upper left")
+plt.show()
+```
+
+接受率 `{python} f"{acc_1m:.4f}"`，比第 2 节证明的上限 0.40 还**高**一点。这不矛盾：上限说的是"精确均匀"，而分格只要求每一格的**总数**相等，不要求格子内部也是平的。格子内部没拉平，等于在格子里"作弊"了一点，于是分格版本的上限变成 $k\cdot P_{\min}$：
+
+```{python}
+#| output: asis
+nb.table(["格子数 k", "最稀那格的概率 P_min", "分格版本的接受率上限 k·P_min"],
+         [[k, f"{bin_probs(k).min():.4f}", f"{k * bin_probs(k).min():.3f}"] for k in (4, 20, 100, 1000)])
+```
+
+格子越细，格子内部越平，上限越接近 0.40。格子内部没拉平的代价是什么，是第 5 节的"偏差"。
+
+## 4 代码
+
+### 4.1 考场版：6 行
+
+面试时先把这个写出来，说清楚"内存 $O(k)$，每个样本 $O(k)$ 时间"，再谈优化。
+
+```python
+import random
+
+class UniformResampler:
+    def __init__(self, lo, hi, k):
+        self.lo, self.k = lo, k
+        self.w = (hi - lo) / k          # 每个格子的宽度 h
+        self.cnt = [0] * k              # n_j，k 个计数器，这就是全部内存
+
+    def offer(self, x):
+        j = min(int((x - self.lo) / self.w), self.k - 1)   # x 落在第几格
+        self.cnt[j] += 1                                     # 先学习：更新密度估计
+        return random.random() < min(self.cnt) / self.cnt[j] # 再决定：以 n_min / n_j 的概率留下
+```
+
+逐行解释：
+
+- **为什么写成类。** 每次的决定要依赖之前所有样本的计数，这些计数必须在两次调用之间保留下来。普通函数一返回，局部变量就没了；对象的 `self.cnt` 挂在对象身上，下次调用还在。判断规则：**流式输入，又要记住过去，就写类。** `__init__` 里建"要记住的东西"，`offer` 里写"每来一个数做什么"。
+- **`self.w = (hi - lo) / k`**：格子宽度 $h$。
+- **`[0] * k`**：一个有 $k$ 个 0 的列表，第 $j$ 个位置是第 $j$ 格的计数。
+- **`(x - self.lo) / self.w`**：$x$ 离左端点有几个格子宽。例如 $k=4$、$x=0.6$：$0.6/0.25=2.4$，`int` 去掉小数得到 2，就是第 2 格（从 0 数起）。
+- **`min(..., self.k - 1)`**：$x$ 正好等于右端点 $b$ 时，$(b-a)/h=k$，会算出不存在的第 $k$ 格，把它放回最后一格。
+- **先加计数、再决定**：这样 `cnt[j]` 至少是 1，后面不会除以 0。
+- **`random.random() < p`**：`random.random()` 在 $[0,1)$ 里均匀取一个数，它小于 $p$ 的概率恰好是 $p$，所以这一行就是"以概率 $p$ 返回 True"。
+- **冷启动**：只要还有格子是 0，`min(self.cnt)` 就是 0，$p=0$，什么都不留。
+
+### 4.2 优化：每个样本摊还 $O(1)$
+
+`min(self.cnt)` 每次都扫一遍 $k$ 个格子。$k=1024$ 时这一步就是瓶颈（[测速](engineering.qmd#bench)）。
+
+**观察：计数只会加 1。** 把每个格子想成一摞积木，每来一个样本就在某一摞上加一块。最矮那摞的高度就是"地面" $n_{\min}$。
+
+- 地面**只升不降**，因为积木只会加不会减。
+- 地面可能同时被好几摞压着（好几格的计数都等于最小值）。**只有这些摞全部长高离开，地面才上升**，而且每次正好升 1。
+- 所以只要记两个数：地面高度 `min_count`，和有几摞正压在地面上 `n_at_min`。某一摞从地面长高时，`n_at_min` 减 1；减到 0，地面升 1，这时扫一遍数一数新地面上有几摞。
+
+**一步一步看**（$k=3$，给定格子顺序）：
+
+```{python}
+#| output: asis
+r = UniformResampler(0.0, 1.0, 3)
+rows = [["开始", "", str(r.counts), r.min_count, r.n_at_min, "三摞都压在地面 0 上"]]
+for step, j in enumerate([2, 0, 2, 1, 1, 0, 2, 0, 1], 1):
+    old, floor_before, scans_before = r.counts[j], r.min_count, r.rescans
+    r._increment(j)
+    if r.rescans > scans_before:
+        note = f"最后一摞也离开了地面：地面升到 {r.min_count}，重扫一遍，数出 {r.n_at_min} 摞在新地面上"
+    elif old == floor_before:
+        note = "这一摞原来压在地面上，压着的少了一摞"
+    else:
+        note = "这一摞原来就高于地面，只改计数"
+    rows.append([step, j, str(r.counts), r.min_count, r.n_at_min, note])
+nb.table(["步", "加 1 的格子", "计数", "地面 n_min", "压在地面上的格数", "发生了什么"], rows,
+         ["r", "r", "l", "r", "r", "l"])
+```
+
+**`self.counts.count(self.min_count)` 具体怎么数？** `列表.count(值)` 从头到尾把每个元素和这个值比一遍，返回相等的个数。例如 `[2, 1, 2].count(1)` 是 1。它要看完全部 $k$ 个格子，所以花 $O(k)$。
+
+**为什么平均到每个样本是 $O(1)$。** 重扫只在地面上升时发生，地面升到 $n_{\min}$ 一共重扫 $n_{\min}$ 次，每次 $k$ 步，总共 $k\cdot n_{\min}$ 步。地面升到 $n_{\min}$，说明**每一格**都至少有 $n_{\min}$ 个样本，所以 $k\cdot n_{\min}\le N$。总的重扫工作量不超过样本数，摊到每个样本是常数。
+
+```{python}
+r = UniformResampler(0.0, 1.0, 20, seed=1)
+src = random.Random(0)
+for _ in range(1_000_000):
+    r.offer(sample_skewed(src))
+print(f"N = 1,000,000，k = 20：重扫了 {r.rescans:,} 次，总工作量 k × 重扫次数 = {20 * r.rescans:,} ≤ N")
+```
+
+::: {.callout-warning}
+## 这个证明有一个前提：所有格子从同一高度出发
+本题所有计数都从 0 开始，所以成立。如果起点不齐（比如一格从 0 开始、其余从 1000 开始，然后只给那一格加），每加一次地面就升一次、重扫一次，退化成每次 $O(k)$。[代码与工程](engineering.qmd#maxmin)里有反例和"维护最大值"的几种情况。
+:::
+
+### 4.3 完整版
+
+把计数更新单独写成 `_increment`，`_bin` 额外处理小于 $a$ 的样本，构造时检查参数，用私有随机数发生器方便复现。这是仓库里 `code/uniform_resampler.py` 的主类（同一个文件里还有两个追问变体，见[追问](followups.qmd)）：
+
+```{python}
+#| output: asis
+src_text = open("code/uniform_resampler.py", encoding="utf-8").read()
+start = src_text.index("class UniformResampler")
+end = src_text.index("class BalancedResampler")
+print("```python\n" + src_text[start:end].rstrip() + "\n```\n")
+```
+
+和考场版相比多出的几处：
+
+- **`_bin` 里的 `max(j, 0)`**：小于 $a$ 的样本，`(x - lo) / width` 是负数，不夹一下会算出负的格子编号；Python 的负下标表示从末尾倒数，会被悄悄算进最后几格。
+- **`if not hi > lo or k < 1: raise ValueError`**：防止后面除以 0 或者建出空列表。
+- **`self.rng = random.Random(seed)`**：这台机器自己的随机数发生器。同一个 `seed` 每次结果一样，方便复现和调试。
+- **`self.rescans`**：只为讲解时统计重扫次数，考场上不用写。
+
+我用同一串随机数把考场版、紧凑版、完整版三个版本逐个比对过，三万个样本的留丢决定完全相同（见 `tests/test_uniform_resampler.py`）。优化只改变速度，不改变任何一个决定。
+
+## 5 三笔账：偏差、噪声、吞吐
+
+这道题有两个目标：**质量**（留下的样本要均匀）和**数量**（在均匀的前提下留得越多越好）。质量会因为两种原因变差，数量会因为一种原因变少，一共三笔账。格子数 $k$ 同时影响这三笔账，所以要分开讲清楚，最后再合起来。
+
+### 5.1 偏差：格子太粗，格子内部不平
+
+**什么是偏差。** 偏差是"数据再多也消不掉"的系统性误差，像一把刻度印错了的尺子，量多少次都偏同一个方向。和它相对的是噪声，噪声是随机的，数据越多越小。
+
+**从哪来。** 算法只保证每一格的**总数**相等。同一格里所有样本的留下概率是同一个 $p_j$，所以留下的样本在格子内部，仍然保持原来 $f$ 的形状。$f$ 是斜的，格子内部就是斜的。
+
+先看 $k=4$、样本无穷多（计数完全准确）时留下样本的密度：
+
+```{python}
+#| label: fig-sawtooth
+#| fig-cap: "k = 4，样本无穷多时留下样本的密度。每一格的平均值都是 1（各格总数相等），但格子内部跟着 f 斜着走，形成锯齿。"
+x4, g4, acc4 = kept_density(4, bin_probs(4) * 1e12)
+fig, ax = ps.small((6.4, 3.0))
+ax.plot(x4, g4, color=ps.BLUE, lw=2, label="留下样本的密度")
+ax.axhline(1, color=ps.TEXT2, lw=1, ls="--", label="完美均匀")
+for e in np.linspace(0, 1, 5)[1:-1]:
+    ax.axvline(e, color="#cccccc", lw=0.8)
+ax.set_ylim(0.7, 1.3); ax.set_xlabel("x"); ax.set_ylabel("密度")
+ax.legend(loc="upper center", ncol=2)
+plt.show()
+```
+
+**有多大：用直觉推一遍，不跳步。**
+
+1. **格子里的 $f$ 近似成一条直线。** 格子很窄时，曲线在格子里几乎是直的。设格子中心的高度是 $f_j$，斜率是 $f'$，离中心的距离是 $u$（从 $-h/2$ 到 $h/2$），那么 $f\approx f_j+f'u=f_j\,(1+\tfrac{f'}{f_j}u)$。
+2. **留下的密度在格子里也是这条直线，只是被缩放了。** 整格的平均值已经被拉成 1，所以留下的密度约等于 $1+\tfrac{f'}{f}u$。这一格中心正好是 1，两端分别偏低、偏高 $\tfrac{f'}{f}\cdot\tfrac h2$。
+3. **偏离量的平均。** 偏离量是 $\big|\tfrac{f'}{f}\big|\cdot|u|$。$|u|$ 在 $0$ 到 $h/2$ 之间均匀分布，平均是 $h/4$，所以平均偏离是 $\big|\tfrac{f'}{f}\big|\cdot\tfrac h4$。
+4. **TV 是平均偏离的一半。** 多出来的质量和缺掉的质量是同一份，搬一次就够，所以只算一半：每一格的 TV 贡献约 $\big|\tfrac{f'}{f}\big|\cdot\tfrac h8$。
+5. **对所有格子取平均。** $h=L/k$，$\tfrac{f'}{f}$ 就是 $(\ln f)'$，对整个区间平均：
+
+$$\text{TV}_{\text{偏差}}\approx\frac{1}{8k}\int_a^b\big|(\ln f)'\big|\,dx=\frac{\ln(f_{\max}/f_{\min})}{8k}\quad(f\text{ 单调时})$$
+
+读法：**$f$ 起伏越大（最高和最低差的倍数越大），需要的格子越多；格子数翻倍，偏差减半。** 它和区间长度无关。例子里 $\ln 4/8=0.173$，所以 $\text{TV}\approx0.173/k$。数值核对（样本无穷多，只剩偏差）：
+
+```{python}
+#| output: asis
+nb.table(["k", "实测偏差 TV", "公式 0.173 / k", "偏差 KS", "公式 0.375 / k²"],
+         [[k, f"{pure_bias(k)[0]:.4f}", f"{BIAS_CONST / k:.4f}", f"{pure_bias(k)[1]:.5f}", f"{0.375 / k**2:.5f}"]
+          for k in (4, 10, 20, 100)])
+```
+
+最后两列是换成 KS 指标时的偏差，它小得多，原因在 [6.4 节](#ks)。
+
+### 5.2 噪声：样本太少，计数不准
+
+**最基本的事实：期望数到 $m$ 个，实际大约在 $m\pm\sqrt m$ 之间晃。** 抛 100 次硬币，正面大约 $50\pm5$；抛 1 万次，大约 $5000\pm50$。为什么是 $\sqrt m$：
+
+- 只看一个样本：落进这一格记 1（概率 $P$），没落进记 0（概率 $1-P$）。平均值是 $P$。
+- 方差是"离平均值的距离的平方"的平均：记 1 时距离 $1-P$，记 0 时距离 $P$，所以方差 $=P(1-P)^2+(1-P)P^2=P(1-P)$。
+- 格子多时 $P$ 很小，$1-P$ 接近 1，$P(1-P)\approx P$（$k=20$ 时只差 5%，$k=100$ 时差 1%）。
+- $N$ 个样本互相独立，方差直接相加：$N\cdot P=m$，标准差是 $\sqrt m$。
+
+**计数错几个百分点，这一格留下的份额就错几个百分点。** 留下的量 = 来了多少 × 留下的比例 = $P_j\times\frac{n_{\min}}{n_j}$。第一项用真实的 $P_j$，因为样本是按真实分布来的，不是按我们数出来的数来的。$n_{\min}$ 对每格都一样，只影响总共留多少，不影响各格比例。所以决定各格比例的是 $P_j/n_j$：数准了每格都是 $1/N$，完全相同；某格多数了 4%，这一格的份额就少 4%。
+
+两格的例子：真实概率 25% 和 75%，左格数得准（250），右格本该 750，碰巧数成 780：
+
+| | 真实概率 | 计数 | $p=n_{\min}/n_j$ | 留下的量 = 概率 × $p$ |
+|---|---:|---:|---:|---:|
+| 左 | 0.25 | 250 | 250/250 = 1 | 0.250 |
+| 右 | 0.75 | 780（多数 4%） | 250/780 = 0.321 | 0.240（少了 4%） |
+
+**合起来就是 $\sqrt{k/N}$。** $N$ 个样本分到 $k$ 格，每格约 $N/k$ 个，晃动约 $\sqrt{N/k}$，相对误差 $\dfrac{\sqrt{N/k}}{N/k}=\sqrt{k/N}$，每格份额的误差就是这么大。下表的"实测噪声 TV"是：同样的 $k$，有限样本时留下的密度和样本无穷多时相比差多少（只看噪声，不含偏差），200 次重复取平均：
+
+```{python}
+#| output: asis
+rng = np.random.default_rng(0)
+rows = []
+for k in (10, 40, 160):
+    P = bin_probs(k); _, g_inf, _ = kept_density(k, P * 1e12)
+    tvs = []
+    for _ in range(200):
+        c = rng.multinomial(10_000, P)
+        _, g, _ = kept_density(k, c)
+        tvs.append(0.5 * np.abs(g - g_inf).mean())
+    m = 10_000 / k
+    rows.append([k, f"{m:,.1f}", f"±{math.sqrt(m):.1f}", f"{1/math.sqrt(m):.1%}", f"{np.mean(tvs):.4f}"])
+nb.table(["k", "每格平均有几个", "晃动 ±√", "相对误差 √(k/N)", "实测噪声 TV"], rows)
+```
+
+格子数每乘 4，每格的样本少到 1/4，相对误差翻倍，实测 TV 也翻倍。反过来，$N$ 乘 4，误差减半。TV 大约是相对误差的 0.4 倍：一半来自 TV 定义里的"只算一半"，另一半 0.8 是因为随机误差的平均大小约是标准差的 0.8 倍。这个常数不影响"按 $\sqrt{k/N}$ 变化"的规律。
+
+### 5.3 吞吐：最小计数总是偏低
+
+**吞吐率就是接受率：每来 100 个样本，最后留下几个。** 它不影响均匀，只影响留下多少。为什么在乎：要攒 1 万个均匀样本，吞吐率 40% 需要喂 2.5 万个，10% 就要喂 10 万个。
+
+**单独看这笔账：假设数据本来就是均匀的。** 3 个格子，理想情况下一个都不用丢，吞吐率应该是 100%。但算法看不到"本来均匀"，只看计数，而计数有随机波动。下面是真实抽出来的例子，最后一列是 1 万次重复的平均吞吐率：
+
+```{python}
+#| output: asis
+rng = np.random.default_rng(3)
+rows = []
+for n in (30, 300, 30_000):
+    c = rng.multinomial(n, [1/3] * 3)
+    avg = np.mean([3 * rng.multinomial(n, [1/3] * 3).min() / n for _ in range(10_000)])
+    rows.append([f"{n:,}", str(list(c)), int(c.min()), f"{3 * c.min() / n:.0%}", f"{avg:.1%}"])
+nb.table(["来了几个", "这一次的三格计数", "n_min", "这一次的吞吐率", "平均吞吐率"], rows, ["r", "l", "r", "r", "r"])
+```
+
+来 30 个时，某一格碰巧少来几个，算法以为那里天生稀，就让其他格子都向它看齐，白白丢掉一批本来可以留的样本。
+
+**为什么最小值总是偏低："最低分效应"。** 10 个水平一样的学生考试，每人期望 50 分，最低分通常只有 40 分左右，因为最低分挑出来的正是发挥最差的那个人。$n_{\min}$ 专门挑运气最差的格子。格子越多，碰上一个特别倒霉的格子的机会越大；每格样本越少，倒霉的程度越深。
+
+**回到例子（$N$ = 1 万）：**
+
+```{python}
+#| output: asis
+rng = np.random.default_rng(1)
+rows = []
+for k in (20, 80, 320, 640):
+    P = bin_probs(k)
+    accs = [k * rng.multinomial(10_000, P).min() / 10_000 for _ in range(200)]
+    rows.append([k, f"{10_000 * P.min():.1f}", f"{k * P.min():.3f}", f"{np.mean(accs):.3f}"])
+nb.table(["k", "最稀那格的期望样本数", "没有噪声时的接受率 k·P_min", "实际平均接受率"], rows)
+```
+
+**经验规则：最稀的格子期望有一两百个样本时，这笔损失可以忽略；五十个左右损失一成多；十来个损失过半。**
+
+### 5.4 三笔账合起来
+
+| $k$ 变大时 | 偏差 | 噪声 | 吞吐 |
+|---|---|---|---|
+| 变化 | ↓ 约按 $1/k$ | ↑ 约按 $\sqrt{k/N}$ | ↓（最稀格样本变少） |
+| 原因 | 格子变窄，内部更平 | 每格样本变少，计数不准 | 最低分效应加重 |
+| 数据变多能不能消掉 | 不能 | 能 | 能 |
+
+## 6 怎么选格子数
+
+### 6.1 跷跷板：最低点在两项差不多大的地方
+
+总误差约等于偏差加噪声：
+
+$$E(k)\approx\frac{a}{k}+b\sqrt{\frac kN},\qquad a=0.173,\ b\approx0.42\ (\text{本例})$$
+
+**直觉。** $k$ 往哪边挪，都是一项变小、另一项变大：格子数翻倍，偏差减半，噪声变成 1.41 倍。如果偏差比噪声大很多（比如 10 对 1），翻倍后变成 5 加 1.41，总误差从 11 降到 6.4，划算；如果噪声大很多，就该减半。只要一边远大于另一边，就总能往某个方向挪一下让总误差下降。挪不动的地方，只能是两项差不多大的时候。
+
+**用数字看一遍（$N$ = 100 万）：**
+
+```{python}
+#| output: asis
+a, b, Nn = BIAS_CONST, NOISE_CONST, 1e6
+rows = []
+for k in (10, 20, 40, 55, 88, 160, 320):
+    B, V = a / k, b * math.sqrt(k / Nn)
+    rows.append([k, f"{B:.4f}", f"{V:.4f}", f"{B + V:.4f}", f"{B / V:.2f}"])
+nb.table(["k", "偏差", "噪声", "总误差", "偏差 ÷ 噪声"], rows)
+```
+
+两项正好相等在 $k\approx55$；真正的最低点在 $k\approx88$，此时偏差约是噪声的一半。两者的总误差只差 6%。
+
+**推出 $N^{1/3}$。** 令两项相等：$\dfrac ak=b\sqrt{\dfrac kN}$，两边平方得 $k^3=\dfrac{a^2}{b^2}N$，所以 $k\propto N^{1/3}$。精确求导（令 $E'(k)=0$）得到 $k^*=\big(\tfrac{2a}{b}\big)^{2/3}N^{1/3}$，本例约 $0.88\,N^{1/3}$。两种算法只差一个常数倍，**指数都是 1/3**。
+
+**实测。** 每个格子里是 40 次重复的平均 TV，粗体是每一行的最小值：
+
+```{python}
+#| output: asis
+rng = np.random.default_rng(0)
+ks_list = [5, 10, 20, 40, 80, 160, 320, 640]
+Ns = [10**4, 10**5, 10**6, 10**7]
+TV = np.zeros((len(Ns), len(ks_list))); KS = np.zeros_like(TV); ACC = np.zeros_like(TV)
+for a_i, Nv in enumerate(Ns):
+    for b_i, k in enumerate(ks_list):
+        res = simulate(k, Nv, 40, rng)
+        TV[a_i, b_i], KS[a_i, b_i], ACC[a_i, b_i] = np.nanmean(res[:, 0]), np.nanmean(res[:, 1]), res[:, 2].mean()
+rows = []
+for a_i, Nv in enumerate(Ns):
+    best = int(np.nanargmin(TV[a_i]))
+    cells = [(f"**{v:.4f}**" if b_i == best else f"{v:.4f}") for b_i, v in enumerate(TV[a_i])]
+    rows.append([f"1e{int(math.log10(Nv))}"] + cells + [ks_list[best], round(0.879 * Nv ** (1 / 3))])
+nb.table(["N \\ k"] + [str(k) for k in ks_list] + ["实测最优 k", "0.88·N^⅓"], rows)
+```
+
+```{python}
+#| label: fig-ucurve
+#| fig-cap: "每条线是一个 N 下 TV 随 k 的变化（双对数坐标）。左边被偏差压着，右边被噪声压着，所以是 U 形；N 每乘 10，最低点右移约 10^(1/3) ≈ 2.15 倍。"
+fig, ax = ps.small((6.4, 3.6))
+cols = [ps.BLUE, ps.ORANGE, ps.AQUA, "#6a4ce2"]
+for a_i, Nv in enumerate(Ns):
+    ax.plot(ks_list, TV[a_i], color=cols[a_i], marker="o", ms=4, lw=2)
+    best = int(np.nanargmin(TV[a_i]))
+    ax.text(ks_list[-1] * 1.08, TV[a_i, -1], f"N=1e{int(math.log10(Nv))}", color=cols[a_i], va="center", fontsize=9.5)
+ax.set_xscale("log"); ax.set_yscale("log")
+ax.set_xlabel("格子数 k"); ax.set_ylabel("TV（越小越均匀）")
+ax.set_xlim(4, 1100)
+plt.show()
+```
+
+每一行都是 U 形，实测最优位置和 $0.88N^{1/3}$ 一致。理论式把两项直接相加，略微高估了总误差（两种误差方向随机，会部分抵消），但最低点的位置是准的。
+
+### 6.2 自己拖一拖
+
+下面用的是上面的两个理论公式（偏差 $0.173/k$，噪声 $0.42\sqrt{k/N}$）。拖动 $N$ 和 $k$，看最低点怎么移动、格子内部的锯齿怎么变：
+
+```{ojs}
+//| echo: false
+viewof logN = Inputs.range([3, 8], {step: 0.1, value: 6, label: "样本数 N = 10^"})
+viewof kSel = Inputs.range([2, 400], {step: 1, value: 20, label: "格子数 k"})
+```
+
+```{ojs}
+//| echo: false
+Nv = Math.pow(10, logN)
+Fcdf = x => (x + 1.5 * x * x) / 2.5
+fden = x => (1 + 3 * x) / 2.5
+curve = d3.range(2, 401).flatMap(k => {
+  const b = 0.173 / k, v = 0.42 * Math.sqrt(k / Nv)
+  return [{k, 误差: b, 项: "偏差"}, {k, 误差: v, 项: "噪声"}, {k, 误差: b + v, 项: "总误差"}]
+})
+kStar = 0.879 * Math.cbrt(Nv)
+pmin = Fcdf(1 / kSel) - Fcdf(0)
+md`**N = ${Math.round(Nv).toLocaleString()}，k = ${kSel}**：偏差 ${(0.173 / kSel).toFixed(4)}，噪声 ${(0.42 * Math.sqrt(kSel / Nv)).toFixed(4)}，总误差 ${(0.173 / kSel + 0.42 * Math.sqrt(kSel / Nv)).toFixed(4)}。理论最优 k ≈ ${kStar.toFixed(0)}。最稀那格期望有 ${(Nv * pmin).toFixed(0)} 个样本${Nv * pmin < 100 ? "（少于 100，吞吐率会明显下降）" : ""}，没有噪声时的接受率上限 k·P_min = ${(kSel * pmin).toFixed(3)}。`
+```
+
+```{ojs}
+//| echo: false
+Plot.plot({
+  height: 300, marginLeft: 55,
+  x: {type: "log", label: "格子数 k"},
+  y: {type: "log", label: "TV", grid: true},
+  color: {domain: ["偏差", "噪声", "总误差"], range: ["#257de0", "#f47230", "#191919"], legend: true},
+  marks: [
+    Plot.line(curve, {x: "k", y: "误差", stroke: "项", strokeWidth: 2}),
+    Plot.ruleX([kSel], {stroke: "#666666", strokeDasharray: "4,3"}),
+    Plot.dot([{k: kStar, 误差: 0.173 / kStar + 0.42 * Math.sqrt(kStar / Nv)}], {x: "k", y: "误差", r: 5, fill: "#191919"}),
+    Plot.tip(curve, Plot.pointerX({x: "k", y: "误差", stroke: "项"}))
+  ]
+})
+```
+
+```{ojs}
+//| echo: false
+saw = d3.range(0, 1, 1 / 800).map(x => {
+  const j = Math.min(Math.floor(x * kSel), kSel - 1)
+  const P = Fcdf((j + 1) / kSel) - Fcdf(j / kSel)
+  return {x, 密度: fden(x) / (kSel * P)}
+})
+Plot.plot({
+  height: 220, marginLeft: 55,
+  x: {label: "x"}, y: {label: "留下样本的密度（N 无穷大）", domain: [0.6, 1.4], grid: true},
+  marks: [
+    Plot.ruleY([1], {stroke: "#666666", strokeDasharray: "4,3"}),
+    Plot.line(saw, {x: "x", y: "密度", stroke: "#257de0", strokeWidth: 2}),
+    Plot.tip(saw, Plot.pointerX({x: "x", y: "密度"}))
+  ]
+})
+```
+
+### 6.3 和直方图是同一个问题
+
+**直方图解决的问题**：手里有一堆数据，不知道分布，想知道形状。做法是切成 $k$ 格，柱高 = 这格的个数 ÷（总个数 × 格宽）。它会犯两种错：格子太粗，柱子是平的，盖不住真实的斜坡（偏差）；样本太少，柱子随机忽高忽低（噪声）。经典结论是格子数取 $N^{1/3}$ 量级，Scott 规则 $h=3.49\,\sigma N^{-1/3}$、Freedman–Diaconis 规则 $h=2\cdot\text{IQR}\cdot N^{-1/3}$ 都是这个指数。
+
+**这道题解决的问题**：不是画出形状，而是把形状抹平。算法 = **先测一个直方图，再用 1 除以它**：$p_j\propto 1/\text{柱高}$。
+
+**为什么错误一一对应。** 留下样本在某处的相对密度是
+
+$$\frac{\text{真实密度 } f(x)}{\text{直方图柱高}}$$
+
+直方图在哪里高估 10%，那里留下的样本就偏少约 10%；在哪里低估，那里就偏多。像照镜子一样，直方图的两种错原样变成这道题的两种错，调节的旋钮也是同一个 $k$，所以最优格子数也是 $N^{1/3}$ 量级。
+
+一个物理上的类比：天文相机的**平场校正**。先对着一块均匀的光源拍一张"平场"，记下每个像素有多灵敏；以后每张照片都除以这张平场。平场拍得粗糙或者噪点多，校正后的照片就会留下同样的痕迹。这道题就是给一个概率分布做平场校正，直方图就是那张平场。
+
+两处不同：方向相反（高估对应偏少）；这道题看的是**相对**误差，所以稀疏的地方更要紧，公式里的常数会变（出现 $\ln(f_{\max}/f_{\min})$），但随 $k$ 和 $N$ 变化的规律不变。
+
+### 6.4 换一个指标，答案会变 {#ks}
+
+如果面试官关心的是累积分布（KS 距离，两条累积曲线之间最大的竖直差距）：
+
+- **偏差变成 $O(1/k^2)$。** 每个格子边界上的累积量是对的，锯齿只在格子内部起伏，不会一格一格累积。
+- **噪声和 $k$ 基本无关，约 $1/\sqrt N$。** 每格误差约 $1/\sqrt{kN}$，累加 $k$ 格像随机游走，得到 $\sqrt k\cdot1/\sqrt{kN}=1/\sqrt N$。
+
+```{python}
+#| output: asis
+rows = []
+for a_i, Nv in enumerate(Ns):
+    rows.append([f"1e{int(math.log10(Nv))}"] + [f"{v:.4f}" for v in KS[a_i]])
+nb.table(["N \\ k（KS）"] + [str(k) for k in ks_list], rows)
+```
+
+$N$ 固定时，$k$ 从 40 往上 KS 基本不再变化。所以**用 KS 衡量时，格子越细越好，直到最稀的格子样本太少、吞吐率开始掉**。面试里被问"最优 bin size"，可以先反问："您关心的是密度（TV），还是累积分布（KS）？"
+
+### 6.5 实际怎么定 $k$：一个目标、两个上限
+
+1. **目标**：$k\approx N^{1/3}$（TV 意义下的最优）。
+2. **吞吐上限**：最稀的格子至少一两百个样本。最稀格的期望样本数约 $N\cdot\min f\cdot L/k$，要 $\ge150$，就得 $k\le N\cdot L\min f/150$。
+3. **内存上限**：$k$ 个计数放得下。
+
+```{python}
+#| output: asis
+rows = []
+for Nv in (10**4, 10**5, 10**6, 10**9):
+    rows.append([f"{Nv:,}", round(0.879 * Nv ** (1/3)), f"{int(Nv * 0.4 / 150):,}"])
+nb.table(["N", "目标 0.88·N^⅓", "吞吐上限 N·L·min f / 150"], rows)
+```
+
+样本少时两个数差不多，两个约束都要看；样本多时 $N^{1/3}$ 远小于吞吐上限。$N=10$ 亿时最优也就约 900 个格子，"$k\ll N$"的内存限制几乎不构成约束。
+
+**固定 $k$ 不算真正收敛。** $k$ 固定时，$N$ 再大，误差也只降到偏差的底线 $\ln(f_{\max}/f_{\min})/(8k)$：格子之间越来越平，格子内部的锯齿一直在。要真正收敛到均匀，$k$ 必须随 $N$ 增长，做法见[追问 1](followups.qmd#adaptive)。
+
+## 7 一分钟口述
+
+::: {.oneliner}
+留下的样本密度正比于 $f\cdot p$，要均匀就要 $p=c/f$；概率不能超过 1，所以 $c\le\min f$，接受率最多 $L\cdot\min f$，这对任何精确方法都成立，取等号就是以数据流为提议分布的拒绝采样。$f$ 未知，我用 $k$ 个等宽格子的计数估计，$p_j=n_{\min}/n_j$，先更新计数再决定；内存 $O(k)$，维护最小值的方法让每个样本摊还 $O(1)$。格子内部仍保留 $f$ 的形状，偏差约 $\ln(f_{\max}/f_{\min})/(8k)$；计数噪声约 $\sqrt{k/N}$；所以最优 $k$ 在 $N^{1/3}$ 量级，和直方图选宽度是同一个问题。我会保证最稀的格子至少有一两百个样本，否则最小计数被噪声拉低、吞吐率下降。
+:::
+
+> "The kept density is proportional to $f\cdot p$, so uniformity needs $p=c/f$; since $p\le1$, $c\le\min f$, which caps the acceptance rate at $L\min f$ for any exact method — this is rejection sampling with the stream as the proposal. Since $f$ is unknown I estimate it with a $k$-bin histogram and keep with probability $n_{\min}/n_j$, updating the count first. Memory is $O(k)$ and tracking the minimum incrementally makes it amortized $O(1)$ per sample. Within-bin shape is not corrected, giving bias about $\ln(f_{\max}/f_{\min})/8k$, while count noise scales like $\sqrt{k/N}$, so the optimal $k$ grows like $N^{1/3}$ — the same trade-off as choosing a histogram bin width. I'd also keep at least a hundred or two expected samples in the sparsest bin so the noisy minimum doesn't throttle throughput."

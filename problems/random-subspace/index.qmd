@@ -1,0 +1,37 @@
+---
+title: "随机子空间投影"
+subtitle: "题目与已有结论；完整讲义待写"
+---
+
+::: {.callout-note}
+完整讲义（n=2 的几何动画、逐步推导、模拟代码）还没写。下面先放题干和讨论过的结论。
+:::
+
+## 题干
+
+> Suppose we are given a fixed vector $v$ in an $n$-dimensional Euclidean space. We uniformly randomly select a $k$-dimensional subspace, where $k \le n$. Let $U$ be an $n\times k$ matrix whose columns form an orthonormal basis of this randomly selected subspace, so $U^\top U = I_k$. We project $v$ onto the subspace, $y = U^\top v$, then map it back, $\hat v = U U^\top v$. What is $\mathbb E[U U^\top v]$, the expectation taken over the uniformly random subspace?
+
+## 结论
+
+$$\mathbb E[UU^\top v]=\frac{k}{n}\,v$$
+
+三步推出来：
+
+1. 期望是线性的：$\mathbb E[UU^\top v]=\mathbb E[UU^\top]\,v$，只需求 $M=\mathbb E[UU^\top]$。
+2. 旋转对称：子空间的分布在任何旋转、反射下不变，所以 $RMR^\top=M$ 对所有正交矩阵 $R$ 成立。取"翻转一个坐标"推出非对角元为 0，取"交换两个坐标"推出对角元相等，于是 $M=cI$。
+3. 定常数：投影矩阵 $P=UU^\top$ 的迹恒等于 $k$，所以 $nc=k$，$c=k/n$。
+
+- **最简单的例子**：$n=2,k=1$，$v=(1,0)$。投影点总落在以 0 和 $v$ 为直径的圆上（泰勒斯定理），直线方向均匀转半圈时投影点匀速转一整圈，平均位置是圆心 $\tfrac12 v$。
+- **长度和波动**：$\mathbb E\|\hat v\|^2=\frac{k}{n}\|v\|^2$；$\mathbb E\|\hat v-\frac kn v\|^2=\frac kn(1-\frac kn)\|v\|^2$。平均向量的长度是 $\frac kn\|v\|$，单次重建的典型长度却是 $\sqrt{k/n}\,\|v\|$。
+- **模拟**：$n=5,k=2$，20 万个随机子空间，平均值 (1.198, −0.399, 0.800, 0.201, 0.398)，理论 (1.2, −0.4, 0.8, 0.2, 0.4)。
+- **追问**：乘 $n/k$ 得到无偏重建；$\mathbb E[U^\top v]=0$（$U$ 和 $-U$ 张成同一个子空间）；$\|U^\top v\|^2/\|v\|^2\sim\mathrm{Beta}(\tfrac k2,\tfrac{n-k}2)$；随机投影降维和随机子空间集成里要乘回 $n/k$。
+
+```python
+import numpy as np
+rng = np.random.default_rng(0)
+n, k, T = 5, 2, 200_000
+v = np.array([3.0, -1.0, 2.0, 0.5, 1.0])
+U, _ = np.linalg.qr(rng.standard_normal((T, n, k)))   # T 个均匀随机子空间的标准正交基
+vh = np.einsum('tij,tkj,k->ti', U, U, v)              # 每个都算 U U^T v
+print(vh.mean(0), k / n * v)
+```

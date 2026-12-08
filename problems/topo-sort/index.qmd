@@ -1,0 +1,55 @@
+---
+title: "依赖排序（拓扑排序）"
+subtitle: "题目与已有结论；完整讲义待写"
+---
+
+::: {.callout-note}
+完整讲义（逐步手算、代码逐行解释、交互演示）还没写。下面先放题干和讨论过的结论。
+:::
+
+## 题干
+
+> Implement a function that takes a map of dependencies and returns all unique strings appearing in the map, ordered such that every dependency appears before the node that depends on it.
+>
+> Example input: `{"p": {"c1", "c2"}, "c1": {"gc1", "gc2"}}`
+>
+> Example output: `{"gc1", "gc2", "c2", "c1", "p"}`
+
+## 当时的做法
+
+设计一个 `Node` 类，记录 `level`、`Node* parent`、`vector<Node*> children`；用 `unordered_map` 记录所有 string → Node*；找到 root 和 leaves，从 root 往下给 level；最后把 leaves 按 level 排好，不断弹出队首、把它的 parent 推到队尾。
+
+## 结论
+
+- **这个做法在一般情况下是错的。** 依赖图是 DAG（有向无环图），不是树：一个节点可以被好几个节点依赖，也可以有好几个"根"。
+  - `p:{c1}, q:{c1}, c1:{g}`：c1 有两个 parent，只存一个指针，p 被覆盖后永远不会输出。
+  - `p:{c1,c2}, c1:{g1}, g1:{h1}`：c2 一输出就把 p 推进队列，可 p 的另一个依赖 c1 还没输出，结果 p 排在 c1 前面。
+- **修法（Kahn 算法）**：不存单个 parent，改存"依赖我的节点"列表；每个节点记"还有几个依赖没输出"，减到 0 才入队。输出个数少于节点总数说明有环。时间和空间 $O(V+E)$，这是下界，因为每条边至少要读一遍。
+- 用先进先出队列跑 Kahn，输出天然按"高度"（下面最长依赖链的长度）分层，原来"按 level"的直觉在这里成立。
+- DFS 后序也是标准解法，但递归深度等于最长依赖链：Python 跑长 5000 的链会 `RecursionError`。
+- C++ 实测：20 万个节点、100 万条边总共约 730 ms，其中 Kahn 循环本身约 12 ms，时间主要花在字符串哈希和分配内存上，所以先把字符串映射成整数。
+- 追问：怎么报告环；字典序最小（换成小根堆，$O((V+E)\log V)$）；并行最少几轮（按高度分层，关键路径）；只算某个目标的依赖闭包；数合法顺序有几种是 #P 完全问题；增量拓扑排序。
+
+## Python（考场版）
+
+```python
+def dependency_order(deps):
+    remaining, dependents = {}, {}                 # remaining[v]：v 还有几个依赖没输出
+    for node, ds in deps.items():
+        remaining.setdefault(node, 0)
+        for d in ds:
+            remaining.setdefault(d, 0)
+            remaining[node] += 1
+            dependents.setdefault(d, []).append(node)
+    order = [v for v, r in remaining.items() if r == 0]
+    i = 0
+    while i < len(order):                           # order 同时是输出和队列
+        for w in dependents.get(order[i], []):
+            remaining[w] -= 1
+            if remaining[w] == 0:
+                order.append(w)
+        i += 1
+    if len(order) != len(remaining):
+        raise ValueError("cycle")
+    return order
+```
