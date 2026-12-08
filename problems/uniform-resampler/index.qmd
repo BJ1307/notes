@@ -155,19 +155,26 @@ $$p_j=\frac{n_{\min}}{n_j}$$
 src = random.Random(0)
 rs = UniformResampler(0.0, 1.0, 4, seed=1)
 shadow = random.Random(1)                      # 和 rs 内部用同一个种子，用来读出那一刻的 u
-rows = []
-for i in range(1, 13):
+rows, first_open = [], None
+for i in range(1, 200):
     x = sample_skewed(src)
     keep = rs.offer(x)
     u = shadow.random()
     j = rs._bin(x)
     p = rs.min_count / rs.counts[j]
-    rows.append([i, f"{x:.3f}", j, str(rs.counts), rs.min_count, f"{p:.2f}", f"{u:.2f}", "留" if keep else "丢"])
+    if first_open is None and rs.min_count > 0:
+        first_open = i
+    if i <= 5 or (first_open is not None and i < first_open + 8):
+        if i > 5 and first_open == i:
+            rows.append(["…", "", "", "（中间省略：第 0 格迟迟等不到样本）", "", "", "", ""])
+        rows.append([i, f"{x:.3f}", j, str(rs.counts), rs.min_count, f"{p:.2f}", f"{u:.2f}", "留" if keep else "丢"])
+    if first_open is not None and i >= first_open + 7:
+        break
 nb.table(["第几个", "x", "格子 j", "计数（加完之后）", "n_min", "p = n_min/n_j", "u", "决定"], rows,
          ["r", "r", "r", "l", "r", "r", "r", "c"])
 ```
 
-前几个样本全被丢掉，因为还有格子一个样本都没见过，$n_{\min}=0$，$p=0$。这叫**冷启动保护**：还没见过的区域，我们没法替它保留名额。等四个格子都见过样本，$n_{\min}$ 变成 1，才开始留。
+前面的样本全被丢掉，因为第 0 格（最稀的那一格）还一个样本都没见过，$n_{\min}=0$，$p=0$。这叫**冷启动保护**：还没见过的区域，我们没法替它保留名额。第 `{python} first_open` 个样本终于落进第 0 格，四个格子都见过样本，$n_{\min}$ 变成 1，从这里开始才有留下的可能，而且落在最稀那格的样本 $p=1$。
 
 **样本多了以后，计数和留下概率：**
 
@@ -182,7 +189,7 @@ for target in (100, 1_000, 10_000, 100_000):
     while n < target:
         rs.offer(sample_skewed(src)); n += 1
     c = np.array(rs.counts)
-    rows.append([f"{target:,}", str(list(c)), int(c.min()), "[" + ", ".join(f"{v:.2f}" for v in c.min() / c) + "]"])
+    rows.append([f"{target:,}", str([int(v) for v in c]), int(c.min()), "[" + ", ".join(f"{v:.2f}" for v in c.min() / c) + "]"])
 nb.table(["N", "四格计数", "n_min", "四格的留下概率 p_j"], rows, ["r", "l", "r", "l"])
 print(f"真实的四格概率 P_j = [{', '.join(f'{v:.3f}' for v in P4)}]，"
       f"所以 N 很大时 p_j 趋向 P_min / P_j = [{', '.join(f'{v:.2f}' for v in P4.min() / P4)}]。")
@@ -366,7 +373,7 @@ $$\text{TV}_{\text{偏差}}\approx\frac{1}{8k}\int_a^b\big|(\ln f)'\big|\,dx=\fr
 
 ```{python}
 #| output: asis
-nb.table(["k", "实测偏差 TV", "公式 0.173 / k", "偏差 KS", "公式 0.375 / k²"],
+nb.table(["k", "实测偏差 TV", "公式 0.173 / k", "偏差 KS", "公式 0.375 / k²（k 大时才准）"],
          [[k, f"{pure_bias(k)[0]:.4f}", f"{BIAS_CONST / k:.4f}", f"{pure_bias(k)[1]:.5f}", f"{0.375 / k**2:.5f}"]
           for k in (4, 10, 20, 100)])
 ```
@@ -424,7 +431,7 @@ rows = []
 for n in (30, 300, 30_000):
     c = rng.multinomial(n, [1/3] * 3)
     avg = np.mean([3 * rng.multinomial(n, [1/3] * 3).min() / n for _ in range(10_000)])
-    rows.append([f"{n:,}", str(list(c)), int(c.min()), f"{3 * c.min() / n:.0%}", f"{avg:.1%}"])
+    rows.append([f"{n:,}", str([int(v) for v in c]), int(c.min()), f"{3 * c.min() / n:.0%}", f"{avg:.1%}"])
 nb.table(["来了几个", "这一次的三格计数", "n_min", "这一次的吞吐率", "平均吞吐率"], rows, ["r", "l", "r", "r", "r"])
 ```
 

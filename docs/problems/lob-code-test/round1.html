@@ -1,0 +1,1849 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="zh-Hans" xml:lang="zh-Hans"><head>
+
+<meta charset="utf-8">
+<meta name="generator" content="quarto-1.11.9">
+
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+
+
+<title>第一轮：每秒采样 + 5 秒中点变化 + Lasso – 面试题笔记</title>
+<style>
+/* Default styles provided by pandoc.
+** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
+*/
+span.smallcaps{font-variant: small-caps;}
+div.columns{display: flex; gap: 1.5em;}
+div.column{flex: auto;}
+@media screen {
+div.columns{gap: min(4vw, 1.5em);}
+div.column{overflow-x: auto;}
+}
+div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+ul.task-list{list-style: none;}
+ul.task-list li input[type="checkbox"] {
+  width: 0.8em;
+  margin: 0 0.8em 0.2em -1em; /* quarto-specific, see https://github.com/quarto-dev/quarto-cli/issues/4556 */ 
+  vertical-align: middle;
+}
+/* CSS for syntax highlighting */
+html { -webkit-text-size-adjust: 100%; }
+pre > code.sourceCode { white-space: pre; position: relative; }
+pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+pre > code.sourceCode > span:empty { height: 1.2em; }
+.sourceCode { overflow: visible; }
+code.sourceCode > span { color: inherit; text-decoration: inherit; }
+div.sourceCode { margin: 1em 0; }
+pre.sourceCode { margin: 0; }
+@media screen {
+div.sourceCode { overflow: auto; }
+}
+@media print {
+pre > code.sourceCode { white-space: pre-wrap; }
+pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+}
+pre.numberSource code
+  { counter-reset: source-line 0; }
+pre.numberSource code > span
+  { position: relative; left: -4em; counter-increment: source-line; }
+pre.numberSource code > span > a:first-child::before
+  { content: counter(source-line);
+    position: relative; left: -1em; text-align: right; vertical-align: baseline;
+    border: none; display: inline-block;
+    -webkit-touch-callout: none; -webkit-user-select: none;
+    -khtml-user-select: none; -moz-user-select: none;
+    -ms-user-select: none; user-select: none;
+    padding: 0 4px; width: 4em;
+  }
+pre.numberSource { margin-left: 3em;  padding-left: 4px; }
+div.sourceCode
+  {   }
+@media screen {
+pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+}
+</style>
+
+
+<script src="../../site_libs/quarto-nav/quarto-nav.js"></script>
+<script src="../../site_libs/quarto-nav/headroom.min.js"></script>
+<script src="../../site_libs/clipboard/clipboard.min.js"></script>
+<script src="../../site_libs/quarto-search/autocomplete.umd.js"></script>
+<script src="../../site_libs/quarto-search/fuse.min.js"></script>
+<script src="../../site_libs/quarto-search/quarto-search.js"></script>
+<meta name="quarto:offset" content="../../">
+<link href="../../problems/lob-code-test/round2.html" rel="next">
+<link href="../../problems/lob-code-test/eda.html" rel="prev">
+<script src="../../site_libs/quarto-html/quarto.js" type="module"></script>
+<script src="../../site_libs/quarto-html/tabsets/tabsets.js" type="module"></script>
+<script src="../../site_libs/quarto-html/scrollable-regions/scrollable-regions.js" type="module"></script>
+<script src="../../site_libs/quarto-html/popper.min.js"></script>
+<script src="../../site_libs/quarto-html/tippy.umd.min.js"></script>
+<script src="../../site_libs/quarto-html/anchor.min.js"></script>
+<link href="../../site_libs/quarto-html/tippy.css" rel="stylesheet">
+<link href="../../site_libs/quarto-html/quarto-syntax-highlighting-5de16f5e46225c21e2daa90d340bf64f.css" rel="stylesheet" id="quarto-text-highlighting-styles">
+<script src="../../site_libs/bootstrap/bootstrap.min.js"></script>
+<link href="../../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
+<link href="../../site_libs/bootstrap/bootstrap-b3673d569787618c2f4eb7950d31ce98.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
+<script id="quarto-search-options" type="application/json">{
+  "location": "sidebar",
+  "copy-button": false,
+  "collapse-after": 3,
+  "panel-placement": "start",
+  "type": "textbox",
+  "limit": 50,
+  "keyboard-shortcut": [
+    "f",
+    "/",
+    "s"
+  ],
+  "show-item-context": false,
+  "language": {
+    "search-no-results-text": "没有结果",
+    "search-matching-documents-text": "匹配的文档",
+    "search-copy-link-title": "复制搜索链接",
+    "search-hide-matches-text": "隐藏其它匹配结果",
+    "search-more-match-text": "更多匹配结果",
+    "search-more-matches-text": "更多匹配结果",
+    "search-clear-button-title": "清除",
+    "search-text-placeholder": "",
+    "search-detached-cancel-button-title": "取消",
+    "search-submit-button-title": "提交",
+    "search-label": "搜索"
+  }
+}</script>
+<style>html{ scroll-behavior: smooth; }</style>
+
+  <script>window.backupDefine = window.define; window.define = undefined;</script><script src="https://cdn.jsdelivr.net/npm/katex@latest/dist/katex.min.js"></script>
+  <script>document.addEventListener("DOMContentLoaded", function () {
+ var mathElements = document.getElementsByClassName("math");
+ var macros = [];
+ for (var i = 0; i < mathElements.length; i++) {
+  var texText = mathElements[i].firstChild;
+  if (mathElements[i].tagName == "SPAN") {
+   katex.render(texText.data, mathElements[i], {
+    displayMode: mathElements[i].classList.contains('display'),
+    throwOnError: false,
+    macros: macros,
+    fleqn: false
+   });
+}}});
+  </script>
+  <script>window.define = window.backupDefine; window.backupDefine = undefined;</script><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@latest/dist/katex.min.css">
+
+<script type="text/javascript">
+const typesetMath = (el) => {
+  if (window.MathJax) {
+    // MathJax Typeset
+    window.MathJax.typeset([el]);
+  } else if (window.katex) {
+    // KaTeX Render
+    var mathElements = el.getElementsByClassName("math");
+    var macros = [];
+    for (var i = 0; i < mathElements.length; i++) {
+      var texText = mathElements[i].firstChild;
+      if (mathElements[i].tagName == "SPAN" && texText && texText.data) {
+        window.katex.render(texText.data, mathElements[i], {
+          displayMode: mathElements[i].classList.contains('display'),
+          throwOnError: false,
+          macros: macros,
+          fleqn: false
+        });
+      }
+    }
+  }
+}
+window.Quarto = {
+  typesetMath
+};
+</script>
+
+<link rel="stylesheet" href="../../styles.css">
+</head>
+
+<body class="nav-sidebar docked quarto-light"><a id="quarto-skip-link" class="visually-hidden-focusable" href="#quarto-document-content">跳至主要内容</a>
+
+<div id="quarto-search-results"></div>
+  <header id="quarto-header" class="headroom fixed-top">
+  <nav class="quarto-secondary-nav" aria-label="工具栏">
+    <div class="container-fluid d-flex">
+      <button type="button" class="quarto-btn-toggle btn" data-bs-toggle="collapse" role="button" data-bs-target=".quarto-sidebar-collapse-item" aria-controls="quarto-sidebar" aria-expanded="false" aria-label="展开或折叠侧边栏导航" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">
+        <i class="bi bi-layout-text-sidebar-reverse"></i>
+      </button>
+        <nav class="quarto-page-breadcrumbs" aria-label="路径"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="../../problems/lob-code-test/index.html">4 · 订单簿 code test</a></li><li class="breadcrumb-item"><a href="../../problems/lob-code-test/round1.html">第一轮：每秒采样 + Lasso</a></li></ol></nav>
+        <a class="flex-grow-1" data-bs-toggle="collapse" data-bs-target=".quarto-sidebar-collapse-item" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">      
+        </a>
+      <button type="button" class="btn quarto-search-button" aria-label="搜索" onclick="window.quartoOpenSearch();">
+        <i class="bi bi-search"></i>
+      </button>
+    </div>
+  </nav>
+</header>
+<!-- content -->
+<div id="quarto-content" class="quarto-container page-columns page-rows-contents page-layout-article">
+<!-- sidebar -->
+  <nav id="quarto-sidebar" class="sidebar collapse collapse-horizontal quarto-sidebar-collapse-item sidebar-navigation docked overflow-auto" aria-label="网站">
+    <div class="pt-lg-2 mt-2 text-left sidebar-header">
+    <div class="sidebar-title mb-0 py-0">
+      <a href="../../">面试题笔记</a> 
+    </div>
+      </div>
+        <div class="mt-2 flex-shrink-0 align-items-center">
+        <div class="sidebar-search">
+        <div id="quarto-search" class="" title="搜索"></div>
+        </div>
+        </div>
+    <div class="sidebar-menu-container"> 
+    <ul class="list-unstyled mt-1">
+        <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">首页</span></a>
+  </div>
+</li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-1" aria-controls="quarto-sidebar-section-1" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-1-label">1 · 均匀重采样</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-1" aria-labelledby="quarto-sidebar-section-1-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/uniform-resampler/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">主讲义</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/uniform-resampler/followups.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">追问与实际用途</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/uniform-resampler/engineering.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">代码与工程</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/uniform-resampler/faq.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">疑难问答与自测</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-2" aria-controls="quarto-sidebar-section-2" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-2-label">2 · 依赖排序</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-2" aria-labelledby="quarto-sidebar-section-2-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/topo-sort/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">题目与结论</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-3" aria-controls="quarto-sidebar-section-3" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-3-label">3 · 随机子空间投影</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-3" aria-labelledby="quarto-sidebar-section-3-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/random-subspace/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">题目与结论</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-4" aria-controls="quarto-sidebar-section-4" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-4-label">4 · 订单簿 code test</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-4" aria-labelledby="quarto-sidebar-section-4-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/lob-code-test/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">题目与总览</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/lob-code-test/eda.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">数据全貌（EDA）</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/lob-code-test/round1.html" class="sidebar-item-text sidebar-link active">
+ <span class="menu-text">第一轮：每秒采样 + Lasso</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/lob-code-test/round2.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">第二轮：成交时刻 + markout</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/lob-code-test/improve.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">质疑与改进</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+    </ul>
+    </div>
+</nav>
+<div id="quarto-sidebar-glass" class="quarto-sidebar-collapse-item" data-bs-toggle="collapse" data-bs-target=".quarto-sidebar-collapse-item"></div>
+<!-- margin-sidebar -->
+    <div id="quarto-margin-sidebar" class="sidebar margin-sidebar">
+        <nav id="TOC" role="doc-toc" aria-labelledby="toc-title" class="toc-active">
+    <h2 id="toc-title">本页目录</h2>
+   
+  <ul>
+  <li><a href="#原来的做法和面试官的追问" id="toc-原来的做法和面试官的追问" class="nav-link active" data-scroll-target="#原来的做法和面试官的追问">0 原来的做法和面试官的追问</a></li>
+  <li><a href="#第-32-题目标和期限怎么选" id="toc-第-32-题目标和期限怎么选" class="nav-link" data-scroll-target="#第-32-题目标和期限怎么选">第 32 题：目标和期限怎么选</a></li>
+  <li><a href="#第-33-题为什么每秒采样" id="toc-第-33-题为什么每秒采样" class="nav-link" data-scroll-target="#第-33-题为什么每秒采样">第 33 题：为什么每秒采样</a></li>
+  <li><a href="#第-34-题时钟采样的缺点还能怎么采" id="toc-第-34-题时钟采样的缺点还能怎么采" class="nav-link" data-scroll-target="#第-34-题时钟采样的缺点还能怎么采">第 34 题：时钟采样的缺点，还能怎么采</a></li>
+  <li><a href="#第-35-题数据里有没有成交" id="toc-第-35-题数据里有没有成交" class="nav-link" data-scroll-target="#第-35-题数据里有没有成交">第 35 题：数据里有没有成交</a></li>
+  <li><a href="#第-36-题只有-fifo-订单更新怎么识别成交" id="toc-第-36-题只有-fifo-订单更新怎么识别成交" class="nav-link" data-scroll-target="#第-36-题只有-fifo-订单更新怎么识别成交">第 36 题：只有 FIFO 订单更新，怎么识别成交</a></li>
+  <li><a href="#第-37-题能构造哪些特征" id="toc-第-37-题能构造哪些特征" class="nav-link" data-scroll-target="#第-37-题能构造哪些特征">第 37 题：能构造哪些特征</a></li>
+  <li><a href="#第-38-题同样大量买入为什么有时涨有时不涨" id="toc-第-38-题同样大量买入为什么有时涨有时不涨" class="nav-link" data-scroll-target="#第-38-题同样大量买入为什么有时涨有时不涨">第 38 题：同样大量买入，为什么有时涨有时不涨</a></li>
+  <li><a href="#第-39-题有了-5-秒预测怎么交易" id="toc-第-39-题有了-5-秒预测怎么交易" class="nav-link" data-scroll-target="#第-39-题有了-5-秒预测怎么交易">第 39 题：有了 5 秒预测，怎么交易</a></li>
+  <li><a href="#在这个框架下能做到多好" id="toc-在这个框架下能做到多好" class="nav-link" data-scroll-target="#在这个框架下能做到多好">在这个框架下能做到多好</a>
+  <ul class="collapse">
+  <li><a href="#哪些特征最好" id="toc-哪些特征最好" class="nav-link" data-scroll-target="#哪些特征最好">1 哪些特征最好</a>
+  <ul class="collapse">
+  <li><a href="#为什么笔数比手数更强" id="toc-为什么笔数比手数更强" class="nav-link" data-scroll-target="#为什么笔数比手数更强">为什么”笔数”比”手数”更强</a></li>
+  <li><a href="#排队竞赛哪边先被吃空" id="toc-排队竞赛哪边先被吃空" class="nav-link" data-scroll-target="#排队竞赛哪边先被吃空">排队竞赛：哪边先被吃空</a></li>
+  <li><a href="#价格刚动过之后会回撤" id="toc-价格刚动过之后会回撤" class="nav-link" data-scroll-target="#价格刚动过之后会回撤">价格刚动过之后会回撤</a></li>
+  <li><a href="#为什么订单流特征在这里很弱" id="toc-为什么订单流特征在这里很弱" class="nav-link" data-scroll-target="#为什么订单流特征在这里很弱">为什么订单流特征在这里很弱</a></li>
+  </ul></li>
+  <li><a href="#模型对比" id="toc-模型对比" class="nav-link" data-scroll-target="#模型对比">2 模型对比</a></li>
+  <li><a href="#target-sampling" id="toc-target-sampling" class="nav-link" data-scroll-target="#target-sampling">3 目标和采样方式</a></li>
+  <li><a href="#能不能拿来交易" id="toc-能不能拿来交易" class="nav-link" data-scroll-target="#能不能拿来交易">4 能不能拿来交易</a></li>
+  <li><a href="#还能怎么改按价值排序" id="toc-还能怎么改按价值排序" class="nav-link" data-scroll-target="#还能怎么改按价值排序">5 还能怎么改（按价值排序）</a></li>
+  <li><a href="#用-lasso-时怎样用到最好" id="toc-用-lasso-时怎样用到最好" class="nav-link" data-scroll-target="#用-lasso-时怎样用到最好">6 用 Lasso 时怎样用到最好</a></li>
+  <li><a href="#换模型的话按这个顺序试" id="toc-换模型的话按这个顺序试" class="nav-link" data-scroll-target="#换模型的话按这个顺序试">7 换模型的话，按这个顺序试</a></li>
+  </ul></li>
+  </ul>
+</nav>
+    </div>
+<!-- main -->
+<main class="content" id="quarto-document-content" tabindex="-1">
+
+<header id="title-block-header" class="quarto-title-block default"><nav class="quarto-page-breadcrumbs quarto-title-breadcrumbs d-none d-lg-block" aria-label="路径"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="../../problems/lob-code-test/index.html">4 · 订单簿 code test</a></li><li class="breadcrumb-item"><a href="../../problems/lob-code-test/round1.html">第一轮：每秒采样 + Lasso</a></li></ol></nav>
+<div class="quarto-title">
+<h1 class="title">第一轮：每秒采样 + 5 秒中点变化 + Lasso</h1>
+<p class="subtitle lead">原来的做法、面试官的 8 个追问逐题验证、以及在这个框架下能做到多好</p>
+</div>
+
+
+
+<div class="quarto-title-meta">
+
+    
+  
+    
+  </div>
+  
+
+
+</header>
+
+
+<section id="原来的做法和面试官的追问" class="level2">
+<h2 class="anchored" data-anchor-id="原来的做法和面试官的追问">0 原来的做法和面试官的追问</h2>
+<p><strong>原来的做法</strong>（按参考回答整理；当时没有原始代码，所以下面的复现是按描述重建的）：</p>
+<ul>
+<li>预测目标：5 秒后的中点变化。在 5 秒到 10 分钟之间比较过几个期限。</li>
+<li>采样：每秒取一个样本（取那一刻及之前最后的盘口）。</li>
+<li>模型：用 Lasso 把一组盘口特征合成一个信号。</li>
+</ul>
+<p><strong>面试官顺着 Part 2 的几个选择一路追问（第 32–39 题）：</strong></p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>题</th>
+<th>面试官在问什么</th>
+<th>参考回答的想法</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>32</td>
+<td>目标（markout）和期限怎么选</td>
+<td>比较预测力、跨天稳定性、能不能交易；最后用留出的日期确认</td>
+</tr>
+<tr class="even">
+<td>33</td>
+<td>为什么每秒采样</td>
+<td>和按时钟做决策对齐；防止最忙的时段只因为行数多就主导训练</td>
+</tr>
+<tr class="odd">
+<td>34</td>
+<td>对高频策略来说，这样采样的利弊；还能怎么采</td>
+<td>会丢掉一秒内的顺序，安静时重复同一个盘口；替代：事件时间、每 k 条、中点变化时、成交量时间；比较时预测任务要相同</td>
+</tr>
+<tr class="even">
+<td>35</td>
+<td>数据里有没有成交</td>
+<td>没有成交标记；不能把挂单消失直接当成交</td>
+</tr>
+<tr class="odd">
+<td>36</td>
+<td>只有 FIFO 订单更新，怎么识别成交</td>
+<td>队首消失、同一方向连续扫过几档像成交；队尾消失像撤单；只能做概率判断</td>
+</tr>
+<tr class="even">
+<td>37</td>
+<td>怎么用这些构造特征</td>
+<td>带方向的队首消耗、扫过的档数、非队首撤单不平衡、被打空后多快补回</td>
+</tr>
+<tr class="odd">
+<td>38</td>
+<td>同样大量买入，推动了价格和没推动有什么不同，线性模型能不能区分</td>
+<td>把流量和价格已经做出的反应分开，加交互项</td>
+</tr>
+<tr class="even">
+<td>39</td>
+<td>有了预测怎么交易</td>
+<td>用来调整公允价值和报价倾斜；只有优势超过所有成本才主动吃单</td>
+</tr>
+</tbody>
+</table>
+<p>下面逐题在数据上验证，每题先补背景，再看数字。所有数字来自页面里折叠的代码。</p>
+</section>
+<section id="第-32-题目标和期限怎么选" class="level2">
+<h2 class="anchored" data-anchor-id="第-32-题目标和期限怎么选">第 32 题：目标和期限怎么选</h2>
+<p><strong>名词。</strong> <strong>markout</strong> 原意是”一笔成交之后价格往哪边走了多少”，做市商用它衡量成交质量：在 9995 卖出，5 秒后中点是 10000，这笔成交 5 秒的 markout 就是 −5，说明卖便宜了。这里泛指”未来 <span class="math inline">h</span> 秒的中点变化”。<strong>IC</strong>（信息系数）是预测值和真实未来变化的相关系数，0 表示没用，高频里 0.05 已经不错。</p>
+<p><strong>为什么期限重要。</strong> 期限越长噪声越大，而盘口里的信息只管很短一段时间，两者一比，预测力随期限衰减。用最简单的特征”数量不平衡” <span class="math inline">(bq0-aq0)/(bq0+aq0)</span>：</p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb1"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a>rows <span class="op">=</span> [[<span class="ss">f"</span><span class="sc">{</span>h<span class="sc">}</span><span class="ss"> 秒"</span> <span class="cf">if</span> h <span class="op">&lt;</span> <span class="dv">60</span> <span class="cf">else</span> <span class="ss">f"</span><span class="sc">{</span>h <span class="op">//</span> <span class="dv">60</span><span class="sc">}</span><span class="ss"> 分钟"</span>, <span class="ss">f"</span><span class="sc">{</span>Q<span class="sc">.</span>imb<span class="sc">.</span>corr(Q[<span class="ss">f'y</span><span class="sc">{</span>h<span class="sc">}</span><span class="ss">'</span>])<span class="sc">:.3f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>(Q[<span class="ss">f'y</span><span class="sc">{</span>h<span class="sc">}</span><span class="ss">'</span>] <span class="op">/</span> TICK)<span class="sc">.</span>std()<span class="sc">:.2f}</span><span class="ss">"</span>] <span class="cf">for</span> h <span class="kw">in</span> [<span class="dv">5</span>, <span class="dv">30</span>, <span class="dv">60</span>, <span class="dv">300</span>, <span class="dv">600</span>]]</span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"期限"</span>, <span class="st">"不平衡的 IC（5 天合计）"</span>, <span class="st">"目标的标准差（tick）"</span>], rows)</span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a>daily <span class="op">=</span> [Q[Q.day <span class="op">==</span> d].imb.corr(Q[Q.day <span class="op">==</span> d].y5) <span class="cf">for</span> d <span class="kw">in</span> DAYS]</span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="st">"5 秒期限下按天的 IC："</span> <span class="op">+</span> <span class="st">"、"</span>.join(<span class="ss">f"</span><span class="sc">{</span>v<span class="sc">:.3f}</span><span class="ss">"</span> <span class="cf">for</span> v <span class="kw">in</span> daily) <span class="op">+</span> <span class="st">"。每天都是正的，比较稳。</span><span class="ch">\n</span><span class="st">"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: left;">期限</th>
+<th style="text-align: right;">不平衡的 IC（5 天合计）</th>
+<th style="text-align: right;">目标的标准差（tick）</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">5 秒</td>
+<td style="text-align: right;">0.205</td>
+<td style="text-align: right;">0.31</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">30 秒</td>
+<td style="text-align: right;">0.197</td>
+<td style="text-align: right;">0.66</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">1 分钟</td>
+<td style="text-align: right;">0.161</td>
+<td style="text-align: right;">0.91</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">5 分钟</td>
+<td style="text-align: right;">0.070</td>
+<td style="text-align: right;">1.93</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">10 分钟</td>
+<td style="text-align: right;">0.044</td>
+<td style="text-align: right;">2.73</td>
+</tr>
+</tbody>
+</table>
+<p>5 秒期限下按天的 IC：0.153、0.245、0.259、0.233、0.188。每天都是正的，比较稳。</p>
+<p><strong>参考回答的三条标准：</strong> 预测力（上表）；跨天稳定性（按天的 IC）；能不能交易（期限要长于反应时间，期限内的价格变化要能覆盖成本，第 39 题会算这笔账）。最后在留出的日期上只验证一次，因为在同一份数据上比十几个期限挑最好的，结果本身就偏乐观（多重比较）。</p>
+<p><strong>参考回答没说、但值得补的两点：</strong></p>
+<div id="330f2979" class="cell" data-execution_count="4">
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb2"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a>ac <span class="op">=</span> [Q.y5.autocorr(k) <span class="cf">for</span> k <span class="kw">in</span> <span class="bu">range</span>(<span class="dv">1</span>, <span class="dv">5</span>)]</span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="st">"5 秒目标在每秒网格上的自相关（滞后 1–4 秒）："</span>, <span class="st">", "</span>.join(<span class="ss">f"</span><span class="sc">{</span>v<span class="sc">:.2f}</span><span class="ss">"</span> <span class="cf">for</span> v <span class="kw">in</span> ac))</span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"方差膨胀 1 + 2Σρ ≈ </span><span class="sc">{</span><span class="dv">1</span> <span class="op">+</span> <span class="dv">2</span> <span class="op">*</span> <span class="bu">sum</span>(ac)<span class="sc">:.1f}</span><span class="ss">：有效样本数约为名义样本数的 1/</span><span class="sc">{</span><span class="dv">1</span> <span class="op">+</span> <span class="dv">2</span> <span class="op">*</span> <span class="bu">sum</span>(ac)<span class="sc">:.1f}</span><span class="ss">，"</span></span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a>      <span class="ss">f"直接算的 t 统计量被夸大约 </span><span class="sc">{</span>np<span class="sc">.</span>sqrt(<span class="dv">1</span> <span class="op">+</span> <span class="dv">2</span> <span class="op">*</span> <span class="bu">sum</span>(ac))<span class="sc">:.1f}</span><span class="ss"> 倍。"</span>)</span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"5 秒目标里 </span><span class="sc">{</span>(Q.y5 <span class="op">==</span> <span class="dv">0</span>)<span class="sc">.</span>mean()<span class="sc">:.1%}</span><span class="ss"> 是 0。"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="cell-output cell-output-stdout">
+<pre><code>5 秒目标在每秒网格上的自相关（滞后 1–4 秒）： 0.76, 0.54, 0.33, 0.12
+方差膨胀 1 + 2Σρ ≈ 4.5：有效样本数约为名义样本数的 1/4.5，直接算的 t 统计量被夸大约 2.1 倍。
+5 秒目标里 88.0% 是 0。</code></pre>
+</div>
+</div>
+<ol type="1">
+<li><strong>样本重叠</strong>：每秒一个样本、每个目标看 5 秒，相邻目标有 4 秒重叠。显著性要按天或按块重抽样，训练集和测试集之间留出至少一个期限的间隔。</li>
+<li><strong>目标大多是 0</strong>：可以改成三分类（涨/平/跌），或者”下一次中点变化的方向”（按事件定义的目标）。</li>
+</ol>
+</section>
+<section id="第-33-题为什么每秒采样" class="level2">
+<h2 class="anchored" data-anchor-id="第-33-题为什么每秒采样">第 33 题：为什么每秒采样</h2>
+<p><strong>采样方式就是在给样本分配权重。</strong> 训练时每一行贡献相同的损失，哪个时段行数多，模型就主要学那个时段。例子：一小时里，50 分钟很安静（每秒 1 条消息，共 3,000 条），10 分钟很忙（每秒 50 条，共 30,000 条）。每条消息一个样本时，忙的 10 分钟占 91% 的样本，但只占 17% 的时间；每秒一个样本时，它占 17%。</p>
+<div id="a3300270" class="cell" data-execution_count="5">
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb4"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a>r <span class="op">=</span> data.raw(DAYS[<span class="dv">0</span>])<span class="op">;</span> per_min <span class="op">=</span> (r.timestamp <span class="op">//</span> <span class="dv">60_000_000</span>).value_counts()</span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a>top <span class="op">=</span> per_min.sort_values(ascending<span class="op">=</span><span class="va">False</span>)<span class="op">;</span> k <span class="op">=</span> <span class="bu">int</span>(<span class="fl">0.1</span> <span class="op">*</span> <span class="bu">len</span>(per_min))</span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"第一天：最忙的 10% 分钟里有 </span><span class="sc">{</span>top<span class="sc">.</span>iloc[:k]<span class="sc">.</span><span class="bu">sum</span>() <span class="op">/</span> per_min<span class="sc">.</span><span class="bu">sum</span>()<span class="sc">:.1%}</span><span class="ss"> 的消息。按事件采样时，这些时段被放大约 </span><span class="sc">{</span>top<span class="sc">.</span>iloc[:k]<span class="sc">.</span><span class="bu">sum</span>() <span class="op">/</span> per_min<span class="sc">.</span><span class="bu">sum</span>() <span class="op">/</span> <span class="fl">0.1</span><span class="sc">:.1f}</span><span class="ss"> 倍。"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="cell-output cell-output-stdout">
+<pre><code>第一天：最忙的 10% 分钟里有 27.5% 的消息。按事件采样时，这些时段被放大约 2.8 倍。</code></pre>
+</div>
+</div>
+<p><strong>和决策方式对齐</strong>：线上策略每秒决定一次，训练和评估的样本就应该是”每秒的那个时刻”。技术细节：每秒取的必须是那一刻<strong>及之前</strong>最后的盘口（as-of），否则就是前视偏差。</p>
+<p><strong>和第 1 题（均匀重采样）的关系</strong>：本质相同，都是”原始数据分布不均，用采样或权重拉成想要的分布”。时钟采样等价于给每条消息乘一个权重：<span class="math inline">1\,/\,</span>那段时间的消息密度，和 <span class="math inline">p\propto1/f</span> 是同一个式子。</p>
+</section>
+<section id="第-34-题时钟采样的缺点还能怎么采" class="level2">
+<h2 class="anchored" data-anchor-id="第-34-题时钟采样的缺点还能怎么采">第 34 题：时钟采样的缺点，还能怎么采</h2>
+<div id="a638c0f4" class="cell" data-execution_count="6">
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb6"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a>b0 <span class="op">=</span> data.book(DAYS[<span class="dv">0</span>])[<span class="dv">0</span>]<span class="op">;</span> ts0 <span class="op">=</span> b0.timestamp.to_numpy()</span>
+<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a>tg <span class="op">=</span> np.arange(<span class="dv">1_000_000</span>, ts0.<span class="bu">max</span>() <span class="op">+</span> <span class="dv">1</span>, <span class="dv">1_000_000</span>)<span class="op">;</span> idx <span class="op">=</span> np.searchsorted(ts0, tg, side<span class="op">=</span><span class="st">"right"</span>) <span class="op">-</span> <span class="dv">1</span></span>
+<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a>g0 <span class="op">=</span> b0.iloc[idx][[<span class="st">"bp0"</span>, <span class="st">"bq0"</span>, <span class="st">"ap0"</span>, <span class="st">"aq0"</span>]].reset_index(drop<span class="op">=</span><span class="va">True</span>)</span>
+<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a>same <span class="op">=</span> (g0.diff().<span class="bu">abs</span>().<span class="bu">sum</span>(axis<span class="op">=</span><span class="dv">1</span>) <span class="op">==</span> <span class="dv">0</span>).mean()</span>
+<span id="cb6-5"><a href="#cb6-5" aria-hidden="true" tabindex="-1"></a>dup <span class="op">=</span> r.timestamp.duplicated(keep<span class="op">=</span><span class="va">False</span>).mean()</span>
+<span id="cb6-6"><a href="#cb6-6" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"第一天：</span><span class="sc">{</span>same<span class="sc">:.1%}</span><span class="ss"> 的秒和上一秒的买一卖一（价格和数量）完全一样；</span><span class="sc">{</span>dup<span class="sc">:.1%}</span><span class="ss"> 的行和别的行共用同一个微秒。"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="cell-output cell-output-stdout">
+<pre><code>第一天：70.2% 的秒和上一秒的买一卖一（价格和数量）完全一样；21.0% 的行和别的行共用同一个微秒。</code></pre>
+</div>
+</div>
+<ul>
+<li><strong>缺点一：丢掉一秒内部的动态。</strong> 比如”卖一被连续吃掉三张单、价格跳上去”，每秒快照里只剩最后的结果。</li>
+<li><strong>缺点二：安静时重复同一个状态。</strong> 同样的特征被反复计入，又是一种变相加权，偏向安静时段。</li>
+</ul>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>方式</th>
+<th>什么时候取样本</th>
+<th>优点</th>
+<th>缺点</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>事件时间</td>
+<td>每条更新</td>
+<td>不丢信息</td>
+<td>忙时段主导训练</td>
+</tr>
+<tr class="even">
+<td>每 k 条更新</td>
+<td>每累积 k 条</td>
+<td>介于两者之间</td>
+<td>k 要调</td>
+</tr>
+<tr class="odd">
+<td>中点变化时</td>
+<td>中点一变就取</td>
+<td>只在价格真的动时学</td>
+<td>目标含义变了</td>
+</tr>
+<tr class="even">
+<td>成交量时间</td>
+<td>每成交一定数量</td>
+<td>按”信息量”计时</td>
+<td>没有成交记录，只能用推断出的成交</td>
+</tr>
+</tbody>
+</table>
+<p><strong>比较时要保持同一个预测任务</strong>：换了采样方式，样本分布和目标含义都变了，IC 不能直接比。正确做法是评估永远在同一组决策时刻上做，再比较不同的<strong>训练</strong>采样方式（后面<a href="#target-sampling">目标和采样方式</a>一节有实测）。</p>
+</section>
+<section id="第-35-题数据里有没有成交" class="level2">
+<h2 class="anchored" data-anchor-id="第-35-题数据里有没有成交">第 35 题：数据里有没有成交</h2>
+<p>没有。<a href="../../problems/lob-code-test/eda.html">EDA</a> 里验证过：5 天里订单簿从来没有交叉，主动单从不以”新增”出现，成交只表现为挂单被删或减量。但删除也可能只是撤单，所以不能把挂量消失直接当成交。</p>
+</section>
+<section id="第-36-题只有-fifo-订单更新怎么识别成交" class="level2">
+<h2 class="anchored" data-anchor-id="第-36-题只有-fifo-订单更新怎么识别成交">第 36 题：只有 FIFO 订单更新，怎么识别成交</h2>
+<p><strong>原理</strong>：先进先出规则下，主动单<strong>只能从队首开始吃</strong>。所以：队伍中间或队尾的单子消失，一定是撤单；队首的单子消失，可能是成交，也可能是它自己撤了；同一时刻卖一队首连续消失、接着卖二队首也消失，很像一笔大买单扫过了几档。</p>
+<div id="fd3bad00" class="cell" data-execution_count="7">
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb8"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a>b, info <span class="op">=</span> data.book(DAYS[<span class="dv">0</span>])</span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a>dl <span class="op">=</span> [e <span class="cf">for</span> e <span class="kw">in</span> info <span class="cf">if</span> e <span class="kw">and</span> e[<span class="dv">0</span>] <span class="op">==</span> <span class="st">"d"</span>]</span>
+<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a>best <span class="op">=</span> [e <span class="cf">for</span> e <span class="kw">in</span> dl <span class="cf">if</span> e[<span class="dv">1</span>]]<span class="op">;</span> deep <span class="op">=</span> [e <span class="cf">for</span> e <span class="kw">in</span> dl <span class="cf">if</span> <span class="kw">not</span> e[<span class="dv">1</span>]]</span>
+<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a>sd <span class="op">=</span> [e <span class="cf">for</span> e <span class="kw">in</span> info <span class="cf">if</span> e <span class="kw">and</span> e[<span class="dv">0</span>] <span class="op">==</span> <span class="st">"m"</span> <span class="kw">and</span> e[<span class="dv">6</span>] <span class="op">&lt;</span> e[<span class="dv">3</span>]]</span>
+<span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"第一天：最优档的删除有 </span><span class="sc">{</span>np<span class="sc">.</span>mean([e[<span class="dv">2</span>] <span class="op">==</span> <span class="dv">0</span> <span class="cf">for</span> e <span class="kw">in</span> best])<span class="sc">:.1%}</span><span class="ss"> 在队首，深档只有 </span><span class="sc">{</span>np<span class="sc">.</span>mean([e[<span class="dv">2</span>] <span class="op">==</span> <span class="dv">0</span> <span class="cf">for</span> e <span class="kw">in</span> deep])<span class="sc">:.1%}</span><span class="ss">；"</span></span>
+<span id="cb8-6"><a href="#cb8-6" aria-hidden="true" tabindex="-1"></a>      <span class="ss">f"最优档的减量有 </span><span class="sc">{</span>np<span class="sc">.</span>mean([e[<span class="dv">1</span>] <span class="kw">and</span> e[<span class="dv">2</span>] <span class="op">==</span> <span class="dv">0</span> <span class="cf">for</span> e <span class="kw">in</span> sd])<span class="sc">:.1%}</span><span class="ss"> 发生在队首。"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="cell-output cell-output-stdout">
+<pre><code>第一天：最优档的删除有 29.6% 在队首，深档只有 0.3%；最优档的减量有 38.3% 发生在队首。</code></pre>
+</div>
+</div>
+<p>深档不可能有成交，所以深档的千分之三可以看作”纯撤单碰巧在队首”的基准；最优档多出来的那一截主要就是成交，减量则多是部分成交。</p>
+<p><strong>真实的扫单例子</strong>（第一天 t = 7,432,392,580 微秒，同一微秒内三行）：</p>
+<div id="e46dea42" class="cell" data-execution_count="8">
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb10"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a>df0 <span class="op">=</span> data.raw(DAYS[<span class="dv">0</span>])<span class="op">;</span> t_ex <span class="op">=</span> <span class="dv">7432392580</span></span>
+<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a>idx <span class="op">=</span> np.where(df0.timestamp.to_numpy() <span class="op">==</span> t_ex)[<span class="dv">0</span>]</span>
+<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a>prev <span class="op">=</span> b.iloc[idx[<span class="dv">0</span>] <span class="op">-</span> <span class="dv">1</span>]</span>
+<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"之前：卖一 </span><span class="sc">{</span>prev<span class="sc">.</span>ap0<span class="sc">}</span><span class="ss"> 共 </span><span class="sc">{</span>prev<span class="sc">.</span>aq0<span class="sc">}</span><span class="ss"> 手，卖二 </span><span class="sc">{</span>prev<span class="sc">.</span>ap1<span class="sc">}</span><span class="ss"> 共 </span><span class="sc">{</span>prev<span class="sc">.</span>aq1<span class="sc">}</span><span class="ss"> 手"</span>)</span>
+<span id="cb10-5"><a href="#cb10-5" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> i <span class="kw">in</span> idx:</span>
+<span id="cb10-6"><a href="#cb10-6" aria-hidden="true" tabindex="-1"></a>    e <span class="op">=</span> info[i]</span>
+<span id="cb10-7"><a href="#cb10-7" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(<span class="ss">f"删除 id </span><span class="sc">{</span>df0<span class="sc">.</span><span class="bu">id</span>[i]<span class="sc">:&gt;5}</span><span class="ss">  价格 </span><span class="sc">{</span>df0<span class="sc">.</span>price[i]<span class="sc">}</span><span class="ss">  </span><span class="sc">{</span>df0<span class="sc">.</span>quantity[i]<span class="sc">}</span><span class="ss"> 手  ← </span><span class="sc">{</span><span class="st">'队首'</span> <span class="cf">if</span> e[<span class="dv">2</span>] <span class="op">==</span> <span class="dv">0</span> <span class="cf">else</span> <span class="ss">f'第 </span><span class="sc">{</span>e[<span class="dv">2</span>]<span class="sc">}</span><span class="ss"> 位'</span><span class="sc">}</span><span class="ss">"</span>)</span>
+<span id="cb10-8"><a href="#cb10-8" aria-hidden="true" tabindex="-1"></a>aft <span class="op">=</span> b.iloc[idx[<span class="op">-</span><span class="dv">1</span>]]</span>
+<span id="cb10-9"><a href="#cb10-9" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"之后：卖一变成 </span><span class="sc">{</span>aft<span class="sc">.</span>ap0<span class="sc">}</span><span class="ss">，剩 </span><span class="sc">{</span>aft<span class="sc">.</span>aq0<span class="sc">}</span><span class="ss"> 手"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="cell-output cell-output-stdout">
+<pre><code>之前：卖一 10050 共 2 手，卖二 10055 共 213 手
+删除 id  8840  价格 10050  1 手  ← 队首
+删除 id  8845  价格 10050  1 手  ← 队首
+删除 id   174  价格 10055  3 手  ← 队首
+之后：卖一变成 10055，剩 210 手</code></pre>
+</div>
+</div>
+<p>三张都在队首、同一微秒、价格依次往上：很像有人用约 5 手的买单扫掉 10050，又吃了 10055 的一部分。</p>
+<p><strong>两个假设要说清楚</strong>：“同价减量保留排队位置、加量排到队尾”是按常见交易所规则做的假设；队首也可能自己撤单，所以这些只是概率信号。<a href="../../problems/lob-code-test/improve.html">质疑与改进</a>一页专门检验了这个推断有多可靠。</p>
+</section>
+<section id="第-37-题能构造哪些特征" class="level2">
+<h2 class="anchored" data-anchor-id="第-37-题能构造哪些特征">第 37 题：能构造哪些特征</h2>
+<p>参考回答提出四个：<strong>带方向的队首消耗</strong>（过去 1 秒卖一队首被吃的量减买一的，+ 表示买方在进攻）、<strong>扫过的档数</strong>、<strong>非队首撤单不平衡</strong>（卖方在撤 → 卖的意愿变弱 → 看涨）、<strong>补单速度</strong>（被打空后多久补回）。前三个的实测（5 秒目标，每天一个 IC）：</p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb12"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a>rows <span class="op">=</span> []</span>
+<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> f, name <span class="kw">in</span> [(<span class="st">"imb"</span>, <span class="st">"数量不平衡（对照）"</span>), (<span class="st">"front_depl"</span>, <span class="st">"队首消耗（过去 1 秒）"</span>), (<span class="st">"back_cancel"</span>, <span class="st">"非队首撤单不平衡"</span>), (<span class="st">"past_dmid"</span>, <span class="st">"过去 1 秒中点变化"</span>)]:</span>
+<span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a>    rows.append([name] <span class="op">+</span> [<span class="ss">f"</span><span class="sc">{</span>Q[Q.day <span class="op">==</span> d][f]<span class="sc">.</span>corr(Q[Q.day <span class="op">==</span> d].y5)<span class="sc">:.3f}</span><span class="ss">"</span> <span class="cf">for</span> d <span class="kw">in</span> DAYS])</span>
+<span id="cb12-4"><a href="#cb12-4" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"特征"</span>] <span class="op">+</span> [<span class="ss">f"6/</span><span class="sc">{</span>d[<span class="op">-</span><span class="dv">2</span>:]<span class="sc">}</span><span class="ss">"</span> <span class="cf">for</span> d <span class="kw">in</span> DAYS], rows)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: left;">特征</th>
+<th style="text-align: right;">6/10</th>
+<th style="text-align: right;">6/11</th>
+<th style="text-align: right;">6/12</th>
+<th style="text-align: right;">6/13</th>
+<th style="text-align: right;">6/14</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">数量不平衡（对照）</td>
+<td style="text-align: right;">0.153</td>
+<td style="text-align: right;">0.245</td>
+<td style="text-align: right;">0.259</td>
+<td style="text-align: right;">0.233</td>
+<td style="text-align: right;">0.188</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">队首消耗（过去 1 秒）</td>
+<td style="text-align: right;">0.035</td>
+<td style="text-align: right;">0.001</td>
+<td style="text-align: right;">0.005</td>
+<td style="text-align: right;">-0.007</td>
+<td style="text-align: right;">0.019</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">非队首撤单不平衡</td>
+<td style="text-align: right;">0.056</td>
+<td style="text-align: right;">0.033</td>
+<td style="text-align: right;">0.028</td>
+<td style="text-align: right;">0.028</td>
+<td style="text-align: right;">0.052</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">过去 1 秒中点变化</td>
+<td style="text-align: right;">-0.050</td>
+<td style="text-align: right;">-0.079</td>
+<td style="text-align: right;">-0.081</td>
+<td style="text-align: right;">-0.094</td>
+<td style="text-align: right;">-0.062</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>非队首撤单弱，但 5 天全是正的：稳定的小信号。</li>
+<li>队首消耗单独用几乎没用，原因在第 38 题：它在两种状态下作用相反，放在一起就抵消了。</li>
+<li>过去的中点变化是负的：价格刚涨，接下来倾向于回落一点。</li>
+</ul>
+</section>
+<section id="第-38-题同样大量买入为什么有时涨有时不涨" class="level2">
+<h2 class="anchored" data-anchor-id="第-38-题同样大量买入为什么有时涨有时不涨">第 38 题：同样大量买入，为什么有时涨有时不涨</h2>
+<p><strong>原理。</strong> 价格变化大约等于流量除以深度：卖一只有 100 手，你一次买 250 手，就要连吃两档。同样的流量，深度薄就推动价格，深度厚就被吸收（Kyle 模型里冲击系数 λ 和深度成反比）。如果模型只看”买了多少”，被吸收和推动了价格这两种情况的输入一模一样。</p>
+<p>取过去 1 秒队首消耗最强的 1% 时刻（买卖两边都算，统一换算到”顺着流量的方向”）：</p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb13"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a>F <span class="op">=</span> Q.front_depl<span class="op">;</span> s <span class="op">=</span> np.sign(F)</span>
+<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a>strong <span class="op">=</span> F.<span class="bu">abs</span>() <span class="op">&gt;=</span> F.<span class="bu">abs</span>().quantile(<span class="fl">0.99</span>)</span>
+<span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a>moved <span class="op">=</span> np.sign(Q.past_dmid) <span class="op">==</span> s</span>
+<span id="cb13-4"><a href="#cb13-4" aria-hidden="true" tabindex="-1"></a>sy <span class="op">=</span> s <span class="op">*</span> Q.y5 <span class="op">/</span> TICK</span>
+<span id="cb13-5"><a href="#cb13-5" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"状态"</span>, <span class="st">"样本数"</span>, <span class="st">"接下来 5 秒顺着流量方向的变化（tick）"</span>],</span>
+<span id="cb13-6"><a href="#cb13-6" aria-hidden="true" tabindex="-1"></a>         [[<span class="st">"价格已经跟着动了"</span>, <span class="bu">int</span>((strong <span class="op">&amp;</span> moved).<span class="bu">sum</span>()), <span class="ss">f"</span><span class="sc">{</span>sy[strong <span class="op">&amp;</span> moved]<span class="sc">.</span>mean()<span class="sc">:+.3f}</span><span class="ss">（反转）"</span>],</span>
+<span id="cb13-7"><a href="#cb13-7" aria-hidden="true" tabindex="-1"></a>          [<span class="st">"价格还没动"</span>, <span class="bu">int</span>((strong <span class="op">&amp;</span> <span class="op">~</span>moved).<span class="bu">sum</span>()), <span class="ss">f"</span><span class="sc">{</span>sy[strong <span class="op">&amp;</span> <span class="op">~</span>moved]<span class="sc">.</span>mean()<span class="sc">:+.3f}</span><span class="ss">（继续）"</span>]])</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: left;">状态</th>
+<th style="text-align: right;">样本数</th>
+<th style="text-align: right;">接下来 5 秒顺着流量方向的变化（tick）</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">价格已经跟着动了</td>
+<td style="text-align: right;">987</td>
+<td style="text-align: right;">-0.057（反转）</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">价格还没动</td>
+<td style="text-align: right;">820</td>
+<td style="text-align: right;">+0.101（继续）</td>
+</tr>
+</tbody>
+</table>
+<p>同样是强流量，后面走向正好相反，一平均就接近 0。</p>
+<p><strong>线性模型怎么区分</strong>（前 3 天训练，后 2 天测试）：</p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb14"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a>Q[<span class="st">"moved"</span>] <span class="op">=</span> moved.astype(<span class="bu">float</span>)</span>
+<span id="cb14-2"><a href="#cb14-2" aria-hidden="true" tabindex="-1"></a>Q[<span class="st">"F_x_moved"</span>] <span class="op">=</span> Q.front_depl <span class="op">*</span> Q.moved<span class="op">;</span> Q[<span class="st">"F_x_notmoved"</span>] <span class="op">=</span> Q.front_depl <span class="op">*</span> (<span class="dv">1</span> <span class="op">-</span> Q.moved)</span>
+<span id="cb14-3"><a href="#cb14-3" aria-hidden="true" tabindex="-1"></a>tr3 <span class="op">=</span> Q.day.isin(DAYS[:<span class="dv">3</span>])<span class="op">;</span> te2 <span class="op">=</span> <span class="op">~</span>tr3</span>
+<span id="cb14-4"><a href="#cb14-4" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> fit_ic(cols):</span>
+<span id="cb14-5"><a href="#cb14-5" aria-hidden="true" tabindex="-1"></a>    X <span class="op">=</span> np.column_stack([np.ones(tr3.<span class="bu">sum</span>())] <span class="op">+</span> [Q.loc[tr3, c] <span class="cf">for</span> c <span class="kw">in</span> cols])</span>
+<span id="cb14-6"><a href="#cb14-6" aria-hidden="true" tabindex="-1"></a>    beta <span class="op">=</span> np.linalg.lstsq(X, Q.loc[tr3, <span class="st">"y5"</span>], rcond<span class="op">=</span><span class="va">None</span>)[<span class="dv">0</span>]</span>
+<span id="cb14-7"><a href="#cb14-7" aria-hidden="true" tabindex="-1"></a>    Xt <span class="op">=</span> np.column_stack([np.ones(te2.<span class="bu">sum</span>())] <span class="op">+</span> [Q.loc[te2, c] <span class="cf">for</span> c <span class="kw">in</span> cols])</span>
+<span id="cb14-8"><a href="#cb14-8" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> beta[<span class="dv">1</span>:], np.corrcoef(Xt <span class="op">@</span> beta, Q.loc[te2, <span class="st">"y5"</span>])[<span class="dv">0</span>, <span class="dv">1</span>]</span>
+<span id="cb14-9"><a href="#cb14-9" aria-hidden="true" tabindex="-1"></a>rows <span class="op">=</span> []</span>
+<span id="cb14-10"><a href="#cb14-10" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> cols, name <span class="kw">in</span> [([<span class="st">"front_depl"</span>], <span class="st">"y ~ 队首消耗"</span>), ([<span class="st">"front_depl"</span>, <span class="st">"past_dmid"</span>], <span class="st">"y ~ 队首消耗 + 已发生的中点变化"</span>),</span>
+<span id="cb14-11"><a href="#cb14-11" aria-hidden="true" tabindex="-1"></a>                   ([<span class="st">"F_x_moved"</span>, <span class="st">"F_x_notmoved"</span>, <span class="st">"past_dmid"</span>], <span class="st">"y ~ 消耗×已动 + 消耗×未动 + 已发生的中点变化"</span>)]:</span>
+<span id="cb14-12"><a href="#cb14-12" aria-hidden="true" tabindex="-1"></a>    bta, v <span class="op">=</span> fit_ic(cols)</span>
+<span id="cb14-13"><a href="#cb14-13" aria-hidden="true" tabindex="-1"></a>    rows.append([name, <span class="st">", "</span>.join(<span class="ss">f"</span><span class="sc">{</span>x<span class="sc">:.4f}</span><span class="ss">"</span> <span class="cf">for</span> x <span class="kw">in</span> bta), <span class="ss">f"</span><span class="sc">{</span>v<span class="sc">:.3f}</span><span class="ss">"</span>])</span>
+<span id="cb14-14"><a href="#cb14-14" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"模型"</span>, <span class="st">"系数"</span>, <span class="st">"样本外 IC"</span>], rows, [<span class="st">"l"</span>, <span class="st">"l"</span>, <span class="st">"r"</span>])</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">模型</th>
+<th style="text-align: left;">系数</th>
+<th style="text-align: right;">样本外 IC</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">y ~ 队首消耗</td>
+<td style="text-align: left;">0.0027</td>
+<td style="text-align: right;">0.008</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">y ~ 队首消耗 + 已发生的中点变化</td>
+<td style="text-align: left;">0.0121, -0.1905</td>
+<td style="text-align: right;">0.088</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">y ~ 消耗×已动 + 消耗×未动 + 已发生的中点变化</td>
+<td style="text-align: left;">0.0090, 0.0158, -0.1781</td>
+<td style="text-align: right;">0.088</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>真正起作用的是”把流量和价格反应分开”</strong>：控制了”价格已经动了多少”以后，流量的系数扩大好几倍，IC 从接近 0 升到约 0.09。</li>
+<li><strong>交互项方向对</strong>（价格没动时流量的系数更大），但在这份数据上没有带来额外的样本外 IC。</li>
+<li>交互项仍是线性模型：<span class="math inline">y=a+bF+cFS</span> 对参数 <span class="math inline">a,b,c</span> 是线性的，最小二乘和 Lasso 都能直接用。<span class="math inline">S=0</span> 时流量斜率是 <span class="math inline">b</span>，<span class="math inline">S=1</span> 时是 <span class="math inline">b+c</span>。</li>
+</ul>
+</section>
+<section id="第-39-题有了-5-秒预测怎么交易" class="level2">
+<h2 class="anchored" data-anchor-id="第-39-题有了-5-秒预测怎么交易">第 39 题：有了 5 秒预测，怎么交易</h2>
+<p>两条路：<strong>挂单</strong>（在中点或微价格上加预测得到短期公允价值，据此让报价整体上移或下移、调整两边数量、撤掉要被逆向选择的一边）；<strong>吃单</strong>（只有预期能卖出的价格减现在要付的价格，超过价差、手续费、滑点和退出成本时才吃）。</p>
+<p>用”不平衡 + 非队首撤单 + 过去中点变化”的线性模型（前 3 天训练、后 2 天测试）算一笔账：</p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb15"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a>Xf <span class="op">=</span> <span class="kw">lambda</span> m: np.column_stack([np.ones(m.<span class="bu">sum</span>()), Q.loc[m, <span class="st">"imb"</span>], Q.loc[m, <span class="st">"back_cancel"</span>], Q.loc[m, <span class="st">"past_dmid"</span>]])</span>
+<span id="cb15-2"><a href="#cb15-2" aria-hidden="true" tabindex="-1"></a>beta <span class="op">=</span> np.linalg.lstsq(Xf(tr3), Q.loc[tr3, <span class="st">"y5"</span>], rcond<span class="op">=</span><span class="va">None</span>)[<span class="dv">0</span>]</span>
+<span id="cb15-3"><a href="#cb15-3" aria-hidden="true" tabindex="-1"></a>pred <span class="op">=</span> Xf(te2) <span class="op">@</span> beta <span class="op">/</span> TICK<span class="op">;</span> yv <span class="op">=</span> Q.loc[te2, <span class="st">"y5"</span>].to_numpy() <span class="op">/</span> TICK</span>
+<span id="cb15-4"><a href="#cb15-4" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"样本外 IC = </span><span class="sc">{</span>np<span class="sc">.</span>corrcoef(pred, yv)[<span class="dv">0</span>, <span class="dv">1</span>]<span class="sc">:.3f}</span><span class="ch">\n</span><span class="ss">"</span>)</span>
+<span id="cb15-5"><a href="#cb15-5" aria-hidden="true" tabindex="-1"></a>rows <span class="op">=</span> []</span>
+<span id="cb15-6"><a href="#cb15-6" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> qq <span class="kw">in</span> [<span class="fl">0.9</span>, <span class="fl">0.99</span>, <span class="fl">0.999</span>]:</span>
+<span id="cb15-7"><a href="#cb15-7" aria-hidden="true" tabindex="-1"></a>    hi <span class="op">=</span> pred <span class="op">&gt;=</span> np.quantile(pred, qq)</span>
+<span id="cb15-8"><a href="#cb15-8" aria-hidden="true" tabindex="-1"></a>    rows.append([<span class="ss">f"预测最强的 </span><span class="sc">{</span><span class="dv">100</span> <span class="op">*</span> (<span class="dv">1</span> <span class="op">-</span> qq)<span class="sc">:.1f}</span><span class="ss">%"</span>, <span class="ss">f"</span><span class="sc">{</span>pred[hi]<span class="sc">.</span>mean()<span class="sc">:+.3f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>yv[hi]<span class="sc">.</span>mean()<span class="sc">:+.3f}</span><span class="ss">"</span>])</span>
+<span id="cb15-9"><a href="#cb15-9" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"时刻"</span>, <span class="st">"平均预测（tick）"</span>, <span class="st">"实际 5 秒变化（tick）"</span>], rows)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<p>样本外 IC = 0.215</p>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: left;">时刻</th>
+<th style="text-align: right;">平均预测（tick）</th>
+<th style="text-align: right;">实际 5 秒变化（tick）</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">预测最强的 10.0%</td>
+<td style="text-align: right;">+0.090</td>
+<td style="text-align: right;">+0.108</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">预测最强的 1.0%</td>
+<td style="text-align: right;">+0.148</td>
+<td style="text-align: right;">+0.181</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">预测最强的 0.1%</td>
+<td style="text-align: right;">+0.194</td>
+<td style="text-align: right;">+0.303</td>
+</tr>
+</tbody>
+</table>
+<p>主动买入，进场就要付半个价差（价差 1 tick 时是 0.5 tick），出场再付一次。<strong>即使在预测最强的 0.1% 时刻，5 秒的预期收益也付不起一次吃单。</strong> 所以这个信号只能用于挂单：决定报价偏向哪边、哪边该撤。参考回答没说、但很可能被追问的：<strong>逆向选择</strong>（挂单被成交往往正是因为价格要往不利方向走，评估挂单要看成交了的那些单之后的 markout）、<strong>排队位置</strong>（能不能成交取决于排第几）、<strong>库存控制</strong>。</p>
+</section>
+<section id="在这个框架下能做到多好" class="level1">
+<h1>在这个框架下能做到多好</h1>
+<p>接着回答”最好的做法是什么、最好的特征是什么、还能怎么改、换模型会怎样”。验证方法：前 4 天开发（每次留出一天做验证，叫留一天交叉验证），第 5 天（6 月 14 日）完全不碰，最后只测一次。训练时目标截断在 ±3 tick；评估用原始 5 秒中点变化；差异是否显著用按 60 秒切块的 bootstrap 检验。</p>
+<section id="哪些特征最好" class="level2">
+<h2 class="anchored" data-anchor-id="哪些特征最好">1 哪些特征最好</h2>
+<p>单个特征在开发期 4 天的 IC，按天计算（共 44 个候选特征，这里列出主要的）：</p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb16"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb16-1"><a href="#cb16-1" aria-hidden="true" tabindex="-1"></a>X <span class="op">=</span> G[base_features(G)].copy()<span class="op">;</span> fl <span class="op">=</span> [c <span class="cf">for</span> c <span class="kw">in</span> X.columns <span class="cf">if</span> <span class="bu">any</span>(c.startswith(p) <span class="cf">for</span> p <span class="kw">in</span> [<span class="st">"add_"</span>, <span class="st">"rem_"</span>, <span class="st">"depleted_"</span>, <span class="st">"ofi_"</span>])]</span>
+<span id="cb16-2"><a href="#cb16-2" aria-hidden="true" tabindex="-1"></a>X[fl] <span class="op">=</span> slog(X[fl])<span class="op">;</span> X[<span class="st">"race_5s"</span>] <span class="op">=</span> G.race_5s</span>
+<span id="cb16-3"><a href="#cb16-3" aria-hidden="true" tabindex="-1"></a>names <span class="op">=</span> {<span class="st">"norders_imb"</span>: <span class="st">"挂单笔数不平衡"</span>, <span class="st">"imb1"</span>: <span class="st">"数量不平衡"</span>, <span class="st">"imb_depth"</span>: <span class="st">"5 档深度加权不平衡"</span>, <span class="st">"race_5s"</span>: <span class="st">"排队竞赛（5 秒）"</span>,</span>
+<span id="cb16-4"><a href="#cb16-4" aria-hidden="true" tabindex="-1"></a>         <span class="st">"front_share_diff"</span>: <span class="st">"队首单占比差"</span>, <span class="st">"last_move_dir"</span>: <span class="st">"上一次中点变动的方向"</span>, <span class="st">"dmid_5s"</span>: <span class="st">"过去 5 秒中点变化"</span>,</span>
+<span id="cb16-5"><a href="#cb16-5" aria-hidden="true" tabindex="-1"></a>         <span class="st">"add_inside_5s"</span>: <span class="st">"过去 5 秒价差内新挂单"</span>, <span class="st">"rem_back_5s"</span>: <span class="st">"过去 5 秒非队首撤单"</span>, <span class="st">"ofi_5s"</span>: <span class="st">"订单流不平衡 OFI（5 秒）"</span>,</span>
+<span id="cb16-6"><a href="#cb16-6" aria-hidden="true" tabindex="-1"></a>         <span class="st">"add_deep_5s"</span>: <span class="st">"深档新增（5 秒）"</span>, <span class="st">"hour"</span>: <span class="st">"时段"</span>, <span class="st">"log_msgs_10s"</span>: <span class="st">"消息数（10 秒）"</span>}</span>
+<span id="cb16-7"><a href="#cb16-7" aria-hidden="true" tabindex="-1"></a>rows <span class="op">=</span> []</span>
+<span id="cb16-8"><a href="#cb16-8" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> f, nm <span class="kw">in</span> names.items():</span>
+<span id="cb16-9"><a href="#cb16-9" aria-hidden="true" tabindex="-1"></a>    ics <span class="op">=</span> np.array([ic(X.loc[G.day <span class="op">==</span> d, f], G.loc[G.day <span class="op">==</span> d, <span class="st">"y5"</span>]) <span class="cf">for</span> d <span class="kw">in</span> DEV])</span>
+<span id="cb16-10"><a href="#cb16-10" aria-hidden="true" tabindex="-1"></a>    rows.append([nm, <span class="ss">f"</span><span class="sc">{</span>ics<span class="sc">.</span>mean()<span class="sc">:+.3f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>ics<span class="sc">.</span><span class="bu">min</span>()<span class="sc">:+.3f}</span><span class="ss"> / </span><span class="sc">{</span>ics<span class="sc">.</span><span class="bu">max</span>()<span class="sc">:+.3f}</span><span class="ss">"</span>, <span class="st">"是"</span> <span class="cf">if</span> (np.sign(ics) <span class="op">==</span> np.sign(ics.mean())).<span class="bu">all</span>() <span class="cf">else</span> <span class="st">"否"</span>])</span>
+<span id="cb16-11"><a href="#cb16-11" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"特征"</span>, <span class="st">"平均 IC"</span>, <span class="st">"最差 / 最好一天"</span>, <span class="st">"4 天同号"</span>], rows, [<span class="st">"l"</span>, <span class="st">"r"</span>, <span class="st">"r"</span>, <span class="st">"c"</span>])</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: left;">特征</th>
+<th style="text-align: right;">平均 IC</th>
+<th style="text-align: right;">最差 / 最好一天</th>
+<th style="text-align: center;">4 天同号</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">挂单笔数不平衡</td>
+<td style="text-align: right;">+0.229</td>
+<td style="text-align: right;">+0.176 / +0.255</td>
+<td style="text-align: center;">是</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">数量不平衡</td>
+<td style="text-align: right;">+0.222</td>
+<td style="text-align: right;">+0.153 / +0.258</td>
+<td style="text-align: center;">是</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">5 档深度加权不平衡</td>
+<td style="text-align: right;">+0.173</td>
+<td style="text-align: right;">+0.101 / +0.212</td>
+<td style="text-align: center;">是</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">排队竞赛（5 秒）</td>
+<td style="text-align: right;">+0.162</td>
+<td style="text-align: right;">+0.146 / +0.177</td>
+<td style="text-align: center;">是</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">队首单占比差</td>
+<td style="text-align: right;">+0.142</td>
+<td style="text-align: right;">+0.128 / +0.151</td>
+<td style="text-align: center;">是</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">上一次中点变动的方向</td>
+<td style="text-align: right;">-0.116</td>
+<td style="text-align: right;">-0.153 / -0.062</td>
+<td style="text-align: center;">是</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">过去 5 秒中点变化</td>
+<td style="text-align: right;">-0.104</td>
+<td style="text-align: right;">-0.124 / -0.076</td>
+<td style="text-align: center;">是</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">过去 5 秒价差内新挂单</td>
+<td style="text-align: right;">-0.073</td>
+<td style="text-align: right;">-0.079 / -0.063</td>
+<td style="text-align: center;">是</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">过去 5 秒非队首撤单</td>
+<td style="text-align: right;">+0.063</td>
+<td style="text-align: right;">+0.058 / +0.067</td>
+<td style="text-align: center;">是</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">订单流不平衡 OFI（5 秒）</td>
+<td style="text-align: right;">+0.026</td>
+<td style="text-align: right;">+0.007 / +0.043</td>
+<td style="text-align: center;">是</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">深档新增（5 秒）</td>
+<td style="text-align: right;">-0.002</td>
+<td style="text-align: right;">-0.017 / +0.011</td>
+<td style="text-align: center;">否</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">时段</td>
+<td style="text-align: right;">-0.002</td>
+<td style="text-align: right;">-0.016 / +0.005</td>
+<td style="text-align: center;">否</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">消息数（10 秒）</td>
+<td style="text-align: right;">-0.009</td>
+<td style="text-align: right;">-0.044 / +0.004</td>
+<td style="text-align: center;">否</td>
+</tr>
+</tbody>
+</table>
+<section id="为什么笔数比手数更强" class="level3">
+<h3 class="anchored" data-anchor-id="为什么笔数比手数更强">为什么”笔数”比”手数”更强</h3>
+<p>价格要上涨一档，卖一这个价位必须整个消失。一个价位消失，要么被成交吃掉，要么挂单的人自己撤单，而撤单是<strong>按笔</strong>发生的。例子：卖一挂着 20 手但只有 1 笔，买一也是 20 手却由 20 笔各 1 手组成。数量不平衡是 0，看起来势均力敌；但卖一只要那一个人撤单就空了，买一要 20 个人都撤才空。</p>
+<p>把数量不平衡固定在某个区间，只看笔数不平衡的影响（开发期，平均 5 秒变化，tick）：</p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb17"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb17-1"><a href="#cb17-1" aria-hidden="true" tabindex="-1"></a>dd <span class="op">=</span> G[G.day.isin(DEV)].copy()</span>
+<span id="cb17-2"><a href="#cb17-2" aria-hidden="true" tabindex="-1"></a>dd[<span class="st">"imb_bin"</span>] <span class="op">=</span> pd.cut(dd.imb1, [<span class="op">-</span><span class="dv">1</span>, <span class="op">-</span><span class="fl">0.33</span>, <span class="fl">0.33</span>, <span class="dv">1</span>], labels<span class="op">=</span>[<span class="st">"数量偏卖方"</span>, <span class="st">"数量中性"</span>, <span class="st">"数量偏买方"</span>])</span>
+<span id="cb17-3"><a href="#cb17-3" aria-hidden="true" tabindex="-1"></a>dd[<span class="st">"cnt_bin"</span>] <span class="op">=</span> pd.cut(dd.norders_imb, [<span class="op">-</span><span class="dv">1</span>, <span class="op">-</span><span class="fl">0.33</span>, <span class="fl">0.33</span>, <span class="dv">1</span>], labels<span class="op">=</span>[<span class="st">"笔数偏卖方"</span>, <span class="st">"笔数中性"</span>, <span class="st">"笔数偏买方"</span>])</span>
+<span id="cb17-4"><a href="#cb17-4" aria-hidden="true" tabindex="-1"></a>tab <span class="op">=</span> dd.pivot_table(index<span class="op">=</span><span class="st">"imb_bin"</span>, columns<span class="op">=</span><span class="st">"cnt_bin"</span>, values<span class="op">=</span><span class="st">"y5"</span>, aggfunc<span class="op">=</span><span class="st">"mean"</span>, observed<span class="op">=</span><span class="va">True</span>)</span>
+<span id="cb17-5"><a href="#cb17-5" aria-hidden="true" tabindex="-1"></a>cnt <span class="op">=</span> dd.pivot_table(index<span class="op">=</span><span class="st">"imb_bin"</span>, columns<span class="op">=</span><span class="st">"cnt_bin"</span>, values<span class="op">=</span><span class="st">"y5"</span>, aggfunc<span class="op">=</span><span class="st">"size"</span>, observed<span class="op">=</span><span class="va">True</span>)</span>
+<span id="cb17-6"><a href="#cb17-6" aria-hidden="true" tabindex="-1"></a>rows <span class="op">=</span> [[i] <span class="op">+</span> [<span class="ss">f"</span><span class="sc">{</span>tab<span class="sc">.</span>loc[i, c]<span class="sc">:+.3f}</span><span class="ss">（</span><span class="sc">{</span>cnt<span class="sc">.</span>loc[i, c]<span class="sc">:,}</span><span class="ss">）"</span> <span class="cf">for</span> c <span class="kw">in</span> tab.columns] <span class="cf">for</span> i <span class="kw">in</span> tab.index]</span>
+<span id="cb17-7"><a href="#cb17-7" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">""</span>, <span class="op">*</span>tab.columns], rows, [<span class="st">"l"</span>, <span class="st">"r"</span>, <span class="st">"r"</span>, <span class="st">"r"</span>])</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: left;"></th>
+<th style="text-align: right;">笔数偏卖方</th>
+<th style="text-align: right;">笔数中性</th>
+<th style="text-align: right;">笔数偏买方</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">数量偏卖方</td>
+<td style="text-align: right;">-0.115（22,334）</td>
+<td style="text-align: right;">-0.046（8,871）</td>
+<td style="text-align: right;">-0.002（627）</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">数量中性</td>
+<td style="text-align: right;">-0.052（5,790）</td>
+<td style="text-align: right;">-0.010（39,573）</td>
+<td style="text-align: right;">+0.016（7,331）</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">数量偏买方</td>
+<td style="text-align: right;">+0.003（505）</td>
+<td style="text-align: right;">+0.032（9,459）</td>
+<td style="text-align: right;">+0.063（49,030）</td>
+</tr>
+</tbody>
+</table>
+<p>数量不平衡相同时，笔数偏向哪边，价格就更可能往哪边走；数量很偏卖方时，只要笔数偏买方，下跌几乎被完全抵消。</p>
+<p><strong>设计上的启发</strong>：最强的特征需要逐单信息（每个价位有几笔）。题目 Part 1 只要求聚合后的 5 档价格和数量，只输出这些的话 Part 2 就永远拿不到它。所以 Part 1 应该额外输出买一卖一的笔数、队首单大小、每次更新的类别，题目原文也允许：“You are free to add any fields you think might be useful”。</p>
+</section>
+<section id="排队竞赛哪边先被吃空" class="level3">
+<h3 class="anchored" data-anchor-id="排队竞赛哪边先被吃空">排队竞赛：哪边先被吃空</h3>
+<p>价格上涨等价于”卖一比买一先被吃空”。比较两边还要多久会空：剩余时间 ≈ 当前队伍长度 ÷ 最近单位时间的净流出（成交和撤单减去新挂单）。例子：卖一 20 手、过去 5 秒净流出 10 手，还能撑 2 个”5 秒”；买一 30 手、净流出 3 手，还能撑 10 个。卖一先空，看涨。特征取 log(买方剩余时间) − log(卖方剩余时间)。它把静态的队伍长度和动态的消耗速度合成一个量；Cont 和 de Larrard（2013）的马尔可夫订单簿模型，就是把”下一次价格往哪边动”写成两边队伍长度的函数，这是简化版。</p>
+</section>
+<section id="价格刚动过之后会回撤" class="level3">
+<h3 class="anchored" data-anchor-id="价格刚动过之后会回撤">价格刚动过之后会回撤</h3>
+<p>卖一被打空的瞬间，价差从 1 tick 变成 2 tick，中点上跳半个 tick；随后有人往价差里补单，价差收回，中点回落一部分。“价差内新挂单”是负 IC，也是同一个机制。</p>
+</section>
+<section id="为什么订单流特征在这里很弱" class="level3">
+<h3 class="anchored" data-anchor-id="为什么订单流特征在这里很弱">为什么订单流特征在这里很弱</h3>
+<p>一笔单的中位数只有 1 手，流量本身噪声很大；而且流量的影响大部分已经体现在当前队伍的样子里了。所以”现在队伍长什么样”比”刚才发生了什么”更有用。</p>
+</section>
+</section>
+<section id="模型对比" class="level2">
+<h2 class="anchored" data-anchor-id="模型对比">2 模型对比</h2>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb18"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb18-1"><a href="#cb18-1" aria-hidden="true" tabindex="-1"></a>XG0 <span class="op">=</span> prep(G)<span class="op">;</span> XG1 <span class="op">=</span> prep(G, EXTRA)</span>
+<span id="cb18-2"><a href="#cb18-2" aria-hidden="true" tabindex="-1"></a>XG1e <span class="op">=</span> prep(G, [<span class="st">"race_5s"</span>, <span class="st">"race_30s"</span>])<span class="op">;</span> XE1 <span class="op">=</span> prep(E, [<span class="st">"race_5s"</span>, <span class="st">"race_30s"</span>])</span>
+<span id="cb18-3"><a href="#cb18-3" aria-hidden="true" tabindex="-1"></a>res <span class="op">=</span> {}</span>
+<span id="cb18-4"><a href="#cb18-4" aria-hidden="true" tabindex="-1"></a>res[<span class="st">"只用数量不平衡（线性回归）"</span>] <span class="op">=</span> lodo(ols, G[[<span class="st">"imb1"</span>]], G)</span>
+<span id="cb18-5"><a href="#cb18-5" aria-hidden="true" tabindex="-1"></a>res[<span class="st">"数量不平衡 + 笔数不平衡"</span>] <span class="op">=</span> lodo(ols, G[[<span class="st">"imb1"</span>, <span class="st">"norders_imb"</span>]], G)</span>
+<span id="cb18-6"><a href="#cb18-6" aria-hidden="true" tabindex="-1"></a>res[<span class="st">"Lasso，基础特征 + 价差交互项"</span>] <span class="op">=</span> lodo(lasso(<span class="fl">0.001</span>), XG0, G)</span>
+<span id="cb18-7"><a href="#cb18-7" aria-hidden="true" tabindex="-1"></a>res[<span class="st">"Lasso，再加排队竞赛和去均值不平衡"</span>] <span class="op">=</span> lodo(lasso(<span class="fl">0.001</span>), XG1, G)</span>
+<span id="cb18-8"><a href="#cb18-8" aria-hidden="true" tabindex="-1"></a>res[<span class="st">"梯度提升树（同一组特征）"</span>] <span class="op">=</span> lodo(gbm(), XG1, G)</span>
+<span id="cb18-9"><a href="#cb18-9" aria-hidden="true" tabindex="-1"></a>ens <span class="op">=</span> np.array([ic(<span class="fl">0.5</span> <span class="op">*</span> (zscore(res[<span class="st">"Lasso，再加排队竞赛和去均值不平衡"</span>][<span class="dv">1</span>][d]) <span class="op">+</span> zscore(res[<span class="st">"梯度提升树（同一组特征）"</span>][<span class="dv">1</span>][d])), G.loc[G.day <span class="op">==</span> d, <span class="st">"y5"</span>]) <span class="cf">for</span> d <span class="kw">in</span> DEV])</span>
+<span id="cb18-10"><a href="#cb18-10" aria-hidden="true" tabindex="-1"></a><span class="co"># 测试日</span></span>
+<span id="cb18-11"><a href="#cb18-11" aria-hidden="true" tabindex="-1"></a>tr <span class="op">=</span> G.day.isin(DEV).to_numpy()<span class="op">;</span> te <span class="op">=</span> (G.day <span class="op">==</span> TEST).to_numpy()<span class="op">;</span> yte <span class="op">=</span> G.loc[te, <span class="st">"y5"</span>].to_numpy()</span>
+<span id="cb18-12"><a href="#cb18-12" aria-hidden="true" tabindex="-1"></a>P <span class="op">=</span> {}</span>
+<span id="cb18-13"><a href="#cb18-13" aria-hidden="true" tabindex="-1"></a>P[<span class="st">"只用数量不平衡（线性回归）"</span>] <span class="op">=</span> ols(G.loc[tr, [<span class="st">"imb1"</span>]], clip(G.loc[tr, <span class="st">"y5"</span>]))(G.loc[te, [<span class="st">"imb1"</span>]])</span>
+<span id="cb18-14"><a href="#cb18-14" aria-hidden="true" tabindex="-1"></a>_, P[<span class="st">"Lasso，基础特征 + 价差交互项"</span>] <span class="op">=</span> fit_test(lasso(<span class="fl">0.001</span>), XG0, G)</span>
+<span id="cb18-15"><a href="#cb18-15" aria-hidden="true" tabindex="-1"></a>lf, P[<span class="st">"Lasso，再加排队竞赛和去均值不平衡"</span>] <span class="op">=</span> fit_test(lasso(<span class="fl">0.001</span>), XG1, G)</span>
+<span id="cb18-16"><a href="#cb18-16" aria-hidden="true" tabindex="-1"></a>_, P[<span class="st">"梯度提升树（同一组特征）"</span>] <span class="op">=</span> fit_test(gbm(), XG1, G)</span>
+<span id="cb18-17"><a href="#cb18-17" aria-hidden="true" tabindex="-1"></a>P[<span class="st">"Lasso 和梯度提升树等权平均"</span>] <span class="op">=</span> <span class="fl">0.5</span> <span class="op">*</span> (zscore(P[<span class="st">"Lasso，再加排队竞赛和去均值不平衡"</span>]) <span class="op">+</span> zscore(P[<span class="st">"梯度提升树（同一组特征）"</span>]))</span>
+<span id="cb18-18"><a href="#cb18-18" aria-hidden="true" tabindex="-1"></a>rows <span class="op">=</span> []</span>
+<span id="cb18-19"><a href="#cb18-19" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> k_, (s_, _) <span class="kw">in</span> res.items():</span>
+<span id="cb18-20"><a href="#cb18-20" aria-hidden="true" tabindex="-1"></a>    rows.append([k_, <span class="st">" / "</span>.join(<span class="ss">f"</span><span class="sc">{</span>v<span class="sc">:.3f}</span><span class="ss">"</span> <span class="cf">for</span> v <span class="kw">in</span> s_), <span class="ss">f"</span><span class="sc">{</span>s_<span class="sc">.</span>mean()<span class="sc">:.3f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>ic(P[k_], yte)<span class="sc">:.3f}</span><span class="ss">"</span> <span class="cf">if</span> k_ <span class="kw">in</span> P <span class="cf">else</span> <span class="st">"–"</span>])</span>
+<span id="cb18-21"><a href="#cb18-21" aria-hidden="true" tabindex="-1"></a>rows.append([<span class="st">"Lasso 和梯度提升树等权平均"</span>, <span class="st">" / "</span>.join(<span class="ss">f"</span><span class="sc">{</span>v<span class="sc">:.3f}</span><span class="ss">"</span> <span class="cf">for</span> v <span class="kw">in</span> ens), <span class="ss">f"**</span><span class="sc">{</span>ens<span class="sc">.</span>mean()<span class="sc">:.3f}</span><span class="ss">**"</span>, <span class="ss">f"**</span><span class="sc">{</span>ic(P[<span class="st">'Lasso 和梯度提升树等权平均'</span>], yte)<span class="sc">:.3f}</span><span class="ss">**"</span>])</span>
+<span id="cb18-22"><a href="#cb18-22" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"模型"</span>, <span class="st">"开发期每天的 IC"</span>, <span class="st">"开发期平均"</span>, <span class="st">"测试日 IC"</span>], rows, [<span class="st">"l"</span>, <span class="st">"r"</span>, <span class="st">"r"</span>, <span class="st">"r"</span>])</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">模型</th>
+<th style="text-align: right;">开发期每天的 IC</th>
+<th style="text-align: right;">开发期平均</th>
+<th style="text-align: right;">测试日 IC</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">只用数量不平衡（线性回归）</td>
+<td style="text-align: right;">0.153 / 0.244 / 0.258 / 0.234</td>
+<td style="text-align: right;">0.222</td>
+<td style="text-align: right;">0.188</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">数量不平衡 + 笔数不平衡</td>
+<td style="text-align: right;">0.169 / 0.254 / 0.267 / 0.245</td>
+<td style="text-align: right;">0.234</td>
+<td style="text-align: right;">–</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">Lasso，基础特征 + 价差交互项</td>
+<td style="text-align: right;">0.210 / 0.256 / 0.262 / 0.274</td>
+<td style="text-align: right;">0.251</td>
+<td style="text-align: right;">0.241</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">Lasso，再加排队竞赛和去均值不平衡</td>
+<td style="text-align: right;">0.204 / 0.266 / 0.270 / 0.275</td>
+<td style="text-align: right;">0.254</td>
+<td style="text-align: right;">0.242</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">梯度提升树（同一组特征）</td>
+<td style="text-align: right;">0.191 / 0.271 / 0.278 / 0.272</td>
+<td style="text-align: right;">0.253</td>
+<td style="text-align: right;">0.243</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">Lasso 和梯度提升树等权平均</td>
+<td style="text-align: right;">0.202 / 0.274 / 0.280 / 0.280</td>
+<td style="text-align: right;"><strong>0.259</strong></td>
+<td style="text-align: right;"><strong>0.248</strong></td>
+</tr>
+</tbody>
+</table>
+<p><strong>显著性</strong>（测试日，按 60 秒切块的配对 bootstrap，IC 差的 95% 区间）：</p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb19"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb19-1"><a href="#cb19-1" aria-hidden="true" tabindex="-1"></a>base <span class="op">=</span> P[<span class="st">"只用数量不平衡（线性回归）"</span>]</span>
+<span id="cb19-2"><a href="#cb19-2" aria-hidden="true" tabindex="-1"></a>pairs <span class="op">=</span> [(<span class="st">"Lasso，再加排队竞赛和去均值不平衡"</span>, <span class="st">"只用数量不平衡（线性回归）"</span>), (<span class="st">"Lasso 和梯度提升树等权平均"</span>, <span class="st">"Lasso，再加排队竞赛和去均值不平衡"</span>),</span>
+<span id="cb19-3"><a href="#cb19-3" aria-hidden="true" tabindex="-1"></a>         (<span class="st">"梯度提升树（同一组特征）"</span>, <span class="st">"Lasso，再加排队竞赛和去均值不平衡"</span>), (<span class="st">"Lasso，再加排队竞赛和去均值不平衡"</span>, <span class="st">"Lasso，基础特征 + 价差交互项"</span>)]</span>
+<span id="cb19-4"><a href="#cb19-4" aria-hidden="true" tabindex="-1"></a>rows <span class="op">=</span> []</span>
+<span id="cb19-5"><a href="#cb19-5" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> a_, b_ <span class="kw">in</span> pairs:</span>
+<span id="cb19-6"><a href="#cb19-6" aria-hidden="true" tabindex="-1"></a>    lo, hi <span class="op">=</span> block_boot_diff(P[a_], P[b_], yte)</span>
+<span id="cb19-7"><a href="#cb19-7" aria-hidden="true" tabindex="-1"></a>    rows.append([<span class="ss">f"</span><span class="sc">{</span>a_<span class="sc">}</span><span class="ss"> − </span><span class="sc">{</span>b_<span class="sc">}</span><span class="ss">"</span>, <span class="ss">f"[</span><span class="sc">{</span>lo<span class="sc">:+.3f}</span><span class="ss">, </span><span class="sc">{</span>hi<span class="sc">:+.3f}</span><span class="ss">]"</span>, <span class="st">"显著"</span> <span class="cf">if</span> lo <span class="op">&gt;</span> <span class="dv">0</span> <span class="kw">or</span> hi <span class="op">&lt;</span> <span class="dv">0</span> <span class="cf">else</span> <span class="st">"不显著"</span>])</span>
+<span id="cb19-8"><a href="#cb19-8" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"比较"</span>, <span class="st">"95% 区间"</span>, <span class="st">"结论"</span>], rows, [<span class="st">"l"</span>, <span class="st">"r"</span>, <span class="st">"c"</span>])</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 30%">
+<col style="width: 30%">
+<col style="width: 38%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">比较</th>
+<th style="text-align: right;">95% 区间</th>
+<th style="text-align: center;">结论</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">Lasso，再加排队竞赛和去均值不平衡 − 只用数量不平衡（线性回归）</td>
+<td style="text-align: right;">[+0.040, +0.069]</td>
+<td style="text-align: center;">显著</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">Lasso 和梯度提升树等权平均 − Lasso，再加排队竞赛和去均值不平衡</td>
+<td style="text-align: right;">[+0.001, +0.011]</td>
+<td style="text-align: center;">显著</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">梯度提升树（同一组特征） − Lasso，再加排队竞赛和去均值不平衡</td>
+<td style="text-align: right;">[-0.008, +0.011]</td>
+<td style="text-align: center;">不显著</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">Lasso，再加排队竞赛和去均值不平衡 − Lasso，基础特征 + 价差交互项</td>
+<td style="text-align: right;">[-0.004, +0.008]</td>
+<td style="text-align: center;">不显著</td>
+</tr>
+</tbody>
+</table>
+<p><strong>怎么读</strong>：梯度提升树能自动学非线性和交互，却没赢过 Lasso，说明在这组特征上关系基本是线性可加的，提升来自特征本身，不是模型复杂度。</p>
+<p><strong>Lasso 保留的特征和系数</strong>（单位：特征每变化一个标准差，预测变化多少 tick）：</p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb20"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb20-1"><a href="#cb20-1" aria-hidden="true" tabindex="-1"></a>coef <span class="op">=</span> pd.Series(lf.model.coef_, index<span class="op">=</span>lf.cols)<span class="op">;</span> nz <span class="op">=</span> coef[coef <span class="op">!=</span> <span class="dv">0</span>].sort_values(key<span class="op">=</span><span class="bu">abs</span>, ascending<span class="op">=</span><span class="va">False</span>)</span>
+<span id="cb20-2"><a href="#cb20-2" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"保留了 </span><span class="sc">{</span><span class="bu">len</span>(nz)<span class="sc">}</span><span class="ss"> / </span><span class="sc">{</span><span class="bu">len</span>(coef)<span class="sc">}</span><span class="ss"> 个特征。系数最大的 10 个：</span><span class="ch">\n</span><span class="ss">"</span>)</span>
+<span id="cb20-3"><a href="#cb20-3" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"特征"</span>, <span class="st">"系数"</span>], [[k_, <span class="ss">f"</span><span class="sc">{</span>v<span class="sc">:+.4f}</span><span class="ss">"</span>] <span class="cf">for</span> k_, v <span class="kw">in</span> nz.head(<span class="dv">10</span>).items()], [<span class="st">"l"</span>, <span class="st">"r"</span>])</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<p>保留了 33 / 51 个特征。系数最大的 10 个：</p>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: left;">特征</th>
+<th style="text-align: right;">系数</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">norders_dm</td>
+<td style="text-align: right;">+0.0395</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">race_5s</td>
+<td style="text-align: right;">+0.0160</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">dmid_5s</td>
+<td style="text-align: right;">-0.0151</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">race_30s</td>
+<td style="text-align: right;">+0.0108</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">dmid_30s</td>
+<td style="text-align: right;">-0.0095</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">dmid_1s</td>
+<td style="text-align: right;">-0.0093</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">rem_back_5s_xS2</td>
+<td style="text-align: right;">+0.0055</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">spread2</td>
+<td style="text-align: right;">-0.0055</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">imb1_dm</td>
+<td style="text-align: right;">+0.0051</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">norders_imb_xS2</td>
+<td style="text-align: right;">-0.0050</td>
+</tr>
+</tbody>
+</table>
+<p><code>_xS2</code> 是”× 价差为 2 tick”的交互项：价差为 2 tick 时笔数不平衡的系数变小，因为这时下一步通常是有人往价差里挂单，谁先挂决定方向，队伍长度就不那么重要了。</p>
+</section>
+<section id="target-sampling" class="level2">
+<h2 class="anchored" data-anchor-id="target-sampling">3 目标和采样方式</h2>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb21"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb21-1"><a href="#cb21-1" aria-hidden="true" tabindex="-1"></a>rows <span class="op">=</span> []</span>
+<span id="cb21-2"><a href="#cb21-2" aria-hidden="true" tabindex="-1"></a>s_grid, _ <span class="op">=</span> lodo(lasso(<span class="fl">0.001</span>), XG1e, G)</span>
+<span id="cb21-3"><a href="#cb21-3" aria-hidden="true" tabindex="-1"></a>s_evt, _ <span class="op">=</span> lodo(lasso(<span class="fl">0.001</span>), XE1, E, XG1e, G)</span>
+<span id="cb21-4"><a href="#cb21-4" aria-hidden="true" tabindex="-1"></a>s_sm, _ <span class="op">=</span> lodo(lasso(<span class="fl">0.001</span>), XG0, G, y<span class="op">=</span><span class="st">"y_smooth"</span>, y_eval<span class="op">=</span><span class="st">"y5"</span>)</span>
+<span id="cb21-5"><a href="#cb21-5" aria-hidden="true" tabindex="-1"></a>s_10, _ <span class="op">=</span> lodo(lasso(<span class="fl">0.001</span>), XG0, G, y<span class="op">=</span><span class="st">"y10"</span>, y_eval<span class="op">=</span><span class="st">"y5"</span>)</span>
+<span id="cb21-6"><a href="#cb21-6" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"训练方式（评估统一在每秒网格上用 5 秒目标）"</span>, <span class="st">"开发期平均 IC"</span>],</span>
+<span id="cb21-7"><a href="#cb21-7" aria-hidden="true" tabindex="-1"></a>         [[<span class="st">"每秒网格训练（基准）"</span>, <span class="ss">f"</span><span class="sc">{</span>s_grid<span class="sc">.</span>mean()<span class="sc">:.3f}</span><span class="ss">"</span>], [<span class="st">"**按事件训练**（每个不同时间戳一个样本）"</span>, <span class="ss">f"**</span><span class="sc">{</span>s_evt<span class="sc">.</span>mean()<span class="sc">:.3f}</span><span class="ss">**"</span>],</span>
+<span id="cb21-8"><a href="#cb21-8" aria-hidden="true" tabindex="-1"></a>          [<span class="st">"用平滑目标训练（1/2/3/5/10 秒中点变化的平均）"</span>, <span class="ss">f"</span><span class="sc">{</span>s_sm<span class="sc">.</span>mean()<span class="sc">:.3f}</span><span class="ss">"</span>], [<span class="st">"用 10 秒目标训练"</span>, <span class="ss">f"</span><span class="sc">{</span>s_10<span class="sc">.</span>mean()<span class="sc">:.3f}</span><span class="ss">"</span>]], [<span class="st">"l"</span>, <span class="st">"r"</span>])</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: left;">训练方式（评估统一在每秒网格上用 5 秒目标）</th>
+<th style="text-align: right;">开发期平均 IC</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">每秒网格训练（基准）</td>
+<td style="text-align: right;">0.252</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;"><strong>按事件训练</strong>（每个不同时间戳一个样本）</td>
+<td style="text-align: right;"><strong>0.236</strong></td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">用平滑目标训练（1/2/3/5/10 秒中点变化的平均）</td>
+<td style="text-align: right;">0.251</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">用 10 秒目标训练</td>
+<td style="text-align: right;">0.250</td>
+</tr>
+</tbody>
+</table>
+<p>按事件训练更差：忙的时段被放大了，而评估和决策都按秒进行。这就是”采样就是加权”的实证。</p>
+<p><strong>换一个目标：下一次中点变化的方向</strong>（测试日，L1 正则的逻辑回归）：</p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb22"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb22-1"><a href="#cb22-1" aria-hidden="true" tabindex="-1"></a>mtr <span class="op">=</span> tr <span class="op">&amp;</span> (G.next_dir <span class="op">!=</span> <span class="dv">0</span>).to_numpy()<span class="op">;</span> mte <span class="op">=</span> te <span class="op">&amp;</span> (G.next_dir <span class="op">!=</span> <span class="dv">0</span>).to_numpy()</span>
+<span id="cb22-2"><a href="#cb22-2" aria-hidden="true" tabindex="-1"></a>rows <span class="op">=</span> []</span>
+<span id="cb22-3"><a href="#cb22-3" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> nm, Xd <span class="kw">in</span> [(<span class="st">"只用数量不平衡"</span>, G[[<span class="st">"imb1"</span>]]), (<span class="st">"全部特征"</span>, XG1)]:</span>
+<span id="cb22-4"><a href="#cb22-4" aria-hidden="true" tabindex="-1"></a>    pr <span class="op">=</span> l1_logistic(Xd[mtr], G.loc[mtr, <span class="st">"next_dir"</span>])(Xd[mte])<span class="op">;</span> yy <span class="op">=</span> G.loc[mte, <span class="st">"next_dir"</span>].to_numpy()</span>
+<span id="cb22-5"><a href="#cb22-5" aria-hidden="true" tabindex="-1"></a>    acc <span class="op">=</span> np.mean(np.where(pr <span class="op">&gt;</span> <span class="fl">0.5</span>, <span class="dv">1</span>, <span class="op">-</span><span class="dv">1</span>) <span class="op">==</span> yy)<span class="op">;</span> conf <span class="op">=</span> np.<span class="bu">abs</span>(pr <span class="op">-</span> <span class="fl">0.5</span>) <span class="op">&gt;</span> <span class="fl">0.3</span></span>
+<span id="cb22-6"><a href="#cb22-6" aria-hidden="true" tabindex="-1"></a>    rows.append([nm, <span class="ss">f"</span><span class="sc">{</span>roc_auc_score(yy, pr)<span class="sc">:.3f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>acc<span class="sc">:.1%}</span><span class="ss">"</span>,</span>
+<span id="cb22-7"><a href="#cb22-7" aria-hidden="true" tabindex="-1"></a>                 <span class="ss">f"</span><span class="sc">{</span>np<span class="sc">.</span>mean(np.where(pr[conf] <span class="op">&gt;</span> <span class="fl">0.5</span>, <span class="dv">1</span>, <span class="op">-</span><span class="dv">1</span>) <span class="op">==</span> yy[conf])<span class="sc">:.1%}</span><span class="ss">（</span><span class="sc">{</span>conf<span class="sc">.</span>mean()<span class="sc">:.1%}</span><span class="ss"> 的秒数）"</span> <span class="cf">if</span> conf.<span class="bu">any</span>() <span class="cf">else</span> <span class="st">"没有概率超过 0.8 的时刻"</span>])</span>
+<span id="cb22-8"><a href="#cb22-8" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"特征"</span>, <span class="st">"AUC"</span>, <span class="st">"准确率"</span>, <span class="st">"预测概率 &gt; 0.8 或 &lt; 0.2 时的准确率"</span>], rows, [<span class="st">"l"</span>, <span class="st">"r"</span>, <span class="st">"r"</span>, <span class="st">"l"</span>])</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: left;">特征</th>
+<th style="text-align: right;">AUC</th>
+<th style="text-align: right;">准确率</th>
+<th style="text-align: left;">预测概率 &gt; 0.8 或 &lt; 0.2 时的准确率</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">只用数量不平衡</td>
+<td style="text-align: right;">0.620</td>
+<td style="text-align: right;">57.6%</td>
+<td style="text-align: left;">没有概率超过 0.8 的时刻</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">全部特征</td>
+<td style="text-align: right;">0.662</td>
+<td style="text-align: right;">61.6%</td>
+<td style="text-align: left;">82.9%（5.0% 的秒数）</td>
+</tr>
+</tbody>
+</table>
+<p>这个目标更贴近做市商实际要做的决定：<strong>接下来哪一边会被打掉</strong>。</p>
+</section>
+<section id="能不能拿来交易" class="level2">
+<h2 class="anchored" data-anchor-id="能不能拿来交易">4 能不能拿来交易</h2>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb23"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb23-1"><a href="#cb23-1" aria-hidden="true" tabindex="-1"></a>pl <span class="op">=</span> P[<span class="st">"Lasso，再加排队竞赛和去均值不平衡"</span>]<span class="op">;</span> hs <span class="op">=</span> G.loc[te, <span class="st">"half_spread"</span>].to_numpy()</span>
+<span id="cb23-2"><a href="#cb23-2" aria-hidden="true" tabindex="-1"></a>rows <span class="op">=</span> []</span>
+<span id="cb23-3"><a href="#cb23-3" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> qq <span class="kw">in</span> [<span class="fl">0.9</span>, <span class="fl">0.99</span>, <span class="fl">0.999</span>]:</span>
+<span id="cb23-4"><a href="#cb23-4" aria-hidden="true" tabindex="-1"></a>    hi_ <span class="op">=</span> pl <span class="op">&gt;=</span> np.quantile(pl, qq)<span class="op">;</span> lo_ <span class="op">=</span> pl <span class="op">&lt;=</span> np.quantile(pl, <span class="dv">1</span> <span class="op">-</span> qq)</span>
+<span id="cb23-5"><a href="#cb23-5" aria-hidden="true" tabindex="-1"></a>    rows.append([<span class="ss">f"最强 / 最弱 </span><span class="sc">{</span><span class="dv">100</span> <span class="op">*</span> (<span class="dv">1</span> <span class="op">-</span> qq)<span class="sc">:.1f}</span><span class="ss">%"</span>, <span class="ss">f"</span><span class="sc">{</span>pl[hi_]<span class="sc">.</span>mean()<span class="sc">:+.3f}</span><span class="ss"> / </span><span class="sc">{</span>pl[lo_]<span class="sc">.</span>mean()<span class="sc">:+.3f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>yte[hi_]<span class="sc">.</span>mean()<span class="sc">:+.3f}</span><span class="ss"> / </span><span class="sc">{</span>yte[lo_]<span class="sc">.</span>mean()<span class="sc">:+.3f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>hs[hi_]<span class="sc">.</span>mean()<span class="sc">:.2f}</span><span class="ss">"</span>])</span>
+<span id="cb23-6"><a href="#cb23-6" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"测试日 Lasso 预测"</span>, <span class="st">"平均预测（tick）"</span>, <span class="st">"实际 5 秒变化（tick）"</span>, <span class="st">"平均半价差（tick）"</span>], rows)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">测试日 Lasso 预测</th>
+<th style="text-align: right;">平均预测（tick）</th>
+<th style="text-align: right;">实际 5 秒变化（tick）</th>
+<th style="text-align: right;">平均半价差（tick）</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">最强 / 最弱 10.0%</td>
+<td style="text-align: right;">+0.127 / -0.155</td>
+<td style="text-align: right;">+0.160 / -0.151</td>
+<td style="text-align: right;">0.50</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">最强 / 最弱 1.0%</td>
+<td style="text-align: right;">+0.190 / -0.230</td>
+<td style="text-align: right;">+0.228 / -0.226</td>
+<td style="text-align: right;">0.50</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">最强 / 最弱 0.1%</td>
+<td style="text-align: right;">+0.267 / -0.287</td>
+<td style="text-align: right;">-0.069 / -0.236</td>
+<td style="text-align: right;">0.50</td>
+</tr>
+</tbody>
+</table>
+<p>最强和最弱 1% 时刻的预测是准的、没有过度乐观（最极端的 0.1% 只有约 36 个样本，噪声很大），但仍覆盖不了半个价差。所以 5 秒信号的用法是<strong>调整报价</strong>（预测要涨就上调公允价值、买卖价一起上移），方向模型很有把握时<strong>撤掉即将被逆向选择的那一边</strong>。真正评估这样做能赚多少，要模拟挂单能不能成交、成交后价格往哪走，这取决于排队位置：这份数据有订单编号，排队位置是确定的，<a href="../../problems/lob-code-test/round2.html">第二轮</a>就做了这件事。</p>
+</section>
+<section id="还能怎么改按价值排序" class="level2">
+<h2 class="anchored" data-anchor-id="还能怎么改按价值排序">5 还能怎么改（按价值排序）</h2>
+<ol type="1">
+<li><strong>让 Part 1 输出逐单信息</strong>：笔数、队首单大小、事件类别。最大的一处提升，而且是从数据管道设计层面解决问题。</li>
+<li><strong>让目标贴近交易决策</strong>：做市需要的是”下一次哪边被打掉”，或”如果我的买单现在成交，5 秒后的 markout 是多少”。5 秒中点变化只是中间量。</li>
+<li><strong>借用结构化模型</strong>：Stoikov（2018）的 micro-price（给定不平衡和价差，未来中点的条件期望，本质是一张查找表）；Huang、Lehalle、Rosenbaum（2015）的 queue-reactive 模型（每档挂单、撤单、成交的到达率随队伍长度变化）。</li>
+<li><strong>处理不平稳</strong>：买方挂单结构性更多（不平衡均值 +0.17），减去过去 30 分钟均值略好；第一天明显更弱（消息最少），需要滚动重拟合或按活跃程度分体制。</li>
+<li><strong>评估要严谨</strong>：按天报告 IC、按块 bootstrap、训练和测试之间留间隔、测试日只用一次。</li>
+<li><strong>研究库的代码组织</strong>（题目明确说会评估）：<code>book/</code>（重建订单簿，附题目例子做单元测试和”永不交叉、数量不为负”的检查）、<code>features/</code>（特征注册表，每个特征都是只用 t 时刻之前数据的纯函数）、<code>targets/</code>、<code>sampling/</code>、<code>cv/</code>（按天分块）、<code>models/</code>、<code>report/</code>。Part 1 用 C++ 时，这个品种只有一百来个价位，可以用按 tick 下标的数组代替 <code>std::map</code>，再用 <code>unordered_map</code> 存每张订单。</li>
+</ol>
+</section>
+<section id="用-lasso-时怎样用到最好" class="level2">
+<h2 class="anchored" data-anchor-id="用-lasso-时怎样用到最好">6 用 Lasso 时怎样用到最好</h2>
+<ul>
+<li><strong>特征先标准化</strong>，否则不同量纲受到的惩罚不公平。</li>
+<li><strong>流量特征先做带符号的对数</strong> <span class="math inline">\mathrm{sign}(x)\log(1+|x|)</span>，压住厚尾。</li>
+<li><strong>训练目标截断</strong>（±3 tick），减少个别跳价的影响。</li>
+<li><strong>正则强度用按天分块的交叉验证来选</strong>，不能随机打乱后切分，否则同一分钟的样本会同时出现在训练和测试里。</li>
+<li><strong>交互项要自己构造</strong>：Lasso 只在给定的特征里做选择，不会自己生成”流量 × 状态”。</li>
+<li><strong>高度相关的特征</strong>（数量不平衡和笔数不平衡相关系数 0.88）Lasso 往往只留一个；想一起保留用 Elastic Net。</li>
+<li><strong>检查稳定性</strong>：每一折看哪些特征被选中、符号是否一致。</li>
+</ul>
+</section>
+<section id="换模型的话按这个顺序试" class="level2">
+<h2 class="anchored" data-anchor-id="换模型的话按这个顺序试">7 换模型的话，按这个顺序试</h2>
+<ol type="1">
+<li>Ridge、Elastic Net：成本最低的对照。</li>
+<li>按价差分体制的线性模型：1 tick 和 2 tick 各拟合一个。</li>
+<li>梯度提升树（可加单调约束，比如”笔数不平衡越大预测越高”）：这里和 Lasso 打平。</li>
+<li>Lasso 和树模型的平均：小而显著的提升。</li>
+<li>分类模型：下一次中点变化方向，或跌/平/涨三分类。</li>
+<li>结构化模型（micro-price 查找表、queue-reactive）当特征或基准。</li>
+<li>序列神经网络（DeepLOB 一类）：只有 5 天数据，不优先。瓶颈是数据量和特征设计，不是模型容量；树模型都没赢过 Lasso 就是证据。</li>
+</ol>
+<div class="oneliner">
+<p>在这份数据上，最强的信息是最优档的队列状态，尤其是挂单笔数的不平衡：价位消失按笔发生，同样的手数笔数越少越容易被吃空，所以我在 Part 1 里额外输出了逐单信息。在此之上加入”哪边的队伍先被吃空”和”价格刚动过之后的回撤”。Lasso 用按天分块的交叉验证选正则强度，测试日 IC 从 0.19 提高到 0.24；梯度提升树没赢过 Lasso，说明关系基本是线性的。每秒采样训练优于按事件训练。这个信号覆盖不了吃单成本，所以我会把它用在调整报价上，并单独训练一个下一次中点变动方向的模型，在最有把握时撤掉会被逆向选择的那一边。</p>
+</div>
+
+
+</section>
+</section>
+
+</main> <!-- /main -->
+<script id="quarto-html-after-body" type="application/javascript">
+  window.document.addEventListener("DOMContentLoaded", function (event) {
+    const icon = "";
+    const anchorJS = new window.AnchorJS();
+    anchorJS.options = {
+      placement: 'right',
+      icon: icon
+    };
+    anchorJS.add('.anchored');
+    const isCodeAnnotation = (el) => {
+      for (const clz of el.classList) {
+        if (clz.startsWith('code-annotation-')) {                     
+          return true;
+        }
+      }
+      return false;
+    }
+    const onCopySuccess = function(e) {
+      // button target
+      const button = e.trigger;
+      // don't keep focus
+      button.blur();
+      // flash "checked"
+      button.classList.add('code-copy-button-checked');
+      var currentTitle = button.getAttribute("title");
+      button.setAttribute("title", "已复制");
+      let tooltip;
+      if (window.bootstrap) {
+        button.setAttribute("data-bs-toggle", "tooltip");
+        button.setAttribute("data-bs-placement", "left");
+        button.setAttribute("data-bs-title", "已复制");
+        tooltip = new bootstrap.Tooltip(button, 
+          { trigger: "manual", 
+            customClass: "code-copy-button-tooltip",
+            offset: [0, -8]});
+        tooltip.show();    
+      }
+      setTimeout(function() {
+        if (tooltip) {
+          tooltip.hide();
+          button.removeAttribute("data-bs-title");
+          button.removeAttribute("data-bs-toggle");
+          button.removeAttribute("data-bs-placement");
+        }
+        button.setAttribute("title", currentTitle);
+        button.classList.remove('code-copy-button-checked');
+      }, 1000);
+      // clear code selection
+      e.clearSelection();
+    }
+    const getTextToCopy = function(trigger) {
+      const outerScaffold = trigger.parentElement.cloneNode(true);
+      const codeEl = outerScaffold.querySelector('code');
+      for (const childEl of codeEl.children) {
+        if (isCodeAnnotation(childEl)) {
+          childEl.remove();
+        }
+      }
+      return codeEl.innerText;
+    }
+    const clipboard = new window.ClipboardJS('.code-copy-button:not([data-in-quarto-modal])', {
+      text: getTextToCopy
+    });
+    clipboard.on('success', onCopySuccess);
+    if (window.document.getElementById('quarto-embedded-source-code-modal')) {
+      const clipboardModal = new window.ClipboardJS('.code-copy-button[data-in-quarto-modal]', {
+        text: getTextToCopy,
+        container: window.document.getElementById('quarto-embedded-source-code-modal')
+      });
+      clipboardModal.on('success', onCopySuccess);
+    }
+      var localhostRegex = new RegExp(/^(?:http|https):\/\/localhost\:?[0-9]*\//);
+      var mailtoRegex = new RegExp(/^mailto:/);
+        var filterRegex = new RegExp('/' + window.location.host + '/');
+      var isInternal = (href) => {
+          return filterRegex.test(href) || localhostRegex.test(href) || mailtoRegex.test(href);
+      }
+      // Inspect non-navigation links and adorn them if external
+      window.quartoDecorateExternalLinks = function (root) {
+     var links = (root || window.document).querySelectorAll('a[href]:not(.nav-link):not(.navbar-brand):not(.toc-action):not(.sidebar-link):not(.sidebar-item-toggle):not(.pagination-link):not(.no-external):not([aria-hidden]):not(.dropdown-item):not(.quarto-navigation-tool):not(.about-link)');
+      for (var i=0; i<links.length; i++) {
+        const link = links[i];
+        if (!isInternal(link.href)) {
+          // undo the damage that might have been done by quarto-nav.js in the case of
+          // links that we want to consider external
+          if (link.dataset.originalHref !== undefined) {
+            link.href = link.dataset.originalHref;
+          }
+          if (!link.classList.contains('no-external-icon')) {
+          }
+        }
+      }
+      };
+      window.quartoDecorateExternalLinks(window.document);
+    // Esc closes the popup (WCAG 1.4.13) and focus leaving both trigger and
+    // popup closes it (WCAG 2.4.11); tippy handles neither for interactive popups.
+    const hideOnEscAndFocusOut = {
+      name: 'hideOnEscAndFocusOut',
+      defaultValue: true,
+      fn(instance) {
+        const dismiss = () => {
+          // A show scheduled by the trigger delay would otherwise reopen it
+          instance.clearDelayTimeouts();
+          instance.hide();
+        };
+        const onKeyDown = (event) => {
+          if (event.key !== 'Escape') {
+            return;
+          }
+          // Keep Esc from also reaching page handlers (e.g. reveal.js overview),
+          // except an open reveal.js slide menu, which Esc should close too.
+          // The menu handles keys only when its keyboard option is on.
+          const menuHandlesEsc = window.Reveal?.getPlugin?.('menu')?.isOpen() &&
+            window.Reveal.getConfig().menu?.keyboard !== false;
+          if (!menuHandlesEsc) {
+            event.stopPropagation();
+          }
+          if (instance.popper.contains(window.document.activeElement)) {
+            // Disabled while refocusing so the focus trigger does not reopen it
+            instance.disable();
+            instance.reference.focus();
+            instance.enable();
+          }
+          dismiss();
+        };
+        const onFocusOut = (event) => {
+          const target = event.relatedTarget;
+          if (target && !instance.reference.contains(target) &&
+              !instance.popper.contains(target)) {
+            dismiss();
+          }
+        };
+        // On the trigger too: a click trigger (code-annotations: select) has no
+        // blur handling. Attached for the instance's lifetime so leaving the
+        // trigger also cancels a show still pending on the trigger delay.
+        instance.reference.addEventListener('focusout', onFocusOut);
+        return {
+          onShow() {
+            window.document.addEventListener('keydown', onKeyDown, true);
+            instance.popper.addEventListener('focusout', onFocusOut);
+          },
+          onHide() {
+            window.document.removeEventListener('keydown', onKeyDown, true);
+            instance.popper.removeEventListener('focusout', onFocusOut);
+          },
+          onDestroy() {
+            instance.reference.removeEventListener('focusout', onFocusOut);
+          },
+        };
+      },
+    };
+    function tippyHover(el, contentFn, onTriggerFn, onUntriggerFn) {
+      const config = {
+        allowHTML: true,
+        maxWidth: 500,
+        delay: 100,
+        arrow: false,
+        appendTo: function(el) {
+            return el.parentElement;
+        },
+        interactive: true,
+        interactiveBorder: 10,
+        theme: 'quarto',
+        placement: 'bottom-start',
+        plugins: [hideOnEscAndFocusOut],
+      };
+      if (contentFn) {
+        config.content = contentFn;
+      }
+      if (onTriggerFn) {
+        config.onTrigger = onTriggerFn;
+      }
+      if (onUntriggerFn) {
+        config.onUntrigger = onUntriggerFn;
+      }
+      window.tippy(el, config); 
+    }
+    const noterefs = window.document.querySelectorAll('a[role="doc-noteref"]');
+    for (var i=0; i<noterefs.length; i++) {
+      const ref = noterefs[i];
+      tippyHover(ref, function() {
+        // use id or data attribute instead here
+        let href = ref.getAttribute('data-footnote-href') || ref.getAttribute('href');
+        try { href = new URL(href).hash; } catch {}
+        const id = href.replace(/^#\/?/, "");
+        const note = window.document.getElementById(id);
+        if (note) {
+          return note.innerHTML;
+        } else {
+          return "";
+        }
+      });
+    }
+    const xrefs = window.document.querySelectorAll('a.quarto-xref');
+    const processXRef = (id, note) => {
+      // Strip column container classes
+      const stripColumnClz = (el) => {
+        el.classList.remove("page-full", "page-columns");
+        if (el.children) {
+          for (const child of el.children) {
+            stripColumnClz(child);
+          }
+        }
+      }
+      stripColumnClz(note)
+      if (id === null || id.startsWith('sec-')) {
+        // Special case sections, only their first couple elements
+        const container = document.createElement("div");
+        if (note.children && note.children.length > 2) {
+          container.appendChild(note.children[0].cloneNode(true));
+          for (let i = 1; i < note.children.length; i++) {
+            const child = note.children[i];
+            if (child.tagName === "P" && child.innerText === "") {
+              continue;
+            } else {
+              container.appendChild(child.cloneNode(true));
+              break;
+            }
+          }
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(container);
+          }
+          return container.innerHTML
+        } else {
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(note);
+          }
+          return note.innerHTML;
+        }
+      } else {
+        // Remove any anchor links if they are present
+        const anchorLink = note.querySelector('a.anchorjs-link');
+        if (anchorLink) {
+          anchorLink.remove();
+        }
+        if (window.Quarto?.typesetMath) {
+          window.Quarto.typesetMath(note);
+        }
+        if (note.classList.contains("callout")) {
+          return note.outerHTML;
+        } else {
+          return note.innerHTML;
+        }
+      }
+    }
+    for (var i=0; i<xrefs.length; i++) {
+      const xref = xrefs[i];
+      tippyHover(xref, undefined, function(instance) {
+        instance.disable();
+        let url = xref.getAttribute('href');
+        let hash = undefined; 
+        if (url.startsWith('#')) {
+          hash = url;
+        } else {
+          try { hash = new URL(url).hash; } catch {}
+        }
+        if (hash) {
+          const id = hash.replace(/^#\/?/, "");
+          const note = window.document.getElementById(id);
+          if (note !== null) {
+            try {
+              const html = processXRef(id, note.cloneNode(true));
+              instance.setContent(html);
+            } finally {
+              instance.enable();
+              instance.show();
+            }
+          } else {
+            // See if we can fetch this
+            fetch(url.split('#')[0])
+            .then(res => res.text())
+            .then(html => {
+              const parser = new DOMParser();
+              const htmlDoc = parser.parseFromString(html, "text/html");
+              const note = htmlDoc.getElementById(id);
+              if (note !== null) {
+                const html = processXRef(id, note);
+                instance.setContent(html);
+              } 
+            }).finally(() => {
+              instance.enable();
+              instance.show();
+            });
+          }
+        } else {
+          // See if we can fetch a full url (with no hash to target)
+          // This is a special case and we should probably do some content thinning / targeting
+          fetch(url)
+          .then(res => res.text())
+          .then(html => {
+            const parser = new DOMParser();
+            const htmlDoc = parser.parseFromString(html, "text/html");
+            const note = htmlDoc.querySelector('main.content');
+            if (note !== null) {
+              // This should only happen for chapter cross references
+              // (since there is no id in the URL)
+              // remove the first header
+              if (note.children.length > 0 && note.children[0].tagName === "HEADER") {
+                note.children[0].remove();
+              }
+              const html = processXRef(null, note);
+              instance.setContent(html);
+            } 
+          }).finally(() => {
+            instance.enable();
+            instance.show();
+          });
+        }
+      }, function(instance) {
+      });
+    }
+        let selectedAnnoteEl;
+        const selectorForAnnotation = ( cell, annotation) => {
+          let cellAttr = 'data-code-cell="' + cell + '"';
+          let lineAttr = 'data-code-annotation="' +  annotation + '"';
+          const selector = 'span[' + cellAttr + '][' + lineAttr + ']';
+          return selector;
+        }
+        const selectCodeLines = (annoteEl) => {
+          const doc = window.document;
+          const targetCell = annoteEl.getAttribute("data-target-cell");
+          const targetAnnotation = annoteEl.getAttribute("data-target-annotation");
+          const annoteSpan = window.document.querySelector(selectorForAnnotation(targetCell, targetAnnotation));
+          const lines = annoteSpan.getAttribute("data-code-lines").split(",");
+          const lineIds = lines.map((line) => {
+            return targetCell + "-" + line;
+          })
+          // Each band is positioned against its own containing block, which is
+          // not the offsetParent of the lines, so place it from client rects.
+          const placeBand = (band, firstEl, lastEl, codeBlock) => {
+            const container = band.offsetParent;
+            if (container === null) {
+              return;
+            }
+            const containerRect = container.getBoundingClientRect();
+            // Reveal.js scales slides with a transform, so convert client
+            // pixels back to the CSS pixels of the container.
+            const scale = containerRect.height / container.offsetHeight || 1;
+            const firstRect = firstEl.getBoundingClientRect();
+            const lastRect = lastEl.getBoundingClientRect();
+            const top = (firstRect.top - containerRect.top) / scale - container.clientTop + container.scrollTop;
+            const height = (lastRect.bottom - firstRect.top) / scale;
+            band.style.top = top - 2 + "px";
+            band.style.height = height + 4 + "px";
+            if (codeBlock) {
+              // Without the copy button wrapper, the containing block is wider
+              // than the code block, so span the code block explicitly.
+              const blockRect = codeBlock.getBoundingClientRect();
+              band.style.left = (blockRect.left - containerRect.left) / scale - container.clientLeft + container.scrollLeft + "px";
+              band.style.width = blockRect.width / scale + "px";
+            }
+          };
+          if (lineIds.length > 0) {
+            const el = window.document.getElementById(lineIds[0]);
+            const lastEl = window.document.getElementById(lineIds[lineIds.length - 1]);
+            const parent = el.parentElement.parentElement;
+            // cook up a div (if necessary) and position it
+            let div = window.document.getElementById("code-annotation-line-highlight");
+            if (div === null) {
+              div = window.document.createElement("div");
+              div.setAttribute("id", "code-annotation-line-highlight");
+              div.style.position = 'absolute';
+              parent.appendChild(div);
+            }
+            placeBand(div, el, lastEl, parent.closest("div.sourceCode") || parent);
+            let gutterDiv = window.document.getElementById("code-annotation-line-highlight-gutter");
+            if (gutterDiv === null) {
+              gutterDiv = window.document.createElement("div");
+              gutterDiv.setAttribute("id", "code-annotation-line-highlight-gutter");
+              gutterDiv.style.position = 'absolute';
+              const codeCell = window.document.getElementById(targetCell);
+              const gutter = codeCell.querySelector('.code-annotation-gutter');
+              gutter.appendChild(gutterDiv);
+            }
+            placeBand(gutterDiv, el, lastEl);
+            selectedAnnoteEl = annoteEl;
+          }
+        };
+        const unselectCodeLines = () => {
+          const elementsIds = ["code-annotation-line-highlight", "code-annotation-line-highlight-gutter"];
+          elementsIds.forEach((elId) => {
+            const div = window.document.getElementById(elId);
+            if (div) {
+              div.remove();
+            }
+          });
+          selectedAnnoteEl = undefined;
+        };
+          // Handle positioning of the toggle
+      window.addEventListener(
+        "resize",
+        throttle(() => {
+          elRect = undefined;
+          if (selectedAnnoteEl) {
+            selectCodeLines(selectedAnnoteEl);
+          }
+        }, 10)
+      );
+      function throttle(fn, ms) {
+      let throttle = false;
+      let timer;
+        return (...args) => {
+          if(!throttle) { // first call gets through
+              fn.apply(this, args);
+              throttle = true;
+          } else { // all the others get throttled
+              if(timer) clearTimeout(timer); // cancel #2
+              timer = setTimeout(() => {
+                fn.apply(this, args);
+                timer = throttle = false;
+              }, ms);
+          }
+        };
+      }
+        // Attach click handler to the DT
+        const annoteDls = window.document.querySelectorAll('dt[data-target-cell]');
+        for (const annoteDlNode of annoteDls) {
+          annoteDlNode.addEventListener('click', (event) => {
+            const clickedEl = event.target;
+            if (clickedEl !== selectedAnnoteEl) {
+              unselectCodeLines();
+              const activeEl = window.document.querySelector('dt[data-target-cell].code-annotation-active');
+              if (activeEl) {
+                activeEl.classList.remove('code-annotation-active');
+              }
+              selectCodeLines(clickedEl);
+              clickedEl.classList.add('code-annotation-active');
+            } else {
+              // Unselect the line
+              unselectCodeLines();
+              clickedEl.classList.remove('code-annotation-active');
+            }
+          });
+        }
+    const findCites = (el) => {
+      const parentEl = el.parentElement;
+      if (parentEl) {
+        const cites = parentEl.dataset.cites;
+        if (cites) {
+          return {
+            el,
+            cites: cites.split(' ')
+          };
+        } else {
+          return findCites(el.parentElement)
+        }
+      } else {
+        return undefined;
+      }
+    };
+    var bibliorefs = window.document.querySelectorAll('a[role="doc-biblioref"]');
+    for (var i=0; i<bibliorefs.length; i++) {
+      const ref = bibliorefs[i];
+      const citeInfo = findCites(ref);
+      if (citeInfo) {
+        tippyHover(citeInfo.el, function() {
+          var popup = window.document.createElement('div');
+          citeInfo.cites.forEach(function(cite) {
+            var citeDiv = window.document.createElement('div');
+            citeDiv.classList.add('hanging-indent');
+            citeDiv.classList.add('csl-entry');
+            var biblioDiv = window.document.getElementById('ref-' + cite);
+            if (biblioDiv) {
+              citeDiv.innerHTML = biblioDiv.innerHTML;
+            }
+            popup.appendChild(citeDiv);
+          });
+          return popup.innerHTML;
+        });
+      }
+    }
+  });
+  </script>
+  <script type="application/javascript">
+  window.quartoScrollableRegionsLabels = {"code":"可滚动的代码","output":"可滚动的输出"};
+  </script>
+<nav class="page-navigation" aria-label="页面">
+  <div class="nav-page nav-page-previous">
+      <a href="../../problems/lob-code-test/eda.html" class="pagination-link" aria-label="数据全貌（EDA）">
+        <i class="bi bi-arrow-left-short"></i> <span class="nav-page-text">数据全貌（EDA）</span>
+      </a>          
+  </div>
+  <div class="nav-page nav-page-next">
+      <a href="../../problems/lob-code-test/round2.html" class="pagination-link" aria-label="第二轮：成交时刻 + markout">
+        <span class="nav-page-text">第二轮：成交时刻 + markout</span> <i class="bi bi-arrow-right-short"></i>
+      </a>
+  </div>
+</nav>
+</div> <!-- /content -->
+
+
+
+
+<script src="../../site_libs/quarto-html/zenscroll-min.js"></script>
+</body></html>

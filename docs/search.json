@@ -1,0 +1,1176 @@
+[
+  {
+    "objectID": "problems/uniform-resampler/index.html",
+    "href": "problems/uniform-resampler/index.html",
+    "title": "均匀重采样 UniformResampler",
+    "section": "",
+    "text": "Suppose you have an unknown probability distribution supported on a finite interval, and you receive one sample from this distribution at a time. Implement a class called UniformResampler that accepts or rejects each incoming sample with some probability p in [0, 1], such that the distribution of the retained samples converges to a uniform distribution as the number of samples increases.\nNote that: Your space is limited (O(k), k &lt;&lt; N)\n\n题意用大白话说一遍。 有一条数据流，每次来一个数，这些数落在一个有限区间里，但它们服从什么分布你不知道。每来一个数，你当场决定留下还是丢掉（可以掷骰子决定）。要求是：数据越来越多时，被留下的那些数看起来越来越像均匀分布。内存只能用 O(k)，k 远小于样本总数 N，所以存不下历史数据。\n动手之前值得问清的四件事（面试官的追问大多从这里来）：\n\n区间 [a,b] 是已知的吗？下面先假设已知，未知的情况见追问。\n“收敛到均匀”指什么：留下的那一堆整体均匀，还是每个留下的样本都独立地服从均匀分布？两种理解对应两种解法，见追问。\n样本独立同分布吗？分布会不会随时间变？\n留下的比例（吞吐率）重要吗？\n\n符号表。 这一页只用下面这些符号，第一次出现的地方都会再解释一遍。全页只用一个例子：区间是 [0,1]，未知分布的密度是 f(x)=(1+3x)/2.5，越往右越密（左端 0.4，右端 1.6，右边的样本是左边的 4 倍）。\n\n\n\n\n\n\n\n\n符号\n是什么\n在例子里\n\n\n\n\n[a,b]，L=b-a\n样本所在的区间和它的长度\n[0,1]，L=1\n\n\nf(x)\n未知分布的密度：曲线越高，样本越容易落在那里；曲线下总面积是 1\n(1+3x)/2.5\n\n\nN\n到目前为止一共来了多少个样本\n1 万到 1000 万\n\n\nk，h=L/k\n把区间等分成 k 个格子，每格宽 h\n常用 k=20，h=0.05\n\n\nP_j\n第 j 格的真实概率：一个样本落进这格的可能性，也就是这格里 f 曲线下的面积\nk=20 时最左一格 0.0215\n\n\nn_j，n_{\\min}\n第 j 格实际数到的样本个数；所有格子里最小的那个计数\n\n\n\np_j\n落在第 j 格的样本被留下的概率\nn_{\\min}/n_j\n\n\n接受率（吞吐率）\n每来一个样本，平均留下几个\n约 0.43\n\n\nTV\n总变差距离：留下的分布和均匀分布相比，有多少概率质量放错了地方。0 表示完全一样\n\n\n\nKS\n两条累积分布曲线之间最大的竖直差距\n\n\n\n\n\n\n\n\n\n\n提示30 秒答案\n\n\n\n把区间等分成 k 格，每格记一个计数。来一个样本：先给它所在格子 j 的计数加 1，再以概率 p_j=n_{\\min}/n_j 留下它。内存是 k 个计数，O(k)；维护最小值的技巧让每个样本摊还 O(1)。格子数取 N^{1/3} 量级，并保证最稀的格子至少有一两百个样本。",
+    "crumbs": [
+      "1 · 均匀重采样",
+      "主讲义"
+    ]
+  },
+  {
+    "objectID": "problems/uniform-resampler/index.html#题干先问清的问题符号表",
+    "href": "problems/uniform-resampler/index.html#题干先问清的问题符号表",
+    "title": "均匀重采样 UniformResampler",
+    "section": "",
+    "text": "Suppose you have an unknown probability distribution supported on a finite interval, and you receive one sample from this distribution at a time. Implement a class called UniformResampler that accepts or rejects each incoming sample with some probability p in [0, 1], such that the distribution of the retained samples converges to a uniform distribution as the number of samples increases.\nNote that: Your space is limited (O(k), k &lt;&lt; N)\n\n题意用大白话说一遍。 有一条数据流，每次来一个数，这些数落在一个有限区间里，但它们服从什么分布你不知道。每来一个数，你当场决定留下还是丢掉（可以掷骰子决定）。要求是：数据越来越多时，被留下的那些数看起来越来越像均匀分布。内存只能用 O(k)，k 远小于样本总数 N，所以存不下历史数据。\n动手之前值得问清的四件事（面试官的追问大多从这里来）：\n\n区间 [a,b] 是已知的吗？下面先假设已知，未知的情况见追问。\n“收敛到均匀”指什么：留下的那一堆整体均匀，还是每个留下的样本都独立地服从均匀分布？两种理解对应两种解法，见追问。\n样本独立同分布吗？分布会不会随时间变？\n留下的比例（吞吐率）重要吗？\n\n符号表。 这一页只用下面这些符号，第一次出现的地方都会再解释一遍。全页只用一个例子：区间是 [0,1]，未知分布的密度是 f(x)=(1+3x)/2.5，越往右越密（左端 0.4，右端 1.6，右边的样本是左边的 4 倍）。\n\n\n\n\n\n\n\n\n符号\n是什么\n在例子里\n\n\n\n\n[a,b]，L=b-a\n样本所在的区间和它的长度\n[0,1]，L=1\n\n\nf(x)\n未知分布的密度：曲线越高，样本越容易落在那里；曲线下总面积是 1\n(1+3x)/2.5\n\n\nN\n到目前为止一共来了多少个样本\n1 万到 1000 万\n\n\nk，h=L/k\n把区间等分成 k 个格子，每格宽 h\n常用 k=20，h=0.05\n\n\nP_j\n第 j 格的真实概率：一个样本落进这格的可能性，也就是这格里 f 曲线下的面积\nk=20 时最左一格 0.0215\n\n\nn_j，n_{\\min}\n第 j 格实际数到的样本个数；所有格子里最小的那个计数\n\n\n\np_j\n落在第 j 格的样本被留下的概率\nn_{\\min}/n_j\n\n\n接受率（吞吐率）\n每来一个样本，平均留下几个\n约 0.43\n\n\nTV\n总变差距离：留下的分布和均匀分布相比，有多少概率质量放错了地方。0 表示完全一样\n\n\n\nKS\n两条累积分布曲线之间最大的竖直差距\n\n\n\n\n\n\n\n\n\n\n提示30 秒答案\n\n\n\n把区间等分成 k 格，每格记一个计数。来一个样本：先给它所在格子 j 的计数加 1，再以概率 p_j=n_{\\min}/n_j 留下它。内存是 k 个计数，O(k)；维护最小值的技巧让每个样本摊还 O(1)。格子数取 N^{1/3} 量级，并保证最稀的格子至少有一两百个样本。",
+    "crumbs": [
+      "1 · 均匀重采样",
+      "主讲义"
+    ]
+  },
+  {
+    "objectID": "problems/uniform-resampler/index.html#最小的例子两个格子",
+    "href": "problems/uniform-resampler/index.html#最小的例子两个格子",
+    "title": "均匀重采样 UniformResampler",
+    "section": "1 最小的例子：两个格子",
+    "text": "1 最小的例子：两个格子\n假设 25% 的样本落在左半边，75% 落在右半边。我们想让留下的样本左右各一半。\n\n\n\n\n来的比例\n留下的概率\n留下的比例\n\n\n\n\n左半边\n25%\n1\n25% × 1 = 25%\n\n\n右半边\n75%\n1/3\n75% × 1/3 = 25%\n\n\n\n左右相等，目的达到，总共留下 50%。\n还能留得更多吗？ 想让右边多留，左边也得跟着多留才能保持相等，但左边已经全留了，没法再多。所以最稀的那个区域决定了整体能留多少：它的样本只能全留，其他区域都得向它看齐。\n换成计数，四个格子。 来了 100 个样本，四格的计数是 [10, 20, 30, 40]，最小的是 10：\n\n\n\n格子\n计数 n_j\n留下概率 p_j=10/n_j\n期望留下几个\n\n\n\n\n1\n10\n1\n10\n\n\n2\n20\n1/2\n10\n\n\n3\n30\n1/3\n10\n\n\n4\n40\n1/4\n10\n\n\n\n每格都留下 10 个，共 40 个，接受率 40%。整道题的核心就是这张表，剩下的内容都在回答三个问题：它为什么对，哪里会不对，格子该分多细。",
+    "crumbs": [
+      "1 · 均匀重采样",
+      "主讲义"
+    ]
+  },
+  {
+    "objectID": "problems/uniform-resampler/index.html#一张图讲完原理",
+    "href": "problems/uniform-resampler/index.html#一张图讲完原理",
+    "title": "均匀重采样 UniformResampler",
+    "section": "2 一张图讲完原理",
+    "text": "2 一张图讲完原理\n下面这张图把”密度”“留下的概率”“接受率上限”“拒绝采样”放在一起。先看图，再一步步读。\n\n\n看代码\nxs = np.linspace(0, 1, 400)\nfig, ax = ps.small((6.6, 3.8))\nax.fill_between(xs, 0, 0.4, color=ps.BLUE, alpha=0.22, lw=0)\nax.fill_between(xs, 0.4, f(xs), color=ps.ORANGE, alpha=0.20, lw=0)\nax.plot(xs, f(xs), color=ps.TEXT, lw=2)\nax.axhline(0.4, color=ps.BLUE, lw=2, ls=\"--\")\nx0, w = 0.70, 0.022\nax.add_patch(plt.Rectangle((x0 - w/2, 0), w, 0.4, color=ps.BLUE, alpha=0.85, lw=0))\nax.add_patch(plt.Rectangle((x0 - w/2, 0.4), w, f(x0) - 0.4, color=ps.ORANGE, alpha=0.85, lw=0))\nax.annotate(f\"x = 0.7 处的一根竖条\\n来的 ∝ f = {f(x0):.2f}，留下的 ∝ 0.4\\np = 0.4 / {f(x0):.2f} = {0.4/f(x0):.2f}\",\n            xy=(x0, 0.85), xytext=(0.30, 1.30), fontsize=9.5, color=ps.TEXT,\n            arrowprops=dict(arrowstyle=\"-&gt;\", color=ps.TEXT2, lw=1))\nax.text(0.03, 0.17, \"留下：面积 = L × min f = 0.40\", color=\"#1b64be\", fontsize=10)\nax.text(0.55, 0.52, \"丢掉：面积 = 1 − 0.40 = 0.60\", color=\"#b8501c\", fontsize=10)\nax.text(0.80, 1.47, \"f(x) = (1+3x)/2.5\", color=ps.TEXT, fontsize=10)\nax.text(1.01, 0.4, \"min f = 0.4\", color=\"#1b64be\", fontsize=9.5, va=\"center\")\nax.set_xlim(0, 1.0); ax.set_ylim(0, 1.7)\nax.set_xlabel(\"x\"); ax.set_ylabel(\"密度\")\nplt.show()\n\n\n\n\n\n\n\n\n图 1: 黑线是数据的密度 f(x)。按 p = min f / f 筛选，相当于把每根竖条都削到虚线的高度：蓝色部分留下，橙色部分丢掉。\n\n\n\n\n\n第 1 步：面积就是概率。 把区间切成很多根很细的竖条。一个样本落在 x 附近那根竖条里的概率，等于竖条的面积：高 f(x) 乘宽 dx。所有竖条的面积加起来是 1，因为样本总得落在某个地方。\n第 2 步：留下样本的分布是什么。 落在 x 附近的样本，以概率 p(x) 留下。所以”落在那里并且被留下”的概率是 f(x)\\,p(x)\\,dx：相当于把这根竖条从高度 f(x) 削到 f(x)p(x)。只看留下的样本，它们的分布就是削完以后的形状，再除以削完后的总面积（让总面积重新等于 1）：\ng(x)=\\frac{f(x)\\,p(x)}{\\int f(y)\\,p(y)\\,dy}\n分母里的积分 \\int f\\,p\\,dy 没有任何神秘的地方：它就是把所有削完的竖条面积加起来，也就是”一个样本被留下的总概率”，即接受率。\n第 3 步：要均匀，就把所有竖条削到同一高度 c。 均匀分布的密度是一条水平线，所以削完的形状必须是水平线：f(x)p(x)=c，也就是\np(x)=\\frac{c}{f(x)}\n密的地方多丢，稀的地方多留。图里 x=0.7 那根竖条，来的高度是 1.24，要削到 0.4，所以留下的概率是 0.4/1.24=0.32。\n第 4 步：c 最大能取多少。 “留下”只能削，不能补：概率不能超过 1，所以 p(x)=c/f(x)\\le1，也就是 c\\le f(x) 对每个 x 都成立。最矮的那根竖条决定上限：c\\le\\min f。\n第 5 步：接受率就是蓝色矩形的面积。 削完后是一个高 c、宽 L 的矩形，面积是 c\\cdot L：\n\\text{接受率}=\\int f\\,p\\,dx=c\\cdot L\\ \\le\\ L\\cdot\\min f\n在例子里 \\min f=0.4、L=1，上限是 0.40。这个结论对任何”只靠留或丢、要得到精确均匀”的方法都成立，因为谁都不能把最矮的竖条补高。取 c=\\min f 就正好达到上限，所以这是最优的。\n第 6 步：这就是拒绝采样。 教科书里的拒绝采样（rejection sampling）是这样的：想从目标分布 g 抽样，但只会从另一个”提议分布” f 抽；先把 f 整体放大 M 倍，让 Mf\\ge g 处处成立（放大后的曲线罩住目标），从 f 抽一个 x，以概率 g(x)/(Mf(x)) 接受。接受率是 1/M。套到本题：\n\n\n\n\n\n\n\n\n\n教科书拒绝采样\n本题\n\n\n\n\n目标 g\n任意\n均匀，g=1/L\n\n\n提议 f\n自己挑一个好抽的，公式已知\n数据流本身，公式未知\n\n\n怎么拿到候选\n想抽多少抽多少\n只能被动地一个个接收\n\n\n放大倍数 M\n事先算好\n最小取 1/(L\\min f)，但 \\min f 只能边看边估\n\n\n接受概率\ng/(Mf)\n代入得 \\min f/f，就是上面的 p\n\n\n\n最后一行说明两条路得到同一个答案。真正的难点只在于 f 不知道。",
+    "crumbs": [
+      "1 · 均匀重采样",
+      "主讲义"
+    ]
+  },
+  {
+    "objectID": "problems/uniform-resampler/index.html#f-不知道用直方图去估它",
+    "href": "problems/uniform-resampler/index.html#f-不知道用直方图去估它",
+    "title": "均匀重采样 UniformResampler",
+    "section": "3 f 不知道：用直方图去估它",
+    "text": "3 f 不知道：用直方图去估它\n思路。 把区间分成 k 个等宽格子，数每格来过几个样本。第 j 格的计数 n_j 大约是 N\\cdot P_j，而 P_j 约等于”这一格的平均高度 × 格宽 h“。所以这一格的密度大约是\nf_j\\approx\\frac{n_j}{N\\,h},\\qquad \\min f\\approx\\frac{n_{\\min}}{N\\,h}\n代进 p=\\min f/f，分子分母里的 N 和 h 都约掉了：\np_j=\\frac{n_{\\min}}{n_j}\n这就是为什么代码里既不需要知道 N，也不需要做归一化：只要 k 个计数。\n数据一行行进来时长什么样。 用 k=4、从头开始喂样本。u 是那一刻掷出的 [0,1) 均匀随机数，u &lt; p 就留下：\n\n看代码\nsrc = random.Random(0)\nrs = UniformResampler(0.0, 1.0, 4, seed=1)\nshadow = random.Random(1)                      # 和 rs 内部用同一个种子，用来读出那一刻的 u\nrows, first_open = [], None\nfor i in range(1, 200):\n    x = sample_skewed(src)\n    keep = rs.offer(x)\n    u = shadow.random()\n    j = rs._bin(x)\n    p = rs.min_count / rs.counts[j]\n    if first_open is None and rs.min_count &gt; 0:\n        first_open = i\n    if i &lt;= 5 or (first_open is not None and i &lt; first_open + 8):\n        if i &gt; 5 and first_open == i:\n            rows.append([\"…\", \"\", \"\", \"（中间省略：第 0 格迟迟等不到样本）\", \"\", \"\", \"\", \"\"])\n        rows.append([i, f\"{x:.3f}\", j, str(rs.counts), rs.min_count, f\"{p:.2f}\", f\"{u:.2f}\", \"留\" if keep else \"丢\"])\n    if first_open is not None and i &gt;= first_open + 7:\n        break\nnb.table([\"第几个\", \"x\", \"格子 j\", \"计数（加完之后）\", \"n_min\", \"p = n_min/n_j\", \"u\", \"决定\"], rows,\n         [\"r\", \"r\", \"r\", \"l\", \"r\", \"r\", \"r\", \"c\"])\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n第几个\nx\n格子 j\n计数（加完之后）\nn_min\np = n_min/n_j\nu\n决定\n\n\n\n\n1\n0.899\n3\n[0, 0, 0, 1]\n0\n0.00\n0.13\n丢\n\n\n2\n0.839\n3\n[0, 0, 0, 2]\n0\n0.00\n0.85\n丢\n\n\n3\n0.568\n2\n[0, 0, 1, 2]\n0\n0.00\n0.76\n丢\n\n\n4\n0.403\n1\n[0, 1, 1, 2]\n0\n0.00\n0.26\n丢\n\n\n5\n0.648\n2\n[0, 1, 2, 2]\n0\n0.00\n0.50\n丢\n\n\n…\n\n\n（中间省略：第 0 格迟迟等不到样本）\n\n\n\n\n\n\n26\n0.195\n0\n[1, 5, 8, 12]\n1\n1.00\n0.42\n留\n\n\n27\n0.580\n2\n[1, 5, 9, 12]\n1\n0.11\n0.03\n留\n\n\n28\n0.729\n2\n[1, 5, 10, 12]\n1\n0.10\n0.22\n丢\n\n\n29\n0.944\n3\n[1, 5, 10, 13]\n1\n0.08\n0.44\n丢\n\n\n30\n0.979\n3\n[1, 5, 10, 14]\n1\n0.07\n0.50\n丢\n\n\n31\n0.619\n2\n[1, 5, 11, 14]\n1\n0.09\n0.23\n丢\n\n\n32\n0.913\n3\n[1, 5, 11, 15]\n1\n0.07\n0.23\n丢\n\n\n33\n0.405\n1\n[1, 6, 11, 15]\n1\n0.17\n0.22\n丢\n\n\n\n前面的样本全被丢掉，因为第 0 格（最稀的那一格）还一个样本都没见过，n_{\\min}=0，p=0。这叫冷启动保护：还没见过的区域，我们没法替它保留名额。第 26 个样本终于落进第 0 格，四个格子都见过样本，n_{\\min} 变成 1，从这里开始才有留下的可能，而且落在最稀那格的样本 p=1。\n样本多了以后，计数和留下概率：\n\n看代码\nsrc = random.Random(0)\nrs = UniformResampler(0.0, 1.0, 4, seed=1)\nP4 = bin_probs(4)\nrows = []\nn = 0\nfor target in (100, 1_000, 10_000, 100_000):\n    while n &lt; target:\n        rs.offer(sample_skewed(src)); n += 1\n    c = np.array(rs.counts)\n    rows.append([f\"{target:,}\", str([int(v) for v in c]), int(c.min()), \"[\" + \", \".join(f\"{v:.2f}\" for v in c.min() / c) + \"]\"])\nnb.table([\"N\", \"四格计数\", \"n_min\", \"四格的留下概率 p_j\"], rows, [\"r\", \"l\", \"r\", \"l\"])\nprint(f\"真实的四格概率 P_j = [{', '.join(f'{v:.3f}' for v in P4)}]，\"\n      f\"所以 N 很大时 p_j 趋向 P_min / P_j = [{', '.join(f'{v:.2f}' for v in P4.min() / P4)}]。\")\n\n\n\n\n\n\n\n\n\n\nN\n四格计数\nn_min\n四格的留下概率 p_j\n\n\n\n\n100\n[7, 15, 35, 43]\n7\n[1.00, 0.47, 0.20, 0.16]\n\n\n1,000\n[148, 198, 295, 359]\n148\n[1.00, 0.75, 0.50, 0.41]\n\n\n10,000\n[1378, 2084, 2900, 3638]\n1378\n[1.00, 0.66, 0.48, 0.38]\n\n\n100,000\n[13872, 21320, 28625, 36183]\n13872\n[1.00, 0.65, 0.48, 0.38]\n\n\n\n真实的四格概率 P_j = [0.138, 0.212, 0.287, 0.363]，所以 N 很大时 p_j 趋向 P_min / P_j = [1.00, 0.65, 0.48, 0.38]。\n跑 100 万个样本看结果（k=20）：\n\n\n看代码\nsrc = random.Random(0)\nrs = UniformResampler(0.0, 1.0, k=20, seed=1)\nN = 1_000_000\nraw = np.array([sample_skewed(src) for _ in range(N)])\nkeep = np.array([rs.offer(x) for x in raw])\nkept = raw[keep]\nacc_1m = keep.mean()\nshares = np.histogram(kept, bins=10, range=(0, 1))[0] / len(kept)\nprint(f\"N = {N:,}，留下 {len(kept):,} 个，接受率 = {acc_1m:.4f}\")\nprint(\"留下的样本在 10 个区段里各占：\", np.round(shares, 4))\n\n\nN = 1,000,000，留下 431,814 个，接受率 = 0.4318\n留下的样本在 10 个区段里各占： [0.0999 0.0997 0.1002 0.1003 0.0997 0.1    0.0996 0.101  0.1001 0.0995]\n\n\n\n\n看代码\nfig, ax = ps.small((6.4, 3.2))\nedges = np.linspace(0, 1, 41)\nfor data, col, name in [(raw, ps.ORANGE, \"原始数据\"), (kept, ps.BLUE, \"留下的样本\")]:\n    h, _ = np.histogram(data, bins=edges, density=True)\n    ax.stairs(h, edges, color=col, lw=2, label=name)\nax.set_ylim(0, 1.8); ax.set_xlabel(\"x\"); ax.set_ylabel(\"密度\")\nax.legend(loc=\"upper left\")\nplt.show()\n\n\n\n\n\n\n\n\n图 2: 同一批 100 万个样本：原始数据左稀右密（橙），留下的样本在各处一样多（蓝）。纵轴是密度，1 表示均匀。\n\n\n\n\n\n接受率 0.4318，比第 2 节证明的上限 0.40 还高一点。这不矛盾：上限说的是”精确均匀”，而分格只要求每一格的总数相等，不要求格子内部也是平的。格子内部没拉平，等于在格子里”作弊”了一点，于是分格版本的上限变成 k\\cdot P_{\\min}：\n\n看代码\nnb.table([\"格子数 k\", \"最稀那格的概率 P_min\", \"分格版本的接受率上限 k·P_min\"],\n         [[k, f\"{bin_probs(k).min():.4f}\", f\"{k * bin_probs(k).min():.3f}\"] for k in (4, 20, 100, 1000)])\n\n\n\n\n格子数 k\n最稀那格的概率 P_min\n分格版本的接受率上限 k·P_min\n\n\n\n\n4\n0.1375\n0.550\n\n\n20\n0.0215\n0.430\n\n\n100\n0.0041\n0.406\n\n\n1000\n0.0004\n0.401\n\n\n\n格子越细，格子内部越平，上限越接近 0.40。格子内部没拉平的代价是什么，是第 5 节的”偏差”。",
+    "crumbs": [
+      "1 · 均匀重采样",
+      "主讲义"
+    ]
+  },
+  {
+    "objectID": "problems/uniform-resampler/index.html#代码",
+    "href": "problems/uniform-resampler/index.html#代码",
+    "title": "均匀重采样 UniformResampler",
+    "section": "4 代码",
+    "text": "4 代码\n\n4.1 考场版：6 行\n面试时先把这个写出来，说清楚”内存 O(k)，每个样本 O(k) 时间”，再谈优化。\nimport random\n\nclass UniformResampler:\n    def __init__(self, lo, hi, k):\n        self.lo, self.k = lo, k\n        self.w = (hi - lo) / k          # 每个格子的宽度 h\n        self.cnt = [0] * k              # n_j，k 个计数器，这就是全部内存\n\n    def offer(self, x):\n        j = min(int((x - self.lo) / self.w), self.k - 1)   # x 落在第几格\n        self.cnt[j] += 1                                     # 先学习：更新密度估计\n        return random.random() &lt; min(self.cnt) / self.cnt[j] # 再决定：以 n_min / n_j 的概率留下\n逐行解释：\n\n为什么写成类。 每次的决定要依赖之前所有样本的计数，这些计数必须在两次调用之间保留下来。普通函数一返回，局部变量就没了；对象的 self.cnt 挂在对象身上，下次调用还在。判断规则：流式输入，又要记住过去，就写类。 __init__ 里建”要记住的东西”，offer 里写”每来一个数做什么”。\nself.w = (hi - lo) / k：格子宽度 h。\n[0] * k：一个有 k 个 0 的列表，第 j 个位置是第 j 格的计数。\n(x - self.lo) / self.w：x 离左端点有几个格子宽。例如 k=4、x=0.6：0.6/0.25=2.4，int 去掉小数得到 2，就是第 2 格（从 0 数起）。\nmin(..., self.k - 1)：x 正好等于右端点 b 时，(b-a)/h=k，会算出不存在的第 k 格，把它放回最后一格。\n先加计数、再决定：这样 cnt[j] 至少是 1，后面不会除以 0。\nrandom.random() &lt; p：random.random() 在 [0,1) 里均匀取一个数，它小于 p 的概率恰好是 p，所以这一行就是”以概率 p 返回 True”。\n冷启动：只要还有格子是 0，min(self.cnt) 就是 0，p=0，什么都不留。\n\n\n\n4.2 优化：每个样本摊还 O(1)\nmin(self.cnt) 每次都扫一遍 k 个格子。k=1024 时这一步就是瓶颈（测速）。\n观察：计数只会加 1。 把每个格子想成一摞积木，每来一个样本就在某一摞上加一块。最矮那摞的高度就是”地面” n_{\\min}。\n\n地面只升不降，因为积木只会加不会减。\n地面可能同时被好几摞压着（好几格的计数都等于最小值）。只有这些摞全部长高离开，地面才上升，而且每次正好升 1。\n所以只要记两个数：地面高度 min_count，和有几摞正压在地面上 n_at_min。某一摞从地面长高时，n_at_min 减 1；减到 0，地面升 1，这时扫一遍数一数新地面上有几摞。\n\n一步一步看（k=3，给定格子顺序）：\n\n看代码\nr = UniformResampler(0.0, 1.0, 3)\nrows = [[\"开始\", \"\", str(r.counts), r.min_count, r.n_at_min, \"三摞都压在地面 0 上\"]]\nfor step, j in enumerate([2, 0, 2, 1, 1, 0, 2, 0, 1], 1):\n    old, floor_before, scans_before = r.counts[j], r.min_count, r.rescans\n    r._increment(j)\n    if r.rescans &gt; scans_before:\n        note = f\"最后一摞也离开了地面：地面升到 {r.min_count}，重扫一遍，数出 {r.n_at_min} 摞在新地面上\"\n    elif old == floor_before:\n        note = \"这一摞原来压在地面上，压着的少了一摞\"\n    else:\n        note = \"这一摞原来就高于地面，只改计数\"\n    rows.append([step, j, str(r.counts), r.min_count, r.n_at_min, note])\nnb.table([\"步\", \"加 1 的格子\", \"计数\", \"地面 n_min\", \"压在地面上的格数\", \"发生了什么\"], rows,\n         [\"r\", \"r\", \"l\", \"r\", \"r\", \"l\"])\n\n\n\n\n\n\n\n\n\n\n\n\n步\n加 1 的格子\n计数\n地面 n_min\n压在地面上的格数\n发生了什么\n\n\n\n\n开始\n\n[0, 0, 0]\n0\n3\n三摞都压在地面 0 上\n\n\n1\n2\n[0, 0, 1]\n0\n2\n这一摞原来压在地面上，压着的少了一摞\n\n\n2\n0\n[1, 0, 1]\n0\n1\n这一摞原来压在地面上，压着的少了一摞\n\n\n3\n2\n[1, 0, 2]\n0\n1\n这一摞原来就高于地面，只改计数\n\n\n4\n1\n[1, 1, 2]\n1\n2\n最后一摞也离开了地面：地面升到 1，重扫一遍，数出 2 摞在新地面上\n\n\n5\n1\n[1, 2, 2]\n1\n1\n这一摞原来压在地面上，压着的少了一摞\n\n\n6\n0\n[2, 2, 2]\n2\n3\n最后一摞也离开了地面：地面升到 2，重扫一遍，数出 3 摞在新地面上\n\n\n7\n2\n[2, 2, 3]\n2\n2\n这一摞原来压在地面上，压着的少了一摞\n\n\n8\n0\n[3, 2, 3]\n2\n1\n这一摞原来压在地面上，压着的少了一摞\n\n\n9\n1\n[3, 3, 3]\n3\n3\n最后一摞也离开了地面：地面升到 3，重扫一遍，数出 3 摞在新地面上\n\n\n\nself.counts.count(self.min_count) 具体怎么数？ 列表.count(值) 从头到尾把每个元素和这个值比一遍，返回相等的个数。例如 [2, 1, 2].count(1) 是 1。它要看完全部 k 个格子，所以花 O(k)。\n为什么平均到每个样本是 O(1)。 重扫只在地面上升时发生，地面升到 n_{\\min} 一共重扫 n_{\\min} 次，每次 k 步，总共 k\\cdot n_{\\min} 步。地面升到 n_{\\min}，说明每一格都至少有 n_{\\min} 个样本，所以 k\\cdot n_{\\min}\\le N。总的重扫工作量不超过样本数，摊到每个样本是常数。\n\n\n看代码\nr = UniformResampler(0.0, 1.0, 20, seed=1)\nsrc = random.Random(0)\nfor _ in range(1_000_000):\n    r.offer(sample_skewed(src))\nprint(f\"N = 1,000,000，k = 20：重扫了 {r.rescans:,} 次，总工作量 k × 重扫次数 = {20 * r.rescans:,} ≤ N\")\n\n\nN = 1,000,000，k = 20：重扫了 21,616 次，总工作量 k × 重扫次数 = 432,320 ≤ N\n\n\n\n\n\n\n\n\n警告这个证明有一个前提：所有格子从同一高度出发\n\n\n\n本题所有计数都从 0 开始，所以成立。如果起点不齐（比如一格从 0 开始、其余从 1000 开始，然后只给那一格加），每加一次地面就升一次、重扫一次，退化成每次 O(k)。代码与工程里有反例和”维护最大值”的几种情况。\n\n\n\n\n4.3 完整版\n把计数更新单独写成 _increment，_bin 额外处理小于 a 的样本，构造时检查参数，用私有随机数发生器方便复现。这是仓库里 code/uniform_resampler.py 的主类（同一个文件里还有两个追问变体，见追问）：\n\n看代码\nsrc_text = open(\"code/uniform_resampler.py\", encoding=\"utf-8\").read()\nstart = src_text.index(\"class UniformResampler\")\nend = src_text.index(\"class BalancedResampler\")\nprint(\"```python\\n\" + src_text[start:end].rstrip() + \"\\n```\\n\")\n\nclass UniformResampler:\n    def __init__(self, lo, hi, k, seed=None):\n        if not hi &gt; lo or k &lt; 1:\n            raise ValueError(\"需要 hi &gt; lo 且 k &gt;= 1\")\n        self.lo, self.k = lo, k\n        self.width = (hi - lo) / k          # 每个格子的宽度 h\n        self.counts = [0] * k               # counts[j]：第 j 格一共来过多少个样本（n_j）\n        self.min_count = 0                  # 当前最小计数 n_min\n        self.n_at_min = k                   # 有几个格子的计数正好等于 n_min\n        self.rng = random.Random(seed)      # 私有随机数发生器；给定 seed 结果可复现\n        self.rescans = 0                    # 重扫了几次（只为讲解时统计开销）\n\n    def _bin(self, x):\n        \"\"\"x 落在第几格（0 到 k-1）。\"\"\"\n        j = int((x - self.lo) / self.width)\n        return min(max(j, 0), self.k - 1)   # 小于 lo 的归第 0 格，x == hi 归最后一格\n\n    def _increment(self, j):\n        \"\"\"第 j 格计数加 1，同时维护最小值和\"停在最小值上的格子数\"。\"\"\"\n        old = self.counts[j]\n        self.counts[j] = old + 1\n        if old == self.min_count:           # 这一格原来停在最小值上\n            self.n_at_min -= 1              # 停在最小值上的格子少了一个\n            if self.n_at_min == 0:          # 最后一个也离开了：最小值整体上升 1\n                self.min_count += 1\n                # 重新数一遍有几格等于新最小值。花 O(k)，但一共只发生 n_min 次，\n                # 而 k * n_min &lt;= N，所以摊到每个样本是 O(1)。\n                self.n_at_min = self.counts.count(self.min_count)\n                self.rescans += 1\n\n    def offer(self, x):\n        \"\"\"喂一个样本。返回 True 表示留下，False 表示丢掉。\"\"\"\n        j = self._bin(x)\n        self._increment(j)                         # 先学习：更新密度估计\n        p = self.min_count / self.counts[j]        # 在 [0, 1] 内；有格子还没见过样本时为 0\n        return self.rng.random() &lt; p               # 再决定：以概率 p 留下\n和考场版相比多出的几处：\n\n_bin 里的 max(j, 0)：小于 a 的样本，(x - lo) / width 是负数，不夹一下会算出负的格子编号；Python 的负下标表示从末尾倒数，会被悄悄算进最后几格。\nif not hi &gt; lo or k &lt; 1: raise ValueError：防止后面除以 0 或者建出空列表。\nself.rng = random.Random(seed)：这台机器自己的随机数发生器。同一个 seed 每次结果一样，方便复现和调试。\nself.rescans：只为讲解时统计重扫次数，考场上不用写。\n\n我用同一串随机数把考场版、紧凑版、完整版三个版本逐个比对过，三万个样本的留丢决定完全相同（见 tests/test_uniform_resampler.py）。优化只改变速度，不改变任何一个决定。",
+    "crumbs": [
+      "1 · 均匀重采样",
+      "主讲义"
+    ]
+  },
+  {
+    "objectID": "problems/uniform-resampler/index.html#三笔账偏差噪声吞吐",
+    "href": "problems/uniform-resampler/index.html#三笔账偏差噪声吞吐",
+    "title": "均匀重采样 UniformResampler",
+    "section": "5 三笔账：偏差、噪声、吞吐",
+    "text": "5 三笔账：偏差、噪声、吞吐\n这道题有两个目标：质量（留下的样本要均匀）和数量（在均匀的前提下留得越多越好）。质量会因为两种原因变差，数量会因为一种原因变少，一共三笔账。格子数 k 同时影响这三笔账，所以要分开讲清楚，最后再合起来。\n\n5.1 偏差：格子太粗，格子内部不平\n什么是偏差。 偏差是”数据再多也消不掉”的系统性误差，像一把刻度印错了的尺子，量多少次都偏同一个方向。和它相对的是噪声，噪声是随机的，数据越多越小。\n从哪来。 算法只保证每一格的总数相等。同一格里所有样本的留下概率是同一个 p_j，所以留下的样本在格子内部，仍然保持原来 f 的形状。f 是斜的，格子内部就是斜的。\n先看 k=4、样本无穷多（计数完全准确）时留下样本的密度：\n\n\n看代码\nx4, g4, acc4 = kept_density(4, bin_probs(4) * 1e12)\nfig, ax = ps.small((6.4, 3.0))\nax.plot(x4, g4, color=ps.BLUE, lw=2, label=\"留下样本的密度\")\nax.axhline(1, color=ps.TEXT2, lw=1, ls=\"--\", label=\"完美均匀\")\nfor e in np.linspace(0, 1, 5)[1:-1]:\n    ax.axvline(e, color=\"#cccccc\", lw=0.8)\nax.set_ylim(0.7, 1.3); ax.set_xlabel(\"x\"); ax.set_ylabel(\"密度\")\nax.legend(loc=\"upper center\", ncol=2)\nplt.show()\n\n\n\n\n\n\n\n\n图 3: k = 4，样本无穷多时留下样本的密度。每一格的平均值都是 1（各格总数相等），但格子内部跟着 f 斜着走，形成锯齿。\n\n\n\n\n\n有多大：用直觉推一遍，不跳步。\n\n格子里的 f 近似成一条直线。 格子很窄时，曲线在格子里几乎是直的。设格子中心的高度是 f_j，斜率是 f'，离中心的距离是 u（从 -h/2 到 h/2），那么 f\\approx f_j+f'u=f_j\\,(1+\\tfrac{f'}{f_j}u)。\n留下的密度在格子里也是这条直线，只是被缩放了。 整格的平均值已经被拉成 1，所以留下的密度约等于 1+\\tfrac{f'}{f}u。这一格中心正好是 1，两端分别偏低、偏高 \\tfrac{f'}{f}\\cdot\\tfrac h2。\n偏离量的平均。 偏离量是 \\big|\\tfrac{f'}{f}\\big|\\cdot|u|。|u| 在 0 到 h/2 之间均匀分布，平均是 h/4，所以平均偏离是 \\big|\\tfrac{f'}{f}\\big|\\cdot\\tfrac h4。\nTV 是平均偏离的一半。 多出来的质量和缺掉的质量是同一份，搬一次就够，所以只算一半：每一格的 TV 贡献约 \\big|\\tfrac{f'}{f}\\big|\\cdot\\tfrac h8。\n对所有格子取平均。 h=L/k，\\tfrac{f'}{f} 就是 (\\ln f)'，对整个区间平均：\n\n\\text{TV}_{\\text{偏差}}\\approx\\frac{1}{8k}\\int_a^b\\big|(\\ln f)'\\big|\\,dx=\\frac{\\ln(f_{\\max}/f_{\\min})}{8k}\\quad(f\\text{ 单调时})\n读法：f 起伏越大（最高和最低差的倍数越大），需要的格子越多；格子数翻倍，偏差减半。 它和区间长度无关。例子里 \\ln 4/8=0.173，所以 \\text{TV}\\approx0.173/k。数值核对（样本无穷多，只剩偏差）：\n\n看代码\nnb.table([\"k\", \"实测偏差 TV\", \"公式 0.173 / k\", \"偏差 KS\", \"公式 0.375 / k²（k 大时才准）\"],\n         [[k, f\"{pure_bias(k)[0]:.4f}\", f\"{BIAS_CONST / k:.4f}\", f\"{pure_bias(k)[1]:.5f}\", f\"{0.375 / k**2:.5f}\"]\n          for k in (4, 10, 20, 100)])\n\n\n\n\n\n\n\n\n\n\n\nk\n实测偏差 TV\n公式 0.173 / k\n偏差 KS\n公式 0.375 / k²（k 大时才准）\n\n\n\n\n4\n0.0427\n0.0433\n0.01705\n0.02344\n\n\n10\n0.0173\n0.0173\n0.00326\n0.00375\n\n\n20\n0.0087\n0.0087\n0.00087\n0.00094\n\n\n100\n0.0017\n0.0017\n0.00004\n0.00004\n\n\n\n最后两列是换成 KS 指标时的偏差，它小得多，原因在 6.4 节。\n\n\n5.2 噪声：样本太少，计数不准\n最基本的事实：期望数到 m 个，实际大约在 m\\pm\\sqrt m 之间晃。 抛 100 次硬币，正面大约 50\\pm5；抛 1 万次，大约 5000\\pm50。为什么是 \\sqrt m：\n\n只看一个样本：落进这一格记 1（概率 P），没落进记 0（概率 1-P）。平均值是 P。\n方差是”离平均值的距离的平方”的平均：记 1 时距离 1-P，记 0 时距离 P，所以方差 =P(1-P)^2+(1-P)P^2=P(1-P)。\n格子多时 P 很小，1-P 接近 1，P(1-P)\\approx P（k=20 时只差 5%，k=100 时差 1%）。\nN 个样本互相独立，方差直接相加：N\\cdot P=m，标准差是 \\sqrt m。\n\n计数错几个百分点，这一格留下的份额就错几个百分点。 留下的量 = 来了多少 × 留下的比例 = P_j\\times\\frac{n_{\\min}}{n_j}。第一项用真实的 P_j，因为样本是按真实分布来的，不是按我们数出来的数来的。n_{\\min} 对每格都一样，只影响总共留多少，不影响各格比例。所以决定各格比例的是 P_j/n_j：数准了每格都是 1/N，完全相同；某格多数了 4%，这一格的份额就少 4%。\n两格的例子：真实概率 25% 和 75%，左格数得准（250），右格本该 750，碰巧数成 780：\n\n\n\n\n真实概率\n计数\np=n_{\\min}/n_j\n留下的量 = 概率 × p\n\n\n\n\n左\n0.25\n250\n250/250 = 1\n0.250\n\n\n右\n0.75\n780（多数 4%）\n250/780 = 0.321\n0.240（少了 4%）\n\n\n\n合起来就是 \\sqrt{k/N}。 N 个样本分到 k 格，每格约 N/k 个，晃动约 \\sqrt{N/k}，相对误差 \\dfrac{\\sqrt{N/k}}{N/k}=\\sqrt{k/N}，每格份额的误差就是这么大。下表的”实测噪声 TV”是：同样的 k，有限样本时留下的密度和样本无穷多时相比差多少（只看噪声，不含偏差），200 次重复取平均：\n\n看代码\nrng = np.random.default_rng(0)\nrows = []\nfor k in (10, 40, 160):\n    P = bin_probs(k); _, g_inf, _ = kept_density(k, P * 1e12)\n    tvs = []\n    for _ in range(200):\n        c = rng.multinomial(10_000, P)\n        _, g, _ = kept_density(k, c)\n        tvs.append(0.5 * np.abs(g - g_inf).mean())\n    m = 10_000 / k\n    rows.append([k, f\"{m:,.1f}\", f\"±{math.sqrt(m):.1f}\", f\"{1/math.sqrt(m):.1%}\", f\"{np.mean(tvs):.4f}\"])\nnb.table([\"k\", \"每格平均有几个\", \"晃动 ±√\", \"相对误差 √(k/N)\", \"实测噪声 TV\"], rows)\n\n\n\n\nk\n每格平均有几个\n晃动 ±√\n相对误差 √(k/N)\n实测噪声 TV\n\n\n\n\n10\n1,000.0\n±31.6\n3.2%\n0.0126\n\n\n40\n250.0\n±15.8\n6.3%\n0.0263\n\n\n160\n62.5\n±7.9\n12.6%\n0.0537\n\n\n\n格子数每乘 4，每格的样本少到 1/4，相对误差翻倍，实测 TV 也翻倍。反过来，N 乘 4，误差减半。TV 大约是相对误差的 0.4 倍：一半来自 TV 定义里的”只算一半”，另一半 0.8 是因为随机误差的平均大小约是标准差的 0.8 倍。这个常数不影响”按 \\sqrt{k/N} 变化”的规律。\n\n\n5.3 吞吐：最小计数总是偏低\n吞吐率就是接受率：每来 100 个样本，最后留下几个。 它不影响均匀，只影响留下多少。为什么在乎：要攒 1 万个均匀样本，吞吐率 40% 需要喂 2.5 万个，10% 就要喂 10 万个。\n单独看这笔账：假设数据本来就是均匀的。 3 个格子，理想情况下一个都不用丢，吞吐率应该是 100%。但算法看不到”本来均匀”，只看计数，而计数有随机波动。下面是真实抽出来的例子，最后一列是 1 万次重复的平均吞吐率：\n\n看代码\nrng = np.random.default_rng(3)\nrows = []\nfor n in (30, 300, 30_000):\n    c = rng.multinomial(n, [1/3] * 3)\n    avg = np.mean([3 * rng.multinomial(n, [1/3] * 3).min() / n for _ in range(10_000)])\n    rows.append([f\"{n:,}\", str([int(v) for v in c]), int(c.min()), f\"{3 * c.min() / n:.0%}\", f\"{avg:.1%}\"])\nnb.table([\"来了几个\", \"这一次的三格计数\", \"n_min\", \"这一次的吞吐率\", \"平均吞吐率\"], rows, [\"r\", \"l\", \"r\", \"r\", \"r\"])\n\n\n\n\n来了几个\n这一次的三格计数\nn_min\n这一次的吞吐率\n平均吞吐率\n\n\n\n\n30\n[7, 10, 13]\n7\n70%\n73.7%\n\n\n300\n[107, 100, 93]\n93\n93%\n91.6%\n\n\n30,000\n[10107, 10049, 9844]\n9844\n98%\n99.2%\n\n\n\n来 30 个时，某一格碰巧少来几个，算法以为那里天生稀，就让其他格子都向它看齐，白白丢掉一批本来可以留的样本。\n为什么最小值总是偏低：“最低分效应”。 10 个水平一样的学生考试，每人期望 50 分，最低分通常只有 40 分左右，因为最低分挑出来的正是发挥最差的那个人。n_{\\min} 专门挑运气最差的格子。格子越多，碰上一个特别倒霉的格子的机会越大；每格样本越少，倒霉的程度越深。\n回到例子（N = 1 万）：\n\n看代码\nrng = np.random.default_rng(1)\nrows = []\nfor k in (20, 80, 320, 640):\n    P = bin_probs(k)\n    accs = [k * rng.multinomial(10_000, P).min() / 10_000 for _ in range(200)]\n    rows.append([k, f\"{10_000 * P.min():.1f}\", f\"{k * P.min():.3f}\", f\"{np.mean(accs):.3f}\"])\nnb.table([\"k\", \"最稀那格的期望样本数\", \"没有噪声时的接受率 k·P_min\", \"实际平均接受率\"], rows)\n\n\n\n\n\n\n\n\n\n\nk\n最稀那格的期望样本数\n没有噪声时的接受率 k·P_min\n实际平均接受率\n\n\n\n\n20\n215.0\n0.430\n0.429\n\n\n80\n50.9\n0.408\n0.363\n\n\n320\n12.6\n0.402\n0.218\n\n\n640\n6.3\n0.401\n0.100\n\n\n\n经验规则：最稀的格子期望有一两百个样本时，这笔损失可以忽略；五十个左右损失一成多；十来个损失过半。\n\n\n5.4 三笔账合起来\n\n\n\nk 变大时\n偏差\n噪声\n吞吐\n\n\n\n\n变化\n↓ 约按 1/k\n↑ 约按 \\sqrt{k/N}\n↓（最稀格样本变少）\n\n\n原因\n格子变窄，内部更平\n每格样本变少，计数不准\n最低分效应加重\n\n\n数据变多能不能消掉\n不能\n能\n能",
+    "crumbs": [
+      "1 · 均匀重采样",
+      "主讲义"
+    ]
+  },
+  {
+    "objectID": "problems/uniform-resampler/index.html#怎么选格子数",
+    "href": "problems/uniform-resampler/index.html#怎么选格子数",
+    "title": "均匀重采样 UniformResampler",
+    "section": "6 怎么选格子数",
+    "text": "6 怎么选格子数\n\n6.1 跷跷板：最低点在两项差不多大的地方\n总误差约等于偏差加噪声：\nE(k)\\approx\\frac{a}{k}+b\\sqrt{\\frac kN},\\qquad a=0.173,\\ b\\approx0.42\\ (\\text{本例})\n直觉。 k 往哪边挪，都是一项变小、另一项变大：格子数翻倍，偏差减半，噪声变成 1.41 倍。如果偏差比噪声大很多（比如 10 对 1），翻倍后变成 5 加 1.41，总误差从 11 降到 6.4，划算；如果噪声大很多，就该减半。只要一边远大于另一边，就总能往某个方向挪一下让总误差下降。挪不动的地方，只能是两项差不多大的时候。\n用数字看一遍（N = 100 万）：\n\n看代码\na, b, Nn = BIAS_CONST, NOISE_CONST, 1e6\nrows = []\nfor k in (10, 20, 40, 55, 88, 160, 320):\n    B, V = a / k, b * math.sqrt(k / Nn)\n    rows.append([k, f\"{B:.4f}\", f\"{V:.4f}\", f\"{B + V:.4f}\", f\"{B / V:.2f}\"])\nnb.table([\"k\", \"偏差\", \"噪声\", \"总误差\", \"偏差 ÷ 噪声\"], rows)\n\n\n\n\nk\n偏差\n噪声\n总误差\n偏差 ÷ 噪声\n\n\n\n\n10\n0.0173\n0.0013\n0.0187\n13.05\n\n\n20\n0.0087\n0.0019\n0.0105\n4.61\n\n\n40\n0.0043\n0.0027\n0.0070\n1.63\n\n\n55\n0.0032\n0.0031\n0.0063\n1.01\n\n\n88\n0.0020\n0.0039\n0.0059\n0.50\n\n\n160\n0.0011\n0.0053\n0.0064\n0.20\n\n\n320\n0.0005\n0.0075\n0.0081\n0.07\n\n\n\n两项正好相等在 k\\approx55；真正的最低点在 k\\approx88，此时偏差约是噪声的一半。两者的总误差只差 6%。\n推出 N^{1/3}。 令两项相等：\\dfrac ak=b\\sqrt{\\dfrac kN}，两边平方得 k^3=\\dfrac{a^2}{b^2}N，所以 k\\propto N^{1/3}。精确求导（令 E'(k)=0）得到 k^*=\\big(\\tfrac{2a}{b}\\big)^{2/3}N^{1/3}，本例约 0.88\\,N^{1/3}。两种算法只差一个常数倍，指数都是 1/3。\n实测。 每个格子里是 40 次重复的平均 TV，粗体是每一行的最小值：\n\n看代码\nrng = np.random.default_rng(0)\nks_list = [5, 10, 20, 40, 80, 160, 320, 640]\nNs = [10**4, 10**5, 10**6, 10**7]\nTV = np.zeros((len(Ns), len(ks_list))); KS = np.zeros_like(TV); ACC = np.zeros_like(TV)\nfor a_i, Nv in enumerate(Ns):\n    for b_i, k in enumerate(ks_list):\n        res = simulate(k, Nv, 40, rng)\n        TV[a_i, b_i], KS[a_i, b_i], ACC[a_i, b_i] = np.nanmean(res[:, 0]), np.nanmean(res[:, 1]), res[:, 2].mean()\nrows = []\nfor a_i, Nv in enumerate(Ns):\n    best = int(np.nanargmin(TV[a_i]))\n    cells = [(f\"**{v:.4f}**\" if b_i == best else f\"{v:.4f}\") for b_i, v in enumerate(TV[a_i])]\n    rows.append([f\"1e{int(math.log10(Nv))}\"] + cells + [ks_list[best], round(0.879 * Nv ** (1 / 3))])\nnb.table([\"N \\\\ k\"] + [str(k) for k in ks_list] + [\"实测最优 k\", \"0.88·N^⅓\"], rows)\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\nN  k\n5\n10\n20\n40\n80\n160\n320\n640\n实测最优 k\n0.88·N^⅓\n\n\n\n\n1e4\n0.0353\n0.0212\n0.0203\n0.0264\n0.0378\n0.0551\n0.0793\n0.1186\n20\n19\n\n\n1e5\n0.0344\n0.0177\n0.0103\n0.0095\n0.0120\n0.0169\n0.0239\n0.0338\n40\n41\n\n\n1e6\n0.0343\n0.0173\n0.0088\n0.0050\n0.0043\n0.0054\n0.0076\n0.0106\n80\n88\n\n\n1e7\n0.0343\n0.0173\n0.0087\n0.0044\n0.0024\n0.0020\n0.0024\n0.0034\n160\n189\n\n\n\n\n\n看代码\nfig, ax = ps.small((6.4, 3.6))\ncols = [ps.BLUE, ps.ORANGE, ps.AQUA, \"#6a4ce2\"]\nfor a_i, Nv in enumerate(Ns):\n    ax.plot(ks_list, TV[a_i], color=cols[a_i], marker=\"o\", ms=4, lw=2)\n    best = int(np.nanargmin(TV[a_i]))\n    ax.text(ks_list[-1] * 1.08, TV[a_i, -1], f\"N=1e{int(math.log10(Nv))}\", color=cols[a_i], va=\"center\", fontsize=9.5)\nax.set_xscale(\"log\"); ax.set_yscale(\"log\")\nax.set_xlabel(\"格子数 k\"); ax.set_ylabel(\"TV（越小越均匀）\")\nax.set_xlim(4, 1100)\nplt.show()\n\n\n\n\n\n\n\n\n图 4: 每条线是一个 N 下 TV 随 k 的变化（双对数坐标）。左边被偏差压着，右边被噪声压着，所以是 U 形；N 每乘 10，最低点右移约 10^(1/3) ≈ 2.15 倍。\n\n\n\n\n\n每一行都是 U 形，实测最优位置和 0.88N^{1/3} 一致。理论式把两项直接相加，略微高估了总误差（两种误差方向随机，会部分抵消），但最低点的位置是准的。\n\n\n6.2 自己拖一拖\n下面用的是上面的两个理论公式（偏差 0.173/k，噪声 0.42\\sqrt{k/N}）。拖动 N 和 k，看最低点怎么移动、格子内部的锯齿怎么变：\n\n\n看代码\nviewof logN = Inputs.range([3, 8], {step: 0.1, value: 6, label: \"样本数 N = 10^\"})\nviewof kSel = Inputs.range([2, 400], {step: 1, value: 20, label: \"格子数 k\"})\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n看代码\nNv = Math.pow(10, logN)\nFcdf = x =&gt; (x + 1.5 * x * x) / 2.5\nfden = x =&gt; (1 + 3 * x) / 2.5\ncurve = d3.range(2, 401).flatMap(k =&gt; {\n  const b = 0.173 / k, v = 0.42 * Math.sqrt(k / Nv)\n  return [{k, 误差: b, 项: \"偏差\"}, {k, 误差: v, 项: \"噪声\"}, {k, 误差: b + v, 项: \"总误差\"}]\n})\nkStar = 0.879 * Math.cbrt(Nv)\npmin = Fcdf(1 / kSel) - Fcdf(0)\nmd`**N = ${Math.round(Nv).toLocaleString()}，k = ${kSel}**：偏差 ${(0.173 / kSel).toFixed(4)}，噪声 ${(0.42 * Math.sqrt(kSel / Nv)).toFixed(4)}，总误差 ${(0.173 / kSel + 0.42 * Math.sqrt(kSel / Nv)).toFixed(4)}。理论最优 k ≈ ${kStar.toFixed(0)}。最稀那格期望有 ${(Nv * pmin).toFixed(0)} 个样本${Nv * pmin &lt; 100 ? \"（少于 100，吞吐率会明显下降）\" : \"\"}，没有噪声时的接受率上限 k·P_min = ${(kSel * pmin).toFixed(3)}。`\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n看代码\nPlot.plot({\n  height: 300, marginLeft: 55,\n  x: {type: \"log\", label: \"格子数 k\"},\n  y: {type: \"log\", label: \"TV\", grid: true},\n  color: {domain: [\"偏差\", \"噪声\", \"总误差\"], range: [\"#257de0\", \"#f47230\", \"#191919\"], legend: true},\n  marks: [\n    Plot.line(curve, {x: \"k\", y: \"误差\", stroke: \"项\", strokeWidth: 2}),\n    Plot.ruleX([kSel], {stroke: \"#666666\", strokeDasharray: \"4,3\"}),\n    Plot.dot([{k: kStar, 误差: 0.173 / kStar + 0.42 * Math.sqrt(kStar / Nv)}], {x: \"k\", y: \"误差\", r: 5, fill: \"#191919\"}),\n    Plot.tip(curve, Plot.pointerX({x: \"k\", y: \"误差\", stroke: \"项\"}))\n  ]\n})\n\n\n\n\n\n\n\n\n\n看代码\nsaw = d3.range(0, 1, 1 / 800).map(x =&gt; {\n  const j = Math.min(Math.floor(x * kSel), kSel - 1)\n  const P = Fcdf((j + 1) / kSel) - Fcdf(j / kSel)\n  return {x, 密度: fden(x) / (kSel * P)}\n})\nPlot.plot({\n  height: 220, marginLeft: 55,\n  x: {label: \"x\"}, y: {label: \"留下样本的密度（N 无穷大）\", domain: [0.6, 1.4], grid: true},\n  marks: [\n    Plot.ruleY([1], {stroke: \"#666666\", strokeDasharray: \"4,3\"}),\n    Plot.line(saw, {x: \"x\", y: \"密度\", stroke: \"#257de0\", strokeWidth: 2}),\n    Plot.tip(saw, Plot.pointerX({x: \"x\", y: \"密度\"}))\n  ]\n})\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n6.3 和直方图是同一个问题\n直方图解决的问题：手里有一堆数据，不知道分布，想知道形状。做法是切成 k 格，柱高 = 这格的个数 ÷（总个数 × 格宽）。它会犯两种错：格子太粗，柱子是平的，盖不住真实的斜坡（偏差）；样本太少，柱子随机忽高忽低（噪声）。经典结论是格子数取 N^{1/3} 量级，Scott 规则 h=3.49\\,\\sigma N^{-1/3}、Freedman–Diaconis 规则 h=2\\cdot\\text{IQR}\\cdot N^{-1/3} 都是这个指数。\n这道题解决的问题：不是画出形状，而是把形状抹平。算法 = 先测一个直方图，再用 1 除以它：p_j\\propto 1/\\text{柱高}。\n为什么错误一一对应。 留下样本在某处的相对密度是\n\\frac{\\text{真实密度 } f(x)}{\\text{直方图柱高}}\n直方图在哪里高估 10%，那里留下的样本就偏少约 10%；在哪里低估，那里就偏多。像照镜子一样，直方图的两种错原样变成这道题的两种错，调节的旋钮也是同一个 k，所以最优格子数也是 N^{1/3} 量级。\n一个物理上的类比：天文相机的平场校正。先对着一块均匀的光源拍一张”平场”，记下每个像素有多灵敏；以后每张照片都除以这张平场。平场拍得粗糙或者噪点多，校正后的照片就会留下同样的痕迹。这道题就是给一个概率分布做平场校正，直方图就是那张平场。\n两处不同：方向相反（高估对应偏少）；这道题看的是相对误差，所以稀疏的地方更要紧，公式里的常数会变（出现 \\ln(f_{\\max}/f_{\\min})），但随 k 和 N 变化的规律不变。\n\n\n6.4 换一个指标，答案会变\n如果面试官关心的是累积分布（KS 距离，两条累积曲线之间最大的竖直差距）：\n\n偏差变成 O(1/k^2)。 每个格子边界上的累积量是对的，锯齿只在格子内部起伏，不会一格一格累积。\n噪声和 k 基本无关，约 1/\\sqrt N。 每格误差约 1/\\sqrt{kN}，累加 k 格像随机游走，得到 \\sqrt k\\cdot1/\\sqrt{kN}=1/\\sqrt N。\n\n\n看代码\nrows = []\nfor a_i, Nv in enumerate(Ns):\n    rows.append([f\"1e{int(math.log10(Nv))}\"] + [f\"{v:.4f}\" for v in KS[a_i]])\nnb.table([\"N \\\\ k（KS）\"] + [str(k) for k in ks_list], rows)\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\nN  k（KS）\n5\n10\n20\n40\n80\n160\n320\n640\n\n\n\n\n1e4\n0.0124\n0.0082\n0.0086\n0.0085\n0.0091\n0.0105\n0.0128\n0.0238\n\n\n1e5\n0.0117\n0.0038\n0.0028\n0.0029\n0.0028\n0.0028\n0.0029\n0.0035\n\n\n1e6\n0.0116\n0.0033\n0.0011\n0.0009\n0.0009\n0.0010\n0.0009\n0.0009\n\n\n1e7\n0.0115\n0.0033\n0.0009\n0.0003\n0.0003\n0.0003\n0.0003\n0.0003\n\n\n\nN 固定时，k 从 40 往上 KS 基本不再变化。所以用 KS 衡量时，格子越细越好，直到最稀的格子样本太少、吞吐率开始掉。面试里被问”最优 bin size”，可以先反问：“您关心的是密度（TV），还是累积分布（KS）？”\n\n\n6.5 实际怎么定 k：一个目标、两个上限\n\n目标：k\\approx N^{1/3}（TV 意义下的最优）。\n吞吐上限：最稀的格子至少一两百个样本。最稀格的期望样本数约 N\\cdot\\min f\\cdot L/k，要 \\ge150，就得 k\\le N\\cdot L\\min f/150。\n内存上限：k 个计数放得下。\n\n\n看代码\nrows = []\nfor Nv in (10**4, 10**5, 10**6, 10**9):\n    rows.append([f\"{Nv:,}\", round(0.879 * Nv ** (1/3)), f\"{int(Nv * 0.4 / 150):,}\"])\nnb.table([\"N\", \"目标 0.88·N^⅓\", \"吞吐上限 N·L·min f / 150\"], rows)\n\n\n\n\nN\n目标 0.88·N^⅓\n吞吐上限 N·L·min f / 150\n\n\n\n\n10,000\n19\n26\n\n\n100,000\n41\n266\n\n\n1,000,000\n88\n2,666\n\n\n1,000,000,000\n879\n2,666,666\n\n\n\n样本少时两个数差不多，两个约束都要看；样本多时 N^{1/3} 远小于吞吐上限。N=10 亿时最优也就约 900 个格子，“k\\ll N”的内存限制几乎不构成约束。\n固定 k 不算真正收敛。 k 固定时，N 再大，误差也只降到偏差的底线 \\ln(f_{\\max}/f_{\\min})/(8k)：格子之间越来越平，格子内部的锯齿一直在。要真正收敛到均匀，k 必须随 N 增长，做法见追问 1。",
+    "crumbs": [
+      "1 · 均匀重采样",
+      "主讲义"
+    ]
+  },
+  {
+    "objectID": "problems/uniform-resampler/index.html#一分钟口述",
+    "href": "problems/uniform-resampler/index.html#一分钟口述",
+    "title": "均匀重采样 UniformResampler",
+    "section": "7 一分钟口述",
+    "text": "7 一分钟口述\n\n留下的样本密度正比于 f\\cdot p，要均匀就要 p=c/f；概率不能超过 1，所以 c\\le\\min f，接受率最多 L\\cdot\\min f，这对任何精确方法都成立，取等号就是以数据流为提议分布的拒绝采样。f 未知，我用 k 个等宽格子的计数估计，p_j=n_{\\min}/n_j，先更新计数再决定；内存 O(k)，维护最小值的方法让每个样本摊还 O(1)。格子内部仍保留 f 的形状，偏差约 \\ln(f_{\\max}/f_{\\min})/(8k)；计数噪声约 \\sqrt{k/N}；所以最优 k 在 N^{1/3} 量级，和直方图选宽度是同一个问题。我会保证最稀的格子至少有一两百个样本，否则最小计数被噪声拉低、吞吐率下降。\n\n\n“The kept density is proportional to f\\cdot p, so uniformity needs p=c/f; since p\\le1, c\\le\\min f, which caps the acceptance rate at L\\min f for any exact method — this is rejection sampling with the stream as the proposal. Since f is unknown I estimate it with a k-bin histogram and keep with probability n_{\\min}/n_j, updating the count first. Memory is O(k) and tracking the minimum incrementally makes it amortized O(1) per sample. Within-bin shape is not corrected, giving bias about \\ln(f_{\\max}/f_{\\min})/8k, while count noise scales like \\sqrt{k/N}, so the optimal k grows like N^{1/3} — the same trade-off as choosing a histogram bin width. I’d also keep at least a hundred or two expected samples in the sparsest bin so the noisy minimum doesn’t throttle throughput.”",
+    "crumbs": [
+      "1 · 均匀重采样",
+      "主讲义"
+    ]
+  },
+  {
+    "objectID": "problems/uniform-resampler/faq.html",
+    "href": "problems/uniform-resampler/faq.html",
+    "title": "疑难问答与自测",
+    "section": "",
+    "text": "下面是学这道题时问过的问题（按主题整理，问法基本是原话），每个后面是能讲通的那个答案和完整讲解的位置。卡住两三次的地方标了 ★。",
+    "crumbs": [
+      "1 · 均匀重采样",
+      "疑难问答与自测"
+    ]
+  },
+  {
+    "objectID": "problems/uniform-resampler/faq.html#推导",
+    "href": "problems/uniform-resampler/faq.html#推导",
+    "title": "疑难问答与自测",
+    "section": "推导",
+    "text": "推导\n“留下的样本服从什么分布”那一步看不懂；积分是怎么来的，L 是什么，拒绝采样是什么意思？ ★ 把区间切成很细的竖条，一个样本落进某根竖条的概率就是竖条的面积 f(x)\\,dx；“以概率 p 留下”等于把竖条从 f 削到 f\\cdot p。留下样本的分布就是削完后的形状，积分 \\int f\\,p 就是把所有削完的竖条面积加起来，也就是接受率。L 是区间长度。要均匀就把所有竖条削到同一高度，最矮的竖条决定能削到多高。拒绝采样是同一件事，只是教科书里提议分布已知。→ 主讲义第 2 节\n上限 0.40 是怎么来的？ ★ 例子里 \\min f=0.4、L=1，削完是高 0.4、宽 1 的矩形，面积 0.40。“留”只能削不能补，所以谁都超不过。→ 主讲义第 2 节\n为什么实测接受率 0.43 比上限 0.40 还高？ 上限说的是精确均匀；分格只要求每格总数相等，格子内部没拉平，等于在格子里”作弊”了一点，所以分格版本的上限是 k\\cdot P_{\\min}。格子越细越接近 0.40。→ 主讲义第 3 节",
+    "crumbs": [
+      "1 · 均匀重采样",
+      "疑难问答与自测"
+    ]
+  },
+  {
+    "objectID": "problems/uniform-resampler/faq.html#代码",
+    "href": "problems/uniform-resampler/faq.html#代码",
+    "title": "疑难问答与自测",
+    "section": "代码",
+    "text": "代码\n考场版每一行在干什么？优化版每一行在干什么？ → 主讲义 4.1、4.2，有逐行解释和 k=3 的逐步追踪表。\nself.counts.count(self.min_count) 具体是怎么数的？ 从头到尾把每一格和这个值比一遍，返回相等的个数，花 O(k)。它只在地面上升时执行，一共执行 n_{\\min} 次，而 k\\cdot n_{\\min}\\le N。→ 主讲义 4.2\n_bin 里 min(max(j, 0), k − 1) 是干什么的？ max(j, 0) 把小于左端点的样本放进第 0 格（否则负下标会被 Python 当成”从末尾倒数”）；min(…, k − 1) 把正好等于右端点的样本放进最后一格（否则会算出不存在的第 k 格）。→ 主讲义 4.3\n如果要维护最大值，有类似的方法吗？ 要看值往哪个方向变：只加 1 时最大值是一行比较；只减 1 时才需要”数停在天花板上的格子”；加减都有时记”每个高度上有几格”；还有滑动窗口最大值的单调队列。→ 代码与工程第 2 节\n题目没说的话，怎么想到要写一个类？好处是什么？ 流式输入、又要记住过去，就写类。→ 代码与工程第 1 节",
+    "crumbs": [
+      "1 · 均匀重采样",
+      "疑难问答与自测"
+    ]
+  },
+  {
+    "objectID": "problems/uniform-resampler/faq.html#误差和格子数",
+    "href": "problems/uniform-resampler/faq.html#误差和格子数",
+    "title": "疑难问答与自测",
+    "section": "误差和格子数",
+    "text": "误差和格子数\n偏差是什么？推导能不能不跳步、以直觉为主？ ★ 偏差是数据再多也消不掉的系统性误差。格子内部 f 是斜的而留下概率是常数，所以留下的样本在格子里也是斜的（锯齿）。斜率是 f'/f，平均偏离是斜率乘 h/4，TV 再取一半。→ 主讲义 5.1\n噪声为什么按 \\sqrt{k/N} 涨？P_j(1-P_j)\\approx P_j 为什么成立？为什么要乘 P_j？ ★ 期望数到 m 个，实际在 m\\pm\\sqrt m 晃（抛硬币）。P 很小时 1-P\\approx1。留下的量 = 来了多少（真实的 P_j）× 留下比例（n_{\\min}/n_j），所以计数多数了几个百分点，这一格的份额就少几个百分点。每格约 N/k 个，相对误差 \\sqrt{k/N}。→ 主讲义 5.2\n为什么最低点在两项差不多大的地方？为什么是 N^{1/3}？ 跷跷板：一项远大于另一项时，总能往压它的方向挪一下让总误差下降，所以最低点只能在两项同量级处。令 a/k=b\\sqrt{k/N} 得 k^3\\propto N。→ 主讲义 6.1\n直方图解决的是什么问题，这道题解决的是什么问题，为什么同构？ ★ 直方图是”测光”，这道题是”测光 + 校正”：先测一个直方图，再用 1 除以它。直方图在哪里高估，留下的样本就在哪里偏少，两种错误一一对应，所以最优格子数相同。→ 主讲义 6.3\n吞吐率到底是什么意思？ ★ 就是接受率：来 100 个留几个。它不影响均匀，只影响数量。算法拿最少那格的计数当标准，而最少那格往往是运气最差的（最低分效应），标准被定低了，所有格子跟着少留。→ 主讲义 5.3\n选格子数主要看 N^{1/3}，但也要考虑吞吐和内存两个上限，对吗？ 对：目标是 k\\approx N^{1/3}；吞吐上限是最稀的格子至少一两百个样本；内存上限是 k 个计数放得下。样本少时前两个差不多大，都要看。→ 主讲义 6.5",
+    "crumbs": [
+      "1 · 均匀重采样",
+      "疑难问答与自测"
+    ]
+  },
+  {
+    "objectID": "problems/uniform-resampler/faq.html#用途",
+    "href": "problems/uniform-resampler/faq.html#用途",
+    "title": "疑难问答与自测",
+    "section": "用途",
+    "text": "用途\n盘口是什么意思，英文怎么说？和 imbalance 是一回事吗？ 盘口一般指 top of book：买一、卖一的价格和挂单量（也叫 BBO，best bid and offer）；带上更深几档就是 Level 2 / market depth。盘口不平衡（order book imbalance）是从盘口算出来的一个数，最常见的是 (买一量 − 卖一量)/(买一量 + 卖一量)。盘口是”状态”，不平衡是描述这个状态的一个特征。\n用人话说，这东西在量化里有什么用？拉平不就改变了分布吗，训练时不是要保持真实分布吗？ ★ 它就是”多练难题”：只改变每种状态出现多少次，不改变每种状态下会发生什么。要不要拉平取决于你想让模型在哪里准；算真实世界的平均量时用 1/p 加权还原。→ 追问与实际用途 第二部分，用的是第 4 题的真实订单簿数据。",
+    "crumbs": [
+      "1 · 均匀重采样",
+      "疑难问答与自测"
+    ]
+  },
+  {
+    "objectID": "problems/uniform-resampler/faq.html#工程",
+    "href": "problems/uniform-resampler/faq.html#工程",
+    "title": "疑难问答与自测",
+    "section": "工程",
+    "text": "工程\nC++ 代码每一行、每个语法、每个类型怎么选？ → 代码与工程第 3 节\nPython 为什么不用先编译？面试问”What would you change about Python / C++“怎么答？ → 代码与工程第 6、7 节\n可变默认参数，如果把列表放在函数里面创建是什么样？ → 代码与工程第 8 节",
+    "crumbs": [
+      "1 · 均匀重采样",
+      "疑难问答与自测"
+    ]
+  },
+  {
+    "objectID": "problems/uniform-resampler/faq.html#自测",
+    "href": "problems/uniform-resampler/faq.html#自测",
+    "title": "疑难问答与自测",
+    "section": "自测",
+    "text": "自测\n\n\n\n\n\n\n注记1. 不看讲义，写出 6 行考场版，并说出每行的作用。\n\n\n\n\n\n见主讲义 4.1。关键点：先加计数再决定（避免除以 0）；min(…, k − 1) 处理右端点；random.random() &lt; p 就是以概率 p 返回 True；有空格子时 p=0（冷启动保护）。\n\n\n\n\n\n\n\n\n\n注记2. 证明任何”只靠留或丢”的精确均匀方法，接受率都不超过 L\\cdot\\min f。\n\n\n\n\n\n要均匀需 f\\,p=c；p\\le1 推出 c\\le\\min f；接受率 =\\int f\\,p\\,dx=cL\\le L\\min f。\n\n\n\n\n\n\n\n\n\n注记3. 计数是 [10, 20, 30, 40]，每格的留下概率、期望留下数、接受率各是多少？\n\n\n\n\n\np=[1,\\tfrac12,\\tfrac13,\\tfrac14]，每格期望留 10 个，共 40 个，接受率 40%。\n\n\n\n\n\n\n\n\n\n注记4. 为什么增量维护最小值是摊还 O(1)？什么情况下会失效？\n\n\n\n\n\n重扫只在地面上升时发生，共 n_{\\min} 次，每次 O(k)；地面升到 n_{\\min} 说明每格至少 n_{\\min} 个，k\\cdot n_{\\min}\\le N。前提是所有格子从同一高度出发；起点不齐时可以每次都重扫。\n\n\n\n\n\n\n\n\n\n注记5. f 从 0.4 线性涨到 1.6，k=20 时偏差 TV 大约多少？\n\n\n\n\n\n\\ln(1.6/0.4)/(8\\cdot20)=\\ln4/160\\approx0.0087。\n\n\n\n\n\n\n\n\n\n注记6. N 变成原来的 8 倍，最优格子数和最优误差怎么变？\n\n\n\n\n\nk^*\\propto N^{1/3} 变成 2 倍；误差 \\propto N^{-1/3} 变成一半。\n\n\n\n\n\n\n\n\n\n注记7. 面试官问”最优 bin size 是多少”，你第一句话怎么回？\n\n\n\n\n\n先问指标：关心密度（TV）还是累积分布（KS）？TV 下 k\\sim N^{1/3}；KS 下偏差是 O(1/k^2)、噪声和 k 无关，格子越细越好，直到吞吐率开始掉。\n\n\n\n\n\n\n\n\n\n注记8. 分布会随时间漂移，怎么改？在真实订单簿数据上有多大差别？\n\n\n\n\n\n计数指数衰减（比如每小时减半），衰减后重扫一次最小值。第 4 题的数据上，累计计数时各档离均匀最多差 3 个多百分点，每小时减半后都在 ±1% 以内。\n\n\n\n\n\n\n\n\n\n注记9. 为什么只能按 x 筛、不能按 y 筛？\n\n\n\n\n\n按 x 筛时同一个 x 上的样本被留的概率相同、与 y 无关，P(y\\mid x) 不变；按 y 筛会改变 P(y\\mid x)，产生选择偏差（比如只留”价格真的动了”的样本，信号看起来比实际强）。\n\n\n\n\n\n\n\n\n\n注记10. 留下的样本要求互相独立，用概率版还是平衡版？为什么？\n\n\n\n\n\n概率版：p 稳定后相当于按位置定概率筛一个独立同分布的流，留下的也独立同分布。平衡版各格更整齐，但”刚留了第 3 格，下一个就很难再是第 3 格”，样本不独立。",
+    "crumbs": [
+      "1 · 均匀重采样",
+      "疑难问答与自测"
+    ]
+  },
+  {
+    "objectID": "problems/topo-sort/index.html",
+    "href": "problems/topo-sort/index.html",
+    "title": "依赖排序（拓扑排序）",
+    "section": "",
+    "text": "注记\n\n\n\n完整讲义（逐步手算、代码逐行解释、交互演示）还没写。下面先放题干和讨论过的结论。",
+    "crumbs": [
+      "2 · 依赖排序",
+      "题目与结论"
+    ]
+  },
+  {
+    "objectID": "problems/topo-sort/index.html#题干",
+    "href": "problems/topo-sort/index.html#题干",
+    "title": "依赖排序（拓扑排序）",
+    "section": "题干",
+    "text": "题干\n\nImplement a function that takes a map of dependencies and returns all unique strings appearing in the map, ordered such that every dependency appears before the node that depends on it.\nExample input: {\"p\": {\"c1\", \"c2\"}, \"c1\": {\"gc1\", \"gc2\"}}\nExample output: {\"gc1\", \"gc2\", \"c2\", \"c1\", \"p\"}",
+    "crumbs": [
+      "2 · 依赖排序",
+      "题目与结论"
+    ]
+  },
+  {
+    "objectID": "problems/topo-sort/index.html#当时的做法",
+    "href": "problems/topo-sort/index.html#当时的做法",
+    "title": "依赖排序（拓扑排序）",
+    "section": "当时的做法",
+    "text": "当时的做法\n设计一个 Node 类，记录 level、Node* parent、vector&lt;Node*&gt; children；用 unordered_map 记录所有 string → Node*；找到 root 和 leaves，从 root 往下给 level；最后把 leaves 按 level 排好，不断弹出队首、把它的 parent 推到队尾。",
+    "crumbs": [
+      "2 · 依赖排序",
+      "题目与结论"
+    ]
+  },
+  {
+    "objectID": "problems/topo-sort/index.html#结论",
+    "href": "problems/topo-sort/index.html#结论",
+    "title": "依赖排序（拓扑排序）",
+    "section": "结论",
+    "text": "结论\n\n这个做法在一般情况下是错的。 依赖图是 DAG（有向无环图），不是树：一个节点可以被好几个节点依赖，也可以有好几个”根”。\n\np:{c1}, q:{c1}, c1:{g}：c1 有两个 parent，只存一个指针，p 被覆盖后永远不会输出。\np:{c1,c2}, c1:{g1}, g1:{h1}：c2 一输出就把 p 推进队列，可 p 的另一个依赖 c1 还没输出，结果 p 排在 c1 前面。\n\n修法（Kahn 算法）：不存单个 parent，改存”依赖我的节点”列表；每个节点记”还有几个依赖没输出”，减到 0 才入队。输出个数少于节点总数说明有环。时间和空间 O(V+E)，这是下界，因为每条边至少要读一遍。\n用先进先出队列跑 Kahn，输出天然按”高度”（下面最长依赖链的长度）分层，原来”按 level”的直觉在这里成立。\nDFS 后序也是标准解法，但递归深度等于最长依赖链：Python 跑长 5000 的链会 RecursionError。\nC++ 实测：20 万个节点、100 万条边总共约 730 ms，其中 Kahn 循环本身约 12 ms，时间主要花在字符串哈希和分配内存上，所以先把字符串映射成整数。\n追问：怎么报告环；字典序最小（换成小根堆，O((V+E)\\log V)）；并行最少几轮（按高度分层，关键路径）；只算某个目标的依赖闭包；数合法顺序有几种是 #P 完全问题；增量拓扑排序。",
+    "crumbs": [
+      "2 · 依赖排序",
+      "题目与结论"
+    ]
+  },
+  {
+    "objectID": "problems/topo-sort/index.html#python考场版",
+    "href": "problems/topo-sort/index.html#python考场版",
+    "title": "依赖排序（拓扑排序）",
+    "section": "Python（考场版）",
+    "text": "Python（考场版）\ndef dependency_order(deps):\n    remaining, dependents = {}, {}                 # remaining[v]：v 还有几个依赖没输出\n    for node, ds in deps.items():\n        remaining.setdefault(node, 0)\n        for d in ds:\n            remaining.setdefault(d, 0)\n            remaining[node] += 1\n            dependents.setdefault(d, []).append(node)\n    order = [v for v, r in remaining.items() if r == 0]\n    i = 0\n    while i &lt; len(order):                           # order 同时是输出和队列\n        for w in dependents.get(order[i], []):\n            remaining[w] -= 1\n            if remaining[w] == 0:\n                order.append(w)\n        i += 1\n    if len(order) != len(remaining):\n        raise ValueError(\"cycle\")\n    return order",
+    "crumbs": [
+      "2 · 依赖排序",
+      "题目与结论"
+    ]
+  },
+  {
+    "objectID": "problems/lob-code-test/round2.html",
+    "href": "problems/lob-code-test/round2.html",
+    "title": "第二轮：在成交时刻采样，目标用 markout",
+    "section": "",
+    "text": "注记\n\n\n\n下面”面试官想要什么”是根据追问的顺序和题目文档做的推断，不是面试官的原话。为了不停留在推测，整条路线在数据上完整跑了一遍。",
+    "crumbs": [
+      "4 · 订单簿 code test",
+      "第二轮：成交时刻 + markout"
+    ]
+  },
+  {
+    "objectID": "problems/lob-code-test/round2.html#从提示倒推每个追问在指向什么",
+    "href": "problems/lob-code-test/round2.html#从提示倒推每个追问在指向什么",
+    "title": "第二轮：在成交时刻采样，目标用 markout",
+    "section": "0 从提示倒推：每个追问在指向什么",
+    "text": "0 从提示倒推：每个追问在指向什么\n\n\n\n\n\n\n\n\n\n题\n面试官的原话\n背后的意思\n他希望听到的\n\n\n\n\n32\n“how you chose your target markout”\n他用的词是 markout，本来指”一笔成交之后价格往哪走”，他是从成交的角度在想目标\n目标是某个事件（尤其是成交）之后的价格变化，期限按信号衰减和成本来选\n\n\n33–34\n“For a high-frequency strategy, pros and cons of sampling this way? How else?”\n高频策略不是每秒醒来看一次，而是每来一条行情就决定一次\n按事件采样：每次成交、每次最优价变化；同时说清重叠、去重、加权\n\n\n35\n“Did you see any trades?”\n他知道数据里没有成交标记，看你有没有意识到\n“没有显式成交，但可以推断”\n\n\n36\n“In a FIFO market, how would you detect trades?”\n整道题的核心提示：给订单编号，就是为了让你重建排队顺序、推断成交\n只能先吃队首：队首消失多半是成交，队中消失一定是撤单，同一时刻连续打穿几档是扫单\n\n\n37\n“How would you construct features using this?”\n推断出成交以后，最自然的特征是成交流\n带方向的成交量、扫过的档数、撤单不平衡、补单速度\n\n\n38\n“…moves the price vs. leaves it unchanged? Can a linear model capture it?”\n题目规定用 Lasso（线性），他在考：线性模型怎么表达”同一信号在不同状态下作用不同”\n把流量和价格已有的反应分开，用交互项让线性模型学到非线性\n\n\n39\n“How would you trade on this model?”\n预测要落到交易上\n调整公允价值和报价倾斜；优势超过所有成本才吃单\n\n\n\n面试官心中的解法：\n\nPart 1 正确重建订单簿，保留逐单信息（题目给了订单编号，而且允许输出额外字段）。\n从 FIFO 排队推断成交。\n在成交发生的时刻采样：这正是高频策略要做决定的时刻（跟不跟、撤不撤、要不要调价）。\n特征：盘口不平衡（题目示例 bq0 − aq0）加上推断出的成交流、扫单、撤单。\n用交互项区分”被吸收的流量”和”推动了价格的流量”，弥补 Lasso 的线性。\n用 markout 评估做市盈亏。\n\n和第一轮相比：\n\n\n\n\n\n\n\n\n\n\n原来的做法\n第一轮改进版\n面试官期望的做法\n\n\n\n\n什么时候采样\n每秒一个\n每秒一个\n每笔推断出的成交之后一个\n\n\n目标\n5 秒后中点变化\n同左\n成交之后价格沿成交方向又走了多少（markout）\n\n\n订单编号\n只用来重建订单簿\n用来算挂单笔数\n用来判断哪次消失是成交\n\n\n特征\n盘口不平衡等\n加笔数不平衡、排队竞赛\n加这笔成交本身的信息：多大、吃空了没有、之前的成交流\n\n\n落到交易\n没有\n吃单不划算\n吃单、挂单分别算账；挂单考虑排队位置",
+    "crumbs": [
+      "4 · 订单簿 code test",
+      "第二轮：成交时刻 + markout"
+    ]
+  },
+  {
+    "objectID": "problems/lob-code-test/round2.html#第-1-步逐单重建记下排队信息",
+    "href": "problems/lob-code-test/round2.html#第-1-步逐单重建记下排队信息",
+    "title": "第二轮：在成交时刻采样，目标用 markout",
+    "section": "1 第 1 步：逐单重建，记下排队信息",
+    "text": "1 第 1 步：逐单重建，记下排队信息\n除了题目要求的 5 档，每一行还记：买一卖一的挂单笔数（nb0、na0）、被删的单在最优档队伍里的位置（pos，0 是队首，−1 表示不是最优档的删除）、删掉的数量（rm_qty）、这一档是否被删空（cleared）。代码见 code/pipeline.py 的 replay_l3。\n第一天那个扫单附近的几行：\n\n\n看代码\nev = data.l3(DAYS[0])\nk = ev.index[ev.ts == 7432392580]\ncols = [\"ts\", \"side\", \"action\", \"id\", \"price\", \"qty\", \"pos\", \"rm_qty\", \"cleared\", \"bp0\", \"bq0\", \"ap0\", \"aq0\", \"nb0\", \"na0\"]\nprint(ev.loc[k.min() - 1:k.max(), cols].astype({\"pos\": int, \"rm_qty\": int, \"cleared\": int, \"bp0\": int, \"bq0\": int, \"ap0\": int, \"aq0\": int, \"nb0\": int, \"na0\": int}).to_string(index=False))\n\n\n        ts side action   id  price  qty  pos  rm_qty  cleared   bp0  bq0   ap0  aq0  nb0  na0\n7432392568    a      d 8811  10050    1    0       1        0 10045   47 10050    2   24    2\n7432392580    a      d 8840  10050    1    0       1        0 10045   47 10050    1   24    1\n7432392580    a      d 8845  10050    1    0       1        1 10045   47 10055  213   24   38\n7432392580    a      d  174  10055    3    0       3        0 10045   47 10055  210   24   37\n\n\n同一微秒里，先吃空 10050（cleared = 1，卖一升到 10055），又吃到 10055 的队首。",
+    "crumbs": [
+      "4 · 订单簿 code test",
+      "第二轮：成交时刻 + markout"
+    ]
+  },
+  {
+    "objectID": "problems/lob-code-test/round2.html#infer",
+    "href": "problems/lob-code-test/round2.html#infer",
+    "title": "第二轮：在成交时刻采样，目标用 markout",
+    "section": "2 第 2 步：利用订单编号推断成交",
+    "text": "2 第 2 步：利用订单编号推断成交\n最简单的例子。 卖一 10050 按先后排着 A、B、C 三张单，A 在最前。数据里只会出现”删除某个编号”，不说原因。\n\n删的是 B，A 还在：B 一定是自己撤单。先进先出，成交只能从 A 开始，轮不到 B。\n删的是 A：多半是有人主动买把 A 吃掉了，但也可能是 A 自己撤了。\n\n规则：最优档队首的删除或减量视为成交，队伍中间的删除视为撤单。同一时间戳、同一方向的队首删除合成一笔”主动单”（它可能扫过好几档）。\n\n\n看代码\nbest = ev.pos &gt;= 0\nprint(f\"第一天：最优档的删除和减量 {best.sum():,} 次，其中在队首 {(ev.pos == 0).sum():,} 次（{(ev.pos == 0).mean() / best.mean():.1%}）\")\ntr0 = infer_trades(ev)\nprint(\"\\n合成出来的主动单（前 6 笔；s = +1 表示买方主动，即卖单被吃）：\")\nprint(tr0.head(6)[[\"ts\", \"s\", \"qty\", \"orders\", \"levels_cleared\", \"first_px\", \"last_px\", \"q_before\"]].astype({\"levels_cleared\": int, \"q_before\": int, \"qty\": int}).to_string(index=False))\n\n\n第一天：最优档的删除和减量 36,882 次，其中在队首 11,179 次（30.3%）\n\n合成出来的主动单（前 6 笔；s = +1 表示买方主动，即卖单被吃）：\n    ts  s  qty  orders  levels_cleared  first_px  last_px  q_before\n  3761  1    1       1               1      9995     9995         1\n 48280 -1    1       1               0      9995     9995         4\n 53154 -1    2       1               0      9995     9995         3\n 53296 -1    1       1               1      9995     9995         1\n243518  1    1       1               0     10000    10000         2\n243528  1    1       1               1     10000    10000         1\n\n\n\n看代码\nrows = []\nfor d in DAYS:\n    tr = infer_trades(data.l3(d))\n    rows.append([f\"6/{d[-2:]}\", f\"{len(tr):,}\", f\"{(tr.s == 1).mean():.2f}\", f\"{tr.qty.median():.0f}\", f\"{(tr.levels_cleared &gt; 0).mean():.0%}\"])\nnb.table([\"日期\", \"推断出的主动单\", \"买方主动的比例\", \"中位数大小（手）\", \"吃空了一整档的比例\"], rows)\nfr = ev[ev.pos == 0]; gap = fr.groupby(\"side\").ts.diff()\nprint(f\"局限：同一方向的相邻两次队首删除，有 {np.mean((gap &gt; 0) & (gap &lt;= 1000)):.0%} 相隔不到 1 毫秒（第一天），一笔主动单可能被拆成了几个时间戳。\\n\")\n\n\n\n\n\n\n\n\n\n\n\n日期\n推断出的主动单\n买方主动的比例\n中位数大小（手）\n吃空了一整档的比例\n\n\n\n\n6/10\n5,880\n0.23\n1\n30%\n\n\n6/11\n10,216\n0.48\n1\n26%\n\n\n6/12\n13,234\n0.48\n2\n24%\n\n\n6/13\n11,525\n0.48\n1\n28%\n\n\n6/14\n12,504\n0.38\n2\n29%\n\n\n\n局限：同一方向的相邻两次队首删除，有 21% 相隔不到 1 毫秒（第一天），一笔主动单可能被拆成了几个时间戳。\n要承认的三个局限：\n\n队首的单也可能自己撤，所以这是成交的代理。它有多可靠，质疑与改进一页做了专门的估计。\n一笔主动单可能被拆成几个时间戳。可以把”相隔 1 毫秒以内”合成一笔，但目标的起点也要相应推后，否则用到了一点未来信息。\n买方主动的比例每天差别很大。",
+    "crumbs": [
+      "4 · 订单簿 code test",
+      "第二轮：成交时刻 + markout"
+    ]
+  },
+  {
+    "objectID": "problems/lob-code-test/round2.html#第-3-步在成交时刻采样",
+    "href": "problems/lob-code-test/round2.html#第-3-步在成交时刻采样",
+    "title": "第二轮：在成交时刻采样，目标用 markout",
+    "section": "3 第 3 步：在成交时刻采样",
+    "text": "3 第 3 步：在成交时刻采样\n高频策略每来一条行情就决定一次，最要紧的时刻是刚刚发生一笔成交：要不要跟，自己挂着的单要不要撤。数据也说明信息集中在这些时刻：\n\n看代码\nnb.table([\"\", \"每秒采一个\", \"每笔成交后采一个\"],\n         [[\"5 秒后中点没动的比例\", f\"{(G.y5 == 0).mean():.1%}\", f\"**{(S.y5 == 0).mean():.1%}**\"],\n          [\"5 秒内中点的平均绝对变化（tick）\", f\"{G.y5.abs().mean():.2f}\", f\"**{S.y5.abs().mean():.2f}**\"]], [\"l\", \"r\", \"r\"])\n\n\n\n\n\n每秒采一个\n每笔成交后采一个\n\n\n\n\n5 秒后中点没动的比例\n88.0%\n47.2%\n\n\n5 秒内中点的平均绝对变化（tick）\n0.10\n0.42\n\n\n\n每秒采样时近九成目标是 0，模型大部分时间在学”什么都没发生”；在成交时刻采样，几乎每个样本都有东西可学。\n特征全部统一换算到”成交方向”，买和卖可以放在一起学，数据量翻倍，系数直接读作”延续还是反转”。两个方向的平均 markout 差不多，所以合并是合理的：\n\n\n看代码\nprint(\"沿主动方方向的平均 5 秒 markout：\", {(\"买方主动\" if k_ == 1 else \"卖方主动\"): round(v, 3) for k_, v in S.groupby(\"s\").y5.mean().items()})\n\n\n沿主动方方向的平均 5 秒 markout： {'卖方主动': 0.261, '买方主动': 0.234}\n\n\n\n\n\n\n\n\n\n类别\n特征\n\n\n\n\n这笔成交本身\n多大（size）、吃了几张（orders_hit）、吃掉这一档的几成（frac_queue_eaten）、有没有吃空（cleared）、价格因此动了多少（moved）\n\n\n成交之后的队伍\n被打一侧与另一侧的手数不平衡（qty_imb）、笔数不平衡（count_imb）、被打一侧还剩多少（log_hit_q）、价差是否 2 tick\n\n\n之前的历史\n过去 5 / 30 秒同方向成交量、离上一笔成交多久、上一笔是否同方向、之前价格怎么走、队伍后面的撤单\n\n\n交互项\n吃空 × 大小、价差 2 tick × 笔数不平衡\n\n\n\n样本表的前 5 行（每笔主动单一行）：\n\n\n看代码\nshow = [\"day\", \"t\", \"s\", \"size\", \"cleared\", \"moved\", \"qty_imb\", \"count_imb\", \"log_hit_q\", \"flow_5s\", \"past_move_5s\", \"half_spread\", \"y1\", \"y5\", \"clear5\"]\nprint(S[show].head(5).round(3).to_string(index=False))\nprint(f\"\\n5 天一共 {len(S):,} 笔（每天 {', '.join(str(v) for v in S.groupby('day').size())}）\")\n\n\n     day        t  s  size  cleared  moved  qty_imb  count_imb  log_hit_q  flow_5s  past_move_5s  half_spread   y1   y5  clear5\n20190610 67186464  1 2.079      1.0    1.0    0.308     -0.778      2.303      0.0           0.0          0.5  0.0  0.0     0.0\n20190610 67186717 -1 2.890      0.0   -0.0    0.636      0.600      1.099     -7.0          -1.0          0.5 -0.0 -0.0     0.0\n20190610 67186828 -1 0.693      0.0   -0.0    0.636      0.600      1.099     10.0          -1.0          0.5 -0.0 -0.0     0.0\n20190610 67186836  1 1.099      0.0    0.0   -0.556     -0.556      2.079    -11.0           1.0          0.5  0.0  0.0     0.0\n20190610 67186953 -1 0.693      0.0   -0.0    0.750      0.750      0.693      9.0          -1.0          0.5 -0.0 -0.0     0.0\n\n5 天一共 52,925 笔（每天 5794, 10141, 13194, 11365, 12431）",
+    "crumbs": [
+      "4 · 订单簿 code test",
+      "第二轮：成交时刻 + markout"
+    ]
+  },
+  {
+    "objectID": "problems/lob-code-test/round2.html#第-4-步目标要和交易动作对齐",
+    "href": "problems/lob-code-test/round2.html#第-4-步目标要和交易动作对齐",
+    "title": "第二轮：在成交时刻采样，目标用 markout",
+    "section": "4 第 4 步：目标要和交易动作对齐",
+    "text": "4 第 4 步：目标要和交易动作对齐\n例子。 价差 1 tick，中点 10052.5，卖一 10055，刚有人主动买了一笔。你此刻有两种动作：\n\n跟着买（吃单）：付 10055，比中点多付半个 tick。模型预测 5 秒后中点沿买的方向涨 0.3 tick，盈亏是 0.3 − 0.5 = −0.2 tick，加上平仓更差。不该做。\n继续在卖一挂着（做市）：被成交就赚到半个 tick，但价格随后涨 0.3 tick 对你不利，盈亏 0.5 − 0.3 = +0.2 tick。可以继续挂；如果预测涨 0.7 tick，就该撤单或上调价格。\n\n所以”对齐”有两层：第一层，目标定义成”从能行动那一刻起，价格沿成交方向又走了多少”（带方向的 markout），并和要付出或赚到的半个价差比较；第二层，目标直接定义成”做这个动作实际赚多少”，挂单要算上能不能成交。第 6 节做了第二层。\n期限怎么选（Lasso，开发期留一天交叉验证）：\n\n看代码\nX = trade_X(S); rows = []\nfor h in [1, 2, 5, 10, 30]:\n    s_, _ = lodo(lasso(0.001), X, S, y=f\"y{h}\")\n    rows.append([f\"{h} 秒\", f\"{s_.mean():.3f}\", f\"{S[f'y{h}'].mean():+.3f}\", f\"{S[f'y{h}'].abs().mean():.3f}\"])\nnb.table([\"期限\", \"Lasso 的 IC\", \"平均 markout（tick）\", \"平均绝对值\"], rows)\n\n\n\n\n期限\nLasso 的 IC\n平均 markout（tick）\n平均绝对值\n\n\n\n\n1 秒\n0.347\n+0.232\n0.353\n\n\n2 秒\n0.314\n+0.240\n0.379\n\n\n5 秒\n0.293\n+0.249\n0.420\n\n\n10 秒\n0.280\n+0.263\n0.478\n\n\n30 秒\n0.249\n+0.279\n0.632\n\n\n\n成交之后价格平均沿成交方向继续走，大部分延续在 1 秒内就完成。对这个品种，有用的期限是 1 到 5 秒。\n成交吃没吃空这一档，后面完全不同（这就是第 38 题的数据答案）：\n\n看代码\nnb.table([\"成交之后\", \"次数\", \"接下来 5 秒沿成交方向（tick）\"],\n         [[\"没有吃空这一档\", f\"{(S.cleared == 0).sum():,}\", f\"{S.y5[S.cleared == 0].mean():+.3f}\"],\n          [\"已经吃空、价格跳过\", f\"{(S.cleared == 1).sum():,}\", f\"{S.y5[S.cleared == 1].mean():+.3f}\"]])\n\n\n\n\n成交之后\n次数\n接下来 5 秒沿成交方向（tick）\n\n\n\n\n没有吃空这一档\n38,637\n+0.337\n\n\n已经吃空、价格跳过\n14,288\n+0.011\n\n\n\n没吃空的：这一档的队伍被吃短了，接下来更容易被打穿。已经吃空的：价格已经反应过，几乎不再延续。",
+    "crumbs": [
+      "4 · 订单簿 code test",
+      "第二轮：成交时刻 + markout"
+    ]
+  },
+  {
+    "objectID": "problems/lob-code-test/round2.html#第-5-步lasso",
+    "href": "problems/lob-code-test/round2.html#第-5-步lasso",
+    "title": "第二轮：在成交时刻采样，目标用 markout",
+    "section": "5 第 5 步：Lasso",
+    "text": "5 第 5 步：Lasso\n\n看代码\nrows = []\nfor nm, fit, cols in [(\"只用挂单笔数不平衡\", ols, [\"count_imb\"]), (\"只用手数不平衡\", ols, [\"qty_imb\"]),\n                      (\"只用成交本身（大小、是否吃空、价格是否已动）\", ols, [\"size\", \"cleared\", \"moved\"]),\n                      (\"Lasso，全部特征\", lasso(0.001), TRADE_FEATS), (\"梯度提升树\", gbm(300), TRADE_FEATS)]:\n    s_, _ = lodo(fit, X[cols], S)\n    _, p_ = fit_test(fit, X[cols], S)\n    rows.append([nm, \" / \".join(f\"{v:.3f}\" for v in s_), f\"{s_.mean():.3f}\", f\"{ic(p_, S.loc[S.day == TEST, 'y5']):.3f}\"])\nnb.table([\"模型\", \"开发期每天的 IC\", \"开发期平均\", \"测试日 IC\"], rows, [\"l\", \"r\", \"r\", \"r\"])\n\n\n\n\n\n\n\n\n\n\n模型\n开发期每天的 IC\n开发期平均\n测试日 IC\n\n\n\n\n只用挂单笔数不平衡\n0.247 / 0.355 / 0.250 / 0.341\n0.298\n0.256\n\n\n只用手数不平衡\n0.218 / 0.352 / 0.234 / 0.342\n0.287\n0.242\n\n\n只用成交本身（大小、是否吃空、价格是否已动）\n0.301 / 0.288 / 0.204 / 0.302\n0.274\n0.273\n\n\nLasso，全部特征\n0.289 / 0.360 / 0.189 / 0.336\n0.293\n0.287\n\n\n梯度提升树\n0.299 / 0.385 / 0.151 / 0.339\n0.294\n0.151\n\n\n\n这里的 IC 衡量的是”延续多少”的相对高低：平均会延续 0.25 tick 这件事被截距吸收了，所以这些数字不能和每秒采样的 IC 直接比大小（早先一版没按成交方向取符号，算出约 0.42，口径不同）。\n读法：成交之后最有用的仍然是挂单笔数不平衡；其他特征在开发期几乎没有额外增益，只在测试日多了约 0.03。梯度提升树在这里很不稳定。\n\n看代码\nf_, p_lasso = fit_test(lasso(0.001), X, S)\ncoef = pd.Series(f_.model.coef_, index=f_.cols); nz = coef[coef != 0].sort_values(key=abs, ascending=False)\nnb.table([\"特征\", \"系数（每个标准差，tick）\"], [[k_, f\"{v:+.4f}\"] for k_, v in nz.head(8).items()], [\"l\", \"r\"])\n\n\n\n\n特征\n系数（每个标准差，tick）\n\n\n\n\npast_move_5s\n+0.1279\n\n\ncount_imb\n+0.0857\n\n\nmoved\n-0.0751\n\n\nflow_5s\n-0.0565\n\n\nlog_hit_q\n-0.0453\n\n\nlog_gap_prev_trade\n-0.0393\n\n\nqty_imb\n+0.0390\n\n\npast_move_30s\n-0.0303\n\n\n\n趋势中的成交更容易延续（过去 5 秒价格沿成交方向的变化为正）；被打一侧笔数少更容易被吃空；已经推动了价格的，后面延续得少；同方向成交已经很多时后劲反而小。这几个量彼此相关，单个系数的符号不要过度解读。",
+    "crumbs": [
+      "4 · 订单簿 code test",
+      "第二轮：成交时刻 + markout"
+    ]
+  },
+  {
+    "objectID": "problems/lob-code-test/round2.html#第-6-步落到交易",
+    "href": "problems/lob-code-test/round2.html#第-6-步落到交易",
+    "title": "第二轮：在成交时刻采样，目标用 markout",
+    "section": "6 第 6 步：落到交易",
+    "text": "6 第 6 步：落到交易\n\n吃单：跟随主动方\n\n看代码\nte = (S.day == TEST).to_numpy(); y = S.loc[te, \"y5\"].to_numpy(); hs = S.loc[te, \"half_spread\"].to_numpy()\nrows = []\nfor qq in [0.5, 0.9, 0.99]:\n    m = p_lasso &gt;= np.quantile(p_lasso, qq)\n    rows.append([f\"前 {100 * (1 - qq):.0f}%\", f\"{y[m].mean():+.3f}\", f\"{(y[m] - hs[m]).mean():+.3f}\", f\"{(y[m] - 2 * hs[m]).mean():+.3f}\"])\nnb.table([\"只在预测最强的部分跟\", \"实际 markout\", \"扣掉进场的半个价差\", \"再扣掉出场\"], rows)\nprint(f\"测试日成交之后的平均半价差是 {hs.mean():.2f} tick（吃空一档后价差会变宽），所以**跟着吃单始终亏钱**。\\n\")\n\n\n\n\n\n\n\n\n\n\n只在预测最强的部分跟\n实际 markout\n扣掉进场的半个价差\n再扣掉出场\n\n\n\n\n前 50%\n+0.376\n-0.152\n-0.680\n\n\n前 10%\n+0.432\n-0.089\n-0.611\n\n\n前 1%\n+0.296\n-0.236\n-0.768\n\n\n\n测试日成交之后的平均半价差是 0.65 tick（吃空一档后价差会变宽），所以跟着吃单始终亏钱。\n\n\n挂单：排队位置的价值\n排在队首的挂单：直接用数据里推断出的队首成交，站在被成交的挂单一方，每手盈亏 = 赚到的半个价差 − 之后价格对你不利的移动（5 天合计，按手数加权）：\n\n看代码\nrows_m = []\nfor d in DAYS:\n    evd = data.events(d); ts = evd[\"ts\"]; mid = (evd[\"bp\"][:, 0] + evd[\"ap\"][:, 0]) / 2; end = ts.max()\n    k_ = np.flatnonzero(evd[\"cat\"] == REM_FRONT); k_ = k_[(ts[k_] &gt;= 60_000_000) & (ts[k_] &lt; end - 60_000_000)]\n    s_ = np.where(evd[\"side\"][k_] == \"a\", 1, -1)\n    fill_px = np.where(s_ == 1, evd[\"ap\"][k_ - 1, 0], evd[\"bp\"][k_ - 1, 0])\n    r = {\"q\": evd[\"qty\"][k_], \"swept\": evd[\"depleted\"][k_], \"hs\": (evd[\"ap\"][k_ - 1, 0] - evd[\"bp\"][k_ - 1, 0]) / 10}\n    for h in (1, 5, 30):\n        j = np.searchsorted(ts, ts[k_] + h * 1_000_000, side=\"right\") - 1\n        r[f\"m{h}\"] = s_ * (fill_px - mid[j]) / TICK\n    rows_m.append(pd.DataFrame(r))\nM = pd.concat(rows_m, ignore_index=True); w = M.q\nrows = [[f\"{h} 秒\", f\"{np.average(M[f'm{h}'], weights=w):+.3f}\", f\"{np.average(M.loc[M.swept == 0, f'm{h}'], weights=w[M.swept == 0]):+.3f}\",\n         f\"{np.average(M.loc[M.swept == 1, f'm{h}'], weights=w[M.swept == 1]):+.3f}\"] for h in (1, 5, 30)]\nnb.table([\"成交后多久按中点计\", \"平均每手盈亏（tick）\", \"这一档没被吃空\", \"这一档被吃空\"], rows)\nprint(f\"队首成交 {len(M):,} 次；成交时平均半价差 {M.hs.mean():.2f} tick。半个价差的大部分被之后的不利移动吃掉，这就是**逆向选择**。\\n\")\n\n\n\n\n\n\n\n\n\n\n成交后多久按中点计\n平均每手盈亏（tick）\n这一档没被吃空\n这一档被吃空\n\n\n\n\n1 秒\n+0.068\n+0.086\n-0.063\n\n\n5 秒\n+0.058\n+0.073\n-0.059\n\n\n30 秒\n+0.027\n+0.041\n-0.075\n\n\n\n队首成交 101,173 次；成交时平均半价差 0.52 tick。半个价差的大部分被之后的不利移动吃掉，这就是逆向选择。\n成交后排到队尾：订单编号的另一个用处是知道每张单什么时候进、什么时候走，所以能精确模拟一张虚拟挂单的排队：每笔成交后，在被打那一侧的最优价排到队尾；只有前面的人全部离开、又有同方向主动单打到这个价位才算成交；成交 5 秒后按中点计盈亏（code/pipeline.py 的 simulate_join）。\n\n看代码\nrows = []\nfor d in DAYS:\n    sd_ = S2[S2.day == d]\n    rows.append([f\"6/{d[-2:]}\", f\"{sd_.filled.mean():.1%}\", f\"{sd_.join_pnl[sd_.filled].mean():+.3f}\", f\"{sd_.join_pnl.mean():+.4f}\"])\nnb.table([\"日期\", \"10 秒内成交的比例\", \"每次成交的盈亏（tick）\", \"每次决策的平均盈亏\"], rows)\n\n\n\n\n\n\n\n\n\n\n日期\n10 秒内成交的比例\n每次成交的盈亏（tick）\n每次决策的平均盈亏\n\n\n\n\n6/10\n36.7%\n+0.052\n+0.0192\n\n\n6/11\n43.1%\n-0.006\n-0.0028\n\n\n6/12\n48.3%\n-0.024\n-0.0116\n\n\n6/13\n42.5%\n+0.032\n+0.0136\n\n\n6/14\n46.7%\n+0.016\n+0.0073\n\n\n\n排在队首每次成交约 +0.06 tick，排到队尾的基本在 0 附近正负波动。这就是排队位置的价值：排在队尾的单，只有前面的人都走光、这一档快被吃空时才轮得到，而那恰恰是价格要往不利方向走的时候。所以做市最需要的模型，是预测这一档会不会被吃空。\n\n\n第二层对齐：直接学”什么时候值得去挂”\n把”排到队尾的实际盈亏（没成交记 0）“直接当目标，用 Lasso 学，只在预测盈亏 &gt; 0 时去挂：\n\n看代码\nX2 = trade_X(S2); rows = []\nfor d in DEV:\n    trm = (S2.day.isin(DEV) & (S2.day != d)).to_numpy(); tem = (S2.day == d).to_numpy()\n    pr = lasso(0.001)(X2[trm], clip(S2.loc[trm, \"join_pnl\"]))(X2[tem]); yj = S2.loc[tem, \"join_pnl\"].to_numpy()\n    rows.append([f\"验证 6/{d[-2:]}\", f\"{yj.mean():+.4f}\", f\"{np.where(pr &gt; 0, yj, 0).mean():+.4f}\", f\"{np.mean(pr &gt; 0):.0%}\"])\ntrm = S2.day.isin(DEV).to_numpy(); tem = (S2.day == TEST).to_numpy()\npr = lasso(0.001)(X2[trm], clip(S2.loc[trm, \"join_pnl\"]))(X2[tem]); yj = S2.loc[tem, \"join_pnl\"].to_numpy()\nrows.append([f\"**测试 6/{TEST[-2:]}**\", f\"{yj.mean():+.4f}\", f\"{np.where(pr &gt; 0, yj, 0).mean():+.4f}\", f\"{np.mean(pr &gt; 0):.0%}\"])\nnb.table([\"\", \"每次都去挂（每次决策）\", \"有选择地挂\", \"去挂的比例\"], rows)\n\n\n\n\n\n每次都去挂（每次决策）\n有选择地挂\n去挂的比例\n\n\n\n\n验证 6/10\n+0.0192\n+0.0275\n73%\n\n\n验证 6/11\n-0.0028\n+0.0014\n48%\n\n\n验证 6/12\n-0.0116\n-0.0178\n55%\n\n\n验证 6/13\n+0.0136\n+0.0066\n47%\n\n\n测试 6/14\n+0.0073\n+0.0161\n58%\n\n\n\n测试日有提升，但 4 个验证日里只有一半变好。结论：方向对，但 5 天数据不够，结果在噪声范围内，面试时要照实说。",
+    "crumbs": [
+      "4 · 订单簿 code test",
+      "第二轮：成交时刻 + markout"
+    ]
+  },
+  {
+    "objectID": "problems/lob-code-test/round2.html#新灵感预测这一档会不会被吃空",
+    "href": "problems/lob-code-test/round2.html#新灵感预测这一档会不会被吃空",
+    "title": "第二轮：在成交时刻采样，目标用 markout",
+    "section": "7 新灵感：预测”这一档会不会被吃空”",
+    "text": "7 新灵感：预测”这一档会不会被吃空”\n做市商最需要的信息是”被打的这一档 5 秒内会不会被吃空”（决定要不要撤单、要不要排到下一档）。用 L1 逻辑回归：\n\n看代码\ntrm = S.day.isin(DEV).to_numpy(); tem = (S.day == TEST).to_numpy()\npc = l1_logistic(X[trm], S.loc[trm, \"clear5\"])(X[tem]); yc = S.loc[tem, \"clear5\"].to_numpy()\nprint(f\"测试日：基准比例 {yc.mean():.1%}，AUC {roc_auc_score(yc, pc):.3f}\\n\")\nrows = []\nfor lo, hi in [(0, .2), (.2, .5), (.5, .8), (.8, 1.01)]:\n    m = (pc &gt;= lo) & (pc &lt; hi)\n    if m.sum(): rows.append([f\"{lo:.1f}–{min(hi, 1):.1f}\", f\"{m.sum():,}\", f\"{yc[m].mean():.1%}\"])\nnb.table([\"预测概率\", \"样本数\", \"实际被吃空的比例\"], rows)\n\n测试日：基准比例 27.5%，AUC 0.754\n\n\n\n预测概率\n样本数\n实际被吃空的比例\n\n\n\n\n0.0–0.2\n4,893\n7.1%\n\n\n0.2–0.5\n6,003\n38.3%\n\n\n0.5–0.8\n1,535\n50.4%\n\n\n\n预测概率和实际频率大致对得上（校准良好）。\n其他灵感：按主动方方向统一特征和目标（数据翻倍、系数可读）；期限要短（延续主要在 1 秒内）；用订单编号做精确排队模拟（L2 数据做不到，它不知道撤单的人排在你前面还是后面）；合并被拆开的主动单；每一天都单独看，只有 5 天时所有结论都按天报告。\n\n高频策略在事件上做决定，所以我在推断出的成交时刻采样，不是每秒采样。成交靠订单编号推断：先进先出规则下只有队首会被成交，最优档队首的删除就是成交，队中的删除是撤单；证据是最优档有三成删除在队首，深档只有千分之三。目标定义成从我能行动那一刻起、价格沿成交方向的 markout，并和要付出或赚到的半个价差比较。成交后平均延续 0.25 tick，大部分在 1 秒内完成，笔数不平衡是最强的预测因子。跟着吃单永远付不起价差；挂单的话，排在队首的成交每次赚约 0.06 tick，成交后排到队尾的基本是 0，这就是排队位置的价值。所以模型最该做的是预测这一档会不会被吃空，AUC 约 0.75，用来决定要不要撤单、要不要排队。",
+    "crumbs": [
+      "4 · 订单簿 code test",
+      "第二轮：成交时刻 + markout"
+    ]
+  },
+  {
+    "objectID": "problems/lob-code-test/index.html",
+    "href": "problems/lob-code-test/index.html",
+    "title": "订单簿 code test",
+    "section": "",
+    "text": "原始材料在仓库的 data/ 里：QTCodeTest.docx 和 5 天的订单更新（2019-06-10 到 06-14）。\nPart 1: Generating order book data from raw updates\n\nEach csv represents order updates for single date. Each row contains a single order update in the market. Your task is to write a program which reads an input csv, builds/updates the aggregate order book for each order update, and outputs a new csv. The output csv should contain one row per input row and, at a minimum, have the timestamp of each update, the price and total quantity of the best 5 levels with non-zero quantity on each side of the book, and the price and side of the update. … For this part, c++ is preferred … You are free to add any fields you think might be useful on top of these (see part 2).\n\n字段：timestamp（当天开盘后的微秒数）、side（b 买 / a 卖）、action（a 新增 / d 删除 / m 修改）、id（每天每边唯一）、price、quantity。每天从空的订单簿开始。\nPart 2: Modelling and signal generation\n\nIn python, using the data you output in part 1, you will be creating a predictive model. You should write a program which, at a minimum, should:\n\nLoad the data your program output from part 1\nCalculate a collection of predictive features. A very simple example might be “bq0 − aq0” …\nChoose and generate data for a prediction target in the future that you think would be useful for trading the product. Document what options you considered and why you chose what you did.\nOptionally subsample the data — document why you decide to do/not do this\nUse Lasso to predict your chosen target and combine the features into a final predictive signal\n\nWe’d like you to demonstrate how you would write reusable library code if you were building your own research library.\n\n面试官随后就 Part 2 的选择追问了 8 个问题（第 32–39 题），见第一轮。",
+    "crumbs": [
+      "4 · 订单簿 code test",
+      "题目与总览"
+    ]
+  },
+  {
+    "objectID": "problems/lob-code-test/index.html#题目",
+    "href": "problems/lob-code-test/index.html#题目",
+    "title": "订单簿 code test",
+    "section": "",
+    "text": "原始材料在仓库的 data/ 里：QTCodeTest.docx 和 5 天的订单更新（2019-06-10 到 06-14）。\nPart 1: Generating order book data from raw updates\n\nEach csv represents order updates for single date. Each row contains a single order update in the market. Your task is to write a program which reads an input csv, builds/updates the aggregate order book for each order update, and outputs a new csv. The output csv should contain one row per input row and, at a minimum, have the timestamp of each update, the price and total quantity of the best 5 levels with non-zero quantity on each side of the book, and the price and side of the update. … For this part, c++ is preferred … You are free to add any fields you think might be useful on top of these (see part 2).\n\n字段：timestamp（当天开盘后的微秒数）、side（b 买 / a 卖）、action（a 新增 / d 删除 / m 修改）、id（每天每边唯一）、price、quantity。每天从空的订单簿开始。\nPart 2: Modelling and signal generation\n\nIn python, using the data you output in part 1, you will be creating a predictive model. You should write a program which, at a minimum, should:\n\nLoad the data your program output from part 1\nCalculate a collection of predictive features. A very simple example might be “bq0 − aq0” …\nChoose and generate data for a prediction target in the future that you think would be useful for trading the product. Document what options you considered and why you chose what you did.\nOptionally subsample the data — document why you decide to do/not do this\nUse Lasso to predict your chosen target and combine the features into a final predictive signal\n\nWe’d like you to demonstrate how you would write reusable library code if you were building your own research library.\n\n面试官随后就 Part 2 的选择追问了 8 个问题（第 32–39 题），见第一轮。",
+    "crumbs": [
+      "4 · 订单簿 code test",
+      "题目与总览"
+    ]
+  },
+  {
+    "objectID": "problems/lob-code-test/index.html#这几页怎么读",
+    "href": "problems/lob-code-test/index.html#这几页怎么读",
+    "title": "订单簿 code test",
+    "section": "这几页怎么读",
+    "text": "这几页怎么读\n\n\n\n页面\n内容\n\n\n\n\n数据全貌（EDA）\n5 天数据每一步长什么样：动作、价格数量、订单簿重建、队首删除、价差、队伍、消息节奏、订单寿命、目标分布\n\n\n第一轮\n原来的做法（每秒采样 + 5 秒中点 + Lasso），8 个追问逐题在数据上验证，再在这个框架下比较特征和模型\n\n\n第二轮\n从追问倒推面试官想要的做法：用订单编号推断成交、在成交时刻采样、markout 目标、精确排队模拟\n\n\n质疑与改进\n对照文献，检验两轮的关键假设，再试几种改进\n\n\n\n第一轮和第二轮严格按讨论过的做法复现，代码在 code/（book.py 是 Part 1，lobfeat.py 是第一轮的特征库，pipeline.py 是第二轮的流程），数字和当时的结果逐项一致。",
+    "crumbs": [
+      "4 · 订单簿 code test",
+      "题目与总览"
+    ]
+  },
+  {
+    "objectID": "problems/lob-code-test/index.html#结论速览",
+    "href": "problems/lob-code-test/index.html#结论速览",
+    "title": "订单簿 code test",
+    "section": "结论速览",
+    "text": "结论速览\n数据：订单簿从不交叉、没有成交记录；最优档的删除约三成在队首，深档只有千分之几；价差大多是 1 tick（大 tick 品种）；一笔单中位数 1 手。\n第一轮（每秒采样）：最强的单个特征是挂单笔数不平衡。测试日 IC：只用数量不平衡 0.188 → Lasso 0.242 → Lasso 与梯度提升树平均 0.248。换模型几乎不涨。信号付不起价差，只能用来调报价；对延迟很稳健。\n第二轮（成交时刻）：队首推断成交很可靠（误判约 2%）。成交后价格沿成交方向平均再走 0.25 tick、IC 约 0.29。排在队首的挂单每次成交约 +0.06 tick，排到队尾的约 0，这就是排队位置的价值。\n质疑后的修正：第二轮的 0.25 tick 延续几乎全在成交后 1 毫秒内完成，相当一部分是同一笔主动单被拆开的剩余部分；目标起点推后 1 毫秒，IC 就从 0.29 掉到约 0.05。所以成交时刻的信号只对亚毫秒级的做市有用，目标必须从自己能行动的时刻算起。查表（micro-price 思路）、Ridge、Elastic Net、梯度提升树都没有超过 Lasso：剩下的提升要靠新信息，而不是新模型。",
+    "crumbs": [
+      "4 · 订单簿 code test",
+      "题目与总览"
+    ]
+  },
+  {
+    "objectID": "problems/lob-code-test/eda.html",
+    "href": "problems/lob-code-test/eda.html",
+    "title": "数据全貌（EDA）",
+    "section": "",
+    "text": "这一页只做一件事：在建任何模型之前，把数据看清楚。结论汇总在最后一节。",
+    "crumbs": [
+      "4 · 订单簿 code test",
+      "数据全貌（EDA）"
+    ]
+  },
+  {
+    "objectID": "problems/lob-code-test/eda.html#原始数据长什么样",
+    "href": "problems/lob-code-test/eda.html#原始数据长什么样",
+    "title": "数据全貌（EDA）",
+    "section": "1 原始数据长什么样",
+    "text": "1 原始数据长什么样\n每个 CSV 是一天的订单更新，一行一条。第一天的前 8 行：\n\n\n看代码\nprint(RAW[DAYS[0]].head(8).to_string(index=False))\n\n\n timestamp side action  id  price  quantity\n         0    b      a   0   9990        11\n         0    b      a   1   9990        16\n         0    a      a   2   9995         1\n         0    b      a   3   9990         6\n         0    b      a   4   9990         1\n         0    b      a   5   9985         1\n         0    a      a   6  10000         1\n         0    b      a   7   9985         1\n\n\n\n\n\n字段\n意思\n\n\n\n\ntimestamp\n当天开盘后的微秒数\n\n\nside\nb 买单，a 卖单\n\n\naction\na 新增，d 删除，m 修改\n\n\nid\n订单编号，同一天同一边内唯一；靠它知道删的是哪一张单\n\n\nprice\n价格\n\n\nquantity\n数量（手）\n\n\n\n开头这几行的时间戳都是 0：开盘时已经挂着的单，一次性全部”新增”进来，相当于开盘快照。\n5 天各有多少行，各种动作占多少：\n\n看代码\nrows = []\nfor d in DAYS:\n    r = RAW[d]\n    ac = r.action.value_counts()\n    rows.append([DAYLAB[d], f\"{len(r):,}\", f\"{ac.get('a', 0):,}\", f\"{ac.get('d', 0):,}\", f\"{ac.get('m', 0):,}\",\n                 f\"{(r.side == 'b').mean():.0%}\", f\"{(r.timestamp == 0).sum():,}\", f\"{r.timestamp.max() / 3.6e9:.2f}\"])\nnb.table([\"日期\", \"行数\", \"新增\", \"删除\", \"修改\", \"买单占比\", \"开盘快照行数\", \"最后一行（小时）\"], rows)\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n日期\n行数\n新增\n删除\n修改\n买单占比\n开盘快照行数\n最后一行（小时）\n\n\n\n\n6/10\n138,813\n68,987\n67,656\n2,170\n62%\n18\n10.00\n\n\n6/11\n225,670\n111,575\n110,145\n3,950\n51%\n10\n10.00\n\n\n6/12\n273,808\n135,186\n133,518\n5,104\n49%\n15\n10.00\n\n\n6/13\n264,467\n130,464\n129,137\n4,866\n50%\n12\n10.00\n\n\n6/14\n277,307\n136,841\n135,240\n5,226\n59%\n11\n10.00\n\n\n\n\n新增和删除几乎一样多，修改很少（不到 2%）。\n每天交易约 10 小时。第一天消息最少，约为其他几天的一半。",
+    "crumbs": [
+      "4 · 订单簿 code test",
+      "数据全貌（EDA）"
+    ]
+  },
+  {
+    "objectID": "problems/lob-code-test/eda.html#价格和数量",
+    "href": "problems/lob-code-test/eda.html#价格和数量",
+    "title": "数据全貌（EDA）",
+    "section": "2 价格和数量",
+    "text": "2 价格和数量\n\n看代码\nallr = pd.concat(RAW.values())\npr = np.sort(allr.price.unique())\nprint(f\"- 价格范围 {allr.price.min()} 到 {allr.price.max()}，一共 {len(pr)} 个不同的价格；\"\n      f\"相邻价格的最小差是 {np.diff(pr).min()}，所有价格的最大公约数是 {np.gcd.reduce(pr)}。\"\n      f\"所以**最小价位变动（tick）是 5**，下文价格变化都换算成 tick。\")\nq = allr.quantity\nprint(f\"- 数量：中位数 {q.median():.0f} 手，平均 {q.mean():.1f} 手，最大 {q.max()} 手；\"\n      f\"{(q == 1).mean():.0%} 的行是 1 手，{(q &lt;= 5).mean():.0%} 的行不超过 5 手。\\n\")\n\n\n价格范围 9705 到 10265，一共 113 个不同的价格；相邻价格的最小差是 5，所有价格的最大公约数是 5。所以最小价位变动（tick）是 5，下文价格变化都换算成 tick。\n数量：中位数 1 手，平均 2.7 手，最大 99 手；58% 的行是 1 手，91% 的行不超过 5 手。\n\n\n\n看代码\nfig, ax = ps.small((6.4, 2.8))\nvc = q.value_counts().sort_index()\nax.bar(vc.index, vc.values, width=0.85, color=ps.BLUE)\nax.set_yscale(\"log\"); ax.set_xlabel(\"数量（手）\"); ax.set_ylabel(\"行数\")\nplt.show()\n\n\n\n\n\n\n\n\n图 1: 订单数量的分布（5 天合计，纵轴是对数）。绝大多数是 1 手的小单，少数大单拉出长尾。\n\n\n\n\n\n修改到底改了什么。 题目说修改可能改价格或数量。实际：\n\n看代码\nrows = []\nfor d in DAYS:\n    info = BOOK[d][1]\n    m = [e for e in info if e and e[0] == \"m\"]\n    pc = sum(e[4] != e[5] for e in m); dn = sum(e[4] == e[5] and e[6] &lt; e[3] for e in m); up = sum(e[4] == e[5] and e[6] &gt; e[3] for e in m)\n    rows.append([DAYLAB[d], len(m), pc, dn, up, len(m) - pc - dn - up])\nnb.table([\"日期\", \"修改次数\", \"改价格\", \"数量变小\", \"数量变大\", \"什么都没变\"], rows)\n\n\n\n\n日期\n修改次数\n改价格\n数量变小\n数量变大\n什么都没变\n\n\n\n\n6/10\n2170\n0\n1814\n356\n0\n\n\n6/11\n3950\n0\n3290\n660\n0\n\n\n6/12\n5104\n0\n4299\n805\n0\n\n\n6/13\n4866\n0\n3967\n899\n0\n\n\n6/14\n5226\n0\n4199\n1027\n0\n\n\n\n5 天里修改从来没有改过价格，绝大多数是数量变小。“数量变小”很可能就是部分成交：挂单被吃掉一部分，剩下的继续挂着（第 4 节会验证它也集中在队首）。",
+    "crumbs": [
+      "4 · 订单簿 code test",
+      "数据全貌（EDA）"
+    ]
+  },
+  {
+    "objectID": "problems/lob-code-test/eda.html#从订单到订单簿part-1",
+    "href": "problems/lob-code-test/eda.html#从订单到订单簿part-1",
+    "title": "数据全貌（EDA）",
+    "section": "3 从订单到订单簿（Part 1）",
+    "text": "3 从订单到订单簿（Part 1）\n聚合订单簿：同一边、同一价格上所有挂单的数量加在一起。买方按价格从高到低排，卖方从低到高排，各取前 5 档。题目文档里的例子，用 code/book.py 跑一遍：\n\n\n看代码\nfrom book import replay\nex = pd.DataFrame({\"timestamp\": [0, 1, 2, 3, 4], \"side\": [\"b\", \"b\", \"b\", \"a\", \"b\"], \"action\": [\"a\", \"a\", \"m\", \"a\", \"d\"],\n                   \"id\": [1, 2, 1, 3, 2], \"price\": [15, 15, 20, 30, 15], \"quantity\": [3, 5, 3, 1, 5]})\nprint(replay(ex, levels=2).to_string(index=False))\n\n\n timestamp  price side action  bp0  bq0  bp1  bq1  ap0  aq0  ap1  aq1\n         0     15    b      a   15    3    0    0    0    0    0    0\n         1     15    b      a   15    8    0    0    0    0    0    0\n         2     20    b      m   20    3   15    5    0    0    0    0\n         3     30    a      a   20    3   15    5   30    1    0    0\n         4     15    b      d   20    3    0    0   30    1    0    0\n\n\n和文档给的答案逐行一致：第 2 行两张单合成 15 价位的 8 手；第 3 行 1 号单改价到 20，变成新的买一；第 5 行删掉 2 号单，15 价位清空（数量记 0）。\n真实数据里的一个时刻（第一天第 50,000 行之后）：\n\n\n看代码\nb = BOOK[DAYS[0]][0].iloc[50_000]\nfig, ax = ps.small((6.4, 3.0))\nbp = [b[f\"bp{k}\"] for k in range(5)]; bq = [b[f\"bq{k}\"] for k in range(5)]\nap = [b[f\"ap{k}\"] for k in range(5)]; aq = [b[f\"aq{k}\"] for k in range(5)]\nax.barh([str(p) for p in bp][::-1], [-v for v in bq][::-1], color=ps.BLUE, height=0.7)\nax.barh([str(p) for p in ap], aq, color=ps.ORANGE, height=0.7)\nfor p, v in zip(bp, bq): ax.text(-v - 2, str(p), f\"{v}\", ha=\"right\", va=\"center\", fontsize=9, color=ps.TEXT)\nfor p, v in zip(ap, aq): ax.text(v + 2, str(p), f\"{v}\", ha=\"left\", va=\"center\", fontsize=9, color=ps.TEXT)\nax.axvline(0, color=ps.TEXT2, lw=1)\nax.set_xlabel(\"← 买方挂单（手）     卖方挂单（手）→\"); ax.set_ylabel(\"价格\")\nlim = max(max(bq), max(aq)) * 1.25; ax.set_xlim(-lim, lim); ax.grid(axis=\"y\", visible=False)\nplt.show()\nprint(f\"买一 {bp[0]}（{bq[0]} 手），卖一 {ap[0]}（{aq[0]} 手），价差 {(ap[0] - bp[0]) // TICK} tick，中点 {(bp[0] + ap[0]) / 2}\")\n\n\n\n\n\n\n\n\n图 2: 第一天第 50,000 行更新之后的 5 档订单簿。左边（蓝）是买方，右边（橙）是卖方，柱子长度是挂单数量。\n\n\n\n\n\n买一 10075（1 手），卖一 10080（20 手），价差 1 tick，中点 10077.5\n\n\n买一只剩 1 手，卖一有 20 手：买方这边很薄。直觉上，这一刻中点更可能往下走。\n健全性检查：\n\n看代码\nrows = []\nfor d in DAYS:\n    bk = BOOK[d][0]; live = bk[bk.timestamp &gt; 0]\n    both = (live.bq0 &gt; 0) & (live.aq0 &gt; 0)\n    crossed = int(((live.bp0 &gt;= live.ap0) & both).sum())\n    rows.append([DAYLAB[d], f\"{both.mean():.4f}\", crossed])\nnb.table([\"日期\", \"两边都有挂单的行占比\", \"买一 ≥ 卖一（交叉）的行数\"], rows)\n\n\n\n\n日期\n两边都有挂单的行占比\n买一 ≥ 卖一（交叉）的行数\n\n\n\n\n6/10\n1.0000\n0\n\n\n6/11\n1.0000\n0\n\n\n6/12\n1.0000\n0\n\n\n6/13\n1.0000\n0\n\n\n6/14\n1.0000\n0\n\n\n\n订单簿从来没有交叉过。 这件事很关键：如果一张主动单以”新增”的形式进来，它在被撮合掉之前一定会短暂地和对面交叉。从没交叉，说明主动成交从来不以新增的形式出现，成交只表现为对面挂单的删除或减量。数据里也没有单独的成交记录。",
+    "crumbs": [
+      "4 · 订单簿 code test",
+      "数据全貌（EDA）"
+    ]
+  },
+  {
+    "objectID": "problems/lob-code-test/eda.html#删除发生在队伍的哪里",
+    "href": "problems/lob-code-test/eda.html#删除发生在队伍的哪里",
+    "title": "数据全貌（EDA）",
+    "section": "4 删除发生在队伍的哪里",
+    "text": "4 删除发生在队伍的哪里\n每个价位上的挂单按先来后到排队。用订单编号，可以知道每次删除删的是队伍里的第几张（0 = 队首）。\n\n看代码\nrows = []\npos_best = []\nfor d in DAYS:\n    info = BOOK[d][1]\n    dl = [e for e in info if e and e[0] == \"d\"]\n    best = [e for e in dl if e[1]]; deep = [e for e in dl if not e[1]]\n    sd = [e for e in info if e and e[0] == \"m\" and e[5] == e[4] and e[6] &lt; e[3]]\n    pos_best += [e[2] for e in best]\n    rows.append([DAYLAB[d], f\"{len(dl):,}\", f\"{len(best) / len(dl):.0%}\",\n                 f\"{np.mean([e[2] == 0 for e in best]):.1%}\", f\"{np.mean([e[2] == 0 for e in deep]):.1%}\",\n                 f\"{np.mean([e[1] and e[2] == 0 for e in sd]):.1%}\"])\nnb.table([\"日期\", \"删除次数\", \"发生在最优档的比例\", \"最优档的删除里，在队首的比例\", \"深档的删除里，在队首的比例\", \"最优档减量里，在队首的比例\"], rows)\n\n\n\n\n\n\n\n\n\n\n\n\n日期\n删除次数\n发生在最优档的比例\n最优档的删除里，在队首的比例\n深档的删除里，在队首的比例\n最优档减量里，在队首的比例\n\n\n\n\n6/10\n67,656\n52%\n29.6%\n0.3%\n38.3%\n\n\n6/11\n110,145\n59%\n27.2%\n0.2%\n43.8%\n\n\n6/12\n133,518\n61%\n28.6%\n0.3%\n48.3%\n\n\n6/13\n129,137\n58%\n26.5%\n0.2%\n39.0%\n\n\n6/14\n135,240\n57%\n30.4%\n0.3%\n38.3%\n\n\n\n\n\n看代码\nfig, ax = ps.small((6.4, 2.8))\npb = np.minimum(np.array(pos_best), 20)\nvc = pd.Series(pb).value_counts().sort_index() / len(pb)\nax.bar(vc.index, vc.values, color=[ps.ORANGE if i == 0 else ps.BLUE for i in vc.index], width=0.8)\nax.set_xticks([0, 5, 10, 15, 20]); ax.set_xticklabels([\"0（队首）\", \"5\", \"10\", \"15\", \"≥20\"])\nax.set_xlabel(\"被删订单在队伍里的位置\"); ax.set_ylabel(\"占比\")\nplt.show()\n\n\n\n\n\n\n\n\n图 3: 最优档上被删订单的排队位置（5 天合计）。0 是队首。队首有一个明显的尖峰。\n\n\n\n\n\n怎么读： 先进先出的规则下，主动单只能从队首开始吃。更深的档不可能有成交，那里的删除全是撤单，队首占比只有千分之几。最优档的队首占比高得多，多出来的那一截基本就是成交。这是第二轮”用订单编号推断成交”的依据。",
+    "crumbs": [
+      "4 · 订单簿 code test",
+      "数据全貌（EDA）"
+    ]
+  },
+  {
+    "objectID": "problems/lob-code-test/eda.html#价格走势和价差",
+    "href": "problems/lob-code-test/eda.html#价格走势和价差",
+    "title": "数据全貌（EDA）",
+    "section": "5 价格走势和价差",
+    "text": "5 价格走势和价差\n\n\n看代码\nfig, axes = plt.subplots(1, 5, figsize=(10, 2.6), sharey=True, layout=\"constrained\")\nfor ax, d in zip(axes, DAYS):\n    bk = BOOK[d][0]; live = bk[(bk.timestamp &gt; 0) & (bk.bq0 &gt; 0) & (bk.aq0 &gt; 0)]\n    mid = (live.bp0 + live.ap0) / 2\n    ax.plot(live.timestamp / 3.6e9, mid, color=ps.BLUE, lw=1)\n    ax.set_title(DAYLAB[d], fontsize=10); ax.set_xlabel(\"小时\")\naxes[0].set_ylabel(\"中点\")\nplt.show()\n\n\n\n\n\n\n\n\n图 4: 5 天的中点走势（横轴是开盘后的小时数）。每天都在几十个 tick 的范围内波动。\n\n\n\n\n\n\n看代码\nrows = []\nfor d in DAYS:\n    bk = BOOK[d][0]; live = bk[(bk.timestamp &gt; 0) & (bk.bq0 &gt; 0) & (bk.aq0 &gt; 0)]\n    sp = (live.ap0 - live.bp0) // TICK\n    ts = live.timestamp.to_numpy(); dt = np.diff(np.append(ts, ts[-1]))\n    tw = pd.Series(dt).groupby(sp.to_numpy()).sum() / dt.sum()\n    mid = (live.bp0 + live.ap0) / 2\n    nchg = int((mid.diff() != 0).sum())\n    rows.append([DAYLAB[d], f\"{(sp == 1).mean():.1%}\", f\"{tw.get(1, 0):.1%}\", f\"{(sp &gt;= 2).mean():.1%}\", f\"{tw.drop(1, errors='ignore').sum():.1%}\",\n                 f\"{nchg:,}\", f\"{len(live) / nchg:.0f}\", f\"{(mid.max() - mid.min()) / TICK:.0f}\"])\nnb.table([\"日期\", \"价差 1 tick（按行）\", \"价差 1 tick（按时间）\", \"价差 ≥2 tick（按行）\", \"价差 ≥2 tick（按时间）\",\n          \"中点变化次数\", \"平均几行换一次中点\", \"全天中点极差（tick）\"], rows)\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n日期\n价差 1 tick（按行）\n价差 1 tick（按时间）\n价差 ≥2 tick（按行）\n价差 ≥2 tick（按时间）\n中点变化次数\n平均几行换一次中点\n全天中点极差（tick）\n\n\n\n\n6/10\n76.5%\n89.0%\n23.5%\n11.0%\n3,572\n39\n25\n\n\n6/11\n96.4%\n98.8%\n3.6%\n1.2%\n5,279\n43\n22\n\n\n6/12\n96.8%\n99.0%\n3.2%\n1.0%\n6,385\n43\n34\n\n\n6/13\n93.3%\n96.6%\n6.7%\n3.4%\n6,513\n41\n21\n\n\n6/14\n86.7%\n91.9%\n13.3%\n8.1%\n7,194\n39\n43\n\n\n\n\n价差大多是 1 tick：按时间算，第一天 89%，其他几天 92% 到 99%。第一天和最后一天 2 tick 更常见。按行算 2 tick 的比例更高，按时间算低得多：价差变宽的时刻消息特别密，但持续时间很短（有人很快往价差里补单）。同一个量按行数和按时间算会差很多，这正是”采样就是加权”的例子。\n价格很少动：几十条消息才换一次中点。这是一个大 tick 品种：价差被 1 tick 卡住，信息主要体现在两边队伍的长短上。",
+    "crumbs": [
+      "4 · 订单簿 code test",
+      "数据全貌（EDA）"
+    ]
+  },
+  {
+    "objectID": "problems/lob-code-test/eda.html#最优档的队伍",
+    "href": "problems/lob-code-test/eda.html#最优档的队伍",
+    "title": "数据全貌（EDA）",
+    "section": "6 最优档的队伍",
+    "text": "6 最优档的队伍\n\n\n看代码\nG, E = data.grid_tables()\nfig, axes = plt.subplots(1, 2, figsize=(9, 2.9), layout=\"constrained\")\nev0 = {d: data.events(d) for d in DAYS}\nqb, qa, nbv, nav = [], [], [], []\nfor d in DAYS:\n    ev = ev0[d]; ts = ev[\"ts\"]; t = G.loc[G.day == d, \"t\"].to_numpy(); i = np.searchsorted(ts, t, side=\"right\") - 1\n    qb.append(ev[\"bq\"][i, 0]); qa.append(ev[\"aq\"][i, 0]); nbv.append(ev[\"nb\"][i]); nav.append(ev[\"na\"][i])\nqb, qa, nbv, nav = map(np.concatenate, (qb, qa, nbv, nav))\nbins = np.arange(0, 121, 4)\naxes[0].hist(qb, bins=bins, histtype=\"step\", color=ps.BLUE, lw=2, label=\"买一\"); axes[0].hist(qa, bins=bins, histtype=\"step\", color=ps.ORANGE, lw=2, label=\"卖一\")\naxes[0].set_xlabel(\"挂单数量（手）\"); axes[0].set_ylabel(\"秒数\"); axes[0].legend()\nbins = np.arange(0, 61, 2)\naxes[1].hist(nbv, bins=bins, histtype=\"step\", color=ps.BLUE, lw=2, label=\"买一\"); axes[1].hist(nav, bins=bins, histtype=\"step\", color=ps.ORANGE, lw=2, label=\"卖一\")\naxes[1].set_xlabel(\"挂单笔数\"); axes[1].legend()\nplt.show()\nprint(f\"每秒样本：买一中位数 {np.median(qb):.0f} 手 / {np.median(nbv):.0f} 笔，卖一中位数 {np.median(qa):.0f} 手 / {np.median(nav):.0f} 笔\")\n\n\n\n\n\n\n\n\n图 5: 每秒取一次盘口时，买一、卖一的挂单数量（左）和挂单笔数（右）的分布（5 天合计）。\n\n\n\n\n\n每秒样本：买一中位数 42 手 / 18 笔，卖一中位数 28 手 / 12 笔\n\n\n\n\n看代码\nfig, ax = ps.small((6.4, 2.9))\nbins = np.linspace(-1, 1, 41)\nax.hist(G.imb1, bins=bins, histtype=\"step\", color=ps.BLUE, lw=2, density=True, label=\"数量不平衡\")\nax.hist(G.norders_imb, bins=bins, histtype=\"step\", color=ps.ORANGE, lw=2, density=True, label=\"笔数不平衡\")\nax.set_xlabel(\"不平衡\"); ax.set_ylabel(\"密度\"); ax.legend(loc=\"upper left\")\nplt.show()\nprint(f\"数量不平衡均值 {G.imb1.mean():+.3f}，笔数不平衡均值 {G.norders_imb.mean():+.3f}；两者相关系数 {np.corrcoef(G.imb1, G.norders_imb)[0, 1]:.2f}\")\nfor c, name in ((\"imb1\", \"数量不平衡\"), (\"norders_imb\", \"笔数不平衡\")):\n    h = np.histogram(G[c], bins=np.linspace(-1, 1, 11))[0] / len(G)\n    print(f\"{name}：最负的一档 [−1, −0.8) 占 {h[0]:.1%}，最正的一档 [0.8, 1] 占 {h[-1]:.1%}，最多的一档是最少的 {h.max() / h.min():.1f} 倍\")\n\n\n\n\n\n\n\n\n图 6: 两种不平衡的分布（每秒样本）。蓝：数量不平衡 (bq0−aq0)/(bq0+aq0)；橙：笔数不平衡。两者都整体偏正（买方挂得更多）；最负的一端（买一很薄）最少见。\n\n\n\n\n\n数量不平衡均值 +0.174，笔数不平衡均值 +0.171；两者相关系数 0.88\n数量不平衡：最负的一档 [−1, −0.8) 占 4.6%，最正的一档 [0.8, 1] 占 16.6%，最多的一档是最少的 3.6 倍\n笔数不平衡：最负的一档 [−1, −0.8) 占 1.9%，最正的一档 [0.8, 1] 占 11.1%，最多的一档是最少的 7.6 倍\n\n\n不平衡的分布明显偏向买方，“买一很薄、卖一很厚”（不平衡接近 −1）的时刻最少见。第 1 题（均匀重采样）的实际用途就是在这个分布上演示的。",
+    "crumbs": [
+      "4 · 订单簿 code test",
+      "数据全貌（EDA）"
+    ]
+  },
+  {
+    "objectID": "problems/lob-code-test/eda.html#消息什么时候来",
+    "href": "problems/lob-code-test/eda.html#消息什么时候来",
+    "title": "数据全貌（EDA）",
+    "section": "7 消息什么时候来",
+    "text": "7 消息什么时候来\n\n\n看代码\nfig, axes = plt.subplots(5, 1, figsize=(9, 5.6), sharex=True, layout=\"constrained\")\nfor ax, d in zip(axes, DAYS):\n    r = RAW[d]; m = (r.timestamp[r.timestamp &gt; 0] // 60_000_000).value_counts().sort_index()\n    ax.bar(m.index / 60, m.values, width=1 / 60, color=ps.BLUE)\n    ax.set_ylabel(DAYLAB[d], rotation=0, ha=\"right\", va=\"center\")\naxes[-1].set_xlabel(\"开盘后的小时\")\nplt.show()\n\n\n\n\n\n\n\n\n图 7: 每分钟的消息数（5 天，横轴是开盘后的小时）。每天开头一两个小时明显安静，之后更忙，而且忙闲起伏很大。\n\n\n\n\n\n\n看代码\nrows = []\nfor d in DAYS:\n    r = RAW[d]; live = r[r.timestamp &gt; 0]\n    per_min = (live.timestamp // 60_000_000).value_counts()\n    top = per_min.sort_values(ascending=False); k = int(0.1 * len(per_min))\n    dup = live.timestamp.duplicated(keep=False).mean()\n    gaps = np.diff(np.unique(live.timestamp)) / 1e3\n    rows.append([DAYLAB[d], f\"{len(live) / (live.timestamp.max() / 1e6):.1f}\", f\"{top.iloc[:k].sum() / per_min.sum():.1%}\",\n                 f\"{dup:.1%}\", f\"{np.median(gaps):.0f}\"])\nnb.table([\"日期\", \"平均每秒消息数\", \"最忙 10% 的分钟里的消息占比\", \"和别的行共用同一时间戳的比例\", \"相邻不同时间戳的间隔中位数（毫秒）\"], rows)\n\n\n\n\n\n\n\n\n\n\n\n日期\n平均每秒消息数\n最忙 10% 的分钟里的消息占比\n和别的行共用同一时间戳的比例\n相邻不同时间戳的间隔中位数（毫秒）\n\n\n\n\n6/10\n3.9\n27.5%\n20.9%\n1\n\n\n6/11\n6.3\n25.3%\n22.1%\n0\n\n\n6/12\n7.6\n29.0%\n20.9%\n0\n\n\n6/13\n7.3\n24.1%\n20.8%\n0\n\n\n6/14\n7.7\n31.2%\n22.0%\n0\n\n\n\n\n最忙的 10% 分钟装着四分之一以上的消息。每条消息算一个样本（事件时间）时，这些时段会被放大好几倍；每秒一个样本（时钟时间）时，各时段按时间长短计权。\n约五分之一的行和别的行共用同一个微秒：同一时刻连着发生好几件事，典型的就是一笔主动单一口气吃掉好几张挂单。",
+    "crumbs": [
+      "4 · 订单簿 code test",
+      "数据全貌（EDA）"
+    ]
+  },
+  {
+    "objectID": "problems/lob-code-test/eda.html#订单活多久",
+    "href": "problems/lob-code-test/eda.html#订单活多久",
+    "title": "数据全貌（EDA）",
+    "section": "8 订单活多久",
+    "text": "8 订单活多久\n\n\n看代码\nlives, alive_end = [], 0\nfor d in DAYS:\n    r = RAW[d]\n    add = r[r.action == \"a\"].groupby([\"side\", \"id\"]).timestamp.first()\n    dele = r[r.action == \"d\"].groupby([\"side\", \"id\"]).timestamp.first()\n    j = add.to_frame(\"t_add\").join(dele.rename(\"t_del\"), how=\"left\")\n    alive_end += j.t_del.isna().sum()\n    lives.append((j.t_del - j.t_add).dropna().to_numpy())\nlives = np.concatenate(lives)\nfig, ax = ps.small((6.4, 2.9))\nax.hist(np.log10(np.maximum(lives, 1) / 1e6), bins=np.linspace(-6, 4.5, 64), color=ps.BLUE)\nax.set_xticks(range(-6, 5)); ax.set_xticklabels([\"1µs\", \"10µs\", \"0.1ms\", \"1ms\", \"10ms\", \"0.1s\", \"1s\", \"10s\", \"100s\", \"1000s\", \"10⁴s\"], fontsize=8.5)\nax.set_xlabel(\"订单寿命\"); ax.set_ylabel(\"订单数\")\nplt.show()\nprint(f\"被删除的订单 {len(lives):,} 张：寿命中位数 {np.median(lives) / 1e6:.2f} 秒；\"\n      f\"{(lives &lt; 1e3).mean():.1%} 不到 1 毫秒，{(lives &gt; 60e6).mean():.1%} 超过 1 分钟。收盘时仍挂着的订单 {alive_end:,} 张。\")\n\n\n\n\n\n\n\n\n图 8: 订单从新增到删除经过的时间（5 天合计，横轴对数）。有一大批订单在 1 毫秒内就被删掉，另一批能活几十秒到几分钟。\n\n\n\n\n\n被删除的订单 575,696 张：寿命中位数 3.99 秒；9.8% 不到 1 毫秒，21.0% 超过 1 分钟。收盘时仍挂着的订单 7,357 张。\n\n\n寿命极短的订单多半是很快撤掉重挂的报价（做市商随盘口调整），能活很久的是排在深档、耐心等待的挂单。",
+    "crumbs": [
+      "4 · 订单簿 code test",
+      "数据全貌（EDA）"
+    ]
+  },
+  {
+    "objectID": "problems/lob-code-test/eda.html#预测目标未来的中点变化",
+    "href": "problems/lob-code-test/eda.html#预测目标未来的中点变化",
+    "title": "数据全貌（EDA）",
+    "section": "9 预测目标：未来的中点变化",
+    "text": "9 预测目标：未来的中点变化\n每秒取一个时刻（取那一刻及之前最后的盘口），看 h 秒后中点变了多少：\n\n看代码\nrows = []\nfor h in (1, 5, 10, 30):\n    y = G[f\"y{h}\"]\n    rows.append([f\"{h} 秒\", f\"{(y == 0).mean():.1%}\", f\"{y.std():.2f}\", f\"{y.abs().mean():.2f}\"])\nnb.table([\"期限\", \"中点没动的比例\", \"变化的标准差（tick）\", \"平均绝对变化（tick）\"], rows)\nsame = (G.groupby(\"day\")[[\"imb1\"]].diff().abs().sum(axis=1) == 0).mean()\n\n\n\n\n期限\n中点没动的比例\n变化的标准差（tick）\n平均绝对变化（tick）\n\n\n\n\n1 秒\n96.4%\n0.15\n0.03\n\n\n5 秒\n88.0%\n0.31\n0.10\n\n\n10 秒\n81.0%\n0.41\n0.17\n\n\n30 秒\n64.4%\n0.66\n0.36\n\n\n\n\n\n看代码\nfig, ax = ps.small((6.4, 2.8))\nvc = G.y5.clip(-4, 4).value_counts().sort_index()\nax.bar(vc.index, vc.values, width=0.4, color=[ps.ORANGE if v == 0 else ps.BLUE for v in vc.index])\nax.set_yscale(\"log\"); ax.set_xlabel(\"5 秒后中点变化（tick，两端截在 ±4）\"); ax.set_ylabel(\"秒数\")\nplt.show()\n\n\n\n\n\n\n\n\n图 9: 5 秒后中点变化的分布（每秒样本，纵轴对数）。近九成是 0，其余集中在 ±0.5 和 ±1 tick。\n\n\n\n\n\n半 tick 的变化来自价差在 1 tick 和 2 tick 之间切换：一边被打空、价差变宽，中点就挪半个 tick。\n相邻的每秒样本高度相关：5 秒目标在相邻两秒之间有 4 秒是重叠的。\n\n\n看代码\nprint(\"5 秒目标在每秒网格上的自相关（滞后 1 到 6 秒）：\", \", \".join(f\"{G.y5.autocorr(k):.2f}\" for k in range(1, 7)))\n\n\n5 秒目标在每秒网格上的自相关（滞后 1 到 6 秒）： 0.75, 0.54, 0.33, 0.12, -0.10, -0.07\n\n\n自相关在滞后 4 秒以内都明显为正，有效样本数只有名义样本数的几分之一。所以做显著性检验时要按块重抽样，训练集和测试集之间也要留出间隔。",
+    "crumbs": [
+      "4 · 订单簿 code test",
+      "数据全貌（EDA）"
+    ]
+  },
+  {
+    "objectID": "problems/lob-code-test/eda.html#summary",
+    "href": "problems/lob-code-test/eda.html#summary",
+    "title": "数据全貌（EDA）",
+    "section": "10 EDA 的结论和对建模的含义",
+    "text": "10 EDA 的结论和对建模的含义\n\n\n\n\n\n\n\n观察\n对建模的含义\n\n\n\n\n订单簿从不交叉，没有成交记录\n成交只能从删除和减量里推断\n\n\n最优档的删除有约三成在队首，深档只有千分之几\n队首删除基本就是成交：订单编号是推断成交的钥匙\n\n\n修改从不改价，多是减量，也集中在队首\n减量多半是部分成交\n\n\n价差几乎总是 1 tick，几十条消息才换一次中点\n大 tick 品种：信息在队伍长短里，不在价格里\n\n\n一笔单中位数 1 手；笔数和手数的不平衡相关但不相同\n“几张单撑着这一档”可能比”多少手”更有信息\n\n\n消息忙闲起伏大，最忙 10% 分钟装着四分之一以上的消息\n按事件采样和按时间采样，相当于给样本不同的权重\n\n\n每秒采样时近九成目标是 0，相邻样本高度重叠\n目标定义和采样方式要和交易决策对齐；显著性要考虑重叠\n\n\n不平衡偏向买方，买一很薄的状态最少见\n少见的状态样本少，而它们往往正是最需要准的地方\n\n\n\n接下来的两页按讨论过的顺序建模：第一轮用每秒采样，第二轮按面试官引导的方向，在推断出的成交时刻采样。",
+    "crumbs": [
+      "4 · 订单簿 code test",
+      "数据全貌（EDA）"
+    ]
+  },
+  {
+    "objectID": "index.html",
+    "href": "index.html",
+    "title": "面试题笔记",
+    "section": "",
+    "text": "这里整理的是准备量化面试时做过的题。每道题都按同一个顺序写，读的时候可以只读前三节，也可以一路读到底：",
+    "crumbs": [
+      "首页"
+    ]
+  },
+  {
+    "objectID": "index.html#题目",
+    "href": "index.html#题目",
+    "title": "面试题笔记",
+    "section": "题目",
+    "text": "题目\n\n\n\n#\n题目\n一句话结论\n状态\n\n\n\n\n1\n均匀重采样 UniformResampler\n分 k 格计数，以 n_{\\min}/n_j 的概率留下；最优 k\\sim N^{1/3}\n完整\n\n\n2\n依赖排序（拓扑排序）\n依赖图是 DAG 不是树，用 Kahn 算法，O(V+E)\n结论已列，讲义待写\n\n\n3\n随机子空间投影\n\\mathbb E[UU^\\top v]=\\frac{k}{n}v，由旋转对称和迹推出\n结论已列，讲义待写\n\n\n4\n订单簿 code test\n笔数不平衡最强；用订单编号推断成交很可靠；但成交后的延续几乎全在 1 毫秒内\n完整：EDA、两轮复现、质疑与改进",
+    "crumbs": [
+      "首页"
+    ]
+  },
+  {
+    "objectID": "index.html#这些数字是怎么来的",
+    "href": "index.html#这些数字是怎么来的",
+    "title": "面试题笔记",
+    "section": "这些数字是怎么来的",
+    "text": "这些数字是怎么来的\n\n每页里的表格和图，都来自页面里折叠起来的 Python 代码，生成网站时真正运行一遍。代码和讲义放在同一个地方，所以正文里的数字不会和代码对不上。\n每道题的 code/ 文件夹是可以单独运行的完整代码，tests/ 里的测试逐条检查讲义的关键结论（比如”两个版本的每一个留丢决定完全相同”）。\n测速数字和机器有关，不在生成网站时重跑，存在每道题的 results/ 里，并注明了测试用的机器。",
+    "crumbs": [
+      "首页"
+    ]
+  },
+  {
+    "objectID": "problems/lob-code-test/improve.html",
+    "href": "problems/lob-code-test/improve.html",
+    "title": "质疑与改进",
+    "section": "",
+    "text": "第一轮和第二轮严格复现了讨论过的做法，数字和当时一致。这一页换一个角度：假设那两轮的结论都可能有漏洞，逐条去戳。有的结论站得住，有一条需要大幅修正（第 3 节）。",
+    "crumbs": [
+      "4 · 订单簿 code test",
+      "质疑与改进"
+    ]
+  },
+  {
+    "objectID": "problems/lob-code-test/improve.html#文献里的标准做法",
+    "href": "problems/lob-code-test/improve.html#文献里的标准做法",
+    "title": "质疑与改进",
+    "section": "1 文献里的”标准做法”",
+    "text": "1 文献里的”标准做法”\n\n\n\n思路\n代表文献\n在我们的流程里对应什么\n\n\n\n\n买一卖一队伍长度的不平衡预测下一次中点变化方向\nGould & Bonart, Queue Imbalance as a One-Tick-Ahead Price Predictor（大 tick 品种上效果尤其好）\n数量不平衡、笔数不平衡；“下一次中点变化方向”这个目标\n\n\n不平衡的预测力只管接下来一两次中点变化\nInstantaneous order impact and high-frequency strategy optimization in limit order books\n期限要短；第二轮里 1 秒期限 IC 最高\n\n\nmicro-price：给定不平衡和价差，未来中点的条件期望（一张查找表）\nStoikov, The micro-price（2018）\n第 5 节的非参数查找表\n\n\n价格变动由两边队伍谁先被耗尽决定\nCont & de Larrard, Price dynamics in a Markovian limit order market\n排队竞赛特征\n\n\n订单流不平衡（OFI）和多档 OFI\nCont, Kukanov & Stoikov, The price impact of order book events；Xu, Gould & Howison, Multi-level OFI\nOFI 特征（在这份数据上很弱）\n\n\n各类订单的到达率随队伍长度变化\nHuang, Lehalle & Rosenbaum, The queue-reactive model\n可以拿来做模拟器或特征\n\n\n排队位置本身有价值，量级可达半个价差\nMoallemi & Yuan, A model for queue position valuation\n第二轮：队首 +0.06 tick 对队尾约 0\n\n\n逐单（MBO）数据比聚合盘口多出可用信息\nDeep Learning for Market by Order Data\n笔数不平衡比手数不平衡强\n\n\n只有聚合盘口时，被动成交的结果对”撤单从队伍哪里撤”的假设很敏感\nDanait, Same Book, Different Fills（2026）\n我们有订单编号，排队位置是确定的，不受这个问题影响\n\n\n\n结论：两轮做法用到的核心想法（队伍不平衡、按笔计数、谁先被吃空、短期限、排队位置）都是文献里的主流思路，方向没有问题。下面检验的是具体数字能不能当真。",
+    "crumbs": [
+      "4 · 订单簿 code test",
+      "质疑与改进"
+    ]
+  },
+  {
+    "objectID": "problems/lob-code-test/improve.html#trade-inference",
+    "href": "problems/lob-code-test/improve.html#trade-inference",
+    "title": "质疑与改进",
+    "section": "2 检验一：“最优档队首删除 = 成交”有多可靠？",
+    "text": "2 检验一：“最优档队首删除 = 成交”有多可靠？\n第二轮的整个流程建立在这条推断上，但它只是概率判断：队首的单也可能自己撤。\n思路。 深档不可能有成交，那里的删除全是撤单，可以直接看”撤单落在队首”的频率。如果撤单在队伍里是随机分布的，长度为 L 的队伍里撤单落在队首的概率是 1/L。实际：\n\n看代码\nR = checks.all_removals()\nw, deep = checks.front_cancel_weight(R)\ndeep = deep.assign(Lb=np.minimum(deep.L, 30))\ntab = deep.groupby(\"Lb\").agg(n=(\"pos\", \"size\"), front=(\"pos\", lambda p: (p == 0).mean()))\nrows = [[L, f\"{int(r.n):,}\", f\"{r.front:.2%}\", f\"{1 / L:.1%}\"] for L, r in tab.loc[[5, 8, 10, 15, 20, 30]].iterrows()]\nnb.table([\"深档队伍长度 L（30 表示 ≥30）\", \"撤单次数\", \"落在队首的比例\", \"如果随机：1/L\"], rows)\nprint(f\"把队首订单被撤的相对倾向记作 w（1 表示和其他订单一样），用 5 天深档的撤单拟合：**w = {w:.3f}**。\"\n      f\"也就是说，排在队首的订单被撤的可能性只有其他订单的约 1/{1 / w:.0f}。\\n\")\n\n\n\n\n\n\n\n\n\n\n深档队伍长度 L（30 表示 ≥30）\n撤单次数\n落在队首的比例\n如果随机：1/L\n\n\n\n\n5\n70\n5.71%\n20.0%\n\n\n8\n463\n1.30%\n12.5%\n\n\n10\n1,002\n1.10%\n10.0%\n\n\n15\n4,718\n0.28%\n6.7%\n\n\n20\n7,366\n0.19%\n5.0%\n\n\n30\n115,753\n0.17%\n3.3%\n\n\n\n把队首订单被撤的相对倾向记作 w（1 表示和其他订单一样），用 5 天深档的撤单拟合：w = 0.058。也就是说，排在队首的订单被撤的可能性只有其他订单的约 1/17。\n为什么队首的单很少撤：排到队首要等很久，放弃这个位置代价很大；真正频繁撤单的是刚挂上、排在后面的报价（EDA 里约一成订单活不到 1 毫秒）。\n套到最优档上。 假设最优档的队首订单被撤的倾向和深档一样（这是这个估计的关键假设），每观察到一次长度为 L 的非队首撤单，就预期伴随 w/(L-1) 次队首撤单：\n\n看代码\nest = checks.estimate_front_cancels(R, w)\nnb.table([\"\", \"次数\"],\n         [[\"最优档的队首删除\", f\"{est['front']:,}\"],\n          [\"其中队伍长度 ≥ 2\", f\"{est['front_L2']:,}\"],\n          [\"估计其中其实是撤单的\", f\"{est['est']:,.0f}（{est['est'] / est['front_L2']:.1%}）\"],\n          [\"队伍只剩 1 张单时的删除（无法区分）\", f\"{est['L1']:,}（占队首删除的 {est['L1'] / est['front']:.0%}）\"]], [\"l\", \"r\"])\nprint(f\"所以被当成成交的队首删除里，撤单约占 {est['est'] / est['front']:.1%}（队伍只剩 1 张时全算成交）到 \"\n      f\"{(est['est'] + est['L1']) / est['front']:.1%}（全算撤单）。\\n\")\n\n\n\n\n\n次数\n\n\n\n\n最优档的队首删除\n94,447\n\n\n其中队伍长度 ≥ 2\n79,968\n\n\n估计其中其实是撤单的\n1,622（2.0%）\n\n\n队伍只剩 1 张单时的删除（无法区分）\n14,479（占队首删除的 15%）\n\n\n\n所以被当成成交的队首删除里，撤单约占 1.7%（队伍只剩 1 张时全算成交）到 17.0%（全算撤单）。\n结论：这条推断站得住。 队伍长度 ≥ 2 时误判约 2%；真正有歧义的只有”这一档只剩一张单”的情况，最坏也不超过两成。可以改进的地方：只剩一张单时，如果同一微秒同一方向还有别的删除（像扫单），基本可以确定是成交。",
+    "crumbs": [
+      "4 · 订单簿 code test",
+      "质疑与改进"
+    ]
+  },
+  {
+    "objectID": "problems/lob-code-test/improve.html#latency",
+    "href": "problems/lob-code-test/improve.html#latency",
+    "title": "质疑与改进",
+    "section": "3 检验二：第二轮的”成交后延续”能不能拿到手？",
+    "text": "3 检验二：第二轮的”成交后延续”能不能拿到手？\n第二轮的核心数字是”成交之后价格沿成交方向平均再走 0.25 tick，Lasso 的 IC 约 0.29”。目标是从同一时间戳所有事件之后那一刻开始算的。但真实的策略看到这笔成交、算完、把单子送到交易所，需要时间（延迟）。如果这 0.25 tick 有一大块发生在这段时间里，它就拿不到。\n把目标的起点推后 \\ell，其余不变：\n\n看代码\nX = trade_X(S); rows = []\nfor lat in [0, 100, 1000, 10_000, 100_000]:\n    y, hs = checks.delayed_markout(S, lat); S[f\"yl{lat}\"] = y\n    s_, _ = lodo(lasso(0.001), X, S, y=f\"yl{lat}\"); _, p_ = fit_test(lasso(0.001), X, S, y=f\"yl{lat}\")\n    lab = \"0（原来的做法）\" if lat == 0 else (f\"{lat} 微秒\" if lat &lt; 1000 else f\"{lat // 1000} 毫秒\")\n    rows.append([lab, f\"{y.mean():+.3f}\", f\"{np.abs(y).mean():.3f}\", f\"{s_.mean():.3f}\", f\"{ic(p_, S.loc[S.day == TEST, f'yl{lat}']):.3f}\"])\nnb.table([\"目标起点推后\", \"平均 markout（tick）\", \"平均绝对值\", \"Lasso 开发期 IC\", \"测试日 IC\"], rows)\n\n\n\n\n\n\n\n\n\n\n\n目标起点推后\n平均 markout（tick）\n平均绝对值\nLasso 开发期 IC\n测试日 IC\n\n\n\n\n0（原来的做法）\n+0.249\n0.420\n0.293\n0.287\n\n\n100 微秒\n+0.153\n0.396\n0.238\n0.235\n\n\n1 毫秒\n-0.015\n0.354\n0.052\n0.068\n\n\n10 毫秒\n+0.024\n0.317\n0.010\n0.035\n\n\n100 毫秒\n+0.027\n0.273\n0.010\n-0.002\n\n\n\n几乎全部延续都发生在成交后 1 毫秒以内。 推后 0.1 毫秒，IC 还有 0.24；推后 1 毫秒，平均延续变成 0、IC 只剩约 0.05。\n为什么会这样。 第二轮已经注意到：同一方向的相邻两次队首删除，有约两成相隔不到 1 毫秒，一笔主动单可能被拆成了几个时间戳。在第一个时间戳采样，目标就把同一笔主动单剩下的部分也算进去了：这是机械的延续，不是可以提前知道的信息。合成以后，平均延续从 0.25 降到 0.10，IC 也明显下降；剩下的延续同样集中在 1 毫秒内（上表推后 1 毫秒后平均约为 0）。把相隔 1 毫秒以内的合成一笔、在最后一个时间戳采样：\n\n看代码\nSM = checks.merged_trade_table(1000)\nrows = []\nfor nm, D in [(\"原来（每个时间戳一笔）\", S), (\"1 毫秒内合成一笔\", SM)]:\n    s_, _ = lodo(lasso(0.001), trade_X(D), D); _, p_ = fit_test(lasso(0.001), trade_X(D), D)\n    rows.append([nm, f\"{len(D):,}\", f\"{D.y5.mean():+.3f}\", f\"{D.y5[D.cleared == 0].mean():+.3f}\", f\"{s_.mean():.3f}\", f\"{ic(p_, D.loc[D.day == TEST, 'y5']):.3f}\"])\nnb.table([\"怎么合成主动单\", \"笔数\", \"平均 5 秒 markout\", \"没吃空时的延续\", \"Lasso 开发期 IC\", \"测试日 IC\"], rows)\n\n\n\n\n\n\n\n\n\n\n\n\n怎么合成主动单\n笔数\n平均 5 秒 markout\n没吃空时的延续\nLasso 开发期 IC\n测试日 IC\n\n\n\n\n原来（每个时间戳一笔）\n52,925\n+0.249\n+0.337\n0.293\n0.287\n\n\n1 毫秒内合成一笔\n29,407\n+0.103\n+0.168\n0.202\n0.214\n\n\n\n对比第一轮（每秒采样）：同样把目标起点推后，几乎不受影响，因为它预测的是几秒之后才发生的中点变化：\n\n看代码\nXG1 = prep(G, EXTRA); rows = []\nfor lat in [0, 1000, 100_000, 1_000_000]:\n    G[f\"yl{lat}\"] = checks.delayed_grid_target(G, lat)\n    s_, _ = lodo(lasso(0.001), XG1, G, y=f\"yl{lat}\"); _, p_ = fit_test(lasso(0.001), XG1, G, y=f\"yl{lat}\")\n    lab = \"0\" if lat == 0 else (f\"{lat // 1000} 毫秒\" if lat &lt; 1_000_000 else \"1 秒\")\n    rows.append([lab, f\"{s_.mean():.3f}\", f\"{ic(p_, G.loc[G.day == TEST, f'yl{lat}']):.3f}\"])\nnb.table([\"目标起点推后\", \"Lasso 开发期 IC\", \"测试日 IC\"], rows)\n\n\n\n\n目标起点推后\nLasso 开发期 IC\n测试日 IC\n\n\n\n\n0\n0.254\n0.242\n\n\n1 毫秒\n0.254\n0.242\n\n\n100 毫秒\n0.244\n0.231\n\n\n1 秒\n0.202\n0.186\n\n\n\n这一条需要大幅修正第二轮的结论：\n\n“成交后延续 0.25 tick、IC 0.29”里，绝大部分只有在百微秒以内完成反应的参与者才拿得到。对这样的参与者（顶级做市商），它确实是最重要的信号：在同一笔扫单打到自己之前撤单。对普通延迟的策略，它几乎不存在。\n正确的目标定义应该是”从我实际能行动的时刻起”的 markout，起点要按自己的延迟推后。这正是”和交易动作对齐”的更严格版本，第二轮做了第一层对齐，漏了延迟。\n第二轮的排队模拟也有同样的乐观：它假设成交后立刻排进队尾；考虑延迟后，前面会多排一些人。\n第一轮的每秒信号对延迟很稳健（推后 100 毫秒几乎不变），但它覆盖不了价差，只能用来调报价。两轮的信号其实服务于不同的延迟档位。\n\n面试时这一点很值得主动说出来：“我在成交时刻采样后，检查了目标起点推后的影响，发现延续几乎都在 1 毫秒内完成，相当一部分是同一笔主动单被拆开的剩余部分。所以这个信号只对亚毫秒级的反应有用；目标要按自己的延迟定义。”",
+    "crumbs": [
+      "4 · 订单簿 code test",
+      "质疑与改进"
+    ]
+  },
+  {
+    "objectID": "problems/lob-code-test/improve.html#检验三重叠样本让显著性被高估了多少",
+    "href": "problems/lob-code-test/improve.html#检验三重叠样本让显著性被高估了多少",
+    "title": "质疑与改进",
+    "section": "4 检验三：重叠样本让显著性被高估了多少",
+    "text": "4 检验三：重叠样本让显著性被高估了多少\n每秒样本、5 秒目标，相邻样本高度相关（自相关 0.76、0.54、0.33、0.12）。按独立样本算的标准误会偏小：\n\n看代码\n_, p = fit_test(lasso(0.001), XG1, G); y = G.loc[G.day == TEST, \"y5\"].to_numpy(); n = len(y); r = ic(p, y)\nrng = np.random.default_rng(0)\ndef boot_se(B, reps=1000):\n    nb_ = n // B; out = []\n    for _ in range(reps):\n        idx = (rng.integers(0, nb_, nb_)[:, None] * B + np.arange(B)).ravel(); out.append(ic(p[idx], y[idx]))\n    return np.std(out)\nrows = [[\"按独立样本的公式 (1−r²)/√n\", f\"{(1 - r * r) / np.sqrt(n):.4f}\"]] + [[f\"按 {B} 秒切块的 bootstrap\", f\"{boot_se(B):.4f}\"] for B in (1, 10, 60, 300)]\nnb.table([f\"测试日 Lasso 的 IC = {r:.3f} 的标准误（n = {n:,}）\", \"标准误\"], rows, [\"l\", \"r\"])\n\n\n\n\n测试日 Lasso 的 IC = 0.242 的标准误（n = 35,880）\n标准误\n\n\n\n\n按独立样本的公式 (1−r²)/√n\n0.0050\n\n\n按 1 秒切块的 bootstrap\n0.0053\n\n\n按 10 秒切块的 bootstrap\n0.0090\n\n\n按 60 秒切块的 bootstrap\n0.0099\n\n\n按 300 秒切块的 bootstrap\n0.0104\n\n\n\n切块到 10 秒以上，标准误稳定在独立公式的约 2 倍，和方差膨胀 1+2\\sum\\rho\\approx4.5（开根号约 2.1）一致。两轮里用 60 秒切块 bootstrap 做的显著性检验是对的；但”IC 0.24 比 0.19 高”这类结论，如果用独立样本公式会显得更显著一倍。这份数据的 IC 差异，都应该按块重抽样来判断。",
+    "crumbs": [
+      "4 · 订单簿 code test",
+      "质疑与改进"
+    ]
+  },
+  {
+    "objectID": "problems/lob-code-test/improve.html#改进尝试一非参数查找表micro-price-的思路",
+    "href": "problems/lob-code-test/improve.html#改进尝试一非参数查找表micro-price-的思路",
+    "title": "质疑与改进",
+    "section": "5 改进尝试一：非参数查找表（micro-price 的思路）",
+    "text": "5 改进尝试一：非参数查找表（micro-price 的思路）\nStoikov 的 micro-price 本质上是一张表：按（不平衡档位，价差）分格，每格里算未来中点变化的平均值，直接查表。它不假设线性，能自动抓住”不平衡在两端作用更强”之类的非线性。如果查表比 Lasso 好，说明线性模型漏掉了东西。\n\n看代码\ndev = G.day.isin(DEV); te = G.day == TEST; rows = []\nfor cols, nm in [([\"imb1\"], \"数量不平衡（10 档）\"), ([\"imb1\", \"spread2\"], \"数量不平衡 × 价差\"), ([\"imb1\", \"norders_imb\", \"spread2\"], \"数量不平衡 × 笔数不平衡 × 价差（200 格）\")]:\n    ics = [ic(checks.table_pred(G[dev & (G.day != d)], G[G.day == d], cols), G.loc[G.day == d, \"y5\"]) for d in DEV]\n    rows.append([f\"查表：{nm}\", f\"{np.mean(ics):.3f}\", f\"{ic(checks.table_pred(G[dev], G[te], cols), G.loc[te, 'y5']):.3f}\"])\ntp = np.zeros(len(G))\nfor d in DAYS:\n    tr = dev & (G.day != d) if d in DEV else dev\n    tp[(G.day == d).to_numpy()] = checks.table_pred(G[tr], G[G.day == d], [\"imb1\", \"norders_imb\", \"spread2\"])\ns_, _ = lodo(lasso(0.001), XG1.assign(table3=tp), G); _, p_ = fit_test(lasso(0.001), XG1.assign(table3=tp), G)\nrows.append([\"Lasso 全部特征 + 查表结果作为一个新特征\", f\"{s_.mean():.3f}\", f\"{ic(p_, G.loc[te, 'y5']):.3f}\"])\nfrom sklearn.linear_model import Ridge, ElasticNet, Lasso\nfrom sklearn.preprocessing import StandardScaler\ndef skfit(make):\n    def fit(X_, y_):\n        sc = StandardScaler().fit(X_); m = make().fit(sc.transform(X_), y_); return lambda Z: m.predict(sc.transform(Z))\n    return fit\nfor nm, make in [(\"Lasso 全部特征（第一轮的版本）\", lambda: Lasso(alpha=0.001, max_iter=10000)),\n                 (\"Ridge 全部特征\", lambda: Ridge(alpha=10.0)), (\"Elastic Net 全部特征\", lambda: ElasticNet(alpha=0.001, l1_ratio=0.5, max_iter=10000))]:\n    s_, _ = lodo(skfit(make), XG1, G); _, p_ = fit_test(skfit(make), XG1, G)\n    rows.append([nm, f\"{s_.mean():.3f}\", f\"{ic(p_, G.loc[te, 'y5']):.3f}\"])\nnb.table([\"做法（每秒网格，5 秒目标）\", \"开发期 IC\", \"测试日 IC\"], rows, [\"l\", \"r\", \"r\"])\n\n\n\n\n做法（每秒网格，5 秒目标）\n开发期 IC\n测试日 IC\n\n\n\n\n查表：数量不平衡（10 档）\n0.222\n0.189\n\n\n查表：数量不平衡 × 价差\n0.227\n0.198\n\n\n查表：数量不平衡 × 笔数不平衡 × 价差（200 格）\n0.227\n0.197\n\n\nLasso 全部特征 + 查表结果作为一个新特征\n0.254\n0.242\n\n\nLasso 全部特征（第一轮的版本）\n0.254\n0.242\n\n\nRidge 全部特征\n0.252\n0.244\n\n\nElastic Net 全部特征\n0.253\n0.243\n\n\n\n结论：没有改进。 查表和线性模型差不多；把查表结果加进 Lasso 也不涨；Ridge、Elastic Net 和 Lasso 打平。加上第一轮里梯度提升树也没赢过 Lasso，可以比较有把握地说：在这组特征上，线性模型已经接近能做到的上限，剩下的提升只能来自新的信息（新特征、新目标），不来自更灵活的模型。",
+    "crumbs": [
+      "4 · 订单簿 code test",
+      "质疑与改进"
+    ]
+  },
+  {
+    "objectID": "problems/lob-code-test/improve.html#改进尝试二用会不会被吃空来决定撤不撤单",
+    "href": "problems/lob-code-test/improve.html#改进尝试二用会不会被吃空来决定撤不撤单",
+    "title": "质疑与改进",
+    "section": "6 改进尝试二：用”会不会被吃空”来决定撤不撤单",
+    "text": "6 改进尝试二：用”会不会被吃空”来决定撤不撤单\n第二轮的新灵感是预测”被打的这一档 5 秒内会不会被吃空”。先看能不能预测得更好，再看拿它来撤单有没有用。\n\n看代码\nfrom sklearn.ensemble import HistGradientBoostingClassifier\ndef gbc(X_, y_):\n    m = HistGradientBoostingClassifier(max_iter=200, learning_rate=0.05, max_leaf_nodes=15, min_samples_leaf=300, l2_regularization=1.0, random_state=0).fit(X_, y_)\n    return lambda Z: m.predict_proba(Z)[:, 1]\nX2 = trade_X(S2); preds = {\"L1 逻辑回归\": {}, \"梯度提升树\": {}}; aucs = {k_: [] for k_ in preds}\nfor d in DAYS:\n    trm = (S2.day.isin(DEV) & (S2.day != d)).to_numpy() if d in DEV else S2.day.isin(DEV).to_numpy(); tem = (S2.day == d).to_numpy()\n    for nm, fn in [(\"L1 逻辑回归\", l1_logistic), (\"梯度提升树\", gbc)]:\n        pp = fn(X2[trm], S2.loc[trm, \"clear5\"])(X2[tem]); preds[nm][d] = pp; aucs[nm].append(roc_auc_score(S2.loc[tem, \"clear5\"], pp))\nnb.table([\"模型\"] + [f\"6/{d[-2:]}\" + (\"（测试）\" if d == TEST else \"\") for d in DAYS],\n         [[nm] + [f\"{a:.3f}\" for a in aucs[nm]] for nm in aucs], [\"l\"] + [\"r\"] * 5)\n\n\n\n\n模型\n6/10\n6/11\n6/12\n6/13\n6/14（测试）\n\n\n\n\nL1 逻辑回归\n0.778\n0.780\n0.749\n0.779\n0.754\n\n\n梯度提升树\n0.784\n0.782\n0.749\n0.787\n0.742\n\n\n\n两种模型 AUC 都在 0.75–0.78，树模型没有明显更好。\n拿它来撤单。 规则：成交后只有当预测的”吃空概率”低于某个门槛时才去排队尾，否则不挂。每次决策的平均盈亏（tick，排队模拟见第二轮）：\n\n看代码\nrows = []\nfor thr in [0.3, 0.5, 0.7, 1.01]:\n    per = [np.where(preds[\"L1 逻辑回归\"][d] &lt; thr, S2.loc[S2.day == d, \"join_pnl\"], 0).mean() for d in DAYS]\n    rows.append([\"总是去挂\" if thr &gt; 1 else f\"吃空概率 &lt; {thr} 才挂\"] + [f\"{v:+.4f}\" for v in per])\nnb.table([\"规则\"] + [f\"6/{d[-2:]}\" for d in DAYS], rows, [\"l\"] + [\"r\"] * 5)\npp = preds[\"L1 逻辑回归\"][TEST]; Sd = S2[S2.day == TEST].assign(q=pd.qcut(pp, 5, labels=False))\nlab = {0: \"第 1 档（最不可能被吃空）\", 4: \"第 5 档（最可能被吃空）\"}\nrows = [[lab.get(q_, f\"第 {q_ + 1} 档\"), f\"{g.filled.mean():.0%}\", f\"{g.join_pnl[g.filled].mean():+.3f}\", f\"{g.join_pnl.mean():+.4f}\"]\n        for q_, g in Sd.groupby(\"q\")]\nnb.table([\"测试日，按预测吃空概率分五档\", \"10 秒内成交的比例\", \"每次成交的盈亏\", \"每次决策的盈亏\"], rows)\n\n\n\n\n\n\n\n\n\n\n\n\n规则\n6/10\n6/11\n6/12\n6/13\n6/14\n\n\n\n\n吃空概率 &lt; 0.3 才挂\n+0.0147\n-0.0017\n-0.0164\n+0.0026\n-0.0038\n\n\n吃空概率 &lt; 0.5 才挂\n+0.0202\n-0.0025\n-0.0215\n+0.0075\n+0.0065\n\n\n吃空概率 &lt; 0.7 才挂\n+0.0192\n-0.0029\n-0.0195\n+0.0136\n+0.0072\n\n\n总是去挂\n+0.0192\n-0.0028\n-0.0116\n+0.0136\n+0.0073\n\n\n\n\n\n\n\n\n\n\n\n\n测试日，按预测吃空概率分五档\n10 秒内成交的比例\n每次成交的盈亏\n每次决策的盈亏\n\n\n\n\n第 1 档（最不可能被吃空）\n6%\n-0.011\n-0.0006\n\n\n第 2 档\n24%\n-0.054\n-0.0127\n\n\n第 3 档\n58%\n+0.007\n+0.0038\n\n\n第 4 档\n71%\n+0.050\n+0.0356\n\n\n第 5 档（最可能被吃空）\n76%\n+0.014\n+0.0103\n\n\n\n结论：预测得准，但直接拿来撤单没用，甚至更差。 原因可以从分档表里看出来：吃空概率低的时候，排在队尾很难成交，成交了也多半是亏的；吃空概率高的时候，前面的人很快走光，成交率高，而且这一批成交在这个模拟里反而是赚的。也就是说，“这一档会被吃空”和”排在队尾被成交后会亏”不是同一件事。决定撤不撤单，应该直接预测”去挂这一下的盈亏”（第二轮的第二层对齐），而不是一个中间量。这和第一轮”目标要贴近交易决策”是同一个教训。\n（这个模拟很简化：没有延迟、没有库存、只看 5 秒后的中点，结论只说明方向，不能当成真实策略的盈亏。）",
+    "crumbs": [
+      "4 · 订单簿 code test",
+      "质疑与改进"
+    ]
+  },
+  {
+    "objectID": "problems/lob-code-test/improve.html#总结哪些结论站得住哪些要改",
+    "href": "problems/lob-code-test/improve.html#总结哪些结论站得住哪些要改",
+    "title": "质疑与改进",
+    "section": "7 总结：哪些结论站得住，哪些要改",
+    "text": "7 总结：哪些结论站得住，哪些要改\n\n\n\n\n\n\n\n结论\n检验结果\n\n\n\n\n最优档队首删除基本就是成交\n站得住：队伍长度 ≥ 2 时误判约 2%；只剩一张单时有歧义，最坏两成\n\n\n笔数不平衡是最强的单个特征\n站得住：两轮都是；和文献里”逐单数据有额外信息”一致\n\n\nLasso 已经够用，换模型没用\n站得住，而且更强了：查表、Ridge、Elastic Net、梯度提升树都打平\n\n\n每秒采样的 5 秒信号付不起价差，只能调报价\n站得住，而且它对延迟很稳健\n\n\n成交后延续 0.25 tick、成交时刻 IC 约 0.29\n要大幅修正：几乎全在 1 毫秒内完成，相当一部分是同一笔主动单被拆开的剩余部分；延迟 1 毫秒后 IC 只剩约 0.05\n\n\n排在队首每次成交约 +0.06 tick，队尾约 0\n方向站得住；队尾的数字没算延迟，偏乐观\n\n\n预测”这一档会不会被吃空”有用\n预测本身准（AUC 0.75–0.78），但直接拿来撤单没有改善盈亏；应该直接预测动作的盈亏\n\n\n显著性要按块 bootstrap\n站得住：按块的标准误是独立公式的约 2 倍\n\n\n\n\n我按面试官的提示，用 FIFO 队首推断成交，在成交时刻采样、用 markout 做目标。推断本身很可靠：深档的撤单几乎从不发生在队首，套到最优档上误判只有约 2%。但我检查了延迟：成交后的延续几乎全部发生在 1 毫秒内，相当一部分是同一笔主动单被拆成几个时间戳的剩余部分，推后 1 毫秒 IC 就从 0.29 掉到 0.05。所以目标必须从我自己能行动的时刻算起；这个信号只对亚毫秒级的做市有用。对普通延迟，更稳健的是每秒的队伍状态信号，尤其是笔数不平衡，IC 约 0.24，对 100 毫秒的延迟几乎不敏感，但它付不起价差，只能用来调整报价。换更复杂的模型都没有超过 Lasso，所以剩下的提升要靠新信息，而不是新模型。",
+    "crumbs": [
+      "4 · 订单簿 code test",
+      "质疑与改进"
+    ]
+  },
+  {
+    "objectID": "problems/lob-code-test/round1.html",
+    "href": "problems/lob-code-test/round1.html",
+    "title": "第一轮：每秒采样 + 5 秒中点变化 + Lasso",
+    "section": "",
+    "text": "原来的做法（按参考回答整理；当时没有原始代码，所以下面的复现是按描述重建的）：\n\n预测目标：5 秒后的中点变化。在 5 秒到 10 分钟之间比较过几个期限。\n采样：每秒取一个样本（取那一刻及之前最后的盘口）。\n模型：用 Lasso 把一组盘口特征合成一个信号。\n\n面试官顺着 Part 2 的几个选择一路追问（第 32–39 题）：\n\n\n\n\n\n\n\n\n题\n面试官在问什么\n参考回答的想法\n\n\n\n\n32\n目标（markout）和期限怎么选\n比较预测力、跨天稳定性、能不能交易；最后用留出的日期确认\n\n\n33\n为什么每秒采样\n和按时钟做决策对齐；防止最忙的时段只因为行数多就主导训练\n\n\n34\n对高频策略来说，这样采样的利弊；还能怎么采\n会丢掉一秒内的顺序，安静时重复同一个盘口；替代：事件时间、每 k 条、中点变化时、成交量时间；比较时预测任务要相同\n\n\n35\n数据里有没有成交\n没有成交标记；不能把挂单消失直接当成交\n\n\n36\n只有 FIFO 订单更新，怎么识别成交\n队首消失、同一方向连续扫过几档像成交；队尾消失像撤单；只能做概率判断\n\n\n37\n怎么用这些构造特征\n带方向的队首消耗、扫过的档数、非队首撤单不平衡、被打空后多快补回\n\n\n38\n同样大量买入，推动了价格和没推动有什么不同，线性模型能不能区分\n把流量和价格已经做出的反应分开，加交互项\n\n\n39\n有了预测怎么交易\n用来调整公允价值和报价倾斜；只有优势超过所有成本才主动吃单\n\n\n\n下面逐题在数据上验证，每题先补背景，再看数字。所有数字来自页面里折叠的代码。",
+    "crumbs": [
+      "4 · 订单簿 code test",
+      "第一轮：每秒采样 + Lasso"
+    ]
+  },
+  {
+    "objectID": "problems/lob-code-test/round1.html#原来的做法和面试官的追问",
+    "href": "problems/lob-code-test/round1.html#原来的做法和面试官的追问",
+    "title": "第一轮：每秒采样 + 5 秒中点变化 + Lasso",
+    "section": "",
+    "text": "原来的做法（按参考回答整理；当时没有原始代码，所以下面的复现是按描述重建的）：\n\n预测目标：5 秒后的中点变化。在 5 秒到 10 分钟之间比较过几个期限。\n采样：每秒取一个样本（取那一刻及之前最后的盘口）。\n模型：用 Lasso 把一组盘口特征合成一个信号。\n\n面试官顺着 Part 2 的几个选择一路追问（第 32–39 题）：\n\n\n\n\n\n\n\n\n题\n面试官在问什么\n参考回答的想法\n\n\n\n\n32\n目标（markout）和期限怎么选\n比较预测力、跨天稳定性、能不能交易；最后用留出的日期确认\n\n\n33\n为什么每秒采样\n和按时钟做决策对齐；防止最忙的时段只因为行数多就主导训练\n\n\n34\n对高频策略来说，这样采样的利弊；还能怎么采\n会丢掉一秒内的顺序，安静时重复同一个盘口；替代：事件时间、每 k 条、中点变化时、成交量时间；比较时预测任务要相同\n\n\n35\n数据里有没有成交\n没有成交标记；不能把挂单消失直接当成交\n\n\n36\n只有 FIFO 订单更新，怎么识别成交\n队首消失、同一方向连续扫过几档像成交；队尾消失像撤单；只能做概率判断\n\n\n37\n怎么用这些构造特征\n带方向的队首消耗、扫过的档数、非队首撤单不平衡、被打空后多快补回\n\n\n38\n同样大量买入，推动了价格和没推动有什么不同，线性模型能不能区分\n把流量和价格已经做出的反应分开，加交互项\n\n\n39\n有了预测怎么交易\n用来调整公允价值和报价倾斜；只有优势超过所有成本才主动吃单\n\n\n\n下面逐题在数据上验证，每题先补背景，再看数字。所有数字来自页面里折叠的代码。",
+    "crumbs": [
+      "4 · 订单簿 code test",
+      "第一轮：每秒采样 + Lasso"
+    ]
+  },
+  {
+    "objectID": "problems/lob-code-test/round1.html#第-32-题目标和期限怎么选",
+    "href": "problems/lob-code-test/round1.html#第-32-题目标和期限怎么选",
+    "title": "第一轮：每秒采样 + 5 秒中点变化 + Lasso",
+    "section": "第 32 题：目标和期限怎么选",
+    "text": "第 32 题：目标和期限怎么选\n名词。 markout 原意是”一笔成交之后价格往哪边走了多少”，做市商用它衡量成交质量：在 9995 卖出，5 秒后中点是 10000，这笔成交 5 秒的 markout 就是 −5，说明卖便宜了。这里泛指”未来 h 秒的中点变化”。IC（信息系数）是预测值和真实未来变化的相关系数，0 表示没用，高频里 0.05 已经不错。\n为什么期限重要。 期限越长噪声越大，而盘口里的信息只管很短一段时间，两者一比，预测力随期限衰减。用最简单的特征”数量不平衡” (bq0-aq0)/(bq0+aq0)：\n\n看代码\nrows = [[f\"{h} 秒\" if h &lt; 60 else f\"{h // 60} 分钟\", f\"{Q.imb.corr(Q[f'y{h}']):.3f}\", f\"{(Q[f'y{h}'] / TICK).std():.2f}\"] for h in [5, 30, 60, 300, 600]]\nnb.table([\"期限\", \"不平衡的 IC（5 天合计）\", \"目标的标准差（tick）\"], rows)\ndaily = [Q[Q.day == d].imb.corr(Q[Q.day == d].y5) for d in DAYS]\nprint(\"5 秒期限下按天的 IC：\" + \"、\".join(f\"{v:.3f}\" for v in daily) + \"。每天都是正的，比较稳。\\n\")\n\n\n\n\n期限\n不平衡的 IC（5 天合计）\n目标的标准差（tick）\n\n\n\n\n5 秒\n0.205\n0.31\n\n\n30 秒\n0.197\n0.66\n\n\n1 分钟\n0.161\n0.91\n\n\n5 分钟\n0.070\n1.93\n\n\n10 分钟\n0.044\n2.73\n\n\n\n5 秒期限下按天的 IC：0.153、0.245、0.259、0.233、0.188。每天都是正的，比较稳。\n参考回答的三条标准： 预测力（上表）；跨天稳定性（按天的 IC）；能不能交易（期限要长于反应时间，期限内的价格变化要能覆盖成本，第 39 题会算这笔账）。最后在留出的日期上只验证一次，因为在同一份数据上比十几个期限挑最好的，结果本身就偏乐观（多重比较）。\n参考回答没说、但值得补的两点：\n\n\n看代码\nac = [Q.y5.autocorr(k) for k in range(1, 5)]\nprint(\"5 秒目标在每秒网格上的自相关（滞后 1–4 秒）：\", \", \".join(f\"{v:.2f}\" for v in ac))\nprint(f\"方差膨胀 1 + 2Σρ ≈ {1 + 2 * sum(ac):.1f}：有效样本数约为名义样本数的 1/{1 + 2 * sum(ac):.1f}，\"\n      f\"直接算的 t 统计量被夸大约 {np.sqrt(1 + 2 * sum(ac)):.1f} 倍。\")\nprint(f\"5 秒目标里 {(Q.y5 == 0).mean():.1%} 是 0。\")\n\n\n5 秒目标在每秒网格上的自相关（滞后 1–4 秒）： 0.76, 0.54, 0.33, 0.12\n方差膨胀 1 + 2Σρ ≈ 4.5：有效样本数约为名义样本数的 1/4.5，直接算的 t 统计量被夸大约 2.1 倍。\n5 秒目标里 88.0% 是 0。\n\n\n\n样本重叠：每秒一个样本、每个目标看 5 秒，相邻目标有 4 秒重叠。显著性要按天或按块重抽样，训练集和测试集之间留出至少一个期限的间隔。\n目标大多是 0：可以改成三分类（涨/平/跌），或者”下一次中点变化的方向”（按事件定义的目标）。",
+    "crumbs": [
+      "4 · 订单簿 code test",
+      "第一轮：每秒采样 + Lasso"
+    ]
+  },
+  {
+    "objectID": "problems/lob-code-test/round1.html#第-33-题为什么每秒采样",
+    "href": "problems/lob-code-test/round1.html#第-33-题为什么每秒采样",
+    "title": "第一轮：每秒采样 + 5 秒中点变化 + Lasso",
+    "section": "第 33 题：为什么每秒采样",
+    "text": "第 33 题：为什么每秒采样\n采样方式就是在给样本分配权重。 训练时每一行贡献相同的损失，哪个时段行数多，模型就主要学那个时段。例子：一小时里，50 分钟很安静（每秒 1 条消息，共 3,000 条），10 分钟很忙（每秒 50 条，共 30,000 条）。每条消息一个样本时，忙的 10 分钟占 91% 的样本，但只占 17% 的时间；每秒一个样本时，它占 17%。\n\n\n看代码\nr = data.raw(DAYS[0]); per_min = (r.timestamp // 60_000_000).value_counts()\ntop = per_min.sort_values(ascending=False); k = int(0.1 * len(per_min))\nprint(f\"第一天：最忙的 10% 分钟里有 {top.iloc[:k].sum() / per_min.sum():.1%} 的消息。按事件采样时，这些时段被放大约 {top.iloc[:k].sum() / per_min.sum() / 0.1:.1f} 倍。\")\n\n\n第一天：最忙的 10% 分钟里有 27.5% 的消息。按事件采样时，这些时段被放大约 2.8 倍。\n\n\n和决策方式对齐：线上策略每秒决定一次，训练和评估的样本就应该是”每秒的那个时刻”。技术细节：每秒取的必须是那一刻及之前最后的盘口（as-of），否则就是前视偏差。\n和第 1 题（均匀重采样）的关系：本质相同，都是”原始数据分布不均，用采样或权重拉成想要的分布”。时钟采样等价于给每条消息乘一个权重：1\\,/\\,那段时间的消息密度，和 p\\propto1/f 是同一个式子。",
+    "crumbs": [
+      "4 · 订单簿 code test",
+      "第一轮：每秒采样 + Lasso"
+    ]
+  },
+  {
+    "objectID": "problems/lob-code-test/round1.html#第-34-题时钟采样的缺点还能怎么采",
+    "href": "problems/lob-code-test/round1.html#第-34-题时钟采样的缺点还能怎么采",
+    "title": "第一轮：每秒采样 + 5 秒中点变化 + Lasso",
+    "section": "第 34 题：时钟采样的缺点，还能怎么采",
+    "text": "第 34 题：时钟采样的缺点，还能怎么采\n\n\n看代码\nb0 = data.book(DAYS[0])[0]; ts0 = b0.timestamp.to_numpy()\ntg = np.arange(1_000_000, ts0.max() + 1, 1_000_000); idx = np.searchsorted(ts0, tg, side=\"right\") - 1\ng0 = b0.iloc[idx][[\"bp0\", \"bq0\", \"ap0\", \"aq0\"]].reset_index(drop=True)\nsame = (g0.diff().abs().sum(axis=1) == 0).mean()\ndup = r.timestamp.duplicated(keep=False).mean()\nprint(f\"第一天：{same:.1%} 的秒和上一秒的买一卖一（价格和数量）完全一样；{dup:.1%} 的行和别的行共用同一个微秒。\")\n\n\n第一天：70.2% 的秒和上一秒的买一卖一（价格和数量）完全一样；21.0% 的行和别的行共用同一个微秒。\n\n\n\n缺点一：丢掉一秒内部的动态。 比如”卖一被连续吃掉三张单、价格跳上去”，每秒快照里只剩最后的结果。\n缺点二：安静时重复同一个状态。 同样的特征被反复计入，又是一种变相加权，偏向安静时段。\n\n\n\n\n\n\n\n\n\n\n方式\n什么时候取样本\n优点\n缺点\n\n\n\n\n事件时间\n每条更新\n不丢信息\n忙时段主导训练\n\n\n每 k 条更新\n每累积 k 条\n介于两者之间\nk 要调\n\n\n中点变化时\n中点一变就取\n只在价格真的动时学\n目标含义变了\n\n\n成交量时间\n每成交一定数量\n按”信息量”计时\n没有成交记录，只能用推断出的成交\n\n\n\n比较时要保持同一个预测任务：换了采样方式，样本分布和目标含义都变了，IC 不能直接比。正确做法是评估永远在同一组决策时刻上做，再比较不同的训练采样方式（后面目标和采样方式一节有实测）。",
+    "crumbs": [
+      "4 · 订单簿 code test",
+      "第一轮：每秒采样 + Lasso"
+    ]
+  },
+  {
+    "objectID": "problems/lob-code-test/round1.html#第-35-题数据里有没有成交",
+    "href": "problems/lob-code-test/round1.html#第-35-题数据里有没有成交",
+    "title": "第一轮：每秒采样 + 5 秒中点变化 + Lasso",
+    "section": "第 35 题：数据里有没有成交",
+    "text": "第 35 题：数据里有没有成交\n没有。EDA 里验证过：5 天里订单簿从来没有交叉，主动单从不以”新增”出现，成交只表现为挂单被删或减量。但删除也可能只是撤单，所以不能把挂量消失直接当成交。",
+    "crumbs": [
+      "4 · 订单簿 code test",
+      "第一轮：每秒采样 + Lasso"
+    ]
+  },
+  {
+    "objectID": "problems/lob-code-test/round1.html#第-36-题只有-fifo-订单更新怎么识别成交",
+    "href": "problems/lob-code-test/round1.html#第-36-题只有-fifo-订单更新怎么识别成交",
+    "title": "第一轮：每秒采样 + 5 秒中点变化 + Lasso",
+    "section": "第 36 题：只有 FIFO 订单更新，怎么识别成交",
+    "text": "第 36 题：只有 FIFO 订单更新，怎么识别成交\n原理：先进先出规则下，主动单只能从队首开始吃。所以：队伍中间或队尾的单子消失，一定是撤单；队首的单子消失，可能是成交，也可能是它自己撤了；同一时刻卖一队首连续消失、接着卖二队首也消失，很像一笔大买单扫过了几档。\n\n\n看代码\nb, info = data.book(DAYS[0])\ndl = [e for e in info if e and e[0] == \"d\"]\nbest = [e for e in dl if e[1]]; deep = [e for e in dl if not e[1]]\nsd = [e for e in info if e and e[0] == \"m\" and e[6] &lt; e[3]]\nprint(f\"第一天：最优档的删除有 {np.mean([e[2] == 0 for e in best]):.1%} 在队首，深档只有 {np.mean([e[2] == 0 for e in deep]):.1%}；\"\n      f\"最优档的减量有 {np.mean([e[1] and e[2] == 0 for e in sd]):.1%} 发生在队首。\")\n\n\n第一天：最优档的删除有 29.6% 在队首，深档只有 0.3%；最优档的减量有 38.3% 发生在队首。\n\n\n深档不可能有成交，所以深档的千分之三可以看作”纯撤单碰巧在队首”的基准；最优档多出来的那一截主要就是成交，减量则多是部分成交。\n真实的扫单例子（第一天 t = 7,432,392,580 微秒，同一微秒内三行）：\n\n\n看代码\ndf0 = data.raw(DAYS[0]); t_ex = 7432392580\nidx = np.where(df0.timestamp.to_numpy() == t_ex)[0]\nprev = b.iloc[idx[0] - 1]\nprint(f\"之前：卖一 {prev.ap0} 共 {prev.aq0} 手，卖二 {prev.ap1} 共 {prev.aq1} 手\")\nfor i in idx:\n    e = info[i]\n    print(f\"删除 id {df0.id[i]:&gt;5}  价格 {df0.price[i]}  {df0.quantity[i]} 手  ← {'队首' if e[2] == 0 else f'第 {e[2]} 位'}\")\naft = b.iloc[idx[-1]]\nprint(f\"之后：卖一变成 {aft.ap0}，剩 {aft.aq0} 手\")\n\n\n之前：卖一 10050 共 2 手，卖二 10055 共 213 手\n删除 id  8840  价格 10050  1 手  ← 队首\n删除 id  8845  价格 10050  1 手  ← 队首\n删除 id   174  价格 10055  3 手  ← 队首\n之后：卖一变成 10055，剩 210 手\n\n\n三张都在队首、同一微秒、价格依次往上：很像有人用约 5 手的买单扫掉 10050，又吃了 10055 的一部分。\n两个假设要说清楚：“同价减量保留排队位置、加量排到队尾”是按常见交易所规则做的假设；队首也可能自己撤单，所以这些只是概率信号。质疑与改进一页专门检验了这个推断有多可靠。",
+    "crumbs": [
+      "4 · 订单簿 code test",
+      "第一轮：每秒采样 + Lasso"
+    ]
+  },
+  {
+    "objectID": "problems/lob-code-test/round1.html#第-37-题能构造哪些特征",
+    "href": "problems/lob-code-test/round1.html#第-37-题能构造哪些特征",
+    "title": "第一轮：每秒采样 + 5 秒中点变化 + Lasso",
+    "section": "第 37 题：能构造哪些特征",
+    "text": "第 37 题：能构造哪些特征\n参考回答提出四个：带方向的队首消耗（过去 1 秒卖一队首被吃的量减买一的，+ 表示买方在进攻）、扫过的档数、非队首撤单不平衡（卖方在撤 → 卖的意愿变弱 → 看涨）、补单速度（被打空后多久补回）。前三个的实测（5 秒目标，每天一个 IC）：\n\n看代码\nrows = []\nfor f, name in [(\"imb\", \"数量不平衡（对照）\"), (\"front_depl\", \"队首消耗（过去 1 秒）\"), (\"back_cancel\", \"非队首撤单不平衡\"), (\"past_dmid\", \"过去 1 秒中点变化\")]:\n    rows.append([name] + [f\"{Q[Q.day == d][f].corr(Q[Q.day == d].y5):.3f}\" for d in DAYS])\nnb.table([\"特征\"] + [f\"6/{d[-2:]}\" for d in DAYS], rows)\n\n\n\n\n特征\n6/10\n6/11\n6/12\n6/13\n6/14\n\n\n\n\n数量不平衡（对照）\n0.153\n0.245\n0.259\n0.233\n0.188\n\n\n队首消耗（过去 1 秒）\n0.035\n0.001\n0.005\n-0.007\n0.019\n\n\n非队首撤单不平衡\n0.056\n0.033\n0.028\n0.028\n0.052\n\n\n过去 1 秒中点变化\n-0.050\n-0.079\n-0.081\n-0.094\n-0.062\n\n\n\n\n非队首撤单弱，但 5 天全是正的：稳定的小信号。\n队首消耗单独用几乎没用，原因在第 38 题：它在两种状态下作用相反，放在一起就抵消了。\n过去的中点变化是负的：价格刚涨，接下来倾向于回落一点。",
+    "crumbs": [
+      "4 · 订单簿 code test",
+      "第一轮：每秒采样 + Lasso"
+    ]
+  },
+  {
+    "objectID": "problems/lob-code-test/round1.html#第-38-题同样大量买入为什么有时涨有时不涨",
+    "href": "problems/lob-code-test/round1.html#第-38-题同样大量买入为什么有时涨有时不涨",
+    "title": "第一轮：每秒采样 + 5 秒中点变化 + Lasso",
+    "section": "第 38 题：同样大量买入，为什么有时涨有时不涨",
+    "text": "第 38 题：同样大量买入，为什么有时涨有时不涨\n原理。 价格变化大约等于流量除以深度：卖一只有 100 手，你一次买 250 手，就要连吃两档。同样的流量，深度薄就推动价格，深度厚就被吸收（Kyle 模型里冲击系数 λ 和深度成反比）。如果模型只看”买了多少”，被吸收和推动了价格这两种情况的输入一模一样。\n取过去 1 秒队首消耗最强的 1% 时刻（买卖两边都算，统一换算到”顺着流量的方向”）：\n\n看代码\nF = Q.front_depl; s = np.sign(F)\nstrong = F.abs() &gt;= F.abs().quantile(0.99)\nmoved = np.sign(Q.past_dmid) == s\nsy = s * Q.y5 / TICK\nnb.table([\"状态\", \"样本数\", \"接下来 5 秒顺着流量方向的变化（tick）\"],\n         [[\"价格已经跟着动了\", int((strong & moved).sum()), f\"{sy[strong & moved].mean():+.3f}（反转）\"],\n          [\"价格还没动\", int((strong & ~moved).sum()), f\"{sy[strong & ~moved].mean():+.3f}（继续）\"]])\n\n\n\n\n状态\n样本数\n接下来 5 秒顺着流量方向的变化（tick）\n\n\n\n\n价格已经跟着动了\n987\n-0.057（反转）\n\n\n价格还没动\n820\n+0.101（继续）\n\n\n\n同样是强流量，后面走向正好相反，一平均就接近 0。\n线性模型怎么区分（前 3 天训练，后 2 天测试）：\n\n看代码\nQ[\"moved\"] = moved.astype(float)\nQ[\"F_x_moved\"] = Q.front_depl * Q.moved; Q[\"F_x_notmoved\"] = Q.front_depl * (1 - Q.moved)\ntr3 = Q.day.isin(DAYS[:3]); te2 = ~tr3\ndef fit_ic(cols):\n    X = np.column_stack([np.ones(tr3.sum())] + [Q.loc[tr3, c] for c in cols])\n    beta = np.linalg.lstsq(X, Q.loc[tr3, \"y5\"], rcond=None)[0]\n    Xt = np.column_stack([np.ones(te2.sum())] + [Q.loc[te2, c] for c in cols])\n    return beta[1:], np.corrcoef(Xt @ beta, Q.loc[te2, \"y5\"])[0, 1]\nrows = []\nfor cols, name in [([\"front_depl\"], \"y ~ 队首消耗\"), ([\"front_depl\", \"past_dmid\"], \"y ~ 队首消耗 + 已发生的中点变化\"),\n                   ([\"F_x_moved\", \"F_x_notmoved\", \"past_dmid\"], \"y ~ 消耗×已动 + 消耗×未动 + 已发生的中点变化\")]:\n    bta, v = fit_ic(cols)\n    rows.append([name, \", \".join(f\"{x:.4f}\" for x in bta), f\"{v:.3f}\"])\nnb.table([\"模型\", \"系数\", \"样本外 IC\"], rows, [\"l\", \"l\", \"r\"])\n\n\n\n\n\n\n\n\n\n模型\n系数\n样本外 IC\n\n\n\n\ny ~ 队首消耗\n0.0027\n0.008\n\n\ny ~ 队首消耗 + 已发生的中点变化\n0.0121, -0.1905\n0.088\n\n\ny ~ 消耗×已动 + 消耗×未动 + 已发生的中点变化\n0.0090, 0.0158, -0.1781\n0.088\n\n\n\n\n真正起作用的是”把流量和价格反应分开”：控制了”价格已经动了多少”以后，流量的系数扩大好几倍，IC 从接近 0 升到约 0.09。\n交互项方向对（价格没动时流量的系数更大），但在这份数据上没有带来额外的样本外 IC。\n交互项仍是线性模型：y=a+bF+cFS 对参数 a,b,c 是线性的，最小二乘和 Lasso 都能直接用。S=0 时流量斜率是 b，S=1 时是 b+c。",
+    "crumbs": [
+      "4 · 订单簿 code test",
+      "第一轮：每秒采样 + Lasso"
+    ]
+  },
+  {
+    "objectID": "problems/lob-code-test/round1.html#第-39-题有了-5-秒预测怎么交易",
+    "href": "problems/lob-code-test/round1.html#第-39-题有了-5-秒预测怎么交易",
+    "title": "第一轮：每秒采样 + 5 秒中点变化 + Lasso",
+    "section": "第 39 题：有了 5 秒预测，怎么交易",
+    "text": "第 39 题：有了 5 秒预测，怎么交易\n两条路：挂单（在中点或微价格上加预测得到短期公允价值，据此让报价整体上移或下移、调整两边数量、撤掉要被逆向选择的一边）；吃单（只有预期能卖出的价格减现在要付的价格，超过价差、手续费、滑点和退出成本时才吃）。\n用”不平衡 + 非队首撤单 + 过去中点变化”的线性模型（前 3 天训练、后 2 天测试）算一笔账：\n\n看代码\nXf = lambda m: np.column_stack([np.ones(m.sum()), Q.loc[m, \"imb\"], Q.loc[m, \"back_cancel\"], Q.loc[m, \"past_dmid\"]])\nbeta = np.linalg.lstsq(Xf(tr3), Q.loc[tr3, \"y5\"], rcond=None)[0]\npred = Xf(te2) @ beta / TICK; yv = Q.loc[te2, \"y5\"].to_numpy() / TICK\nprint(f\"样本外 IC = {np.corrcoef(pred, yv)[0, 1]:.3f}\\n\")\nrows = []\nfor qq in [0.9, 0.99, 0.999]:\n    hi = pred &gt;= np.quantile(pred, qq)\n    rows.append([f\"预测最强的 {100 * (1 - qq):.1f}%\", f\"{pred[hi].mean():+.3f}\", f\"{yv[hi].mean():+.3f}\"])\nnb.table([\"时刻\", \"平均预测（tick）\", \"实际 5 秒变化（tick）\"], rows)\n\n样本外 IC = 0.215\n\n\n\n时刻\n平均预测（tick）\n实际 5 秒变化（tick）\n\n\n\n\n预测最强的 10.0%\n+0.090\n+0.108\n\n\n预测最强的 1.0%\n+0.148\n+0.181\n\n\n预测最强的 0.1%\n+0.194\n+0.303\n\n\n\n主动买入，进场就要付半个价差（价差 1 tick 时是 0.5 tick），出场再付一次。即使在预测最强的 0.1% 时刻，5 秒的预期收益也付不起一次吃单。 所以这个信号只能用于挂单：决定报价偏向哪边、哪边该撤。参考回答没说、但很可能被追问的：逆向选择（挂单被成交往往正是因为价格要往不利方向走，评估挂单要看成交了的那些单之后的 markout）、排队位置（能不能成交取决于排第几）、库存控制。",
+    "crumbs": [
+      "4 · 订单簿 code test",
+      "第一轮：每秒采样 + Lasso"
+    ]
+  },
+  {
+    "objectID": "problems/lob-code-test/round1.html#哪些特征最好",
+    "href": "problems/lob-code-test/round1.html#哪些特征最好",
+    "title": "第一轮：每秒采样 + 5 秒中点变化 + Lasso",
+    "section": "1 哪些特征最好",
+    "text": "1 哪些特征最好\n单个特征在开发期 4 天的 IC，按天计算（共 44 个候选特征，这里列出主要的）：\n\n看代码\nX = G[base_features(G)].copy(); fl = [c for c in X.columns if any(c.startswith(p) for p in [\"add_\", \"rem_\", \"depleted_\", \"ofi_\"])]\nX[fl] = slog(X[fl]); X[\"race_5s\"] = G.race_5s\nnames = {\"norders_imb\": \"挂单笔数不平衡\", \"imb1\": \"数量不平衡\", \"imb_depth\": \"5 档深度加权不平衡\", \"race_5s\": \"排队竞赛（5 秒）\",\n         \"front_share_diff\": \"队首单占比差\", \"last_move_dir\": \"上一次中点变动的方向\", \"dmid_5s\": \"过去 5 秒中点变化\",\n         \"add_inside_5s\": \"过去 5 秒价差内新挂单\", \"rem_back_5s\": \"过去 5 秒非队首撤单\", \"ofi_5s\": \"订单流不平衡 OFI（5 秒）\",\n         \"add_deep_5s\": \"深档新增（5 秒）\", \"hour\": \"时段\", \"log_msgs_10s\": \"消息数（10 秒）\"}\nrows = []\nfor f, nm in names.items():\n    ics = np.array([ic(X.loc[G.day == d, f], G.loc[G.day == d, \"y5\"]) for d in DEV])\n    rows.append([nm, f\"{ics.mean():+.3f}\", f\"{ics.min():+.3f} / {ics.max():+.3f}\", \"是\" if (np.sign(ics) == np.sign(ics.mean())).all() else \"否\"])\nnb.table([\"特征\", \"平均 IC\", \"最差 / 最好一天\", \"4 天同号\"], rows, [\"l\", \"r\", \"r\", \"c\"])\n\n\n\n\n特征\n平均 IC\n最差 / 最好一天\n4 天同号\n\n\n\n\n挂单笔数不平衡\n+0.229\n+0.176 / +0.255\n是\n\n\n数量不平衡\n+0.222\n+0.153 / +0.258\n是\n\n\n5 档深度加权不平衡\n+0.173\n+0.101 / +0.212\n是\n\n\n排队竞赛（5 秒）\n+0.162\n+0.146 / +0.177\n是\n\n\n队首单占比差\n+0.142\n+0.128 / +0.151\n是\n\n\n上一次中点变动的方向\n-0.116\n-0.153 / -0.062\n是\n\n\n过去 5 秒中点变化\n-0.104\n-0.124 / -0.076\n是\n\n\n过去 5 秒价差内新挂单\n-0.073\n-0.079 / -0.063\n是\n\n\n过去 5 秒非队首撤单\n+0.063\n+0.058 / +0.067\n是\n\n\n订单流不平衡 OFI（5 秒）\n+0.026\n+0.007 / +0.043\n是\n\n\n深档新增（5 秒）\n-0.002\n-0.017 / +0.011\n否\n\n\n时段\n-0.002\n-0.016 / +0.005\n否\n\n\n消息数（10 秒）\n-0.009\n-0.044 / +0.004\n否\n\n\n\n\n为什么”笔数”比”手数”更强\n价格要上涨一档，卖一这个价位必须整个消失。一个价位消失，要么被成交吃掉，要么挂单的人自己撤单，而撤单是按笔发生的。例子：卖一挂着 20 手但只有 1 笔，买一也是 20 手却由 20 笔各 1 手组成。数量不平衡是 0，看起来势均力敌；但卖一只要那一个人撤单就空了，买一要 20 个人都撤才空。\n把数量不平衡固定在某个区间，只看笔数不平衡的影响（开发期，平均 5 秒变化，tick）：\n\n看代码\ndd = G[G.day.isin(DEV)].copy()\ndd[\"imb_bin\"] = pd.cut(dd.imb1, [-1, -0.33, 0.33, 1], labels=[\"数量偏卖方\", \"数量中性\", \"数量偏买方\"])\ndd[\"cnt_bin\"] = pd.cut(dd.norders_imb, [-1, -0.33, 0.33, 1], labels=[\"笔数偏卖方\", \"笔数中性\", \"笔数偏买方\"])\ntab = dd.pivot_table(index=\"imb_bin\", columns=\"cnt_bin\", values=\"y5\", aggfunc=\"mean\", observed=True)\ncnt = dd.pivot_table(index=\"imb_bin\", columns=\"cnt_bin\", values=\"y5\", aggfunc=\"size\", observed=True)\nrows = [[i] + [f\"{tab.loc[i, c]:+.3f}（{cnt.loc[i, c]:,}）\" for c in tab.columns] for i in tab.index]\nnb.table([\"\", *tab.columns], rows, [\"l\", \"r\", \"r\", \"r\"])\n\n\n\n\n\n笔数偏卖方\n笔数中性\n笔数偏买方\n\n\n\n\n数量偏卖方\n-0.115（22,334）\n-0.046（8,871）\n-0.002（627）\n\n\n数量中性\n-0.052（5,790）\n-0.010（39,573）\n+0.016（7,331）\n\n\n数量偏买方\n+0.003（505）\n+0.032（9,459）\n+0.063（49,030）\n\n\n\n数量不平衡相同时，笔数偏向哪边，价格就更可能往哪边走；数量很偏卖方时，只要笔数偏买方，下跌几乎被完全抵消。\n设计上的启发：最强的特征需要逐单信息（每个价位有几笔）。题目 Part 1 只要求聚合后的 5 档价格和数量，只输出这些的话 Part 2 就永远拿不到它。所以 Part 1 应该额外输出买一卖一的笔数、队首单大小、每次更新的类别，题目原文也允许：“You are free to add any fields you think might be useful”。\n\n\n排队竞赛：哪边先被吃空\n价格上涨等价于”卖一比买一先被吃空”。比较两边还要多久会空：剩余时间 ≈ 当前队伍长度 ÷ 最近单位时间的净流出（成交和撤单减去新挂单）。例子：卖一 20 手、过去 5 秒净流出 10 手，还能撑 2 个”5 秒”；买一 30 手、净流出 3 手，还能撑 10 个。卖一先空，看涨。特征取 log(买方剩余时间) − log(卖方剩余时间)。它把静态的队伍长度和动态的消耗速度合成一个量；Cont 和 de Larrard（2013）的马尔可夫订单簿模型，就是把”下一次价格往哪边动”写成两边队伍长度的函数，这是简化版。\n\n\n价格刚动过之后会回撤\n卖一被打空的瞬间，价差从 1 tick 变成 2 tick，中点上跳半个 tick；随后有人往价差里补单，价差收回，中点回落一部分。“价差内新挂单”是负 IC，也是同一个机制。\n\n\n为什么订单流特征在这里很弱\n一笔单的中位数只有 1 手，流量本身噪声很大；而且流量的影响大部分已经体现在当前队伍的样子里了。所以”现在队伍长什么样”比”刚才发生了什么”更有用。",
+    "crumbs": [
+      "4 · 订单簿 code test",
+      "第一轮：每秒采样 + Lasso"
+    ]
+  },
+  {
+    "objectID": "problems/lob-code-test/round1.html#模型对比",
+    "href": "problems/lob-code-test/round1.html#模型对比",
+    "title": "第一轮：每秒采样 + 5 秒中点变化 + Lasso",
+    "section": "2 模型对比",
+    "text": "2 模型对比\n\n看代码\nXG0 = prep(G); XG1 = prep(G, EXTRA)\nXG1e = prep(G, [\"race_5s\", \"race_30s\"]); XE1 = prep(E, [\"race_5s\", \"race_30s\"])\nres = {}\nres[\"只用数量不平衡（线性回归）\"] = lodo(ols, G[[\"imb1\"]], G)\nres[\"数量不平衡 + 笔数不平衡\"] = lodo(ols, G[[\"imb1\", \"norders_imb\"]], G)\nres[\"Lasso，基础特征 + 价差交互项\"] = lodo(lasso(0.001), XG0, G)\nres[\"Lasso，再加排队竞赛和去均值不平衡\"] = lodo(lasso(0.001), XG1, G)\nres[\"梯度提升树（同一组特征）\"] = lodo(gbm(), XG1, G)\nens = np.array([ic(0.5 * (zscore(res[\"Lasso，再加排队竞赛和去均值不平衡\"][1][d]) + zscore(res[\"梯度提升树（同一组特征）\"][1][d])), G.loc[G.day == d, \"y5\"]) for d in DEV])\n# 测试日\ntr = G.day.isin(DEV).to_numpy(); te = (G.day == TEST).to_numpy(); yte = G.loc[te, \"y5\"].to_numpy()\nP = {}\nP[\"只用数量不平衡（线性回归）\"] = ols(G.loc[tr, [\"imb1\"]], clip(G.loc[tr, \"y5\"]))(G.loc[te, [\"imb1\"]])\n_, P[\"Lasso，基础特征 + 价差交互项\"] = fit_test(lasso(0.001), XG0, G)\nlf, P[\"Lasso，再加排队竞赛和去均值不平衡\"] = fit_test(lasso(0.001), XG1, G)\n_, P[\"梯度提升树（同一组特征）\"] = fit_test(gbm(), XG1, G)\nP[\"Lasso 和梯度提升树等权平均\"] = 0.5 * (zscore(P[\"Lasso，再加排队竞赛和去均值不平衡\"]) + zscore(P[\"梯度提升树（同一组特征）\"]))\nrows = []\nfor k_, (s_, _) in res.items():\n    rows.append([k_, \" / \".join(f\"{v:.3f}\" for v in s_), f\"{s_.mean():.3f}\", f\"{ic(P[k_], yte):.3f}\" if k_ in P else \"–\"])\nrows.append([\"Lasso 和梯度提升树等权平均\", \" / \".join(f\"{v:.3f}\" for v in ens), f\"**{ens.mean():.3f}**\", f\"**{ic(P['Lasso 和梯度提升树等权平均'], yte):.3f}**\"])\nnb.table([\"模型\", \"开发期每天的 IC\", \"开发期平均\", \"测试日 IC\"], rows, [\"l\", \"r\", \"r\", \"r\"])\n\n\n\n\n\n\n\n\n\n\n模型\n开发期每天的 IC\n开发期平均\n测试日 IC\n\n\n\n\n只用数量不平衡（线性回归）\n0.153 / 0.244 / 0.258 / 0.234\n0.222\n0.188\n\n\n数量不平衡 + 笔数不平衡\n0.169 / 0.254 / 0.267 / 0.245\n0.234\n–\n\n\nLasso，基础特征 + 价差交互项\n0.210 / 0.256 / 0.262 / 0.274\n0.251\n0.241\n\n\nLasso，再加排队竞赛和去均值不平衡\n0.204 / 0.266 / 0.270 / 0.275\n0.254\n0.242\n\n\n梯度提升树（同一组特征）\n0.191 / 0.271 / 0.278 / 0.272\n0.253\n0.243\n\n\nLasso 和梯度提升树等权平均\n0.202 / 0.274 / 0.280 / 0.280\n0.259\n0.248\n\n\n\n显著性（测试日，按 60 秒切块的配对 bootstrap，IC 差的 95% 区间）：\n\n看代码\nbase = P[\"只用数量不平衡（线性回归）\"]\npairs = [(\"Lasso，再加排队竞赛和去均值不平衡\", \"只用数量不平衡（线性回归）\"), (\"Lasso 和梯度提升树等权平均\", \"Lasso，再加排队竞赛和去均值不平衡\"),\n         (\"梯度提升树（同一组特征）\", \"Lasso，再加排队竞赛和去均值不平衡\"), (\"Lasso，再加排队竞赛和去均值不平衡\", \"Lasso，基础特征 + 价差交互项\")]\nrows = []\nfor a_, b_ in pairs:\n    lo, hi = block_boot_diff(P[a_], P[b_], yte)\n    rows.append([f\"{a_} − {b_}\", f\"[{lo:+.3f}, {hi:+.3f}]\", \"显著\" if lo &gt; 0 or hi &lt; 0 else \"不显著\"])\nnb.table([\"比较\", \"95% 区间\", \"结论\"], rows, [\"l\", \"r\", \"c\"])\n\n\n\n\n\n\n\n\n\n比较\n95% 区间\n结论\n\n\n\n\nLasso，再加排队竞赛和去均值不平衡 − 只用数量不平衡（线性回归）\n[+0.040, +0.069]\n显著\n\n\nLasso 和梯度提升树等权平均 − Lasso，再加排队竞赛和去均值不平衡\n[+0.001, +0.011]\n显著\n\n\n梯度提升树（同一组特征） − Lasso，再加排队竞赛和去均值不平衡\n[-0.008, +0.011]\n不显著\n\n\nLasso，再加排队竞赛和去均值不平衡 − Lasso，基础特征 + 价差交互项\n[-0.004, +0.008]\n不显著\n\n\n\n怎么读：梯度提升树能自动学非线性和交互，却没赢过 Lasso，说明在这组特征上关系基本是线性可加的，提升来自特征本身，不是模型复杂度。\nLasso 保留的特征和系数（单位：特征每变化一个标准差，预测变化多少 tick）：\n\n看代码\ncoef = pd.Series(lf.model.coef_, index=lf.cols); nz = coef[coef != 0].sort_values(key=abs, ascending=False)\nprint(f\"保留了 {len(nz)} / {len(coef)} 个特征。系数最大的 10 个：\\n\")\nnb.table([\"特征\", \"系数\"], [[k_, f\"{v:+.4f}\"] for k_, v in nz.head(10).items()], [\"l\", \"r\"])\n\n保留了 33 / 51 个特征。系数最大的 10 个：\n\n\n\n特征\n系数\n\n\n\n\nnorders_dm\n+0.0395\n\n\nrace_5s\n+0.0160\n\n\ndmid_5s\n-0.0151\n\n\nrace_30s\n+0.0108\n\n\ndmid_30s\n-0.0095\n\n\ndmid_1s\n-0.0093\n\n\nrem_back_5s_xS2\n+0.0055\n\n\nspread2\n-0.0055\n\n\nimb1_dm\n+0.0051\n\n\nnorders_imb_xS2\n-0.0050\n\n\n\n_xS2 是”× 价差为 2 tick”的交互项：价差为 2 tick 时笔数不平衡的系数变小，因为这时下一步通常是有人往价差里挂单，谁先挂决定方向，队伍长度就不那么重要了。",
+    "crumbs": [
+      "4 · 订单簿 code test",
+      "第一轮：每秒采样 + Lasso"
+    ]
+  },
+  {
+    "objectID": "problems/lob-code-test/round1.html#target-sampling",
+    "href": "problems/lob-code-test/round1.html#target-sampling",
+    "title": "第一轮：每秒采样 + 5 秒中点变化 + Lasso",
+    "section": "3 目标和采样方式",
+    "text": "3 目标和采样方式\n\n看代码\nrows = []\ns_grid, _ = lodo(lasso(0.001), XG1e, G)\ns_evt, _ = lodo(lasso(0.001), XE1, E, XG1e, G)\ns_sm, _ = lodo(lasso(0.001), XG0, G, y=\"y_smooth\", y_eval=\"y5\")\ns_10, _ = lodo(lasso(0.001), XG0, G, y=\"y10\", y_eval=\"y5\")\nnb.table([\"训练方式（评估统一在每秒网格上用 5 秒目标）\", \"开发期平均 IC\"],\n         [[\"每秒网格训练（基准）\", f\"{s_grid.mean():.3f}\"], [\"**按事件训练**（每个不同时间戳一个样本）\", f\"**{s_evt.mean():.3f}**\"],\n          [\"用平滑目标训练（1/2/3/5/10 秒中点变化的平均）\", f\"{s_sm.mean():.3f}\"], [\"用 10 秒目标训练\", f\"{s_10.mean():.3f}\"]], [\"l\", \"r\"])\n\n\n\n\n训练方式（评估统一在每秒网格上用 5 秒目标）\n开发期平均 IC\n\n\n\n\n每秒网格训练（基准）\n0.252\n\n\n按事件训练（每个不同时间戳一个样本）\n0.236\n\n\n用平滑目标训练（1/2/3/5/10 秒中点变化的平均）\n0.251\n\n\n用 10 秒目标训练\n0.250\n\n\n\n按事件训练更差：忙的时段被放大了，而评估和决策都按秒进行。这就是”采样就是加权”的实证。\n换一个目标：下一次中点变化的方向（测试日，L1 正则的逻辑回归）：\n\n看代码\nmtr = tr & (G.next_dir != 0).to_numpy(); mte = te & (G.next_dir != 0).to_numpy()\nrows = []\nfor nm, Xd in [(\"只用数量不平衡\", G[[\"imb1\"]]), (\"全部特征\", XG1)]:\n    pr = l1_logistic(Xd[mtr], G.loc[mtr, \"next_dir\"])(Xd[mte]); yy = G.loc[mte, \"next_dir\"].to_numpy()\n    acc = np.mean(np.where(pr &gt; 0.5, 1, -1) == yy); conf = np.abs(pr - 0.5) &gt; 0.3\n    rows.append([nm, f\"{roc_auc_score(yy, pr):.3f}\", f\"{acc:.1%}\",\n                 f\"{np.mean(np.where(pr[conf] &gt; 0.5, 1, -1) == yy[conf]):.1%}（{conf.mean():.1%} 的秒数）\" if conf.any() else \"没有概率超过 0.8 的时刻\"])\nnb.table([\"特征\", \"AUC\", \"准确率\", \"预测概率 &gt; 0.8 或 &lt; 0.2 时的准确率\"], rows, [\"l\", \"r\", \"r\", \"l\"])\n\n\n\n\n特征\nAUC\n准确率\n预测概率 &gt; 0.8 或 &lt; 0.2 时的准确率\n\n\n\n\n只用数量不平衡\n0.620\n57.6%\n没有概率超过 0.8 的时刻\n\n\n全部特征\n0.662\n61.6%\n82.9%（5.0% 的秒数）\n\n\n\n这个目标更贴近做市商实际要做的决定：接下来哪一边会被打掉。",
+    "crumbs": [
+      "4 · 订单簿 code test",
+      "第一轮：每秒采样 + Lasso"
+    ]
+  },
+  {
+    "objectID": "problems/lob-code-test/round1.html#能不能拿来交易",
+    "href": "problems/lob-code-test/round1.html#能不能拿来交易",
+    "title": "第一轮：每秒采样 + 5 秒中点变化 + Lasso",
+    "section": "4 能不能拿来交易",
+    "text": "4 能不能拿来交易\n\n看代码\npl = P[\"Lasso，再加排队竞赛和去均值不平衡\"]; hs = G.loc[te, \"half_spread\"].to_numpy()\nrows = []\nfor qq in [0.9, 0.99, 0.999]:\n    hi_ = pl &gt;= np.quantile(pl, qq); lo_ = pl &lt;= np.quantile(pl, 1 - qq)\n    rows.append([f\"最强 / 最弱 {100 * (1 - qq):.1f}%\", f\"{pl[hi_].mean():+.3f} / {pl[lo_].mean():+.3f}\", f\"{yte[hi_].mean():+.3f} / {yte[lo_].mean():+.3f}\", f\"{hs[hi_].mean():.2f}\"])\nnb.table([\"测试日 Lasso 预测\", \"平均预测（tick）\", \"实际 5 秒变化（tick）\", \"平均半价差（tick）\"], rows)\n\n\n\n\n\n\n\n\n\n\n测试日 Lasso 预测\n平均预测（tick）\n实际 5 秒变化（tick）\n平均半价差（tick）\n\n\n\n\n最强 / 最弱 10.0%\n+0.127 / -0.155\n+0.160 / -0.151\n0.50\n\n\n最强 / 最弱 1.0%\n+0.190 / -0.230\n+0.228 / -0.226\n0.50\n\n\n最强 / 最弱 0.1%\n+0.267 / -0.287\n-0.069 / -0.236\n0.50\n\n\n\n最强和最弱 1% 时刻的预测是准的、没有过度乐观（最极端的 0.1% 只有约 36 个样本，噪声很大），但仍覆盖不了半个价差。所以 5 秒信号的用法是调整报价（预测要涨就上调公允价值、买卖价一起上移），方向模型很有把握时撤掉即将被逆向选择的那一边。真正评估这样做能赚多少，要模拟挂单能不能成交、成交后价格往哪走，这取决于排队位置：这份数据有订单编号，排队位置是确定的，第二轮就做了这件事。",
+    "crumbs": [
+      "4 · 订单簿 code test",
+      "第一轮：每秒采样 + Lasso"
+    ]
+  },
+  {
+    "objectID": "problems/lob-code-test/round1.html#还能怎么改按价值排序",
+    "href": "problems/lob-code-test/round1.html#还能怎么改按价值排序",
+    "title": "第一轮：每秒采样 + 5 秒中点变化 + Lasso",
+    "section": "5 还能怎么改（按价值排序）",
+    "text": "5 还能怎么改（按价值排序）\n\n让 Part 1 输出逐单信息：笔数、队首单大小、事件类别。最大的一处提升，而且是从数据管道设计层面解决问题。\n让目标贴近交易决策：做市需要的是”下一次哪边被打掉”，或”如果我的买单现在成交，5 秒后的 markout 是多少”。5 秒中点变化只是中间量。\n借用结构化模型：Stoikov（2018）的 micro-price（给定不平衡和价差，未来中点的条件期望，本质是一张查找表）；Huang、Lehalle、Rosenbaum（2015）的 queue-reactive 模型（每档挂单、撤单、成交的到达率随队伍长度变化）。\n处理不平稳：买方挂单结构性更多（不平衡均值 +0.17），减去过去 30 分钟均值略好；第一天明显更弱（消息最少），需要滚动重拟合或按活跃程度分体制。\n评估要严谨：按天报告 IC、按块 bootstrap、训练和测试之间留间隔、测试日只用一次。\n研究库的代码组织（题目明确说会评估）：book/（重建订单簿，附题目例子做单元测试和”永不交叉、数量不为负”的检查）、features/（特征注册表，每个特征都是只用 t 时刻之前数据的纯函数）、targets/、sampling/、cv/（按天分块）、models/、report/。Part 1 用 C++ 时，这个品种只有一百来个价位，可以用按 tick 下标的数组代替 std::map，再用 unordered_map 存每张订单。",
+    "crumbs": [
+      "4 · 订单簿 code test",
+      "第一轮：每秒采样 + Lasso"
+    ]
+  },
+  {
+    "objectID": "problems/lob-code-test/round1.html#用-lasso-时怎样用到最好",
+    "href": "problems/lob-code-test/round1.html#用-lasso-时怎样用到最好",
+    "title": "第一轮：每秒采样 + 5 秒中点变化 + Lasso",
+    "section": "6 用 Lasso 时怎样用到最好",
+    "text": "6 用 Lasso 时怎样用到最好\n\n特征先标准化，否则不同量纲受到的惩罚不公平。\n流量特征先做带符号的对数 \\mathrm{sign}(x)\\log(1+|x|)，压住厚尾。\n训练目标截断（±3 tick），减少个别跳价的影响。\n正则强度用按天分块的交叉验证来选，不能随机打乱后切分，否则同一分钟的样本会同时出现在训练和测试里。\n交互项要自己构造：Lasso 只在给定的特征里做选择，不会自己生成”流量 × 状态”。\n高度相关的特征（数量不平衡和笔数不平衡相关系数 0.88）Lasso 往往只留一个；想一起保留用 Elastic Net。\n检查稳定性：每一折看哪些特征被选中、符号是否一致。",
+    "crumbs": [
+      "4 · 订单簿 code test",
+      "第一轮：每秒采样 + Lasso"
+    ]
+  },
+  {
+    "objectID": "problems/lob-code-test/round1.html#换模型的话按这个顺序试",
+    "href": "problems/lob-code-test/round1.html#换模型的话按这个顺序试",
+    "title": "第一轮：每秒采样 + 5 秒中点变化 + Lasso",
+    "section": "7 换模型的话，按这个顺序试",
+    "text": "7 换模型的话，按这个顺序试\n\nRidge、Elastic Net：成本最低的对照。\n按价差分体制的线性模型：1 tick 和 2 tick 各拟合一个。\n梯度提升树（可加单调约束，比如”笔数不平衡越大预测越高”）：这里和 Lasso 打平。\nLasso 和树模型的平均：小而显著的提升。\n分类模型：下一次中点变化方向，或跌/平/涨三分类。\n结构化模型（micro-price 查找表、queue-reactive）当特征或基准。\n序列神经网络（DeepLOB 一类）：只有 5 天数据，不优先。瓶颈是数据量和特征设计，不是模型容量；树模型都没赢过 Lasso 就是证据。\n\n\n在这份数据上，最强的信息是最优档的队列状态，尤其是挂单笔数的不平衡：价位消失按笔发生，同样的手数笔数越少越容易被吃空，所以我在 Part 1 里额外输出了逐单信息。在此之上加入”哪边的队伍先被吃空”和”价格刚动过之后的回撤”。Lasso 用按天分块的交叉验证选正则强度，测试日 IC 从 0.19 提高到 0.24；梯度提升树没赢过 Lasso，说明关系基本是线性的。每秒采样训练优于按事件训练。这个信号覆盖不了吃单成本，所以我会把它用在调整报价上，并单独训练一个下一次中点变动方向的模型，在最有把握时撤掉会被逆向选择的那一边。",
+    "crumbs": [
+      "4 · 订单簿 code test",
+      "第一轮：每秒采样 + Lasso"
+    ]
+  },
+  {
+    "objectID": "problems/random-subspace/index.html",
+    "href": "problems/random-subspace/index.html",
+    "title": "随机子空间投影",
+    "section": "",
+    "text": "注记\n\n\n\n完整讲义（n=2 的几何动画、逐步推导、模拟代码）还没写。下面先放题干和讨论过的结论。",
+    "crumbs": [
+      "3 · 随机子空间投影",
+      "题目与结论"
+    ]
+  },
+  {
+    "objectID": "problems/random-subspace/index.html#题干",
+    "href": "problems/random-subspace/index.html#题干",
+    "title": "随机子空间投影",
+    "section": "题干",
+    "text": "题干\n\nSuppose we are given a fixed vector v in an n-dimensional Euclidean space. We uniformly randomly select a k-dimensional subspace, where k \\le n. Let U be an n\\times k matrix whose columns form an orthonormal basis of this randomly selected subspace, so U^\\top U = I_k. We project v onto the subspace, y = U^\\top v, then map it back, \\hat v = U U^\\top v. What is \\mathbb E[U U^\\top v], the expectation taken over the uniformly random subspace?",
+    "crumbs": [
+      "3 · 随机子空间投影",
+      "题目与结论"
+    ]
+  },
+  {
+    "objectID": "problems/random-subspace/index.html#结论",
+    "href": "problems/random-subspace/index.html#结论",
+    "title": "随机子空间投影",
+    "section": "结论",
+    "text": "结论\n\\mathbb E[UU^\\top v]=\\frac{k}{n}\\,v\n三步推出来：\n\n期望是线性的：\\mathbb E[UU^\\top v]=\\mathbb E[UU^\\top]\\,v，只需求 M=\\mathbb E[UU^\\top]。\n旋转对称：子空间的分布在任何旋转、反射下不变，所以 RMR^\\top=M 对所有正交矩阵 R 成立。取”翻转一个坐标”推出非对角元为 0，取”交换两个坐标”推出对角元相等，于是 M=cI。\n定常数：投影矩阵 P=UU^\\top 的迹恒等于 k，所以 nc=k，c=k/n。\n\n\n最简单的例子：n=2,k=1，v=(1,0)。投影点总落在以 0 和 v 为直径的圆上（泰勒斯定理），直线方向均匀转半圈时投影点匀速转一整圈，平均位置是圆心 \\tfrac12 v。\n长度和波动：\\mathbb E\\|\\hat v\\|^2=\\frac{k}{n}\\|v\\|^2；\\mathbb E\\|\\hat v-\\frac kn v\\|^2=\\frac kn(1-\\frac kn)\\|v\\|^2。平均向量的长度是 \\frac kn\\|v\\|，单次重建的典型长度却是 \\sqrt{k/n}\\,\\|v\\|。\n模拟：n=5,k=2，20 万个随机子空间，平均值 (1.198, −0.399, 0.800, 0.201, 0.398)，理论 (1.2, −0.4, 0.8, 0.2, 0.4)。\n追问：乘 n/k 得到无偏重建；\\mathbb E[U^\\top v]=0（U 和 -U 张成同一个子空间）；\\|U^\\top v\\|^2/\\|v\\|^2\\sim\\mathrm{Beta}(\\tfrac k2,\\tfrac{n-k}2)；随机投影降维和随机子空间集成里要乘回 n/k。\n\nimport numpy as np\nrng = np.random.default_rng(0)\nn, k, T = 5, 2, 200_000\nv = np.array([3.0, -1.0, 2.0, 0.5, 1.0])\nU, _ = np.linalg.qr(rng.standard_normal((T, n, k)))   # T 个均匀随机子空间的标准正交基\nvh = np.einsum('tij,tkj,k-&gt;ti', U, U, v)              # 每个都算 U U^T v\nprint(vh.mean(0), k / n * v)",
+    "crumbs": [
+      "3 · 随机子空间投影",
+      "题目与结论"
+    ]
+  },
+  {
+    "objectID": "problems/uniform-resampler/engineering.html",
+    "href": "problems/uniform-resampler/engineering.html",
+    "title": "代码与工程",
+    "section": "",
+    "text": "信号：数据一个一个来，而每次的决定要依赖之前见过的所有数据。 处理一个样本时要知道之前每格来过多少个，这些计数必须在两次调用之间保留。普通函数一返回，局部变量就没了：\ndef offer(x):\n    counts = [0] * k     # 每次调用都重新建一份，上一次的计数全丢了\n对象的 self.counts 挂在对象身上，这次改了下次还在。所以：流式输入、又要记住过去，就写类。好处：状态和操作放在一起；可以同时开好几个互不干扰（500 只股票就是 500 个对象；多层直方图的每一层就是一个对象）；调用方只需要 r.offer(x)，内部怎么维护最小值可以随便换；新建一个对象就是一次干净的重来，给定 seed 就能复现。\n考场上先问两个问题，直接对应类的两部分：__init__ 里建”两次调用之间必须记住的东西”，offer 里写”每来一个数做什么”。订单簿回放引擎也是这个结构：对象记住当前盘口，每来一条行情调用一次处理方法。",
+    "crumbs": [
+      "1 · 均匀重采样",
+      "代码与工程"
+    ]
+  },
+  {
+    "objectID": "problems/uniform-resampler/engineering.html#为什么写成类",
+    "href": "problems/uniform-resampler/engineering.html#为什么写成类",
+    "title": "代码与工程",
+    "section": "",
+    "text": "信号：数据一个一个来，而每次的决定要依赖之前见过的所有数据。 处理一个样本时要知道之前每格来过多少个，这些计数必须在两次调用之间保留。普通函数一返回，局部变量就没了：\ndef offer(x):\n    counts = [0] * k     # 每次调用都重新建一份，上一次的计数全丢了\n对象的 self.counts 挂在对象身上，这次改了下次还在。所以：流式输入、又要记住过去，就写类。好处：状态和操作放在一起；可以同时开好几个互不干扰（500 只股票就是 500 个对象；多层直方图的每一层就是一个对象）；调用方只需要 r.offer(x)，内部怎么维护最小值可以随便换；新建一个对象就是一次干净的重来，给定 seed 就能复现。\n考场上先问两个问题，直接对应类的两部分：__init__ 里建”两次调用之间必须记住的东西”，offer 里写”每来一个数做什么”。订单簿回放引擎也是这个结构：对象记住当前盘口，每来一条行情调用一次处理方法。",
+    "crumbs": [
+      "1 · 均匀重采样",
+      "代码与工程"
+    ]
+  },
+  {
+    "objectID": "problems/uniform-resampler/engineering.html#maxmin",
+    "href": "problems/uniform-resampler/engineering.html#maxmin",
+    "title": "代码与工程",
+    "section": "2 维护最大值、最小值的几种情况",
+    "text": "2 维护最大值、最小值的几种情况\n主讲义的技巧是”计数只加 1 时维护最小值”。换个方向，难易会对调。先问两个问题：值往哪个方向变？每次变多少？\n\n\n\n\n\n\n\n\n变化方式\n维护最大值\n维护最小值\n\n\n\n\n只加 1\n一行比较，每步 O(1)\n数”停在地面上的格子”，起点相同时摊还 O(1)\n\n\n只减 1\n数”停在天花板上的格子”，起点相同时摊还 O(1)\n一行比较，O(1)\n\n\n加 1、减 1 都有\n“每个高度上有几格”的字典，严格 O(1)\n同左\n\n\n幅度任意\n线段树，或懒删除的堆，O(\\log k)\n同左\n\n\n数据流的滑动窗口最值\n单调递减队列，摊还 O(1)\n单调递增队列\n\n\n\n只加 1 时最大值为什么是一行。 最高的那摞，能超过它的只可能是刚刚长高的那一摞；而最矮的那摞（地面）可能同时被好几摞压着，只有它们全部离开地面才上升，这就要数。\nself.counts[j] += 1\nif self.counts[j] &gt; self.max_count:      # 只可能被刚改的这一格超过\n    self.max_count = self.counts[j]\n只减 1 时维护最大值：把主讲义的代码镜像过来（+1 换成 −1，地面换成天花板）：\ndef dec(self, j):\n    old = self.counts[j]\n    self.counts[j] = old - 1\n    if old == self.mx:                 # 这一格原来停在天花板上\n        self.n_at -= 1\n        if self.n_at == 0:             # 最后一个也离开了：天花板下降 1\n            self.mx -= 1\n            self.n_at = self.counts.count(self.mx)\n一个容易忽略的前提：所有格子要从同一高度出发。 摊还证明用到”地面升到 n_{\\min}，说明每一格都至少被加了 n_{\\min} 次”。起点不齐时不成立：\n\n\n看代码\nclass MinTracker:\n    def __init__(self, counts):\n        self.counts = list(counts); self.mn = min(self.counts); self.n_at = self.counts.count(self.mn); self.work = 0\n    def inc(self, j):\n        old = self.counts[j]; self.counts[j] = old + 1\n        if old == self.mn:\n            self.n_at -= 1\n            if self.n_at == 0:\n                self.mn += 1; self.n_at = self.counts.count(self.mn); self.work += len(self.counts)\nt = MinTracker([0] + [1000] * 999)              # 0 号格从 0 开始，其余从 1000 开始\nfor _ in range(1000): t.inc(0)                    # 只给 0 号格加\nprint(f\"起点不齐：更新 1,000 次，重扫总工作量 {t.work:,}（平均每次 {t.work // 1000} 步，退化成 O(k)）\")\nt2 = MinTracker([0] * 1000); rng = random.Random(0)\nfor _ in range(1_000_000): t2.inc(rng.randrange(1000))\nprint(f\"起点全为 0：更新 1,000,000 次，重扫总工作量 {t2.work:,}（不超过更新次数）\")\n\n\n起点不齐：更新 1,000 次，重扫总工作量 1,000,000（平均每次 1000 步，退化成 O(k)）\n起点全为 0：更新 1,000,000 次，重扫总工作量 877,000（不超过更新次数）\n\n\n加减都有：记”每个高度上有几格”。 每次 ±1 只是把一个格子搬到相邻的一层，所以最值每次最多变 1，什么时候变看字典就知道：\ndef move(self, j, d):                    # d 是 +1 或 −1；self.level: 高度 -&gt; 停在这个高度的格子数\n    old = self.counts[j]; new = old + d\n    self.counts[j] = new\n    self.level[old] -= 1\n    if self.level[old] == 0: del self.level[old]\n    self.level[new] = self.level.get(new, 0) + 1\n    if new &gt; self.mx: self.mx = new                                   # 冲破天花板\n    elif old == self.mx and old not in self.level: self.mx = new      # 从天花板离开，且那层空了\n    if new &lt; self.mn: self.mn = new\n    elif old == self.mn and old not in self.level: self.mn = new\nLFU 缓存（维护最小使用频率）和 LeetCode 895 最大频率栈用的都是这个思路。\n另一类常考题：滑动窗口最大值（单调队列）。 新来的数大于等于某个更早的数时，那个更早的数以后再也当不了最大值（它更早离开窗口，而只要它在，新数也在且不比它小），直接扔掉：\n\n\n看代码\ndef window_max(xs, W):\n    dq, out, trace = deque(), [], []      # dq 存下标；对应的值从队头到队尾递减\n    for i, x in enumerate(xs):\n        dropped = []\n        while dq and xs[dq[-1]] &lt;= x:     # 队尾比新数小：永远当不了最大值\n            dropped.append(f\"{dq[-1]}({xs[dq[-1]]})\"); dq.pop()\n        dq.append(i)\n        if dq[0] &lt;= i - W: dq.popleft()   # 队头滑出窗口\n        if i &gt;= W - 1: out.append(xs[dq[0]])\n        trace.append([i, x, \"、\".join(dropped) or \"—\", str([f\"{j}({xs[j]})\" for j in dq]), xs[dq[0]] if i &gt;= W - 1 else \"\"])\n    return out, trace\nout, trace = window_max([3, 1, 4, 1, 5, 9, 2, 6], 3)\nprint(\"W = 3，输出：\", out)\n\n\nW = 3，输出： [4, 4, 5, 9, 9, 9]\n\n\n\n看代码\nnb.table([\"i\", \"x\", \"队尾被扔掉的\", \"之后的队列 下标(值)\", \"窗口最大值\"], trace, [\"r\", \"r\", \"l\", \"l\", \"r\"])\n\n\n\n\ni\nx\n队尾被扔掉的\n之后的队列 下标(值)\n窗口最大值\n\n\n\n\n0\n3\n—\n[‘0(3)’]\n\n\n\n1\n1\n—\n[‘0(3)’, ‘1(1)’]\n\n\n\n2\n4\n1(1)、0(3)\n[‘2(4)’]\n4\n\n\n3\n1\n—\n[‘2(4)’, ‘3(1)’]\n4\n\n\n4\n5\n3(1)、2(4)\n[‘4(5)’]\n5\n\n\n5\n9\n4(5)\n[‘5(9)’]\n9\n\n\n6\n2\n—\n[‘5(9)’, ‘6(2)’]\n9\n\n\n7\n6\n6(2)\n[‘5(9)’, ‘7(6)’]\n9\n\n\n\n每个下标一辈子只进队一次、最多出队一次，总进出不超过 2N，所以摊还 O(1)。和”重扫总量被样本数封顶”是同一种论证。",
+    "crumbs": [
+      "1 · 均匀重采样",
+      "代码与工程"
+    ]
+  },
+  {
+    "objectID": "problems/uniform-resampler/engineering.html#cpp",
+    "href": "problems/uniform-resampler/engineering.html#cpp",
+    "title": "代码与工程",
+    "section": "3 C++ 版本，逐行讲（假设没写过 C++）",
+    "text": "3 C++ 版本，逐行讲（假设没写过 C++）\n\n看代码\nnb.show_code(\"code/uniform_resampler.hpp\")\n\n\n\nuniform_resampler.hpp\n\n#pragma once\n#include &lt;algorithm&gt;\n#include &lt;cstddef&gt;\n#include &lt;cstdint&gt;\n#include &lt;random&gt;\n#include &lt;stdexcept&gt;\n#include &lt;vector&gt;\n\n// 在线\"留或丢\"，让留下的样本 ~ Uniform[lo, hi]。\n// x 落在第 j 格时，以 p_j = n_min / n_j 的概率留下。内存 O(k)，每个样本平均 O(1)。\nclass UniformResampler {\npublic:\n    UniformResampler(double lo, double hi, std::size_t k, std::uint64_t seed = 42)\n        : lo_(lo), k_(k), counts_(k, 0), n_at_min_(k), rng_(seed) {\n        if (!(hi &gt; lo) || k == 0) throw std::invalid_argument(\"need hi &gt; lo and k &gt;= 1\");\n        inv_width_ = static_cast&lt;double&gt;(k) / (hi - lo);   // 先检查再除，乘法比除法快\n    }\n\n    // 喂一个样本：true = 留下，false = 丢掉\n    bool offer(double x) {\n        const std::size_t j = bin(x);\n        increment(j);                                       // 先学习，再决定\n        // u &lt; n_min / n_j  等价于  u * n_j &lt; n_min，省掉一次除法\n        return uniform01() * static_cast&lt;double&gt;(counts_[j]) &lt; static_cast&lt;double&gt;(min_count_);\n    }\n\n    std::uint64_t min_count() const { return min_count_; }\n    const std::vector&lt;std::uint64_t&gt;& counts() const { return counts_; }\n\nprivate:\n    std::size_t bin(double x) const {\n        const double t = (x - lo_) * inv_width_;\n        if (!(t &gt;= 0.0)) return 0;                          // 负数或 NaN\n        if (t &gt;= static_cast&lt;double&gt;(k_)) return k_ - 1;    // x &gt;= hi；也避免了越界转换的未定义行为\n        return static_cast&lt;std::size_t&gt;(t);\n    }\n\n    void increment(std::size_t j) {\n        const std::uint64_t c = counts_[j]++;\n        if (c == min_count_ && --n_at_min_ == 0) {          // 最后一个停在最小值上的格子也被加了 1\n            ++min_count_;\n            n_at_min_ = static_cast&lt;std::size_t&gt;(\n                std::count(counts_.begin(), counts_.end(), min_count_));   // 总共只扫 n_min 次\n        }\n    }\n\n    double uniform01() { return static_cast&lt;double&gt;(rng_() &gt;&gt; 11) * 0x1.0p-53; }  // 53 位随机数 -&gt; [0, 1)\n\n    double lo_;\n    std::size_t k_;\n    double inv_width_ = 0.0;\n    std::vector&lt;std::uint64_t&gt; counts_;   // n_j；uint64 不会溢出\n    std::uint64_t min_count_ = 0;         // n_min\n    std::size_t n_at_min_;                // 有几个格子的计数正好等于 n_min\n    std::mt19937_64 rng_;\n};\n\n\n文件开头\n\n#pragma once：这个头文件即使被 #include 好几次，也只编译一次。\n#include &lt;...&gt;：把标准库的某一部分”粘贴”进来。&lt;algorithm&gt; 提供 std::count；&lt;cstddef&gt; 提供 std::size_t；&lt;cstdint&gt; 提供 std::uint64_t；&lt;random&gt; 提供随机数发生器；&lt;stdexcept&gt; 提供异常类型；&lt;vector&gt; 提供动态数组。\nstd::：标准库的东西都放在名叫 std 的”命名空间”里，用时要写全名，避免和自己起的名字撞车。\n\n\n\n类的骨架\n\nclass UniformResampler { public: ... private: ... };：public 下面是外面能调用的（构造函数、offer、两个只读查询），private 下面是内部实现（bin、increment、成员变量），外面碰不到。最后的分号不能少。\n成员变量名后面的下划线（lo_、counts_）：常见的命名习惯，一眼区分”成员”和”局部变量/参数”。\n\n\n\n构造函数和类型选择\nUniformResampler(double lo, double hi, std::size_t k, std::uint64_t seed = 42)\n    : lo_(lo), k_(k), counts_(k, 0), n_at_min_(k), rng_(seed) {\n    if (!(hi &gt; lo) || k == 0) throw std::invalid_argument(\"need hi &gt; lo and k &gt;= 1\");\n    inv_width_ = static_cast&lt;double&gt;(k) / (hi - lo);\n}\n\n构造函数：和类同名、没有返回类型，创建对象时自动调用，相当于 Python 的 __init__。\n每个参数的类型和理由：\n\n\n\n\n\n\n\n\n\n名字\n类型\n为什么选它\n\n\n\n\nlo、hi\ndouble\n64 位浮点数，样本值是实数\n\n\nk\nstd::size_t\n无符号整数，专门用来表示”个数、下标”，大小和机器字长一致（64 位机器上是 64 位）；vector 的长度、下标本身就是这个类型，用它不会有有符号/无符号混用的警告\n\n\nseed\nstd::uint64_t\n恰好 64 位的无符号整数，和 mt19937_64 的种子类型一致\n\n\ncounts_ 的元素\nstd::uint64_t\n计数只增不减、不会为负；uint32_t 最多数到约 43 亿，一条长期运行的行情流可能数过，溢出后绕回 0，最小值就全错了\n\n\nn_at_min_\nstd::size_t\n它是”有几个格子”，不超过 k，和 k_ 同类型\n\n\ninv_width_\ndouble\n格宽的倒数，实数\n\n\nrng_\nstd::mt19937_64\n梅森旋转随机数发生器的 64 位版本，速度快、质量够，给定种子可复现\n\n\n\n\nstd::uint64_t seed = 42：默认参数，不传就用 42。\n冒号后面的初始化列表 : lo_(lo), k_(k), counts_(k, 0), ...：在进入花括号之前就把成员造好。counts_(k, 0) 是”k 个 0 的数组”，rng_(seed) 用种子造随机数发生器。\n成员按”声明顺序”初始化，不按初始化列表里写的顺序。所以 inv_width_ 没放进列表，而是在函数体里、检查完 hi &gt; lo 之后再算，保证不会除以 0。\n!(hi &gt; lo) 而不是 hi &lt;= lo：如果传进来的是 NaN（非数字），任何比较都返回 false；hi &lt;= lo 会让 NaN 混过去，!(hi &gt; lo) 会把它拦下来。\nthrow std::invalid_argument(...)：抛异常，相当于 Python 的 raise ValueError(...)。\nstatic_cast&lt;double&gt;(k)：显式类型转换，把整数 k 转成浮点数再做除法。C++ 里两个整数相除会舍掉小数，所以要先转。\n先存倒数：后面每个样本都要”除以格宽”，存好倒数就变成乘法，乘法比除法快好几倍。\n\n\n\noffer：每来一个样本\nbool offer(double x) {\n    const std::size_t j = bin(x);\n    increment(j);\n    return uniform01() * static_cast&lt;double&gt;(counts_[j]) &lt; static_cast&lt;double&gt;(min_count_);\n}\n\nbool：返回 true（留）或 false（丢）。\nconst：j 算出来就不再改，写上 const 让编译器帮你检查。\nu * n_j &lt; n_min 代替 u &lt; n_min / n_j：数学上等价（n_j&gt;0），省掉一次除法。\n\n\n\nbin：落在第几格\nstd::size_t bin(double x) const {\n    const double t = (x - lo_) * inv_width_;\n    if (!(t &gt;= 0.0)) return 0;\n    if (t &gt;= static_cast&lt;double&gt;(k_)) return k_ - 1;\n    return static_cast&lt;std::size_t&gt;(t);\n}\n\n函数名后面的 const：承诺这个函数不改任何成员变量。\n!(t &gt;= 0.0)：负数和 NaN 都归第 0 格。\n先在 double 上判断范围，再转整数：C++ 里把超出范围的浮点数转成整数是未定义行为（编译器可以生成任何结果）。Python 的 int(1e300) 照样能算，C++ 不行，所以必须先截断再转。\nstatic_cast&lt;std::size_t&gt;(t)：浮点转整数，向零取整，相当于 Python 的 int(t)。\n\n\n\nincrement：维护最小值\nvoid increment(std::size_t j) {\n    const std::uint64_t c = counts_[j]++;\n    if (c == min_count_ && --n_at_min_ == 0) {\n        ++min_count_;\n        n_at_min_ = static_cast&lt;std::size_t&gt;(std::count(counts_.begin(), counts_.end(), min_count_));\n    }\n}\n\nvoid：不返回任何东西。\ncounts_[j]++（后置自增）：先返回旧值、再加 1。所以 c 是加之前的计数，对应 Python 版的 old。\n&& 的短路：左边为 false 时右边根本不执行。所以只有”这一格原来停在最小值上”时才会执行 --n_at_min_（前置自减：先减 1，再拿减完的值和 0 比）。两层 if 被压成了一行。\nstd::count(开始, 结束, 值)：数一个区间里有几个元素等于这个值，相当于 Python 的 list.count。counts_.begin()、counts_.end() 是指向开头和末尾之后的”迭代器”。\n\n\n\nuniform01：生成 [0, 1) 的随机数\ndouble uniform01() { return static_cast&lt;double&gt;(rng_() &gt;&gt; 11) * 0x1.0p-53; }\n\nrng_()：调用随机数发生器，得到一个 64 位随机整数。\n&gt;&gt; 11：右移 11 位，只留下最高的 53 位。double 的有效数字正好是 53 位，再多也表示不了。\n0x1.0p-53：十六进制浮点字面量，等于 2^{-53}（p-53 表示乘以 2 的 −53 次方）。53 位整数乘以 2^{-53}，正好均匀落在 [0,1)。\n\n\n\n成员变量\n\ndouble inv_width_ = 0.0;：带默认值的成员声明，对象创建时先置 0，构造函数体里再赋真正的值。\nstd::vector&lt;std::uint64_t&gt; counts_;：元素类型是 uint64_t 的动态数组，相当于 Python 的 list，但只能装这一种类型、内存连续。\n只读查询 const std::vector&lt;std::uint64_t&gt;& counts() const：返回引用（&），调用方直接看原数组，不复制；const 保证看的人改不了。\n\n\n\n测速程序 bench.cpp 里的几个语法\n\n看代码\nnb.show_code(\"code/bench.cpp\")\n\n\n\nbench.cpp\n\n// 编译运行：g++ -std=c++17 -O2 -Wall -Wextra -o bench bench.cpp && ./bench\n#include &lt;chrono&gt;\n#include &lt;cmath&gt;\n#include &lt;cstdio&gt;\n#include \"uniform_resampler.hpp\"\n\n// 面试最简版：每次都扫一遍求最小值，O(k)\nclass NaiveResampler {\n    double lo, inv_w; int k;\n    std::vector&lt;long long&gt; cnt;\n    std::mt19937_64 rng{42};\n    std::uniform_real_distribution&lt;double&gt; U{0.0, 1.0};\npublic:\n    NaiveResampler(double lo, double hi, int k) : lo(lo), inv_w(k / (hi - lo)), k(k), cnt(k, 0) {}\n    bool offer(double x) {\n        int j = std::clamp(static_cast&lt;int&gt;((x - lo) * inv_w), 0, k - 1);\n        ++cnt[j];\n        long long mn = *std::min_element(cnt.begin(), cnt.end());\n        return U(rng) * cnt[j] &lt; mn;\n    }\n};\n\ntemplate &lt;class R&gt;\nvoid run(const char* name, R r, const std::vector&lt;double&gt;& xs) {\n    std::size_t kept = 0, hist[10] = {};\n    auto t0 = std::chrono::steady_clock::now();\n    for (double x : xs)\n        if (r.offer(x)) { ++kept; ++hist[std::min&lt;int&gt;(static_cast&lt;int&gt;(x * 10), 9)]; }\n    double ns = std::chrono::duration&lt;double, std::nano&gt;(std::chrono::steady_clock::now() - t0).count() / xs.size();\n    std::printf(\"%-22s %6.2f ns/sample  acceptance=%.4f  shares:\", name, ns, double(kept) / xs.size());\n    for (auto h : hist) std::printf(\" %.4f\", double(h) / kept);\n    std::printf(\"\\n\");\n}\n\nint main() {\n    const std::size_t N = 20'000'000;\n    std::mt19937_64 src(0);\n    std::vector&lt;double&gt; xs(N);\n    for (auto& x : xs) x = (-1.0 + std::sqrt(1.0 + 15.0 * (static_cast&lt;double&gt;(src() &gt;&gt; 11) * 0x1.0p-53))) / 3.0;\n    for (int k : {20, 1024}) {\n        std::printf(\"k = %d\\n\", k);\n        run(\"  incremental min\", UniformResampler(0.0, 1.0, k), xs);\n        run(\"  naive min_element\", NaiveResampler(0.0, 1.0, k), xs);\n    }\n}\n\n\ntemplate &lt;class R&gt; void run(const char* name, R r, const std::vector&lt;double&gt;& xs)：模板函数，R 可以是任何类型，只要它有 offer。同一份 run 既能测 UniformResampler，也能测 NaiveResampler，相当于 Python 的”鸭子类型”，但在编译时检查。\nconst std::vector&lt;double&gt;& xs：按常量引用传 2000 万个数，不复制（160 MB）。如果漏写 &，每次调用都会整份复制一遍。R r 是按值传，测速时用的是一份新的副本。\nconst char* name：C 风格字符串（指向字符数组的指针），配合 printf 用。\nfor (double x : xs)：范围 for 循环，相当于 Python 的 for x in xs。for (auto& x : xs) 里的 & 表示直接改原数组里的元素。\n20'000'000：数字里的单引号只是分隔符，方便看，等于 20000000。\nstd::chrono::steady_clock::now()：单调时钟，专门用来测时间间隔（不会因为系统改时间而跳变）。\nprintf(\"%-22s %6.2f\", ...)：格式化输出，%-22s 是左对齐占 22 个字符的字符串，%6.2f 是占 6 个字符、保留 2 位小数的浮点数。\nfor (int k : {20, 1024})：直接在一个临时列表上循环。\nstd::clamp(v, lo, hi)：把 v 夹到 [lo, hi]；*std::min_element(...)：min_element 返回指向最小元素的迭代器，前面的 * 取出它指向的值。\n\n编译运行：g++ -std=c++17 -O2 -Wall -Wextra -o bench bench.cpp && ./bench。-std=c++17 是因为用到了 std::clamp 和十六进制浮点字面量；-O2 打开优化；-Wall -Wextra 打开警告（这份代码没有任何警告）。",
+    "crumbs": [
+      "1 · 均匀重采样",
+      "代码与工程"
+    ]
+  },
+  {
+    "objectID": "problems/uniform-resampler/engineering.html#bench",
+    "href": "problems/uniform-resampler/engineering.html#bench",
+    "title": "代码与工程",
+    "section": "4 测速",
+    "text": "4 测速\n\n看代码\nb = pd.read_csv(\"results/bench.csv\")\npiv = b.pivot_table(index=[\"language\", \"version\"], columns=\"k\", values=\"ns_per_sample\").reset_index()\nrows = [[r.language, r.version, f\"{r[20]:,.0f}\", f\"{r[1024]:,.0f}\"] for _, r in piv.iterrows()]\nnb.table([\"语言\", \"版本\", \"k = 20（纳秒/样本）\", \"k = 1024（纳秒/样本）\"], rows, [\"l\", \"l\", \"r\", \"r\"])\nprint(f\"测试机器：{b.machine.iloc[0]}。每项跑 3 次取最快一次；绝对数字换台机器会变，主要看相对大小。重新测速：`python3 code/bench_all.py`。\\n\")\n\n\n\n\n语言\n版本\nk = 20（纳秒/样本）\nk = 1024（纳秒/样本）\n\n\n\n\nC++\n增量最小值\n16\n17\n\n\nC++\n每次扫一遍\n32\n752\n\n\nPython\n增量最小值\n405\n372\n\n\nPython\n每次扫一遍\n539\n10,033\n\n\n\n测试机器：Intel(R) Xeon(R) Processor @ 2.10GHz; Python 3.13.18; g++ -O2。每项跑 3 次取最快一次；绝对数字换台机器会变，主要看相对大小。重新测速：python3 code/bench_all.py。\n\nPython 慢在哪：每处理一个样本都要走一遍解释器（查变量、建对象、调函数），真正有用的计算只有几条指令。\n算法比语言更重要：k=1024 时，C++ 的”每次扫一遍”版本比 Python 的增量版还慢。\n换算成工作量：一天 10 亿行特征，C++ 增量版十几秒，Python 几分钟。\n\n怎么选：面试用面试官指定的语言或岗位主语言（QR 面试一般 Python 写清楚逻辑就行）；离线研究用 Python；线上、或者要嵌进 C++ 管线（比如订单簿回放），用 C++，并且和产生数据的代码放在同一个进程里，否则每个样本跨一次语言边界的开销就盖过了这十几纳秒。",
+    "crumbs": [
+      "1 · 均匀重采样",
+      "代码与工程"
+    ]
+  },
+  {
+    "objectID": "problems/uniform-resampler/engineering.html#c-里要注意python-里不用管的几件事",
+    "href": "problems/uniform-resampler/engineering.html#c-里要注意python-里不用管的几件事",
+    "title": "代码与工程",
+    "section": "5 C++ 里要注意、Python 里不用管的几件事",
+    "text": "5 C++ 里要注意、Python 里不用管的几件事\n\n浮点转整数越界是未定义行为：先在 double 上判断范围再转（见 bin）。考场最简版 std::clamp(static_cast&lt;int&gt;(...)) 是先转再夹，x 远超区间就出事。\n计数器用 64 位：32 位会溢出。\n能乘就别除：倒数提前算好。\n随机数发生器只在构造时播种一次，种子固定并记下来，回测才能复现。\n缓存：k=1024 时计数器只占 8 KB，能整个放进 L1 缓存。\n线程安全：这个类不是线程安全的，每条数据流各用一个实例，最后再合并。\n成员按声明顺序初始化（见构造函数）。",
+    "crumbs": [
+      "1 · 均匀重采样",
+      "代码与工程"
+    ]
+  },
+  {
+    "objectID": "problems/uniform-resampler/engineering.html#python",
+    "href": "problems/uniform-resampler/engineering.html#python",
+    "title": "代码与工程",
+    "section": "6 Python 是怎么运行的（面试题）",
+    "text": "6 Python 是怎么运行的（面试题）\n先纠正一个说法：Python 也编译，只是自动完成，编译成的东西不同。 运行 .py 时发生三件事：读懂源代码（切词、建语法树）→ 编译成字节码（给软件模拟的 CPU 看的指令，不是机器码）→ CPython 虚拟机（一个早已编译好的 C 程序）逐条执行。被 import 的模块的字节码会缓存在 __pycache__/*.pyc。\n用自带的 dis 模块看 _bin 的字节码：\n\n\n看代码\nimport dis\ndis.dis(UniformResampler._bin)\n\n\n 31           RESUME                   0\n\n 33           LOAD_GLOBAL              1 (int + NULL)\n              LOAD_FAST_LOAD_FAST     16 (x, self)\n              LOAD_ATTR                2 (lo)\n              BINARY_OP               10 (-)\n              LOAD_FAST                0 (self)\n              LOAD_ATTR                4 (width)\n              BINARY_OP               11 (/)\n              CALL                     1\n              STORE_FAST               2 (j)\n\n 34           LOAD_GLOBAL              7 (min + NULL)\n              LOAD_GLOBAL              9 (max + NULL)\n              LOAD_FAST                2 (j)\n              LOAD_CONST               1 (0)\n              CALL                     2\n              LOAD_FAST                0 (self)\n              LOAD_ATTR               10 (k)\n              LOAD_CONST               2 (1)\n              BINARY_OP               10 (-)\n              CALL                     2\n              RETURN_VALUE\n\n\n一行 j = int((x - self.lo) / self.width) 变成了十来条字节码，每条都要虚拟机的大循环处理一遍。\n根本原因：类型要到运行时才知道。 看 BINARY_OP (-)：编译时 Python 不知道 x 是整数、浮点数、NumPy 数组还是自定义对象，只能留一条笼统的”减法”指令，运行到这里再查类型、找方法、为结果新建对象。C++ 里 double x 的类型写死在代码里，编译器直接生成一条浮点减法机器指令。\n\n\n\n\nPython（CPython）\nC++\n\n\n\n\n什么时候编译\n运行时自动，几乎感觉不到\n运行前单独一步 g++\n\n\n编译成什么\n字节码，虚拟机执行\n机器码，CPU 直接执行\n\n\n类型什么时候确定\n运行到那一行\n编译时\n\n\n每次运算要做的事\n查类型、找方法、建结果对象\n一两条机器指令\n\n\n\n“编译型/解释型”其实是实现的性质：PyPy 用 JIT 把热点代码编译成机器码；Numba、Cython 能把 Python 编译成机器码；CPython 自己也在加 JIT（截至 2026 年 12 月：3.15 于 2026 年 10 月发布，JIT 仍是实验功能，在 x86-64 Linux 上比标准解释器快约 7%–8%）。\n\n“Strictly speaking, Python is compiled too — CPython compiles source to bytecode automatically and caches it in .pyc files, then a virtual machine interprets that bytecode. It doesn’t compile ahead of time to machine code because it’s dynamically typed: the compiler can’t know whether a - b is an int subtraction or a NumPy operation until the line runs, so every operation does a type check and a dispatch at run time. That’s why tight loops are often 10 to 100 times slower than C++. And ‘compiled vs interpreted’ is really a property of the implementation — PyPy uses a JIT, and CPython now ships an experimental one.”\n\n追问”怎么让 Python 变快”：把循环推给 C 写的库（NumPy 向量化）；用 Numba、Cython 编译热点；换 PyPy；CPU 密集的并行用多进程。",
+    "crumbs": [
+      "1 · 均匀重采样",
+      "代码与工程"
+    ]
+  },
+  {
+    "objectID": "problems/uniform-resampler/engineering.html#what-would-you-change-about-python-c",
+    "href": "problems/uniform-resampler/engineering.html#what-would-you-change-about-python-c",
+    "title": "代码与工程",
+    "section": "7 “What would you change about Python / C++?”",
+    "text": "7 “What would you change about Python / C++?”\n面试官想看的：你懂语言内部、能看到设计背后的取舍、了解现状。结构是：挑一两件具体的事 → 它为什么被设计成这样 → 在我的工作里造成什么代价 → 我会怎么改、改了要付出什么 → 社区现在进展到哪。不要列一长串缺点。\nPython：GIL（全局解释器锁）。 同一时刻只允许一个线程执行字节码，8 个线程做计算实际是轮流跑。当初这么设计，是因为 CPython 用引用计数管理内存，多线程同时改计数会出错，一把大锁最省事，还让单线程快、C 扩展好写（那时电脑基本是单核）。代价：CPU 密集的多线程几乎没有加速，只能用多进程，进程间传数据要序列化。去掉它的代价：单线程变慢一点、内存多一点、所有 C 扩展要改成线程安全。现状（截至 2026 年 12 月）：无 GIL 版本从 3.14 起成为官方支持但可选（PEP 779），3.15 为它提供了稳定的二进制接口 abi3t。\nC++：不安全的默认值（未定义行为）。 拿这份代码举例：浮点转整数越界、下标越界、局部变量不初始化，Python 会报错，C++ 默认不检查。当初是因为”不用的东西不付费”（zero-overhead）原则和 C 兼容，编译器还能据此做更激进的优化。代价：大量安全漏洞来自越界和未初始化内存，有些 bug 只在 -O2 下出现。我会改成默认检查、热点代码显式关掉（像 Rust 的 unsafe），延迟敏感的路径上那通常只是一个很好预测的分支。现状（截至 2026 年 12 月）：C++26 把读取未初始化变量改为”错误行为”，并加入契约（contracts）和加固的标准库；但 C++26 草案 2026 年 10 月第一次在 ISO 的国际标准草案投票中被否决，争议集中在契约上，11 月委员会决定保留契约、修订后重新投票。改默认值有多难，这件事本身就说明了。\n\n“I’d change how CPython handles CPU parallelism — the GIL. It made sense originally: reference counting plus one big lock made single-threaded code fast and C extensions easy. But on multi-core machines CPU-bound threads can’t run in parallel, so I end up vectorizing with NumPy or paying multiprocessing’s serialization costs. The fix has costs too — some single-threaded slowdown, extra memory, and every C extension must become thread-safe — which is why it’s being phased in: free-threading became officially supported but optional in 3.14, and 3.15 added a stable ABI for it.”\n\n\n“For C++ I’d flip the defaults from unchecked to checked. Out-of-bounds indexing, uninitialized reads and out-of-range float-to-int conversions are undefined behavior — that comes from the zero-overhead principle and C compatibility, and lets the optimizer be aggressive, but it’s the root of most memory-safety bugs. I’d make checks the default with an explicit opt-out on hot paths, like Rust’s unsafe. C++26 moves that way with erroneous behavior for uninitialized reads and a hardened library, but the draft just failed its ISO ballot over contracts — which shows how hard changing defaults is with decades of backward compatibility.”",
+    "crumbs": [
+      "1 · 均匀重采样",
+      "代码与工程"
+    ]
+  },
+  {
+    "objectID": "problems/uniform-resampler/engineering.html#可变默认参数一个经典的坑",
+    "href": "problems/uniform-resampler/engineering.html#可变默认参数一个经典的坑",
+    "title": "代码与工程",
+    "section": "8 可变默认参数：一个经典的坑",
+    "text": "8 可变默认参数：一个经典的坑\n\n\n看代码\ndef add(x, bucket=[]):    # 这个 [] 只在定义函数（执行 def）时创建一次\n    bucket.append(x)\n    return bucket\nprint(\"add(1) -&gt;\", add(1))\nprint(\"add(2) -&gt;\", add(2), \"  上一次调用留下的东西还在\")\nprint(\"两次返回的是同一个列表吗？\", add(3) is add(4))\n\n\nadd(1) -&gt; [1]\nadd(2) -&gt; [1, 2]   上一次调用留下的东西还在\n两次返回的是同一个列表吗？ True\n\n\n为什么。 默认值在执行 def 那一刻求值一次，存在函数对象身上（add.__defaults__），以后每次不传 bucket 都拿这同一个列表。整数、字符串这种不可变的默认值没问题，因为没法原地修改；列表、字典这种可变的，原地改一次就永远改了。\n放进函数里面创建是什么样：每次调用都执行一遍 []，得到一个新列表，互不影响。标准写法是用 None 当”没传”的标记：\n\n\n看代码\ndef add_fixed(x, bucket=None):\n    if bucket is None:      # 没传：现场新建一个\n        bucket = []\n    bucket.append(x)\n    return bucket\nprint(\"add_fixed(1) -&gt;\", add_fixed(1))\nprint(\"add_fixed(2) -&gt;\", add_fixed(2), \"  每次都是新列表\")\nmine = [10]\nprint(\"传进自己的列表 -&gt;\", add_fixed(11, mine), \"；原列表也被改了：\", mine)\n\n\nadd_fixed(1) -&gt; [1]\nadd_fixed(2) -&gt; [2]   每次都是新列表\n传进自己的列表 -&gt; [10, 11] ；原列表也被改了： [10, 11]\n\n\n和写类的关系：同样的坑会出现在类属性上。如果把计数器写成类属性 class R: cnt = [0] * 20（不在 __init__ 里），所有实例会共用同一份计数。所以要记住的状态必须在 __init__ 里用 self.cnt = ... 建。",
+    "crumbs": [
+      "1 · 均匀重采样",
+      "代码与工程"
+    ]
+  },
+  {
+    "objectID": "problems/uniform-resampler/followups.html",
+    "href": "problems/uniform-resampler/followups.html",
+    "title": "追问与实际用途",
+    "section": "",
+    "text": "主讲义里的记号照用：f 是未知密度，k 是格子数，n_j 是第 j 格的计数，p_j=n_{\\min}/n_j 是留下概率。",
+    "crumbs": [
+      "1 · 均匀重采样",
+      "追问与实际用途"
+    ]
+  },
+  {
+    "objectID": "problems/uniform-resampler/followups.html#adaptive",
+    "href": "problems/uniform-resampler/followups.html#adaptive",
+    "title": "追问与实际用途",
+    "section": "1. 固定 k 不真正收敛，怎么办？",
+    "text": "1. 固定 k 不真正收敛，怎么办？\nk 固定时，误差最多降到偏差的底线 \\ln(f_{\\max}/f_{\\min})/(8k)，格子内部的锯齿永远在。要真正收敛，k 必须随 N 变大，但内存只能事先开好。\n做法：同时维护好几层直方图。 k=1,2,4,\\dots,k_{\\max}，每层都是一个独立的计数器组，总内存 1+2+4+\\dots+k_{\\max}&lt;2k_{\\max}，仍是 O(k)。每来一个样本，所有层都更新（O(\\log k)）；做决定时，用 k 不超过 0.9N^{1/3} 的最细那一层。这样样本少时用粗格子（噪声小），样本多了自动换细格子（偏差小），直到碰到内存上限。\n\n看代码\nG2 = 2**16; xs2 = (np.arange(G2) + .5) / G2; fx2 = f(xs2)\ndef tv_of(h):\n    k = h.k; c = np.array(h.counts, float); P = bin_probs(k)\n    if c.min() == 0: return float(\"nan\")\n    w = P * c.min() / c; w /= w.sum(); j = np.minimum((xs2 * k).astype(int), k - 1)\n    return 0.5 * np.abs(w[j] * fx2 / P[j] - 1).mean()\nrows = []\nfor N in (10**4, 10**5, 10**6):\n    tf, ta, kk = [], [], []\n    for s in range(3):\n        src = random.Random(100 + s); fixed = UniformResampler(0, 1, 256, seed=s); ad = AdaptiveResampler(0, 1, 256, seed=s)\n        for _ in range(N):\n            x = sample_skewed(src); fixed.offer(x); ad.offer(x)\n        lev = ad.active_level()\n        tf.append(tv_of(fixed)); ta.append(tv_of(lev)); kk.append(lev.k)\n    rows.append([f\"{N:,}\", f\"{np.nanmean(tf):.4f}\", f\"{np.mean(ta):.4f}\", kk[0]])\nnb.table([\"N\", \"固定 k = 256 的 TV\", \"多层直方图的 TV\", \"多层版本此时用的 k\"], rows)\n\n\n\n\nN\n固定 k = 256 的 TV\n多层直方图的 TV\n多层版本此时用的 k\n\n\n\n\n10,000\n0.0696\n0.0188\n16\n\n\n100,000\n0.0214\n0.0093\n32\n\n\n1,000,000\n0.0067\n0.0041\n64\n\n\n\n样本少时，固定的 256 格每格样本太少，噪声很大；多层版本自动用粗格子，误差小得多。代码是 code/uniform_resampler.py 里的 AdaptiveResampler。",
+    "crumbs": [
+      "1 · 均匀重采样",
+      "追问与实际用途"
+    ]
+  },
+  {
+    "objectID": "problems/uniform-resampler/followups.html#interval",
+    "href": "problems/uniform-resampler/followups.html#interval",
+    "title": "追问与实际用途",
+    "section": "2. 区间 [a, b] 未知？",
+    "text": "2. 区间 [a, b] 未知？\n先用前几个样本定一个初始范围。之后有样本落到右边界外，就把相邻两格合并成一格：k 格变成 k/2 格，覆盖原来的范围；再在右边补 k/2 个空格子，范围翻倍。格子边界正好对齐，所以计数能精确合并，内存始终是 k。左边同理。\n例子：k=4，范围 [0,1)，计数 [5, 8, 12, 15]。来了一个 x=1.7：\n\n\n\n\n\n\n\n\n\n格子范围\n计数\n\n\n\n\n合并前\n[0, .25) [.25, .5) [.5, .75) [.75, 1)\n5, 8, 12, 15\n\n\n两两合并\n[0, .5) [.5, 1)\n13, 27\n\n\n右边补两个空格，范围翻倍到 [0, 2)\n[0, .5) [.5, 1) [1, 1.5) [1.5, 2)\n13, 27, 0, 1\n\n\n\n新补的格子计数是 0，n_{\\min}=0，暂时什么都不留，直到新区域攒到样本。这个行为是对的：新区域还没见过几个样本，没法替它保留名额。",
+    "crumbs": [
+      "1 · 均匀重采样",
+      "追问与实际用途"
+    ]
+  },
+  {
+    "objectID": "problems/uniform-resampler/followups.html#某些地方密度为-0-或接近-0",
+    "href": "problems/uniform-resampler/followups.html#某些地方密度为-0-或接近-0",
+    "title": "追问与实际用途",
+    "section": "3. 某些地方密度为 0 或接近 0？",
+    "text": "3. 某些地方密度为 0 或接近 0？\n那么 \\min f=0，按主讲义的证明，精确均匀的接受率上限就是 0。以 Beta(2,2) 为例，f=6x(1-x)，两端密度为 0，最稀那一格的概率约为 3h^2，接受率约 k\\cdot 3h^2\\approx 3h：\n\n看代码\nrng = np.random.default_rng(0); xb = rng.beta(2, 2, 10**6)\nrows = []\nfor k in (5, 10, 50, 100):\n    c = np.histogram(xb, bins=k, range=(0, 1))[0]; h = 1 / k\n    rows.append([k, f\"{(c.min() / c * c).sum() / len(xb):.4f}\", f\"{3*h - 2*h*h:.4f}\"])\nnb.table([\"k\", \"实测接受率（100 万个样本）\", \"理论 3h − 2h²\"], rows)\n\n\n\n\nk\n实测接受率（100 万个样本）\n理论 3h − 2h²\n\n\n\n\n5\n0.5172\n0.5200\n\n\n10\n0.2804\n0.2800\n\n\n50\n0.0591\n0.0592\n\n\n100\n0.0303\n0.0298\n\n\n\n格子越细留得越少。两个办法：\n\n截断：令 p_j=\\min(1,\\,c/n_j)，c 取计数的某个低分位数（比如第 10 百分位）。最稀的几格会偏少，换来高得多的吞吐率。\n改目标：和面试官商量，只要求在 f\\ge\\varepsilon 的区域上均匀。\n\n这是吞吐率和精度之间的权衡，要把取舍说清楚。",
+    "crumbs": [
+      "1 · 均匀重采样",
+      "追问与实际用途"
+    ]
+  },
+  {
+    "objectID": "problems/uniform-resampler/followups.html#早期样本怎么办",
+    "href": "problems/uniform-resampler/followups.html#早期样本怎么办",
+    "title": "追问与实际用途",
+    "section": "4. 早期样本怎么办？",
+    "text": "4. 早期样本怎么办？\n早期计数很少，估计很不准，留下的样本有偏。随着 N 增长，早期样本在留下的总量里占比趋于 0，渐近结果不受影响。如果下游从一开始就需要高质量样本，设一段预热期（burn-in）：前 M 个样本只更新计数，一个都不留。",
+    "crumbs": [
+      "1 · 均匀重采样",
+      "追问与实际用途"
+    ]
+  },
+  {
+    "objectID": "problems/uniform-resampler/followups.html#时间复杂度",
+    "href": "problems/uniform-resampler/followups.html#时间复杂度",
+    "title": "追问与实际用途",
+    "section": "5. 时间复杂度？",
+    "text": "5. 时间复杂度？\n考场版每个样本 O(k)；维护最小值的技巧摊还 O(1)；也可以用线段树做到每次严格 O(\\log k)。",
+    "crumbs": [
+      "1 · 均匀重采样",
+      "追问与实际用途"
+    ]
+  },
+  {
+    "objectID": "problems/uniform-resampler/followups.html#分布会随时间变化",
+    "href": "problems/uniform-resampler/followups.html#分布会随时间变化",
+    "title": "追问与实际用途",
+    "section": "6. 分布会随时间变化？",
+    "text": "6. 分布会随时间变化？\n让计数指数衰减：每隔 M 个样本把所有计数乘 0.5（用浮点数存计数）。p_j=n_{\\min}/n_j 是比值，整体缩放不影响它。注意：衰减以后”计数只增不减”不成立了，增量维护最小值的技巧要在每次衰减后重扫一次（每 M 个样本 O(k)，摊下来仍很小）。\n窗口长度是时间维度上的偏差-方差权衡：窗口短，能跟上变化，但计数少、噪声大；窗口长，正好反过来。",
+    "crumbs": [
+      "1 · 均匀重采样",
+      "追问与实际用途"
+    ]
+  },
+  {
+    "objectID": "problems/uniform-resampler/followups.html#目标分布不是均匀而是某个已知的-g",
+    "href": "problems/uniform-resampler/followups.html#目标分布不是均匀而是某个已知的-g",
+    "title": "追问与实际用途",
+    "section": "7. 目标分布不是均匀，而是某个已知的 g？",
+    "text": "7. 目标分布不是均匀，而是某个已知的 g？\n要求 f\\cdot p\\propto g，所以 p=c\\,g/f，其中 c=\\min(f/g) 保证 p\\le1。分格以后：\np_j=\\frac{g_j}{n_j}\\cdot\\min_i\\frac{n_i}{g_i}\n例子：两格，计数 [30, 70]，想要留下的比例是 1:2（g=[1,2]）。\\min(30/1, 70/2)=30，所以 p=[1\\cdot30/30,\\ 2\\cdot30/70]=[1,\\ 0.857]，期望留下 30 和 60，正好 1:2。均匀分布只是 g 为常数的特例。",
+    "crumbs": [
+      "1 · 均匀重采样",
+      "追问与实际用途"
+    ]
+  },
+  {
+    "objectID": "problems/uniform-resampler/followups.html#多维",
+    "href": "problems/uniform-resampler/followups.html#多维",
+    "title": "追问与实际用途",
+    "section": "8. 多维？",
+    "text": "8. 多维？\n每一维 k 格，总共 k^d 个计数，这是维数灾难。偏差 \\propto h，噪声 \\propto 1/\\sqrt{N h^d}，最优误差 \\propto N^{-1/(d+2)}，维数越高收敛越慢。\n\n如果各维独立（f=\\prod_i f_i），每一维单独算 p_i 再相乘：\\prod p_i\\propto\\prod(1/f_i)=1/f，正好抵消。\n不独立就需要 k-d 树之类的自适应划分。\n实践中通常只挑一两个最关键的变量来拉平。",
+    "crumbs": [
+      "1 · 均匀重采样",
+      "追问与实际用途"
+    ]
+  },
+  {
+    "objectID": "problems/uniform-resampler/followups.html#independent",
+    "href": "problems/uniform-resampler/followups.html#independent",
+    "title": "追问与实际用途",
+    "section": "9. 留下的样本需要彼此独立吗？",
+    "text": "9. 留下的样本需要彼此独立吗？\n这决定用哪种方法：\n\n概率版（主解法）：p 稳定以后，相当于对一个独立同分布的流做”按位置定概率”的筛选，留下的样本也独立同分布。\n平衡版（BalancedResampler）：只有当某格已留下的数量小于”最少那格的已留下数量 + slack”时才留下。各格最多相差 slack，非常整齐，但留下的样本不独立：刚留了第 3 格，下一个就很难再是第 3 格。\n\n10 个格子、20 万个样本：\n\n看代码\nrows = []\ncfgs = [(\"概率版\", UniformResampler(0, 1, 10, seed=5))] + [(f\"平衡版 slack={s}\", BalancedResampler(0, 1, 10, slack=s)) for s in (1, 10, 100)]\nfor name, R in cfgs:\n    src = random.Random(4)\n    kept = [x for x in (sample_skewed(src) for _ in range(200_000)) if R.offer(x)]\n    b = np.minimum((np.array(kept) * 10).astype(int), 9)\n    cnt = np.bincount(b, minlength=10)\n    rows.append([name, f\"{len(b) / 2e5:.3f}\", int(cnt.max() - cnt.min()), f\"{(b[1:] == b[:-1]).mean():.4f}\"])\nnb.table([\"方法\", \"接受率\", \"各格最多与最少相差\", \"连续两个留下的样本落在同一格的概率（独立时 0.1）\"], rows)\n\n\n\n\n\n\n\n\n\n\n方法\n接受率\n各格最多与最少相差\n连续两个留下的样本落在同一格的概率（独立时 0.1）\n\n\n\n\n概率版\n0.462\n223\n0.1004\n\n\n平衡版 slack=1\n0.264\n1\n0.0081\n\n\n平衡版 slack=10\n0.462\n10\n0.0766\n\n\n平衡版 slack=100\n0.467\n99\n0.0777\n\n\n\nslack=1 时接受率很低：每一”轮”都要等最慢的那一格被碰到，这是一个不等概率的集券问题（coupon collector）。下游把留下的样本当成一个整体用（比如一个均衡的训练集），平衡版更整齐；下游需要独立同分布的流，用概率版。",
+    "crumbs": [
+      "1 · 均匀重采样",
+      "追问与实际用途"
+    ]
+  },
+  {
+    "objectID": "problems/uniform-resampler/followups.html#为什么不直接用-fx-做变换",
+    "href": "problems/uniform-resampler/followups.html#为什么不直接用-fx-做变换",
+    "title": "追问与实际用途",
+    "section": "10. 为什么不直接用 F(X) 做变换？",
+    "text": "10. 为什么不直接用 F(X) 做变换？\n对 X 做概率积分变换，F(X) 确实服从均匀分布，但它改变了样本的值。题目要留下原始样本，因为样本可能还带着别的信息（比如一整条交易记录），只能选，不能改。而且 F 也是未知的。",
+    "crumbs": [
+      "1 · 均匀重采样",
+      "追问与实际用途"
+    ]
+  },
+  {
+    "objectID": "problems/uniform-resampler/followups.html#等宽格子还是等频格子",
+    "href": "problems/uniform-resampler/followups.html#等宽格子还是等频格子",
+    "title": "追问与实际用途",
+    "section": "11. 等宽格子还是等频格子？",
+    "text": "11. 等宽格子还是等频格子？\n目标是均匀分布，等宽格子恰好就是”目标分布下的等概率格子”，每格应分到 1/k，分辨率均匀地铺在目标上。等频格子在 f 小的地方很宽，而那里正是 p 最大、留下的样本占比最重的地方，偏差反而更大。等频格子还需要在线分位数估计（GK、t-digest），实现复杂得多。",
+    "crumbs": [
+      "1 · 均匀重采样",
+      "追问与实际用途"
+    ]
+  },
+  {
+    "objectID": "problems/uniform-resampler/followups.html#怎么测试",
+    "href": "problems/uniform-resampler/followups.html#怎么测试",
+    "title": "追问与实际用途",
+    "section": "12. 怎么测试？",
+    "text": "12. 怎么测试？\n\n拿已知分布试：偏斜的、双峰的、端点密度为 0 的。\n对留下的样本按格子做卡方检验，再做一个对均匀分布的 KS 检验。\n用比格子更细的分辨率画直方图，检查锯齿大小是否符合 \\ln(f_{\\max}/f_{\\min})/(8k)。\n检查接受率是否接近 k\\cdot P_{\\min}。\n不同实现（考场版、优化版、C++）用同一串随机数逐个比对决定。\n\n仓库里的 tests/test_uniform_resampler.py 就是按这个思路写的。",
+    "crumbs": [
+      "1 · 均匀重采样",
+      "追问与实际用途"
+    ]
+  },
+  {
+    "objectID": "problems/uniform-resampler/followups.html#它在干什么多练难题",
+    "href": "problems/uniform-resampler/followups.html#它在干什么多练难题",
+    "title": "追问与实际用途",
+    "section": "它在干什么：多练难题",
+    "text": "它在干什么：多练难题\n考试里 90% 是简单题，只按真实比例练，难题几乎练不到。做法是多练难题，让各种难度练得差不多多。市场数据也是这样：大部分时间盘口很平静，极端失衡很少，而很多钱恰恰在这些时刻赚或亏。按某个状态变量 x 把常见状态的样本多丢一些，让每种状态的样本一样多，这就是这道题的算法在量化里的用法。\n它只改变”每种状态出现多少次”，不改变”每种状态下会发生什么”。 留不留只看 x，不看之后发生了什么（y）：同一个 x 上所有样本被留下的概率都是 p(x)，跟 y 无关，所以\nP(y\\mid x,\\ \\text{留下})=\\frac{P(y\\mid x)\\,p(x)}{p(x)}=P(y\\mid x)\n所以只能按 x 筛，不能看 y：只留”后来价格真的动了”的样本，模型会以为信号比实际强（选择偏差）。x 也必须是决策那一刻已经知道的量。",
+    "crumbs": [
+      "1 · 均匀重采样",
+      "追问与实际用途"
+    ]
+  },
+  {
+    "objectID": "problems/uniform-resampler/followups.html#真实数据-1盘口状态的分布很偏",
+    "href": "problems/uniform-resampler/followups.html#真实数据-1盘口状态的分布很偏",
+    "title": "追问与实际用途",
+    "section": "真实数据 1：盘口状态的分布很偏",
+    "text": "真实数据 1：盘口状态的分布很偏\n状态变量用第 4 题里最强的特征：买一卖一的挂单笔数不平衡 (n_b-n_a)/(n_b+n_a)，落在 [-1,1]。\n\n看代码\nx = G.norders_imb.to_numpy(); bins = np.linspace(-1, 1, 11)\nraw_sh = np.histogram(x, bins=bins)[0] / len(x)\nnb.table([\"笔数不平衡区间\"] + [f\"{bins[i]:+.1f}\" for i in range(10)], [[\"每秒样本里的占比\"] + [f\"{v:.1%}\" for v in raw_sh]], [\"l\"] + [\"r\"] * 10)\nprint(f\"最多的一档是最少的 {raw_sh.max() / raw_sh.min():.0f} 倍。买一的单比卖一少得多（接近 −1）的时刻最少见，而这正是\"\n      f\"[第 4 题](../lob-code-test/round1.qmd)里价格最容易往下走的时候。\\n\")\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n\n笔数不平衡区间\n-1.0\n-0.8\n-0.6\n-0.4\n-0.2\n+0.0\n+0.2\n+0.4\n+0.6\n+0.8\n\n\n\n\n每秒样本里的占比\n1.9%\n5.1%\n8.4%\n10.1%\n10.4%\n14.7%\n12.1%\n13.6%\n12.6%\n11.1%\n\n\n\n最多的一档是最少的 8 倍。买一的单比卖一少得多（接近 −1）的时刻最少见，而这正是第 4 题里价格最容易往下走的时候。",
+    "crumbs": [
+      "1 · 均匀重采样",
+      "追问与实际用途"
+    ]
+  },
+  {
+    "objectID": "problems/uniform-resampler/followups.html#真实数据-2分布会漂移计数要衰减",
+    "href": "problems/uniform-resampler/followups.html#真实数据-2分布会漂移计数要衰减",
+    "title": "追问与实际用途",
+    "section": "真实数据 2：分布会漂移，计数要衰减",
+    "text": "真实数据 2：分布会漂移，计数要衰减\n按时间顺序把 5 天的每秒样本喂进 UniformResampler(-1, 1, k=20)：\n\n看代码\nclass DecayResampler(UniformResampler):\n    \"\"\"追问 6 的实现：每 half_life 个样本把所有计数减半（用浮点数存计数，衰减后重扫最小值）。\"\"\"\n    def __init__(self, lo, hi, k, half_life, seed=None):\n        super().__init__(lo, hi, k, seed); self.counts = [0.0] * k; self.n, self.half_life = 0, half_life\n    def offer(self, x_):\n        self.n += 1\n        if self.n % self.half_life == 0:\n            self.counts = [c / 2 for c in self.counts]\n        j = self._bin(x_); self.counts[j] += 1\n        return self.rng.random() &lt; min(self.counts) / self.counts[j]\nrows = []\nfor nm, r in [(\"累计计数（主讲义的版本）\", UniformResampler(-1, 1, 20, seed=1))] + [(f\"计数每 {hl // 60} 分钟减半\", DecayResampler(-1, 1, 20, hl, seed=1)) for hl in (1800, 3600, 36000)]:\n    keep = np.array([r.offer(v) for v in x]); sh = np.histogram(x[keep], bins=bins)[0] / keep.sum()\n    rows.append([nm, f\"{keep.mean():.1%}\", f\"{np.abs(sh - 0.1).max():.1%}\", \" \".join(f\"{v:.3f}\" for v in sh)])\nnb.table([\"做法\", \"接受率\", \"各档占比离 10% 最远差多少\", \"留下样本在 10 档里的占比\"], rows, [\"l\", \"r\", \"r\", \"l\"])\nday_neg = G.groupby(\"day\").norders_imb.apply(lambda s_: (s_ &lt; -0.6).mean())\nprint(\"每天笔数不平衡 &lt; −0.6 的秒数占比：\" + \"、\".join(f\"6/{d[-2:]} {v:.1%}\" for d, v in day_neg.items()) + \"。\\n\")\n\n\n\n\n\n\n\n\n\n\n做法\n接受率\n各档占比离 10% 最远差多少\n留下样本在 10 档里的占比\n\n\n\n\n累计计数（主讲义的版本）\n6.9%\n3.4%\n0.132 0.118 0.108 0.108 0.094 0.096 0.093 0.094 0.066 0.091\n\n\n计数每 30 分钟减半\n7.1%\n1.1%\n0.097 0.101 0.098 0.104 0.098 0.095 0.099 0.111 0.097 0.100\n\n\n计数每 60 分钟减半\n7.9%\n1.0%\n0.098 0.100 0.097 0.107 0.096 0.098 0.100 0.110 0.095 0.099\n\n\n计数每 600 分钟减半\n8.1%\n1.7%\n0.113 0.102 0.095 0.102 0.089 0.095 0.096 0.105 0.085 0.117\n\n\n\n每天笔数不平衡 &lt; −0.6 的秒数占比：6/10 1.3%、6/11 8.6%、6/12 10.4%、6/13 8.9%、6/14 6.1%。\n累计计数时，留下的样本离均匀差了好几个百分点。原因是分布在漂移：第一天几乎没有买一很薄的时刻，之后几天多得多；累计计数记着旧的分布，留下概率跟不上。计数每小时减半（追问 6）以后，各档都在 10% ± 1% 以内。这是在真实数据上非做不可的一步。",
+    "crumbs": [
+      "1 · 均匀重采样",
+      "追问与实际用途"
+    ]
+  },
+  {
+    "objectID": "problems/uniform-resampler/followups.html#真实数据-3条件关系不变吗",
+    "href": "problems/uniform-resampler/followups.html#真实数据-3条件关系不变吗",
+    "title": "追问与实际用途",
+    "section": "真实数据 3：条件关系不变吗？",
+    "text": "真实数据 3：条件关系不变吗？\n比较每一档里 5 秒中点变化的均值。为了把”按 x 筛”单独拎出来看，先把 5 天的样本打乱时间顺序再喂进主讲义的版本（这样分布不漂移，留下概率只取决于 x）；再对照上一节按时间顺序、计数衰减的版本：\n\n看代码\nb_ = np.clip(np.digitize(x, bins) - 1, 0, 9); yv = G.y5.to_numpy()\nrng = np.random.default_rng(0); perm = rng.permutation(len(x)); r_s = UniformResampler(-1, 1, 20, seed=1)\nkeep_s = np.zeros(len(x), bool); keep_s[perm] = [r_s.offer(v) for v in x[perm]]\nr = DecayResampler(-1, 1, 20, 3600, seed=1); keep_g = np.array([r.offer(v) for v in x])\nrows = []\nfor j in (0, 2, 5, 8, 9):\n    m = b_ == j; se = yv[m].std() / np.sqrt((m & keep_s).sum())\n    rows.append([f\"[{bins[j]:+.1f}, {bins[j + 1]:+.1f})\", f\"{m.sum():,} / {yv[m].mean():+.3f}\", f\"{(m & keep_s).sum():,} / {yv[m & keep_s].mean():+.3f}（±{se:.3f}）\",\n                 f\"{(m & keep_g).sum():,} / {yv[m & keep_g].mean():+.3f}\"])\nnb.table([\"笔数不平衡\", \"全部样本：个数 / 均值\", \"打乱顺序、留下概率只看 x：个数 / 均值（标准误）\", \"按时间顺序、计数衰减：个数 / 均值\"], rows)\nm9 = b_ == 9\nprint(\"最后一档里各天的占比：全部样本 \" + \"、\".join(f\"6/{d[-2:]} {v:.0%}\" for d, v in G.day[m9].value_counts(normalize=True).sort_index().items())\n      + \"；衰减版留下的 \" + \"、\".join(f\"6/{d[-2:]} {v:.0%}\" for d, v in G.day[m9 & keep_g].value_counts(normalize=True).sort_index().items()) + \"。\")\nprint(\"这一档 5 秒变化的均值按天：\" + \"、\".join(f\"6/{d[-2:]} {v:+.3f}\" for d, v in G[m9].groupby(\"day\").y5.mean().items()) + \"。\\n\")\n\n\n\n\n\n\n\n\n\n\n笔数不平衡\n全部样本：个数 / 均值\n打乱顺序、留下概率只看 x：个数 / 均值（标准误）\n按时间顺序、计数衰减：个数 / 均值\n\n\n\n\n[-1.0, -0.8)\n3,468 / -0.204\n1,758 / -0.231（±0.010）\n1,392 / -0.233\n\n\n[-0.6, -0.4)\n15,006 / -0.081\n1,860 / -0.085（±0.007）\n1,376 / -0.093\n\n\n[+0.0, +0.2)\n26,403 / -0.003\n1,775 / +0.000（±0.007）\n1,385 / -0.001\n\n\n[+0.6, +0.8)\n22,599 / +0.055\n1,645 / +0.051（±0.007）\n1,350 / +0.106\n\n\n[+0.8, +1.0)\n19,868 / +0.094\n1,766 / +0.105（±0.007）\n1,407 / +0.189\n\n\n\n最后一档里各天的占比：全部样本 6/10 41%、6/11 5%、6/12 4%、6/13 15%、6/14 35%；衰减版留下的 6/10 1%、6/11 18%、6/12 23%、6/13 35%、6/14 24%。 这一档 5 秒变化的均值按天：6/10 +0.069、6/11 +0.207、6/12 +0.240、6/13 +0.112、6/14 +0.081。\n\n留下概率只取决于 x 时（中间一列），每一档的均值和全部样本基本一致。括号里的标准误按独立样本算，而每秒样本的 5 秒目标相邻重叠，真实标准误大约是它的 2 倍（见第 4 题质疑与改进第 4 节），按这个算差别都在一两个标准误以内：规律没被改动，改动的只是各档的样本数。\n计数衰减时（最后一列），偏离明显，尤其在最后一档。原因是留下概率现在还取决于时间：某一天这个状态很常见，计数就大、留下概率就低；另一天它很少见，留下概率就高。结果留下的样本在天与天之间重新分配了权重（第一天几乎被丢光）。而这一档”之后价格怎么走”本身每天不一样（第一天 +0.07，第二、三天 +0.2 以上），所以混合起来的均值变了。\n\n教训：P(y\\mid x) 不变这条保证，前提是留下概率只取决于 x。用衰减计数对付漂移时，等于同时按时间筛了一道。如果 y 和 x 的关系本身也随时间变，就要把时间（或体制变量）也放进模型，或者用 1/p 权重把天与天之间的比例还原回去。",
+    "crumbs": [
+      "1 · 均匀重采样",
+      "追问与实际用途"
+    ]
+  },
+  {
+    "objectID": "problems/uniform-resampler/followups.html#真实数据-4拿来训练模型换来什么付出什么",
+    "href": "problems/uniform-resampler/followups.html#真实数据-4拿来训练模型换来什么付出什么",
+    "title": "追问与实际用途",
+    "section": "真实数据 4：拿来训练模型，换来什么、付出什么",
+    "text": "真实数据 4：拿来训练模型，换来什么、付出什么\n前 4 天训练、第 5 天测试，用直线 y\\approx a+b\\,x 拟合”笔数不平衡 → 5 秒中点变化”。真实关系在两端更陡，直线是一个故意简化的模型；再用三次多项式作对照：\n\n看代码\ny_c = np.clip(yv, -3, 3); dev = G.day.isin(DEV).to_numpy(); te = (G.day == TEST).to_numpy()\ntruth = pd.Series(yv[te]).groupby(b_[te]).mean(); w_te = pd.Series(b_[te]).value_counts().sort_index() / te.sum()\nrng = np.random.default_rng(0); idx = np.flatnonzero(dev); perm = rng.permutation(idx)\nrr = UniformResampler(-1, 1, 20, seed=1); kept = perm[[rr.offer(v) for v in x[perm]]]\nrows = []\nfor nm, ii in [(\"前 4 天全部样本\", idx), (\"随机抽同样多\", rng.choice(idx, len(kept), replace=False)), (\"按笔数不平衡均匀重采样\", kept)]:\n    for deg in (1, 3):\n        co = np.polyfit(x[ii], y_c[ii], deg); err = (pd.Series(np.polyval(co, (bins[:-1] + bins[1:]) / 2)) - truth) ** 2\n        rows.append([nm, \"直线\" if deg == 1 else \"三次\", f\"{len(ii):,}\", f\"{np.corrcoef(np.polyval(co, x[te]), yv[te])[0, 1]:.3f}\",\n                     f\"{err.iloc[:2].mean() * 1e4:.0f}\", f\"{err.iloc[-2:].mean() * 1e4:.0f}\", f\"{np.average(err, weights=w_te) * 1e4:.0f}\"])\nnb.table([\"训练样本\", \"模型\", \"样本数\", \"测试日 IC\", \"最稀两档的误差\", \"最密两档的误差\", \"按真实分布加权的误差\"], rows, [\"l\", \"l\", \"r\", \"r\", \"r\", \"r\", \"r\"])\nprint(\"（误差是每档预测和测试日该档真实均值之差的平方，单位 10⁻⁴ tick²。）\\n\")\n\n\n\n\n\n\n\n\n\n\n\n\n\n训练样本\n模型\n样本数\n测试日 IC\n最稀两档的误差\n最密两档的误差\n按真实分布加权的误差\n\n\n\n\n前 4 天全部样本\n直线\n143,520\n0.191\n37\n5\n6\n\n\n前 4 天全部样本\n三次\n143,520\n0.196\n4\n4\n4\n\n\n随机抽同样多\n直线\n15,678\n0.191\n30\n6\n6\n\n\n随机抽同样多\n三次\n15,678\n0.196\n3\n3\n3\n\n\n按笔数不平衡均匀重采样\n直线\n15,678\n0.191\n11\n11\n7\n\n\n按笔数不平衡均匀重采样\n三次\n15,678\n0.195\n6\n7\n5\n\n\n\n（误差是每档预测和测试日该档真实均值之差的平方，单位 10⁻⁴ tick²。）\n\n模型简化（直线）时：均匀重采样让最稀的两档（买一很薄）误差降到约三分之一，代价是最密的两档变差；按真实分布加权的总误差、整体 IC 几乎不变。也就是把准确度从常见状态挪到了少见状态。\n模型足够灵活（三次）时：几种训练集差别很小。拉平主要在”模型装不下全部规律”时有用，而真实模型总是装不下。",
+    "crumbs": [
+      "1 · 均匀重采样",
+      "追问与实际用途"
+    ]
+  },
+  {
+    "objectID": "problems/uniform-resampler/followups.html#真实数据-5做市的逆向选择曲线",
+    "href": "problems/uniform-resampler/followups.html#真实数据-5做市的逆向选择曲线",
+    "title": "追问与实际用途",
+    "section": "真实数据 5：做市的逆向选择曲线",
+    "text": "真实数据 5：做市的逆向选择曲线\n做市商最关心的是：刚被打了一笔之后，如果我继续在被打的那一侧挂着、并且被成交，平均赚多少？ 用第 4 题的成交时刻样本：每手盈亏 ≈ 成交后的半个价差 − 价格沿主动方方向的后续变化（5 秒）。按”被打那一侧的挂单笔数有多薄”分档：\n\n看代码\nxs_ = S.count_imb.to_numpy(); mk = (S.half_spread - S.y5).to_numpy()\nbt = np.clip(np.digitize(xs_, bins) - 1, 0, 9)\nfull = pd.DataFrame({\"b\": bt, \"mk\": mk}).groupby(\"b\").mk.agg([\"size\", \"mean\"])\nrr = DecayResampler(-1, 1, 20, 3600, seed=1); keep_t = np.array([rr.offer(v) for v in xs_]); M = keep_t.sum()\nrng = np.random.default_rng(0); er, eu = [], []\nfor rep in range(200):\n    ii = rng.choice(len(xs_), M, replace=False)\n    er.append((pd.Series(mk[ii]).groupby(bt[ii]).mean() - full[\"mean\"]).abs())\n    pm = rng.permutation(len(xs_)); r2 = UniformResampler(-1, 1, 20, seed=rep + 10)\n    kk = pm[[r2.offer(v) for v in xs_[pm]]][:M]\n    eu.append((pd.Series(mk[kk]).groupby(bt[kk]).mean() - full[\"mean\"]).abs())\ner = pd.concat(er, axis=1).mean(axis=1); eu = pd.concat(eu, axis=1).mean(axis=1)\nrows = [[f\"[{bins[j]:+.1f}, {bins[j + 1]:+.1f})\", f\"{int(full.loc[j, 'size']):,}\", f\"{full.loc[j, 'mean']:+.3f}\", f\"{er[j]:.4f}\", f\"{eu[j]:.4f}\"] for j in range(10)]\nnb.table([\"被打一侧有多薄（笔数不平衡，越大越薄）\", \"全部样本数\", \"每手盈亏（tick）\", f\"随机抽 {M:,} 个：估计误差\", f\"均匀重采样 {M:,} 个：估计误差\"], rows)\nprint(f\"两种做法各档估计误差的平均：随机 {er.mean():.4f}，均匀 {eu.mean():.4f}；最差一档：随机 {er.max():.4f}，均匀 {eu.max():.4f}。\\n\")\n\n\n\n\n\n\n\n\n\n\n\n被打一侧有多薄（笔数不平衡，越大越薄）\n全部样本数\n每手盈亏（tick）\n随机抽 12,563 个：估计误差\n均匀重采样 12,563 个：估计误差\n\n\n\n\n[-1.0, -0.8)\n1,927\n+0.765\n0.0187\n0.0092\n\n\n[-0.8, -0.6)\n1,795\n+0.663\n0.0188\n0.0066\n\n\n[-0.6, -0.4)\n2,428\n+0.670\n0.0175\n0.0094\n\n\n[-0.4, -0.2)\n3,496\n+0.664\n0.0159\n0.0118\n\n\n[-0.2, +0.0)\n6,024\n+0.795\n0.0113\n0.0126\n\n\n[+0.0, +0.2)\n7,227\n+0.647\n0.0129\n0.0163\n\n\n[+0.2, +0.4)\n4,622\n+0.359\n0.0146\n0.0121\n\n\n[+0.4, +0.6)\n6,032\n+0.203\n0.0114\n0.0123\n\n\n[+0.6, +0.8)\n8,032\n+0.102\n0.0092\n0.0121\n\n\n[+0.8, +1.0)\n11,342\n+0.060\n0.0076\n0.0135\n\n\n\n两种做法各档估计误差的平均：随机 0.0138，均匀 0.0116；最差一档：随机 0.0188，均匀 0.0163。\n\n\n看代码\nfig, ax = ps.small((6.4, 3.0))\nmids = (bins[:-1] + bins[1:]) / 2\nax.plot(mids, full[\"mean\"].to_numpy(), color=ps.BLUE, marker=\"o\", ms=5)\nax.axhline(0, color=ps.TEXT2, lw=1)\nax.set_xlabel(\"被打一侧的笔数不平衡（越往右越薄）\"); ax.set_ylabel(\"每手盈亏（tick）\")\nplt.show()\n\n\n\n\n\n\n\n\n图 1: 成交之后继续在被打的一侧挂单，每手的平均盈亏随被打一侧的薄厚变化（5 天全部成交样本）。被打的一侧越薄，接下来越可能被打穿，挂单的盈亏从约 0.7 tick 掉到接近 0。\n\n\n\n\n\n这条曲线直接决定报价：右端（被打的一侧已经很薄）挂单几乎不赚钱，应该撤单或者退到下一档；左端可以放心挂。而曲线的右端恰恰是样本最多、左端最少的地方（不同品种、不同时段情况不同）。如果只能存一个固定预算的样本来估这条曲线，均匀重采样让每一档的误差差不多大：稀的几档误差减半，密的几档变差。做市的决策在哪一档都要准，所以要的正是这种”每档一样准”。",
+    "crumbs": [
+      "1 · 均匀重采样",
+      "追问与实际用途"
+    ]
+  },
+  {
+    "objectID": "problems/uniform-resampler/followups.html#加权还原算真实世界的平均量时",
+    "href": "problems/uniform-resampler/followups.html#加权还原算真实世界的平均量时",
+    "title": "追问与实际用途",
+    "section": "加权还原：算真实世界的平均量时",
+    "text": "加权还原：算真实世界的平均量时\n拉平后的样本不能直接算平均盈亏、平均成交率。每个留下的样本带权重 1/p_j=n_j/n_{\\min}，它代表原始数据里这么多个样本：\n\n\n看代码\nkp = np.flatnonzero(keep_t); c_ = np.array(rr.counts); jj = np.array([rr._bin(v) for v in xs_[kp]])\nwt = c_[jj] / c_.min()\nprint(f\"每手盈亏的平均值：全部样本 {mk.mean():+.3f}；拉平后的样本直接平均 {mk[kp].mean():+.3f}；拉平后按 1/p 加权 {np.average(mk[kp], weights=wt):+.3f}\")\n\n\n每手盈亏的平均值：全部样本 +0.387；拉平后的样本直接平均 +0.477；拉平后按 1/p 加权 +0.380\n\n\n直接平均会把少见状态（在这里恰好是盈亏高的那一端）的权重放大，加权后回到真实值附近。（权重用的是最终计数，衰减版本里只是近似。）",
+    "crumbs": [
+      "1 · 均匀重采样",
+      "追问与实际用途"
+    ]
+  },
+  {
+    "objectID": "problems/uniform-resampler/followups.html#高频和做市里具体怎么用",
+    "href": "problems/uniform-resampler/followups.html#高频和做市里具体怎么用",
+    "title": "追问与实际用途",
+    "section": "高频和做市里具体怎么用",
+    "text": "高频和做市里具体怎么用\n\n训练执行模型和短周期信号：“这一档会不会被吃空”、“下一次中点往哪走”、“挂单多久能成交”这类模型，按队伍状态（笔数不平衡、价差、队伍长度）拉平训练集，让模型在最薄、最失衡的状态里也学得准。这些状态正是撤单、改价最频繁的时候。\n估计逆向选择曲线、撤单阈值：上面的曲线决定”什么时候撤单”。决策落在曲线的每一段，每一段都要准。\n校准监控：成交概率、吃空概率这类模型的输出落在 [0,1]，大多挤在某个基准附近。要检查”预测 0.9 时实际是不是 0.9”，按预测概率拉平，每一档才有足够样本。\n在回放或采集端存一份均衡样本：全量逐单数据很大。在订单簿回放程序写出特征之前过一遍重采样器，每行只多花约 16 纳秒（C++），而只写留下的那部分，写出这一步（回放里最贵的一步）的耗时按比例下降，训练集还是均衡的。\n采样就是加权：第 4 题里”每秒采样还是按事件采样”是同一个数学问题。按事件采样时，忙的时段样本多；每秒采样等于给每条消息乘”1 / 消息密度”的权重，就是 p\\propto1/f（见第一轮第 33 题）。\n期权：沿 delta 或 moneyness 拉平，深虚值的翼部才有足够样本，否则翼部的结论基本是外推。",
+    "crumbs": [
+      "1 · 均匀重采样",
+      "追问与实际用途"
+    ]
+  },
+  {
+    "objectID": "problems/uniform-resampler/followups.html#要注意的",
+    "href": "problems/uniform-resampler/followups.html#要注意的",
+    "title": "追问与实际用途",
+    "section": "要注意的",
+    "text": "要注意的\n\n分布会漂移：真实数据上计数必须衰减（真实数据 2）；但衰减等于同时按时间筛了一道，y 和 x 的关系也在变时，要把时间或体制变量放进模型（真实数据 3）。\n只按决策时刻已知、并且是模型输入的变量来筛，不能按 y 或未来的量筛。\n少见状态往往扎堆：极端时刻可能集中在少数几天，拉平以后样本看起来多，独立信息其实少。验证要按天分组。\n只对一两个关键变量做：多维会遇到维数灾难（追问 8）。\n\n量化之外，同一个”先拉平、再加权还原”的套路随处可见：机器学习的类别不平衡（欺诈交易只占千分之一，欠采样多数类）、抽样调查的分层抽样、多语言大模型的数据配比（按数据量的小于 1 的次方采样，压低大语种）、分子模拟的增强采样（伞形采样让各个状态都被充分访问，事后按权重还原）。\n\n它是在流式数据上按状态变量做分层均衡。只按决策时刻已知的 x 筛，所以 y 在给定 x 下的分布不变，但每种状态的样本一样多。在做市里，我会按队伍状态（比如被打一侧的笔数不平衡）拉平，用来估逆向选择曲线、训练”会不会被吃空”的模型、做校准监控：决策落在每一种状态上，每一种都要准。真实数据会漂移，所以计数要衰减，但衰减会让留下概率也随时间变，要留意天与天之间的权重；算真实世界的平均量时用 1/p 加权还原。",
+    "crumbs": [
+      "1 · 均匀重采样",
+      "追问与实际用途"
+    ]
+  }
+]

@@ -1,0 +1,2557 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="zh-Hans" xml:lang="zh-Hans"><head>
+
+<meta charset="utf-8">
+<meta name="generator" content="quarto-1.11.9">
+
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+
+
+<title>均匀重采样 UniformResampler – 面试题笔记</title>
+<style>
+/* Default styles provided by pandoc.
+** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
+*/
+span.smallcaps{font-variant: small-caps;}
+div.columns{display: flex; gap: 1.5em;}
+div.column{flex: auto;}
+@media screen {
+div.columns{gap: min(4vw, 1.5em);}
+div.column{overflow-x: auto;}
+}
+div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+ul.task-list{list-style: none;}
+ul.task-list li input[type="checkbox"] {
+  width: 0.8em;
+  margin: 0 0.8em 0.2em -1em; /* quarto-specific, see https://github.com/quarto-dev/quarto-cli/issues/4556 */ 
+  vertical-align: middle;
+}
+/* CSS for syntax highlighting */
+html { -webkit-text-size-adjust: 100%; }
+pre > code.sourceCode { white-space: pre; position: relative; }
+pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+pre > code.sourceCode > span:empty { height: 1.2em; }
+.sourceCode { overflow: visible; }
+code.sourceCode > span { color: inherit; text-decoration: inherit; }
+div.sourceCode { margin: 1em 0; }
+pre.sourceCode { margin: 0; }
+@media screen {
+div.sourceCode { overflow: auto; }
+}
+@media print {
+pre > code.sourceCode { white-space: pre-wrap; }
+pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+}
+pre.numberSource code
+  { counter-reset: source-line 0; }
+pre.numberSource code > span
+  { position: relative; left: -4em; counter-increment: source-line; }
+pre.numberSource code > span > a:first-child::before
+  { content: counter(source-line);
+    position: relative; left: -1em; text-align: right; vertical-align: baseline;
+    border: none; display: inline-block;
+    -webkit-touch-callout: none; -webkit-user-select: none;
+    -khtml-user-select: none; -moz-user-select: none;
+    -ms-user-select: none; user-select: none;
+    padding: 0 4px; width: 4em;
+  }
+pre.numberSource { margin-left: 3em;  padding-left: 4px; }
+div.sourceCode
+  {   }
+@media screen {
+pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+}
+</style>
+
+
+<script src="../../site_libs/quarto-nav/quarto-nav.js"></script>
+<script src="../../site_libs/quarto-nav/headroom.min.js"></script>
+<script src="../../site_libs/clipboard/clipboard.min.js"></script>
+<script src="../../site_libs/quarto-search/autocomplete.umd.js"></script>
+<script src="../../site_libs/quarto-search/fuse.min.js"></script>
+<script src="../../site_libs/quarto-search/quarto-search.js"></script>
+<meta name="quarto:offset" content="../../">
+<link href="../../problems/uniform-resampler/followups.html" rel="next">
+<link href="../../index.html" rel="prev">
+<script src="../../site_libs/quarto-html/quarto.js" type="module"></script>
+<script src="../../site_libs/quarto-html/tabsets/tabsets.js" type="module"></script>
+<script src="../../site_libs/quarto-html/scrollable-regions/scrollable-regions.js" type="module"></script>
+<script src="../../site_libs/quarto-html/popper.min.js"></script>
+<script src="../../site_libs/quarto-html/tippy.umd.min.js"></script>
+<script src="../../site_libs/quarto-html/anchor.min.js"></script>
+<link href="../../site_libs/quarto-html/tippy.css" rel="stylesheet">
+<link href="../../site_libs/quarto-html/quarto-syntax-highlighting-5de16f5e46225c21e2daa90d340bf64f.css" rel="stylesheet" id="quarto-text-highlighting-styles">
+<script src="../../site_libs/bootstrap/bootstrap.min.js"></script>
+<link href="../../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
+<link href="../../site_libs/bootstrap/bootstrap-b3673d569787618c2f4eb7950d31ce98.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
+<script id="quarto-search-options" type="application/json">{
+  "location": "sidebar",
+  "copy-button": false,
+  "collapse-after": 3,
+  "panel-placement": "start",
+  "type": "textbox",
+  "limit": 50,
+  "keyboard-shortcut": [
+    "f",
+    "/",
+    "s"
+  ],
+  "show-item-context": false,
+  "language": {
+    "search-no-results-text": "没有结果",
+    "search-matching-documents-text": "匹配的文档",
+    "search-copy-link-title": "复制搜索链接",
+    "search-hide-matches-text": "隐藏其它匹配结果",
+    "search-more-match-text": "更多匹配结果",
+    "search-more-matches-text": "更多匹配结果",
+    "search-clear-button-title": "清除",
+    "search-text-placeholder": "",
+    "search-detached-cancel-button-title": "取消",
+    "search-submit-button-title": "提交",
+    "search-label": "搜索"
+  }
+}</script>
+<style>html{ scroll-behavior: smooth; }</style>
+<script type="module" src="../../site_libs/quarto-ojs/quarto-ojs-runtime.js"></script>
+<link href="../../site_libs/quarto-ojs/quarto-ojs.css" rel="stylesheet">
+
+  <script>window.backupDefine = window.define; window.define = undefined;</script><script src="https://cdn.jsdelivr.net/npm/katex@latest/dist/katex.min.js"></script>
+  <script>document.addEventListener("DOMContentLoaded", function () {
+ var mathElements = document.getElementsByClassName("math");
+ var macros = [];
+ for (var i = 0; i < mathElements.length; i++) {
+  var texText = mathElements[i].firstChild;
+  if (mathElements[i].tagName == "SPAN") {
+   katex.render(texText.data, mathElements[i], {
+    displayMode: mathElements[i].classList.contains('display'),
+    throwOnError: false,
+    macros: macros,
+    fleqn: false
+   });
+}}});
+  </script>
+  <script>window.define = window.backupDefine; window.backupDefine = undefined;</script><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@latest/dist/katex.min.css">
+
+<script type="text/javascript">
+const typesetMath = (el) => {
+  if (window.MathJax) {
+    // MathJax Typeset
+    window.MathJax.typeset([el]);
+  } else if (window.katex) {
+    // KaTeX Render
+    var mathElements = el.getElementsByClassName("math");
+    var macros = [];
+    for (var i = 0; i < mathElements.length; i++) {
+      var texText = mathElements[i].firstChild;
+      if (mathElements[i].tagName == "SPAN" && texText && texText.data) {
+        window.katex.render(texText.data, mathElements[i], {
+          displayMode: mathElements[i].classList.contains('display'),
+          throwOnError: false,
+          macros: macros,
+          fleqn: false
+        });
+      }
+    }
+  }
+}
+window.Quarto = {
+  typesetMath
+};
+</script>
+
+<link rel="stylesheet" href="../../styles.css">
+</head>
+
+<body class="nav-sidebar docked quarto-light"><a id="quarto-skip-link" class="visually-hidden-focusable" href="#quarto-document-content">跳至主要内容</a>
+
+<div id="quarto-search-results"></div>
+  <header id="quarto-header" class="headroom fixed-top">
+  <nav class="quarto-secondary-nav" aria-label="工具栏">
+    <div class="container-fluid d-flex">
+      <button type="button" class="quarto-btn-toggle btn" data-bs-toggle="collapse" role="button" data-bs-target=".quarto-sidebar-collapse-item" aria-controls="quarto-sidebar" aria-expanded="false" aria-label="展开或折叠侧边栏导航" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">
+        <i class="bi bi-layout-text-sidebar-reverse"></i>
+      </button>
+        <nav class="quarto-page-breadcrumbs" aria-label="路径"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="../../problems/uniform-resampler/index.html">1 · 均匀重采样</a></li><li class="breadcrumb-item"><a href="../../problems/uniform-resampler/index.html">主讲义</a></li></ol></nav>
+        <a class="flex-grow-1" data-bs-toggle="collapse" data-bs-target=".quarto-sidebar-collapse-item" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">      
+        </a>
+      <button type="button" class="btn quarto-search-button" aria-label="搜索" onclick="window.quartoOpenSearch();">
+        <i class="bi bi-search"></i>
+      </button>
+    </div>
+  </nav>
+</header>
+<!-- content -->
+<div id="quarto-content" class="quarto-container page-columns page-rows-contents page-layout-article">
+<!-- sidebar -->
+  <nav id="quarto-sidebar" class="sidebar collapse collapse-horizontal quarto-sidebar-collapse-item sidebar-navigation docked overflow-auto" aria-label="网站">
+    <div class="pt-lg-2 mt-2 text-left sidebar-header">
+    <div class="sidebar-title mb-0 py-0">
+      <a href="../../">面试题笔记</a> 
+    </div>
+      </div>
+        <div class="mt-2 flex-shrink-0 align-items-center">
+        <div class="sidebar-search">
+        <div id="quarto-search" class="" title="搜索"></div>
+        </div>
+        </div>
+    <div class="sidebar-menu-container"> 
+    <ul class="list-unstyled mt-1">
+        <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">首页</span></a>
+  </div>
+</li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-1" aria-controls="quarto-sidebar-section-1" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-1-label">1 · 均匀重采样</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-1" aria-labelledby="quarto-sidebar-section-1-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/uniform-resampler/index.html" class="sidebar-item-text sidebar-link active">
+ <span class="menu-text">主讲义</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/uniform-resampler/followups.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">追问与实际用途</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/uniform-resampler/engineering.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">代码与工程</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/uniform-resampler/faq.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">疑难问答与自测</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-2" aria-controls="quarto-sidebar-section-2" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-2-label">2 · 依赖排序</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-2" aria-labelledby="quarto-sidebar-section-2-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/topo-sort/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">题目与结论</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-3" aria-controls="quarto-sidebar-section-3" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-3-label">3 · 随机子空间投影</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-3" aria-labelledby="quarto-sidebar-section-3-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/random-subspace/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">题目与结论</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-4" aria-controls="quarto-sidebar-section-4" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-4-label">4 · 订单簿 code test</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-4" aria-labelledby="quarto-sidebar-section-4-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/lob-code-test/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">题目与总览</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/lob-code-test/eda.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">数据全貌（EDA）</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/lob-code-test/round1.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">第一轮：每秒采样 + Lasso</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/lob-code-test/round2.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">第二轮：成交时刻 + markout</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/lob-code-test/improve.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">质疑与改进</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+    </ul>
+    </div>
+</nav>
+<div id="quarto-sidebar-glass" class="quarto-sidebar-collapse-item" data-bs-toggle="collapse" data-bs-target=".quarto-sidebar-collapse-item"></div>
+<!-- margin-sidebar -->
+    <div id="quarto-margin-sidebar" class="sidebar margin-sidebar">
+        <nav id="TOC" role="doc-toc" aria-labelledby="toc-title" class="toc-active">
+    <h2 id="toc-title">本页目录</h2>
+   
+  <ul>
+  <li><a href="#题干先问清的问题符号表" id="toc-题干先问清的问题符号表" class="nav-link active" data-scroll-target="#题干先问清的问题符号表">0 题干、先问清的问题、符号表</a></li>
+  <li><a href="#最小的例子两个格子" id="toc-最小的例子两个格子" class="nav-link" data-scroll-target="#最小的例子两个格子">1 最小的例子：两个格子</a></li>
+  <li><a href="#一张图讲完原理" id="toc-一张图讲完原理" class="nav-link" data-scroll-target="#一张图讲完原理">2 一张图讲完原理</a></li>
+  <li><a href="#f-不知道用直方图去估它" id="toc-f-不知道用直方图去估它" class="nav-link" data-scroll-target="#f-不知道用直方图去估它">3 f 不知道：用直方图去估它</a></li>
+  <li><a href="#代码" id="toc-代码" class="nav-link" data-scroll-target="#代码">4 代码</a>
+  <ul class="collapse">
+  <li><a href="#考场版6-行" id="toc-考场版6-行" class="nav-link" data-scroll-target="#考场版6-行">4.1 考场版：6 行</a></li>
+  <li><a href="#优化每个样本摊还-o1" id="toc-优化每个样本摊还-o1" class="nav-link" data-scroll-target="#优化每个样本摊还-o1">4.2 优化：每个样本摊还 <span class="math inline">O(1)</span></a></li>
+  <li><a href="#完整版" id="toc-完整版" class="nav-link" data-scroll-target="#完整版">4.3 完整版</a></li>
+  </ul></li>
+  <li><a href="#三笔账偏差噪声吞吐" id="toc-三笔账偏差噪声吞吐" class="nav-link" data-scroll-target="#三笔账偏差噪声吞吐">5 三笔账：偏差、噪声、吞吐</a>
+  <ul class="collapse">
+  <li><a href="#偏差格子太粗格子内部不平" id="toc-偏差格子太粗格子内部不平" class="nav-link" data-scroll-target="#偏差格子太粗格子内部不平">5.1 偏差：格子太粗，格子内部不平</a></li>
+  <li><a href="#噪声样本太少计数不准" id="toc-噪声样本太少计数不准" class="nav-link" data-scroll-target="#噪声样本太少计数不准">5.2 噪声：样本太少，计数不准</a></li>
+  <li><a href="#吞吐最小计数总是偏低" id="toc-吞吐最小计数总是偏低" class="nav-link" data-scroll-target="#吞吐最小计数总是偏低">5.3 吞吐：最小计数总是偏低</a></li>
+  <li><a href="#三笔账合起来" id="toc-三笔账合起来" class="nav-link" data-scroll-target="#三笔账合起来">5.4 三笔账合起来</a></li>
+  </ul></li>
+  <li><a href="#怎么选格子数" id="toc-怎么选格子数" class="nav-link" data-scroll-target="#怎么选格子数">6 怎么选格子数</a>
+  <ul class="collapse">
+  <li><a href="#跷跷板最低点在两项差不多大的地方" id="toc-跷跷板最低点在两项差不多大的地方" class="nav-link" data-scroll-target="#跷跷板最低点在两项差不多大的地方">6.1 跷跷板：最低点在两项差不多大的地方</a></li>
+  <li><a href="#自己拖一拖" id="toc-自己拖一拖" class="nav-link" data-scroll-target="#自己拖一拖">6.2 自己拖一拖</a></li>
+  <li><a href="#和直方图是同一个问题" id="toc-和直方图是同一个问题" class="nav-link" data-scroll-target="#和直方图是同一个问题">6.3 和直方图是同一个问题</a></li>
+  <li><a href="#ks" id="toc-ks" class="nav-link" data-scroll-target="#ks">6.4 换一个指标，答案会变</a></li>
+  <li><a href="#实际怎么定-k一个目标两个上限" id="toc-实际怎么定-k一个目标两个上限" class="nav-link" data-scroll-target="#实际怎么定-k一个目标两个上限">6.5 实际怎么定 <span class="math inline">k</span>：一个目标、两个上限</a></li>
+  </ul></li>
+  <li><a href="#一分钟口述" id="toc-一分钟口述" class="nav-link" data-scroll-target="#一分钟口述">7 一分钟口述</a></li>
+  </ul>
+</nav>
+    </div>
+<!-- main -->
+<main class="content" id="quarto-document-content" tabindex="-1">
+
+<header id="title-block-header" class="quarto-title-block default"><nav class="quarto-page-breadcrumbs quarto-title-breadcrumbs d-none d-lg-block" aria-label="路径"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="../../problems/uniform-resampler/index.html">1 · 均匀重采样</a></li><li class="breadcrumb-item"><a href="../../problems/uniform-resampler/index.html">主讲义</a></li></ol></nav>
+<div class="quarto-title">
+<h1 class="title">均匀重采样 UniformResampler</h1>
+<p class="subtitle lead">主讲义：从一张面积图出发，到代码、三笔误差账和怎么选格子数</p>
+</div>
+
+
+
+<div class="quarto-title-meta">
+
+    
+  
+    
+  </div>
+  
+
+
+</header>
+
+
+<section id="题干先问清的问题符号表" class="level2">
+<h2 class="anchored" data-anchor-id="题干先问清的问题符号表">0 题干、先问清的问题、符号表</h2>
+<blockquote class="blockquote">
+<p>Suppose you have an unknown probability distribution supported on a finite interval, and you receive one sample from this distribution at a time. Implement a class called UniformResampler that accepts or rejects each incoming sample with some probability p in [0, 1], such that the distribution of the retained samples converges to a uniform distribution as the number of samples increases.</p>
+<p>Note that: Your space is limited (O(k), k &lt;&lt; N)</p>
+</blockquote>
+<p><strong>题意用大白话说一遍。</strong> 有一条数据流，每次来一个数，这些数落在一个有限区间里，但它们服从什么分布你不知道。每来一个数，你当场决定留下还是丢掉（可以掷骰子决定）。要求是：数据越来越多时，<strong>被留下的那些数</strong>看起来越来越像均匀分布。内存只能用 <span class="math inline">O(k)</span>，<span class="math inline">k</span> 远小于样本总数 <span class="math inline">N</span>，所以存不下历史数据。</p>
+<p><strong>动手之前值得问清的四件事</strong>（面试官的追问大多从这里来）：</p>
+<ol type="1">
+<li>区间 <span class="math inline">[a,b]</span> 是已知的吗？下面先假设已知，未知的情况见<a href="../../problems/uniform-resampler/followups.html#interval">追问</a>。</li>
+<li>“收敛到均匀”指什么：留下的那一堆整体均匀，还是每个留下的样本都独立地服从均匀分布？两种理解对应两种解法，见<a href="../../problems/uniform-resampler/followups.html#independent">追问</a>。</li>
+<li>样本独立同分布吗？分布会不会随时间变？</li>
+<li>留下的比例（吞吐率）重要吗？</li>
+</ol>
+<p><strong>符号表。</strong> 这一页只用下面这些符号，第一次出现的地方都会再解释一遍。全页只用一个例子：区间是 <span class="math inline">[0,1]</span>，未知分布的密度是 <span class="math inline">f(x)=(1+3x)/2.5</span>，越往右越密（左端 0.4，右端 1.6，右边的样本是左边的 4 倍）。</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>符号</th>
+<th>是什么</th>
+<th>在例子里</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><span class="math inline">[a,b]</span>，<span class="math inline">L=b-a</span></td>
+<td>样本所在的区间和它的长度</td>
+<td><span class="math inline">[0,1]</span>，<span class="math inline">L=1</span></td>
+</tr>
+<tr class="even">
+<td><span class="math inline">f(x)</span></td>
+<td>未知分布的<strong>密度</strong>：曲线越高，样本越容易落在那里；曲线下总面积是 1</td>
+<td><span class="math inline">(1+3x)/2.5</span></td>
+</tr>
+<tr class="odd">
+<td><span class="math inline">N</span></td>
+<td>到目前为止一共来了多少个样本</td>
+<td>1 万到 1000 万</td>
+</tr>
+<tr class="even">
+<td><span class="math inline">k</span>，<span class="math inline">h=L/k</span></td>
+<td>把区间等分成 <span class="math inline">k</span> 个格子，每格宽 <span class="math inline">h</span></td>
+<td>常用 <span class="math inline">k=20</span>，<span class="math inline">h=0.05</span></td>
+</tr>
+<tr class="odd">
+<td><span class="math inline">P_j</span></td>
+<td>第 <span class="math inline">j</span> 格的<strong>真实</strong>概率：一个样本落进这格的可能性，也就是这格里 <span class="math inline">f</span> 曲线下的面积</td>
+<td><span class="math inline">k=20</span> 时最左一格 0.0215</td>
+</tr>
+<tr class="even">
+<td><span class="math inline">n_j</span>，<span class="math inline">n_{\min}</span></td>
+<td>第 <span class="math inline">j</span> 格实际数到的样本个数；所有格子里最小的那个计数</td>
+<td></td>
+</tr>
+<tr class="odd">
+<td><span class="math inline">p_j</span></td>
+<td>落在第 <span class="math inline">j</span> 格的样本被留下的概率</td>
+<td><span class="math inline">n_{\min}/n_j</span></td>
+</tr>
+<tr class="even">
+<td>接受率（吞吐率）</td>
+<td>每来一个样本，平均留下几个</td>
+<td>约 0.43</td>
+</tr>
+<tr class="odd">
+<td>TV</td>
+<td>总变差距离：留下的分布和均匀分布相比，有多少概率质量放错了地方。0 表示完全一样</td>
+<td></td>
+</tr>
+<tr class="even">
+<td>KS</td>
+<td>两条累积分布曲线之间最大的竖直差距</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<div class="callout callout-style-default callout-tip callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">提示</span>30 秒答案
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p>把区间等分成 <span class="math inline">k</span> 格，每格记一个计数。来一个样本：先给它所在格子 <span class="math inline">j</span> 的计数加 1，再以概率 <span class="math inline">p_j=n_{\min}/n_j</span> 留下它。内存是 <span class="math inline">k</span> 个计数，<span class="math inline">O(k)</span>；维护最小值的技巧让每个样本摊还 <span class="math inline">O(1)</span>。格子数取 <span class="math inline">N^{1/3}</span> 量级，并保证最稀的格子至少有一两百个样本。</p>
+</div>
+</div>
+</section>
+<section id="最小的例子两个格子" class="level2">
+<h2 class="anchored" data-anchor-id="最小的例子两个格子">1 最小的例子：两个格子</h2>
+<p>假设 25% 的样本落在左半边，75% 落在右半边。我们想让留下的样本左右各一半。</p>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th></th>
+<th style="text-align: right;">来的比例</th>
+<th style="text-align: right;">留下的概率</th>
+<th style="text-align: right;">留下的比例</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>左半边</td>
+<td style="text-align: right;">25%</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">25% × 1 = 25%</td>
+</tr>
+<tr class="even">
+<td>右半边</td>
+<td style="text-align: right;">75%</td>
+<td style="text-align: right;">1/3</td>
+<td style="text-align: right;">75% × 1/3 = 25%</td>
+</tr>
+</tbody>
+</table>
+<p>左右相等，目的达到，总共留下 50%。</p>
+<p><strong>还能留得更多吗？</strong> 想让右边多留，左边也得跟着多留才能保持相等，但左边已经全留了，没法再多。所以<strong>最稀的那个区域决定了整体能留多少</strong>：它的样本只能全留，其他区域都得向它看齐。</p>
+<p><strong>换成计数，四个格子。</strong> 来了 100 个样本，四格的计数是 [10, 20, 30, 40]，最小的是 10：</p>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th>格子</th>
+<th style="text-align: right;">计数 <span class="math inline">n_j</span></th>
+<th style="text-align: right;">留下概率 <span class="math inline">p_j=10/n_j</span></th>
+<th style="text-align: right;">期望留下几个</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>1</td>
+<td style="text-align: right;">10</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">10</td>
+</tr>
+<tr class="even">
+<td>2</td>
+<td style="text-align: right;">20</td>
+<td style="text-align: right;">1/2</td>
+<td style="text-align: right;">10</td>
+</tr>
+<tr class="odd">
+<td>3</td>
+<td style="text-align: right;">30</td>
+<td style="text-align: right;">1/3</td>
+<td style="text-align: right;">10</td>
+</tr>
+<tr class="even">
+<td>4</td>
+<td style="text-align: right;">40</td>
+<td style="text-align: right;">1/4</td>
+<td style="text-align: right;">10</td>
+</tr>
+</tbody>
+</table>
+<p>每格都留下 10 个，共 40 个，接受率 40%。整道题的核心就是这张表，剩下的内容都在回答三个问题：它为什么对，哪里会不对，格子该分多细。</p>
+</section>
+<section id="一张图讲完原理" class="level2">
+<h2 class="anchored" data-anchor-id="一张图讲完原理">2 一张图讲完原理</h2>
+<p>下面这张图把”密度”“留下的概率”“接受率上限”“拒绝采样”放在一起。先看图，再一步步读。</p>
+<div id="cell-fig-area" class="cell" data-execution_count="2">
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb1"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a>xs <span class="op">=</span> np.linspace(<span class="dv">0</span>, <span class="dv">1</span>, <span class="dv">400</span>)</span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a>fig, ax <span class="op">=</span> ps.small((<span class="fl">6.6</span>, <span class="fl">3.8</span>))</span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a>ax.fill_between(xs, <span class="dv">0</span>, <span class="fl">0.4</span>, color<span class="op">=</span>ps.BLUE, alpha<span class="op">=</span><span class="fl">0.22</span>, lw<span class="op">=</span><span class="dv">0</span>)</span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a>ax.fill_between(xs, <span class="fl">0.4</span>, f(xs), color<span class="op">=</span>ps.ORANGE, alpha<span class="op">=</span><span class="fl">0.20</span>, lw<span class="op">=</span><span class="dv">0</span>)</span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a>ax.plot(xs, f(xs), color<span class="op">=</span>ps.TEXT, lw<span class="op">=</span><span class="dv">2</span>)</span>
+<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a>ax.axhline(<span class="fl">0.4</span>, color<span class="op">=</span>ps.BLUE, lw<span class="op">=</span><span class="dv">2</span>, ls<span class="op">=</span><span class="st">"--"</span>)</span>
+<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a>x0, w <span class="op">=</span> <span class="fl">0.70</span>, <span class="fl">0.022</span></span>
+<span id="cb1-8"><a href="#cb1-8" aria-hidden="true" tabindex="-1"></a>ax.add_patch(plt.Rectangle((x0 <span class="op">-</span> w<span class="op">/</span><span class="dv">2</span>, <span class="dv">0</span>), w, <span class="fl">0.4</span>, color<span class="op">=</span>ps.BLUE, alpha<span class="op">=</span><span class="fl">0.85</span>, lw<span class="op">=</span><span class="dv">0</span>))</span>
+<span id="cb1-9"><a href="#cb1-9" aria-hidden="true" tabindex="-1"></a>ax.add_patch(plt.Rectangle((x0 <span class="op">-</span> w<span class="op">/</span><span class="dv">2</span>, <span class="fl">0.4</span>), w, f(x0) <span class="op">-</span> <span class="fl">0.4</span>, color<span class="op">=</span>ps.ORANGE, alpha<span class="op">=</span><span class="fl">0.85</span>, lw<span class="op">=</span><span class="dv">0</span>))</span>
+<span id="cb1-10"><a href="#cb1-10" aria-hidden="true" tabindex="-1"></a>ax.annotate(<span class="ss">f"x = 0.7 处的一根竖条</span><span class="ch">\n</span><span class="ss">来的 ∝ f = </span><span class="sc">{</span>f(x0)<span class="sc">:.2f}</span><span class="ss">，留下的 ∝ 0.4</span><span class="ch">\n</span><span class="ss">p = 0.4 / </span><span class="sc">{</span>f(x0)<span class="sc">:.2f}</span><span class="ss"> = </span><span class="sc">{</span><span class="fl">0.4</span><span class="op">/</span>f(x0)<span class="sc">:.2f}</span><span class="ss">"</span>,</span>
+<span id="cb1-11"><a href="#cb1-11" aria-hidden="true" tabindex="-1"></a>            xy<span class="op">=</span>(x0, <span class="fl">0.85</span>), xytext<span class="op">=</span>(<span class="fl">0.30</span>, <span class="fl">1.30</span>), fontsize<span class="op">=</span><span class="fl">9.5</span>, color<span class="op">=</span>ps.TEXT,</span>
+<span id="cb1-12"><a href="#cb1-12" aria-hidden="true" tabindex="-1"></a>            arrowprops<span class="op">=</span><span class="bu">dict</span>(arrowstyle<span class="op">=</span><span class="st">"-&gt;"</span>, color<span class="op">=</span>ps.TEXT2, lw<span class="op">=</span><span class="dv">1</span>))</span>
+<span id="cb1-13"><a href="#cb1-13" aria-hidden="true" tabindex="-1"></a>ax.text(<span class="fl">0.03</span>, <span class="fl">0.17</span>, <span class="st">"留下：面积 = L × min f = 0.40"</span>, color<span class="op">=</span><span class="st">"#1b64be"</span>, fontsize<span class="op">=</span><span class="dv">10</span>)</span>
+<span id="cb1-14"><a href="#cb1-14" aria-hidden="true" tabindex="-1"></a>ax.text(<span class="fl">0.55</span>, <span class="fl">0.52</span>, <span class="st">"丢掉：面积 = 1 − 0.40 = 0.60"</span>, color<span class="op">=</span><span class="st">"#b8501c"</span>, fontsize<span class="op">=</span><span class="dv">10</span>)</span>
+<span id="cb1-15"><a href="#cb1-15" aria-hidden="true" tabindex="-1"></a>ax.text(<span class="fl">0.80</span>, <span class="fl">1.47</span>, <span class="st">"f(x) = (1+3x)/2.5"</span>, color<span class="op">=</span>ps.TEXT, fontsize<span class="op">=</span><span class="dv">10</span>)</span>
+<span id="cb1-16"><a href="#cb1-16" aria-hidden="true" tabindex="-1"></a>ax.text(<span class="fl">1.01</span>, <span class="fl">0.4</span>, <span class="st">"min f = 0.4"</span>, color<span class="op">=</span><span class="st">"#1b64be"</span>, fontsize<span class="op">=</span><span class="fl">9.5</span>, va<span class="op">=</span><span class="st">"center"</span>)</span>
+<span id="cb1-17"><a href="#cb1-17" aria-hidden="true" tabindex="-1"></a>ax.set_xlim(<span class="dv">0</span>, <span class="fl">1.0</span>)<span class="op">;</span> ax.set_ylim(<span class="dv">0</span>, <span class="fl">1.7</span>)</span>
+<span id="cb1-18"><a href="#cb1-18" aria-hidden="true" tabindex="-1"></a>ax.set_xlabel(<span class="st">"x"</span>)<span class="op">;</span> ax.set_ylabel(<span class="st">"密度"</span>)</span>
+<span id="cb1-19"><a href="#cb1-19" aria-hidden="true" tabindex="-1"></a>plt.show()</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="cell-output cell-output-display">
+<div id="fig-area" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-area-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<img src="index_files/figure-html/fig-area-output-1.png" width="738" height="430" class="figure-img">
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-area-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+图&nbsp;1: 黑线是数据的密度 f(x)。按 p = min f / f 筛选，相当于把每根竖条都削到虚线的高度：蓝色部分留下，橙色部分丢掉。
+</figcaption>
+</figure>
+</div>
+</div>
+</div>
+<p><strong>第 1 步：面积就是概率。</strong> 把区间切成很多根很细的竖条。一个样本落在 <span class="math inline">x</span> 附近那根竖条里的概率，等于竖条的面积：高 <span class="math inline">f(x)</span> 乘宽 <span class="math inline">dx</span>。所有竖条的面积加起来是 1，因为样本总得落在某个地方。</p>
+<p><strong>第 2 步：留下样本的分布是什么。</strong> 落在 <span class="math inline">x</span> 附近的样本，以概率 <span class="math inline">p(x)</span> 留下。所以”落在那里<strong>并且</strong>被留下”的概率是 <span class="math inline">f(x)\,p(x)\,dx</span>：相当于把这根竖条从高度 <span class="math inline">f(x)</span> 削到 <span class="math inline">f(x)p(x)</span>。只看留下的样本，它们的分布就是<strong>削完以后的形状</strong>，再除以削完后的总面积（让总面积重新等于 1）：</p>
+<p><span class="math display">g(x)=\frac{f(x)\,p(x)}{\int f(y)\,p(y)\,dy}</span></p>
+<p>分母里的积分 <span class="math inline">\int f\,p\,dy</span> 没有任何神秘的地方：它就是把所有削完的竖条面积加起来，也就是”一个样本被留下的总概率”，即接受率。</p>
+<p><strong>第 3 步：要均匀，就把所有竖条削到同一高度 <span class="math inline">c</span>。</strong> 均匀分布的密度是一条水平线，所以削完的形状必须是水平线：<span class="math inline">f(x)p(x)=c</span>，也就是</p>
+<p><span class="math display">p(x)=\frac{c}{f(x)}</span></p>
+<p>密的地方多丢，稀的地方多留。图里 <span class="math inline">x=0.7</span> 那根竖条，来的高度是 1.24，要削到 0.4，所以留下的概率是 <span class="math inline">0.4/1.24=0.32</span>。</p>
+<p><strong>第 4 步：<span class="math inline">c</span> 最大能取多少。</strong> “留下”只能削，不能补：概率不能超过 1，所以 <span class="math inline">p(x)=c/f(x)\le1</span>，也就是 <span class="math inline">c\le f(x)</span> 对每个 <span class="math inline">x</span> 都成立。最矮的那根竖条决定上限：<span class="math inline">c\le\min f</span>。</p>
+<p><strong>第 5 步：接受率就是蓝色矩形的面积。</strong> 削完后是一个高 <span class="math inline">c</span>、宽 <span class="math inline">L</span> 的矩形，面积是 <span class="math inline">c\cdot L</span>：</p>
+<p><span class="math display">\text{接受率}=\int f\,p\,dx=c\cdot L\ \le\ L\cdot\min f</span></p>
+<p>在例子里 <span class="math inline">\min f=0.4</span>、<span class="math inline">L=1</span>，<strong>上限是 0.40</strong>。这个结论对任何”只靠留或丢、要得到精确均匀”的方法都成立，因为谁都不能把最矮的竖条补高。取 <span class="math inline">c=\min f</span> 就正好达到上限，所以这是最优的。</p>
+<p><strong>第 6 步：这就是拒绝采样。</strong> 教科书里的拒绝采样（rejection sampling）是这样的：想从目标分布 <span class="math inline">g</span> 抽样，但只会从另一个”提议分布” <span class="math inline">f</span> 抽；先把 <span class="math inline">f</span> 整体放大 <span class="math inline">M</span> 倍，让 <span class="math inline">Mf\ge g</span> 处处成立（放大后的曲线罩住目标），从 <span class="math inline">f</span> 抽一个 <span class="math inline">x</span>，以概率 <span class="math inline">g(x)/(Mf(x))</span> 接受。接受率是 <span class="math inline">1/M</span>。套到本题：</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th></th>
+<th>教科书拒绝采样</th>
+<th>本题</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>目标 <span class="math inline">g</span></td>
+<td>任意</td>
+<td>均匀，<span class="math inline">g=1/L</span></td>
+</tr>
+<tr class="even">
+<td>提议 <span class="math inline">f</span></td>
+<td>自己挑一个好抽的，公式已知</td>
+<td>数据流本身，公式<strong>未知</strong></td>
+</tr>
+<tr class="odd">
+<td>怎么拿到候选</td>
+<td>想抽多少抽多少</td>
+<td>只能被动地一个个接收</td>
+</tr>
+<tr class="even">
+<td>放大倍数 <span class="math inline">M</span></td>
+<td>事先算好</td>
+<td>最小取 <span class="math inline">1/(L\min f)</span>，但 <span class="math inline">\min f</span> 只能边看边估</td>
+</tr>
+<tr class="odd">
+<td>接受概率</td>
+<td><span class="math inline">g/(Mf)</span></td>
+<td>代入得 <span class="math inline">\min f/f</span>，就是上面的 <span class="math inline">p</span></td>
+</tr>
+</tbody>
+</table>
+<p>最后一行说明两条路得到同一个答案。真正的难点只在于 <span class="math inline">f</span> 不知道。</p>
+</section>
+<section id="f-不知道用直方图去估它" class="level2">
+<h2 class="anchored" data-anchor-id="f-不知道用直方图去估它">3 f 不知道：用直方图去估它</h2>
+<p><strong>思路。</strong> 把区间分成 <span class="math inline">k</span> 个等宽格子，数每格来过几个样本。第 <span class="math inline">j</span> 格的计数 <span class="math inline">n_j</span> 大约是 <span class="math inline">N\cdot P_j</span>，而 <span class="math inline">P_j</span> 约等于”这一格的平均高度 × 格宽 <span class="math inline">h</span>“。所以这一格的密度大约是</p>
+<p><span class="math display">f_j\approx\frac{n_j}{N\,h},\qquad \min f\approx\frac{n_{\min}}{N\,h}</span></p>
+<p>代进 <span class="math inline">p=\min f/f</span>，分子分母里的 <span class="math inline">N</span> 和 <span class="math inline">h</span> 都约掉了：</p>
+<p><span class="math display">p_j=\frac{n_{\min}}{n_j}</span></p>
+<p>这就是为什么代码里既不需要知道 <span class="math inline">N</span>，也不需要做归一化：只要 <span class="math inline">k</span> 个计数。</p>
+<p><strong>数据一行行进来时长什么样。</strong> 用 <span class="math inline">k=4</span>、从头开始喂样本。<code>u</code> 是那一刻掷出的 <span class="math inline">[0,1)</span> 均匀随机数，<code>u &lt; p</code> 就留下：</p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb2"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a>src <span class="op">=</span> random.Random(<span class="dv">0</span>)</span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a>rs <span class="op">=</span> UniformResampler(<span class="fl">0.0</span>, <span class="fl">1.0</span>, <span class="dv">4</span>, seed<span class="op">=</span><span class="dv">1</span>)</span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a>shadow <span class="op">=</span> random.Random(<span class="dv">1</span>)                      <span class="co"># 和 rs 内部用同一个种子，用来读出那一刻的 u</span></span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a>rows, first_open <span class="op">=</span> [], <span class="va">None</span></span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> i <span class="kw">in</span> <span class="bu">range</span>(<span class="dv">1</span>, <span class="dv">200</span>):</span>
+<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a>    x <span class="op">=</span> sample_skewed(src)</span>
+<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a>    keep <span class="op">=</span> rs.offer(x)</span>
+<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a>    u <span class="op">=</span> shadow.random()</span>
+<span id="cb2-9"><a href="#cb2-9" aria-hidden="true" tabindex="-1"></a>    j <span class="op">=</span> rs._bin(x)</span>
+<span id="cb2-10"><a href="#cb2-10" aria-hidden="true" tabindex="-1"></a>    p <span class="op">=</span> rs.min_count <span class="op">/</span> rs.counts[j]</span>
+<span id="cb2-11"><a href="#cb2-11" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> first_open <span class="kw">is</span> <span class="va">None</span> <span class="kw">and</span> rs.min_count <span class="op">&gt;</span> <span class="dv">0</span>:</span>
+<span id="cb2-12"><a href="#cb2-12" aria-hidden="true" tabindex="-1"></a>        first_open <span class="op">=</span> i</span>
+<span id="cb2-13"><a href="#cb2-13" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> i <span class="op">&lt;=</span> <span class="dv">5</span> <span class="kw">or</span> (first_open <span class="kw">is</span> <span class="kw">not</span> <span class="va">None</span> <span class="kw">and</span> i <span class="op">&lt;</span> first_open <span class="op">+</span> <span class="dv">8</span>):</span>
+<span id="cb2-14"><a href="#cb2-14" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> i <span class="op">&gt;</span> <span class="dv">5</span> <span class="kw">and</span> first_open <span class="op">==</span> i:</span>
+<span id="cb2-15"><a href="#cb2-15" aria-hidden="true" tabindex="-1"></a>            rows.append([<span class="st">"…"</span>, <span class="st">""</span>, <span class="st">""</span>, <span class="st">"（中间省略：第 0 格迟迟等不到样本）"</span>, <span class="st">""</span>, <span class="st">""</span>, <span class="st">""</span>, <span class="st">""</span>])</span>
+<span id="cb2-16"><a href="#cb2-16" aria-hidden="true" tabindex="-1"></a>        rows.append([i, <span class="ss">f"</span><span class="sc">{</span>x<span class="sc">:.3f}</span><span class="ss">"</span>, j, <span class="bu">str</span>(rs.counts), rs.min_count, <span class="ss">f"</span><span class="sc">{</span>p<span class="sc">:.2f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>u<span class="sc">:.2f}</span><span class="ss">"</span>, <span class="st">"留"</span> <span class="cf">if</span> keep <span class="cf">else</span> <span class="st">"丢"</span>])</span>
+<span id="cb2-17"><a href="#cb2-17" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> first_open <span class="kw">is</span> <span class="kw">not</span> <span class="va">None</span> <span class="kw">and</span> i <span class="op">&gt;=</span> first_open <span class="op">+</span> <span class="dv">7</span>:</span>
+<span id="cb2-18"><a href="#cb2-18" aria-hidden="true" tabindex="-1"></a>        <span class="cf">break</span></span>
+<span id="cb2-19"><a href="#cb2-19" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"第几个"</span>, <span class="st">"x"</span>, <span class="st">"格子 j"</span>, <span class="st">"计数（加完之后）"</span>, <span class="st">"n_min"</span>, <span class="st">"p = n_min/n_j"</span>, <span class="st">"u"</span>, <span class="st">"决定"</span>], rows,</span>
+<span id="cb2-20"><a href="#cb2-20" aria-hidden="true" tabindex="-1"></a>         [<span class="st">"r"</span>, <span class="st">"r"</span>, <span class="st">"r"</span>, <span class="st">"l"</span>, <span class="st">"r"</span>, <span class="st">"r"</span>, <span class="st">"r"</span>, <span class="st">"c"</span>])</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 12%">
+<col style="width: 12%">
+<col style="width: 12%">
+<col style="width: 12%">
+<col style="width: 12%">
+<col style="width: 12%">
+<col style="width: 12%">
+<col style="width: 15%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: right;">第几个</th>
+<th style="text-align: right;">x</th>
+<th style="text-align: right;">格子 j</th>
+<th style="text-align: left;">计数（加完之后）</th>
+<th style="text-align: right;">n_min</th>
+<th style="text-align: right;">p = n_min/n_j</th>
+<th style="text-align: right;">u</th>
+<th style="text-align: center;">决定</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">0.899</td>
+<td style="text-align: right;">3</td>
+<td style="text-align: left;">[0, 0, 0, 1]</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0.00</td>
+<td style="text-align: right;">0.13</td>
+<td style="text-align: center;">丢</td>
+</tr>
+<tr class="even">
+<td style="text-align: right;">2</td>
+<td style="text-align: right;">0.839</td>
+<td style="text-align: right;">3</td>
+<td style="text-align: left;">[0, 0, 0, 2]</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0.00</td>
+<td style="text-align: right;">0.85</td>
+<td style="text-align: center;">丢</td>
+</tr>
+<tr class="odd">
+<td style="text-align: right;">3</td>
+<td style="text-align: right;">0.568</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: left;">[0, 0, 1, 2]</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0.00</td>
+<td style="text-align: right;">0.76</td>
+<td style="text-align: center;">丢</td>
+</tr>
+<tr class="even">
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">0.403</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: left;">[0, 1, 1, 2]</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0.00</td>
+<td style="text-align: right;">0.26</td>
+<td style="text-align: center;">丢</td>
+</tr>
+<tr class="odd">
+<td style="text-align: right;">5</td>
+<td style="text-align: right;">0.648</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: left;">[0, 1, 2, 2]</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0.00</td>
+<td style="text-align: right;">0.50</td>
+<td style="text-align: center;">丢</td>
+</tr>
+<tr class="even">
+<td style="text-align: right;">…</td>
+<td style="text-align: right;"></td>
+<td style="text-align: right;"></td>
+<td style="text-align: left;">（中间省略：第 0 格迟迟等不到样本）</td>
+<td style="text-align: right;"></td>
+<td style="text-align: right;"></td>
+<td style="text-align: right;"></td>
+<td style="text-align: center;"></td>
+</tr>
+<tr class="odd">
+<td style="text-align: right;">26</td>
+<td style="text-align: right;">0.195</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: left;">[1, 5, 8, 12]</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">1.00</td>
+<td style="text-align: right;">0.42</td>
+<td style="text-align: center;">留</td>
+</tr>
+<tr class="even">
+<td style="text-align: right;">27</td>
+<td style="text-align: right;">0.580</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: left;">[1, 5, 9, 12]</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">0.11</td>
+<td style="text-align: right;">0.03</td>
+<td style="text-align: center;">留</td>
+</tr>
+<tr class="odd">
+<td style="text-align: right;">28</td>
+<td style="text-align: right;">0.729</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: left;">[1, 5, 10, 12]</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">0.10</td>
+<td style="text-align: right;">0.22</td>
+<td style="text-align: center;">丢</td>
+</tr>
+<tr class="even">
+<td style="text-align: right;">29</td>
+<td style="text-align: right;">0.944</td>
+<td style="text-align: right;">3</td>
+<td style="text-align: left;">[1, 5, 10, 13]</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">0.08</td>
+<td style="text-align: right;">0.44</td>
+<td style="text-align: center;">丢</td>
+</tr>
+<tr class="odd">
+<td style="text-align: right;">30</td>
+<td style="text-align: right;">0.979</td>
+<td style="text-align: right;">3</td>
+<td style="text-align: left;">[1, 5, 10, 14]</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">0.07</td>
+<td style="text-align: right;">0.50</td>
+<td style="text-align: center;">丢</td>
+</tr>
+<tr class="even">
+<td style="text-align: right;">31</td>
+<td style="text-align: right;">0.619</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: left;">[1, 5, 11, 14]</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">0.09</td>
+<td style="text-align: right;">0.23</td>
+<td style="text-align: center;">丢</td>
+</tr>
+<tr class="odd">
+<td style="text-align: right;">32</td>
+<td style="text-align: right;">0.913</td>
+<td style="text-align: right;">3</td>
+<td style="text-align: left;">[1, 5, 11, 15]</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">0.07</td>
+<td style="text-align: right;">0.23</td>
+<td style="text-align: center;">丢</td>
+</tr>
+<tr class="even">
+<td style="text-align: right;">33</td>
+<td style="text-align: right;">0.405</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: left;">[1, 6, 11, 15]</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">0.17</td>
+<td style="text-align: right;">0.22</td>
+<td style="text-align: center;">丢</td>
+</tr>
+</tbody>
+</table>
+<p>前面的样本全被丢掉，因为第 0 格（最稀的那一格）还一个样本都没见过，<span class="math inline">n_{\min}=0</span>，<span class="math inline">p=0</span>。这叫<strong>冷启动保护</strong>：还没见过的区域，我们没法替它保留名额。第 26 个样本终于落进第 0 格，四个格子都见过样本，<span class="math inline">n_{\min}</span> 变成 1，从这里开始才有留下的可能，而且落在最稀那格的样本 <span class="math inline">p=1</span>。</p>
+<p><strong>样本多了以后，计数和留下概率：</strong></p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb3"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a>src <span class="op">=</span> random.Random(<span class="dv">0</span>)</span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a>rs <span class="op">=</span> UniformResampler(<span class="fl">0.0</span>, <span class="fl">1.0</span>, <span class="dv">4</span>, seed<span class="op">=</span><span class="dv">1</span>)</span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a>P4 <span class="op">=</span> bin_probs(<span class="dv">4</span>)</span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a>rows <span class="op">=</span> []</span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a>n <span class="op">=</span> <span class="dv">0</span></span>
+<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> target <span class="kw">in</span> (<span class="dv">100</span>, <span class="dv">1_000</span>, <span class="dv">10_000</span>, <span class="dv">100_000</span>):</span>
+<span id="cb3-7"><a href="#cb3-7" aria-hidden="true" tabindex="-1"></a>    <span class="cf">while</span> n <span class="op">&lt;</span> target:</span>
+<span id="cb3-8"><a href="#cb3-8" aria-hidden="true" tabindex="-1"></a>        rs.offer(sample_skewed(src))<span class="op">;</span> n <span class="op">+=</span> <span class="dv">1</span></span>
+<span id="cb3-9"><a href="#cb3-9" aria-hidden="true" tabindex="-1"></a>    c <span class="op">=</span> np.array(rs.counts)</span>
+<span id="cb3-10"><a href="#cb3-10" aria-hidden="true" tabindex="-1"></a>    rows.append([<span class="ss">f"</span><span class="sc">{</span>target<span class="sc">:,}</span><span class="ss">"</span>, <span class="bu">str</span>([<span class="bu">int</span>(v) <span class="cf">for</span> v <span class="kw">in</span> c]), <span class="bu">int</span>(c.<span class="bu">min</span>()), <span class="st">"["</span> <span class="op">+</span> <span class="st">", "</span>.join(<span class="ss">f"</span><span class="sc">{</span>v<span class="sc">:.2f}</span><span class="ss">"</span> <span class="cf">for</span> v <span class="kw">in</span> c.<span class="bu">min</span>() <span class="op">/</span> c) <span class="op">+</span> <span class="st">"]"</span>])</span>
+<span id="cb3-11"><a href="#cb3-11" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"N"</span>, <span class="st">"四格计数"</span>, <span class="st">"n_min"</span>, <span class="st">"四格的留下概率 p_j"</span>], rows, [<span class="st">"r"</span>, <span class="st">"l"</span>, <span class="st">"r"</span>, <span class="st">"l"</span>])</span>
+<span id="cb3-12"><a href="#cb3-12" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"真实的四格概率 P_j = [</span><span class="sc">{</span><span class="st">', '</span><span class="sc">.</span>join(<span class="ss">f'</span><span class="sc">{</span>v<span class="sc">:.3f}</span><span class="ss">'</span> <span class="cf">for</span> v <span class="kw">in</span> P4)<span class="sc">}</span><span class="ss">]，"</span></span>
+<span id="cb3-13"><a href="#cb3-13" aria-hidden="true" tabindex="-1"></a>      <span class="ss">f"所以 N 很大时 p_j 趋向 P_min / P_j = [</span><span class="sc">{</span><span class="st">', '</span><span class="sc">.</span>join(<span class="ss">f'</span><span class="sc">{</span>v<span class="sc">:.2f}</span><span class="ss">'</span> <span class="cf">for</span> v <span class="kw">in</span> P4.<span class="bu">min</span>() <span class="op">/</span> P4)<span class="sc">}</span><span class="ss">]。"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: right;">N</th>
+<th style="text-align: left;">四格计数</th>
+<th style="text-align: right;">n_min</th>
+<th style="text-align: left;">四格的留下概率 p_j</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: right;">100</td>
+<td style="text-align: left;">[7, 15, 35, 43]</td>
+<td style="text-align: right;">7</td>
+<td style="text-align: left;">[1.00, 0.47, 0.20, 0.16]</td>
+</tr>
+<tr class="even">
+<td style="text-align: right;">1,000</td>
+<td style="text-align: left;">[148, 198, 295, 359]</td>
+<td style="text-align: right;">148</td>
+<td style="text-align: left;">[1.00, 0.75, 0.50, 0.41]</td>
+</tr>
+<tr class="odd">
+<td style="text-align: right;">10,000</td>
+<td style="text-align: left;">[1378, 2084, 2900, 3638]</td>
+<td style="text-align: right;">1378</td>
+<td style="text-align: left;">[1.00, 0.66, 0.48, 0.38]</td>
+</tr>
+<tr class="even">
+<td style="text-align: right;">100,000</td>
+<td style="text-align: left;">[13872, 21320, 28625, 36183]</td>
+<td style="text-align: right;">13872</td>
+<td style="text-align: left;">[1.00, 0.65, 0.48, 0.38]</td>
+</tr>
+</tbody>
+</table>
+<p>真实的四格概率 P_j = [0.138, 0.212, 0.287, 0.363]，所以 N 很大时 p_j 趋向 P_min / P_j = [1.00, 0.65, 0.48, 0.38]。</p>
+<p><strong>跑 100 万个样本看结果</strong>（<span class="math inline">k=20</span>）：</p>
+<div id="e66852d5" class="cell" data-execution_count="5">
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb4"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a>src <span class="op">=</span> random.Random(<span class="dv">0</span>)</span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a>rs <span class="op">=</span> UniformResampler(<span class="fl">0.0</span>, <span class="fl">1.0</span>, k<span class="op">=</span><span class="dv">20</span>, seed<span class="op">=</span><span class="dv">1</span>)</span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a>N <span class="op">=</span> <span class="dv">1_000_000</span></span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a>raw <span class="op">=</span> np.array([sample_skewed(src) <span class="cf">for</span> _ <span class="kw">in</span> <span class="bu">range</span>(N)])</span>
+<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a>keep <span class="op">=</span> np.array([rs.offer(x) <span class="cf">for</span> x <span class="kw">in</span> raw])</span>
+<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a>kept <span class="op">=</span> raw[keep]</span>
+<span id="cb4-7"><a href="#cb4-7" aria-hidden="true" tabindex="-1"></a>acc_1m <span class="op">=</span> keep.mean()</span>
+<span id="cb4-8"><a href="#cb4-8" aria-hidden="true" tabindex="-1"></a>shares <span class="op">=</span> np.histogram(kept, bins<span class="op">=</span><span class="dv">10</span>, <span class="bu">range</span><span class="op">=</span>(<span class="dv">0</span>, <span class="dv">1</span>))[<span class="dv">0</span>] <span class="op">/</span> <span class="bu">len</span>(kept)</span>
+<span id="cb4-9"><a href="#cb4-9" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"N = </span><span class="sc">{</span>N<span class="sc">:,}</span><span class="ss">，留下 </span><span class="sc">{</span><span class="bu">len</span>(kept)<span class="sc">:,}</span><span class="ss"> 个，接受率 = </span><span class="sc">{</span>acc_1m<span class="sc">:.4f}</span><span class="ss">"</span>)</span>
+<span id="cb4-10"><a href="#cb4-10" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="st">"留下的样本在 10 个区段里各占："</span>, np.<span class="bu">round</span>(shares, <span class="dv">4</span>))</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="cell-output cell-output-stdout">
+<pre><code>N = 1,000,000，留下 431,814 个，接受率 = 0.4318
+留下的样本在 10 个区段里各占： [0.0999 0.0997 0.1002 0.1003 0.0997 0.1    0.0996 0.101  0.1001 0.0995]</code></pre>
+</div>
+</div>
+<div id="cell-fig-before-after" class="cell" data-execution_count="6">
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb6"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a>fig, ax <span class="op">=</span> ps.small((<span class="fl">6.4</span>, <span class="fl">3.2</span>))</span>
+<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a>edges <span class="op">=</span> np.linspace(<span class="dv">0</span>, <span class="dv">1</span>, <span class="dv">41</span>)</span>
+<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> data, col, name <span class="kw">in</span> [(raw, ps.ORANGE, <span class="st">"原始数据"</span>), (kept, ps.BLUE, <span class="st">"留下的样本"</span>)]:</span>
+<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a>    h, _ <span class="op">=</span> np.histogram(data, bins<span class="op">=</span>edges, density<span class="op">=</span><span class="va">True</span>)</span>
+<span id="cb6-5"><a href="#cb6-5" aria-hidden="true" tabindex="-1"></a>    ax.stairs(h, edges, color<span class="op">=</span>col, lw<span class="op">=</span><span class="dv">2</span>, label<span class="op">=</span>name)</span>
+<span id="cb6-6"><a href="#cb6-6" aria-hidden="true" tabindex="-1"></a>ax.set_ylim(<span class="dv">0</span>, <span class="fl">1.8</span>)<span class="op">;</span> ax.set_xlabel(<span class="st">"x"</span>)<span class="op">;</span> ax.set_ylabel(<span class="st">"密度"</span>)</span>
+<span id="cb6-7"><a href="#cb6-7" aria-hidden="true" tabindex="-1"></a>ax.legend(loc<span class="op">=</span><span class="st">"upper left"</span>)</span>
+<span id="cb6-8"><a href="#cb6-8" aria-hidden="true" tabindex="-1"></a>plt.show()</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="cell-output cell-output-display">
+<div id="fig-before-after" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-before-after-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<img src="index_files/figure-html/fig-before-after-output-1.png" width="716" height="364" class="figure-img">
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-before-after-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+图&nbsp;2: 同一批 100 万个样本：原始数据左稀右密（橙），留下的样本在各处一样多（蓝）。纵轴是密度，1 表示均匀。
+</figcaption>
+</figure>
+</div>
+</div>
+</div>
+<p>接受率 0.4318，比第 2 节证明的上限 0.40 还<strong>高</strong>一点。这不矛盾：上限说的是”精确均匀”，而分格只要求每一格的<strong>总数</strong>相等，不要求格子内部也是平的。格子内部没拉平，等于在格子里”作弊”了一点，于是分格版本的上限变成 <span class="math inline">k\cdot P_{\min}</span>：</p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb7"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"格子数 k"</span>, <span class="st">"最稀那格的概率 P_min"</span>, <span class="st">"分格版本的接受率上限 k·P_min"</span>],</span>
+<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a>         [[k, <span class="ss">f"</span><span class="sc">{</span>bin_probs(k)<span class="sc">.</span><span class="bu">min</span>()<span class="sc">:.4f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>k <span class="op">*</span> bin_probs(k)<span class="sc">.</span><span class="bu">min</span>()<span class="sc">:.3f}</span><span class="ss">"</span>] <span class="cf">for</span> k <span class="kw">in</span> (<span class="dv">4</span>, <span class="dv">20</span>, <span class="dv">100</span>, <span class="dv">1000</span>)])</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: left;">格子数 k</th>
+<th style="text-align: right;">最稀那格的概率 P_min</th>
+<th style="text-align: right;">分格版本的接受率上限 k·P_min</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">4</td>
+<td style="text-align: right;">0.1375</td>
+<td style="text-align: right;">0.550</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">20</td>
+<td style="text-align: right;">0.0215</td>
+<td style="text-align: right;">0.430</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">100</td>
+<td style="text-align: right;">0.0041</td>
+<td style="text-align: right;">0.406</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">1000</td>
+<td style="text-align: right;">0.0004</td>
+<td style="text-align: right;">0.401</td>
+</tr>
+</tbody>
+</table>
+<p>格子越细，格子内部越平，上限越接近 0.40。格子内部没拉平的代价是什么，是第 5 节的”偏差”。</p>
+</section>
+<section id="代码" class="level2">
+<h2 class="anchored" data-anchor-id="代码">4 代码</h2>
+<section id="考场版6-行" class="level3">
+<h3 class="anchored" data-anchor-id="考场版6-行">4.1 考场版：6 行</h3>
+<p>面试时先把这个写出来，说清楚”内存 <span class="math inline">O(k)</span>，每个样本 <span class="math inline">O(k)</span> 时间”，再谈优化。</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb8"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="im">import</span> random</span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a><span class="kw">class</span> UniformResampler:</span>
+<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a>    <span class="kw">def</span> <span class="fu">__init__</span>(<span class="va">self</span>, lo, hi, k):</span>
+<span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a>        <span class="va">self</span>.lo, <span class="va">self</span>.k <span class="op">=</span> lo, k</span>
+<span id="cb8-6"><a href="#cb8-6" aria-hidden="true" tabindex="-1"></a>        <span class="va">self</span>.w <span class="op">=</span> (hi <span class="op">-</span> lo) <span class="op">/</span> k          <span class="co"># 每个格子的宽度 h</span></span>
+<span id="cb8-7"><a href="#cb8-7" aria-hidden="true" tabindex="-1"></a>        <span class="va">self</span>.cnt <span class="op">=</span> [<span class="dv">0</span>] <span class="op">*</span> k              <span class="co"># n_j，k 个计数器，这就是全部内存</span></span>
+<span id="cb8-8"><a href="#cb8-8" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-9"><a href="#cb8-9" aria-hidden="true" tabindex="-1"></a>    <span class="kw">def</span> offer(<span class="va">self</span>, x):</span>
+<span id="cb8-10"><a href="#cb8-10" aria-hidden="true" tabindex="-1"></a>        j <span class="op">=</span> <span class="bu">min</span>(<span class="bu">int</span>((x <span class="op">-</span> <span class="va">self</span>.lo) <span class="op">/</span> <span class="va">self</span>.w), <span class="va">self</span>.k <span class="op">-</span> <span class="dv">1</span>)   <span class="co"># x 落在第几格</span></span>
+<span id="cb8-11"><a href="#cb8-11" aria-hidden="true" tabindex="-1"></a>        <span class="va">self</span>.cnt[j] <span class="op">+=</span> <span class="dv">1</span>                                     <span class="co"># 先学习：更新密度估计</span></span>
+<span id="cb8-12"><a href="#cb8-12" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> random.random() <span class="op">&lt;</span> <span class="bu">min</span>(<span class="va">self</span>.cnt) <span class="op">/</span> <span class="va">self</span>.cnt[j] <span class="co"># 再决定：以 n_min / n_j 的概率留下</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+<p>逐行解释：</p>
+<ul>
+<li><strong>为什么写成类。</strong> 每次的决定要依赖之前所有样本的计数，这些计数必须在两次调用之间保留下来。普通函数一返回，局部变量就没了；对象的 <code>self.cnt</code> 挂在对象身上，下次调用还在。判断规则：<strong>流式输入，又要记住过去，就写类。</strong> <code>__init__</code> 里建”要记住的东西”，<code>offer</code> 里写”每来一个数做什么”。</li>
+<li><strong><code>self.w = (hi - lo) / k</code></strong>：格子宽度 <span class="math inline">h</span>。</li>
+<li><strong><code>[0] * k</code></strong>：一个有 <span class="math inline">k</span> 个 0 的列表，第 <span class="math inline">j</span> 个位置是第 <span class="math inline">j</span> 格的计数。</li>
+<li><strong><code>(x - self.lo) / self.w</code></strong>：<span class="math inline">x</span> 离左端点有几个格子宽。例如 <span class="math inline">k=4</span>、<span class="math inline">x=0.6</span>：<span class="math inline">0.6/0.25=2.4</span>，<code>int</code> 去掉小数得到 2，就是第 2 格（从 0 数起）。</li>
+<li><strong><code>min(..., self.k - 1)</code></strong>：<span class="math inline">x</span> 正好等于右端点 <span class="math inline">b</span> 时，<span class="math inline">(b-a)/h=k</span>，会算出不存在的第 <span class="math inline">k</span> 格，把它放回最后一格。</li>
+<li><strong>先加计数、再决定</strong>：这样 <code>cnt[j]</code> 至少是 1，后面不会除以 0。</li>
+<li><strong><code>random.random() &lt; p</code></strong>：<code>random.random()</code> 在 <span class="math inline">[0,1)</span> 里均匀取一个数，它小于 <span class="math inline">p</span> 的概率恰好是 <span class="math inline">p</span>，所以这一行就是”以概率 <span class="math inline">p</span> 返回 True”。</li>
+<li><strong>冷启动</strong>：只要还有格子是 0，<code>min(self.cnt)</code> 就是 0，<span class="math inline">p=0</span>，什么都不留。</li>
+</ul>
+</section>
+<section id="优化每个样本摊还-o1" class="level3">
+<h3 class="anchored" data-anchor-id="优化每个样本摊还-o1">4.2 优化：每个样本摊还 <span class="math inline">O(1)</span></h3>
+<p><code>min(self.cnt)</code> 每次都扫一遍 <span class="math inline">k</span> 个格子。<span class="math inline">k=1024</span> 时这一步就是瓶颈（<a href="../../problems/uniform-resampler/engineering.html#bench">测速</a>）。</p>
+<p><strong>观察：计数只会加 1。</strong> 把每个格子想成一摞积木，每来一个样本就在某一摞上加一块。最矮那摞的高度就是”地面” <span class="math inline">n_{\min}</span>。</p>
+<ul>
+<li>地面<strong>只升不降</strong>，因为积木只会加不会减。</li>
+<li>地面可能同时被好几摞压着（好几格的计数都等于最小值）。<strong>只有这些摞全部长高离开，地面才上升</strong>，而且每次正好升 1。</li>
+<li>所以只要记两个数：地面高度 <code>min_count</code>，和有几摞正压在地面上 <code>n_at_min</code>。某一摞从地面长高时，<code>n_at_min</code> 减 1；减到 0，地面升 1，这时扫一遍数一数新地面上有几摞。</li>
+</ul>
+<p><strong>一步一步看</strong>（<span class="math inline">k=3</span>，给定格子顺序）：</p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb9"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a>r <span class="op">=</span> UniformResampler(<span class="fl">0.0</span>, <span class="fl">1.0</span>, <span class="dv">3</span>)</span>
+<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a>rows <span class="op">=</span> [[<span class="st">"开始"</span>, <span class="st">""</span>, <span class="bu">str</span>(r.counts), r.min_count, r.n_at_min, <span class="st">"三摞都压在地面 0 上"</span>]]</span>
+<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> step, j <span class="kw">in</span> <span class="bu">enumerate</span>([<span class="dv">2</span>, <span class="dv">0</span>, <span class="dv">2</span>, <span class="dv">1</span>, <span class="dv">1</span>, <span class="dv">0</span>, <span class="dv">2</span>, <span class="dv">0</span>, <span class="dv">1</span>], <span class="dv">1</span>):</span>
+<span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a>    old, floor_before, scans_before <span class="op">=</span> r.counts[j], r.min_count, r.rescans</span>
+<span id="cb9-5"><a href="#cb9-5" aria-hidden="true" tabindex="-1"></a>    r._increment(j)</span>
+<span id="cb9-6"><a href="#cb9-6" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> r.rescans <span class="op">&gt;</span> scans_before:</span>
+<span id="cb9-7"><a href="#cb9-7" aria-hidden="true" tabindex="-1"></a>        note <span class="op">=</span> <span class="ss">f"最后一摞也离开了地面：地面升到 </span><span class="sc">{</span>r<span class="sc">.</span>min_count<span class="sc">}</span><span class="ss">，重扫一遍，数出 </span><span class="sc">{</span>r<span class="sc">.</span>n_at_min<span class="sc">}</span><span class="ss"> 摞在新地面上"</span></span>
+<span id="cb9-8"><a href="#cb9-8" aria-hidden="true" tabindex="-1"></a>    <span class="cf">elif</span> old <span class="op">==</span> floor_before:</span>
+<span id="cb9-9"><a href="#cb9-9" aria-hidden="true" tabindex="-1"></a>        note <span class="op">=</span> <span class="st">"这一摞原来压在地面上，压着的少了一摞"</span></span>
+<span id="cb9-10"><a href="#cb9-10" aria-hidden="true" tabindex="-1"></a>    <span class="cf">else</span>:</span>
+<span id="cb9-11"><a href="#cb9-11" aria-hidden="true" tabindex="-1"></a>        note <span class="op">=</span> <span class="st">"这一摞原来就高于地面，只改计数"</span></span>
+<span id="cb9-12"><a href="#cb9-12" aria-hidden="true" tabindex="-1"></a>    rows.append([step, j, <span class="bu">str</span>(r.counts), r.min_count, r.n_at_min, note])</span>
+<span id="cb9-13"><a href="#cb9-13" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"步"</span>, <span class="st">"加 1 的格子"</span>, <span class="st">"计数"</span>, <span class="st">"地面 n_min"</span>, <span class="st">"压在地面上的格数"</span>, <span class="st">"发生了什么"</span>], rows,</span>
+<span id="cb9-14"><a href="#cb9-14" aria-hidden="true" tabindex="-1"></a>         [<span class="st">"r"</span>, <span class="st">"r"</span>, <span class="st">"l"</span>, <span class="st">"r"</span>, <span class="st">"r"</span>, <span class="st">"l"</span>])</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 16%">
+<col style="width: 16%">
+<col style="width: 16%">
+<col style="width: 16%">
+<col style="width: 16%">
+<col style="width: 16%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: right;">步</th>
+<th style="text-align: right;">加 1 的格子</th>
+<th style="text-align: left;">计数</th>
+<th style="text-align: right;">地面 n_min</th>
+<th style="text-align: right;">压在地面上的格数</th>
+<th style="text-align: left;">发生了什么</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: right;">开始</td>
+<td style="text-align: right;"></td>
+<td style="text-align: left;">[0, 0, 0]</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">3</td>
+<td style="text-align: left;">三摞都压在地面 0 上</td>
+</tr>
+<tr class="even">
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: left;">[0, 0, 1]</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: left;">这一摞原来压在地面上，压着的少了一摞</td>
+</tr>
+<tr class="odd">
+<td style="text-align: right;">2</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: left;">[1, 0, 1]</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: left;">这一摞原来压在地面上，压着的少了一摞</td>
+</tr>
+<tr class="even">
+<td style="text-align: right;">3</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: left;">[1, 0, 2]</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: left;">这一摞原来就高于地面，只改计数</td>
+</tr>
+<tr class="odd">
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: left;">[1, 1, 2]</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: left;">最后一摞也离开了地面：地面升到 1，重扫一遍，数出 2 摞在新地面上</td>
+</tr>
+<tr class="even">
+<td style="text-align: right;">5</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: left;">[1, 2, 2]</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: left;">这一摞原来压在地面上，压着的少了一摞</td>
+</tr>
+<tr class="odd">
+<td style="text-align: right;">6</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: left;">[2, 2, 2]</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: right;">3</td>
+<td style="text-align: left;">最后一摞也离开了地面：地面升到 2，重扫一遍，数出 3 摞在新地面上</td>
+</tr>
+<tr class="even">
+<td style="text-align: right;">7</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: left;">[2, 2, 3]</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: left;">这一摞原来压在地面上，压着的少了一摞</td>
+</tr>
+<tr class="odd">
+<td style="text-align: right;">8</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: left;">[3, 2, 3]</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: left;">这一摞原来压在地面上，压着的少了一摞</td>
+</tr>
+<tr class="even">
+<td style="text-align: right;">9</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: left;">[3, 3, 3]</td>
+<td style="text-align: right;">3</td>
+<td style="text-align: right;">3</td>
+<td style="text-align: left;">最后一摞也离开了地面：地面升到 3，重扫一遍，数出 3 摞在新地面上</td>
+</tr>
+</tbody>
+</table>
+<p><strong><code>self.counts.count(self.min_count)</code> 具体怎么数？</strong> <code>列表.count(值)</code> 从头到尾把每个元素和这个值比一遍，返回相等的个数。例如 <code>[2, 1, 2].count(1)</code> 是 1。它要看完全部 <span class="math inline">k</span> 个格子，所以花 <span class="math inline">O(k)</span>。</p>
+<p><strong>为什么平均到每个样本是 <span class="math inline">O(1)</span>。</strong> 重扫只在地面上升时发生，地面升到 <span class="math inline">n_{\min}</span> 一共重扫 <span class="math inline">n_{\min}</span> 次，每次 <span class="math inline">k</span> 步，总共 <span class="math inline">k\cdot n_{\min}</span> 步。地面升到 <span class="math inline">n_{\min}</span>，说明<strong>每一格</strong>都至少有 <span class="math inline">n_{\min}</span> 个样本，所以 <span class="math inline">k\cdot n_{\min}\le N</span>。总的重扫工作量不超过样本数，摊到每个样本是常数。</p>
+<div id="310a4dce" class="cell" data-execution_count="9">
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb10"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a>r <span class="op">=</span> UniformResampler(<span class="fl">0.0</span>, <span class="fl">1.0</span>, <span class="dv">20</span>, seed<span class="op">=</span><span class="dv">1</span>)</span>
+<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a>src <span class="op">=</span> random.Random(<span class="dv">0</span>)</span>
+<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> _ <span class="kw">in</span> <span class="bu">range</span>(<span class="dv">1_000_000</span>):</span>
+<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a>    r.offer(sample_skewed(src))</span>
+<span id="cb10-5"><a href="#cb10-5" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"N = 1,000,000，k = 20：重扫了 </span><span class="sc">{</span>r<span class="sc">.</span>rescans<span class="sc">:,}</span><span class="ss"> 次，总工作量 k × 重扫次数 = </span><span class="sc">{</span><span class="dv">20</span> <span class="op">*</span> r<span class="sc">.</span>rescans<span class="sc">:,}</span><span class="ss"> ≤ N"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="cell-output cell-output-stdout">
+<pre><code>N = 1,000,000，k = 20：重扫了 21,616 次，总工作量 k × 重扫次数 = 432,320 ≤ N</code></pre>
+</div>
+</div>
+<div class="callout callout-style-default callout-warning callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">警告</span>这个证明有一个前提：所有格子从同一高度出发
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p>本题所有计数都从 0 开始，所以成立。如果起点不齐（比如一格从 0 开始、其余从 1000 开始，然后只给那一格加），每加一次地面就升一次、重扫一次，退化成每次 <span class="math inline">O(k)</span>。<a href="../../problems/uniform-resampler/engineering.html#maxmin">代码与工程</a>里有反例和”维护最大值”的几种情况。</p>
+</div>
+</div>
+</section>
+<section id="完整版" class="level3">
+<h3 class="anchored" data-anchor-id="完整版">4.3 完整版</h3>
+<p>把计数更新单独写成 <code>_increment</code>，<code>_bin</code> 额外处理小于 <span class="math inline">a</span> 的样本，构造时检查参数，用私有随机数发生器方便复现。这是仓库里 <code>code/uniform_resampler.py</code> 的主类（同一个文件里还有两个追问变体，见<a href="../../problems/uniform-resampler/followups.html">追问</a>）：</p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb12"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a>src_text <span class="op">=</span> <span class="bu">open</span>(<span class="st">"code/uniform_resampler.py"</span>, encoding<span class="op">=</span><span class="st">"utf-8"</span>).read()</span>
+<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a>start <span class="op">=</span> src_text.index(<span class="st">"class UniformResampler"</span>)</span>
+<span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a>end <span class="op">=</span> src_text.index(<span class="st">"class BalancedResampler"</span>)</span>
+<span id="cb12-4"><a href="#cb12-4" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="st">"```python</span><span class="ch">\n</span><span class="st">"</span> <span class="op">+</span> src_text[start:end].rstrip() <span class="op">+</span> <span class="st">"</span><span class="ch">\n</span><span class="st">```</span><span class="ch">\n</span><span class="st">"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb13"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="kw">class</span> UniformResampler:</span>
+<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a>    <span class="kw">def</span> <span class="fu">__init__</span>(<span class="va">self</span>, lo, hi, k, seed<span class="op">=</span><span class="va">None</span>):</span>
+<span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="kw">not</span> hi <span class="op">&gt;</span> lo <span class="kw">or</span> k <span class="op">&lt;</span> <span class="dv">1</span>:</span>
+<span id="cb13-4"><a href="#cb13-4" aria-hidden="true" tabindex="-1"></a>            <span class="cf">raise</span> <span class="pp">ValueError</span>(<span class="st">"需要 hi &gt; lo 且 k &gt;= 1"</span>)</span>
+<span id="cb13-5"><a href="#cb13-5" aria-hidden="true" tabindex="-1"></a>        <span class="va">self</span>.lo, <span class="va">self</span>.k <span class="op">=</span> lo, k</span>
+<span id="cb13-6"><a href="#cb13-6" aria-hidden="true" tabindex="-1"></a>        <span class="va">self</span>.width <span class="op">=</span> (hi <span class="op">-</span> lo) <span class="op">/</span> k          <span class="co"># 每个格子的宽度 h</span></span>
+<span id="cb13-7"><a href="#cb13-7" aria-hidden="true" tabindex="-1"></a>        <span class="va">self</span>.counts <span class="op">=</span> [<span class="dv">0</span>] <span class="op">*</span> k               <span class="co"># counts[j]：第 j 格一共来过多少个样本（n_j）</span></span>
+<span id="cb13-8"><a href="#cb13-8" aria-hidden="true" tabindex="-1"></a>        <span class="va">self</span>.min_count <span class="op">=</span> <span class="dv">0</span>                  <span class="co"># 当前最小计数 n_min</span></span>
+<span id="cb13-9"><a href="#cb13-9" aria-hidden="true" tabindex="-1"></a>        <span class="va">self</span>.n_at_min <span class="op">=</span> k                   <span class="co"># 有几个格子的计数正好等于 n_min</span></span>
+<span id="cb13-10"><a href="#cb13-10" aria-hidden="true" tabindex="-1"></a>        <span class="va">self</span>.rng <span class="op">=</span> random.Random(seed)      <span class="co"># 私有随机数发生器；给定 seed 结果可复现</span></span>
+<span id="cb13-11"><a href="#cb13-11" aria-hidden="true" tabindex="-1"></a>        <span class="va">self</span>.rescans <span class="op">=</span> <span class="dv">0</span>                    <span class="co"># 重扫了几次（只为讲解时统计开销）</span></span>
+<span id="cb13-12"><a href="#cb13-12" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb13-13"><a href="#cb13-13" aria-hidden="true" tabindex="-1"></a>    <span class="kw">def</span> _bin(<span class="va">self</span>, x):</span>
+<span id="cb13-14"><a href="#cb13-14" aria-hidden="true" tabindex="-1"></a>        <span class="co">"""x 落在第几格（0 到 k-1）。"""</span></span>
+<span id="cb13-15"><a href="#cb13-15" aria-hidden="true" tabindex="-1"></a>        j <span class="op">=</span> <span class="bu">int</span>((x <span class="op">-</span> <span class="va">self</span>.lo) <span class="op">/</span> <span class="va">self</span>.width)</span>
+<span id="cb13-16"><a href="#cb13-16" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> <span class="bu">min</span>(<span class="bu">max</span>(j, <span class="dv">0</span>), <span class="va">self</span>.k <span class="op">-</span> <span class="dv">1</span>)   <span class="co"># 小于 lo 的归第 0 格，x == hi 归最后一格</span></span>
+<span id="cb13-17"><a href="#cb13-17" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb13-18"><a href="#cb13-18" aria-hidden="true" tabindex="-1"></a>    <span class="kw">def</span> _increment(<span class="va">self</span>, j):</span>
+<span id="cb13-19"><a href="#cb13-19" aria-hidden="true" tabindex="-1"></a>        <span class="co">"""第 j 格计数加 1，同时维护最小值和"停在最小值上的格子数"。"""</span></span>
+<span id="cb13-20"><a href="#cb13-20" aria-hidden="true" tabindex="-1"></a>        old <span class="op">=</span> <span class="va">self</span>.counts[j]</span>
+<span id="cb13-21"><a href="#cb13-21" aria-hidden="true" tabindex="-1"></a>        <span class="va">self</span>.counts[j] <span class="op">=</span> old <span class="op">+</span> <span class="dv">1</span></span>
+<span id="cb13-22"><a href="#cb13-22" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> old <span class="op">==</span> <span class="va">self</span>.min_count:           <span class="co"># 这一格原来停在最小值上</span></span>
+<span id="cb13-23"><a href="#cb13-23" aria-hidden="true" tabindex="-1"></a>            <span class="va">self</span>.n_at_min <span class="op">-=</span> <span class="dv">1</span>              <span class="co"># 停在最小值上的格子少了一个</span></span>
+<span id="cb13-24"><a href="#cb13-24" aria-hidden="true" tabindex="-1"></a>            <span class="cf">if</span> <span class="va">self</span>.n_at_min <span class="op">==</span> <span class="dv">0</span>:          <span class="co"># 最后一个也离开了：最小值整体上升 1</span></span>
+<span id="cb13-25"><a href="#cb13-25" aria-hidden="true" tabindex="-1"></a>                <span class="va">self</span>.min_count <span class="op">+=</span> <span class="dv">1</span></span>
+<span id="cb13-26"><a href="#cb13-26" aria-hidden="true" tabindex="-1"></a>                <span class="co"># 重新数一遍有几格等于新最小值。花 O(k)，但一共只发生 n_min 次，</span></span>
+<span id="cb13-27"><a href="#cb13-27" aria-hidden="true" tabindex="-1"></a>                <span class="co"># 而 k * n_min &lt;= N，所以摊到每个样本是 O(1)。</span></span>
+<span id="cb13-28"><a href="#cb13-28" aria-hidden="true" tabindex="-1"></a>                <span class="va">self</span>.n_at_min <span class="op">=</span> <span class="va">self</span>.counts.count(<span class="va">self</span>.min_count)</span>
+<span id="cb13-29"><a href="#cb13-29" aria-hidden="true" tabindex="-1"></a>                <span class="va">self</span>.rescans <span class="op">+=</span> <span class="dv">1</span></span>
+<span id="cb13-30"><a href="#cb13-30" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb13-31"><a href="#cb13-31" aria-hidden="true" tabindex="-1"></a>    <span class="kw">def</span> offer(<span class="va">self</span>, x):</span>
+<span id="cb13-32"><a href="#cb13-32" aria-hidden="true" tabindex="-1"></a>        <span class="co">"""喂一个样本。返回 True 表示留下，False 表示丢掉。"""</span></span>
+<span id="cb13-33"><a href="#cb13-33" aria-hidden="true" tabindex="-1"></a>        j <span class="op">=</span> <span class="va">self</span>._bin(x)</span>
+<span id="cb13-34"><a href="#cb13-34" aria-hidden="true" tabindex="-1"></a>        <span class="va">self</span>._increment(j)                         <span class="co"># 先学习：更新密度估计</span></span>
+<span id="cb13-35"><a href="#cb13-35" aria-hidden="true" tabindex="-1"></a>        p <span class="op">=</span> <span class="va">self</span>.min_count <span class="op">/</span> <span class="va">self</span>.counts[j]        <span class="co"># 在 [0, 1] 内；有格子还没见过样本时为 0</span></span>
+<span id="cb13-36"><a href="#cb13-36" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> <span class="va">self</span>.rng.random() <span class="op">&lt;</span> p               <span class="co"># 再决定：以概率 p 留下</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+<p>和考场版相比多出的几处：</p>
+<ul>
+<li><strong><code>_bin</code> 里的 <code>max(j, 0)</code></strong>：小于 <span class="math inline">a</span> 的样本，<code>(x - lo) / width</code> 是负数，不夹一下会算出负的格子编号；Python 的负下标表示从末尾倒数，会被悄悄算进最后几格。</li>
+<li><strong><code>if not hi &gt; lo or k &lt; 1: raise ValueError</code></strong>：防止后面除以 0 或者建出空列表。</li>
+<li><strong><code>self.rng = random.Random(seed)</code></strong>：这台机器自己的随机数发生器。同一个 <code>seed</code> 每次结果一样，方便复现和调试。</li>
+<li><strong><code>self.rescans</code></strong>：只为讲解时统计重扫次数，考场上不用写。</li>
+</ul>
+<p>我用同一串随机数把考场版、紧凑版、完整版三个版本逐个比对过，三万个样本的留丢决定完全相同（见 <code>tests/test_uniform_resampler.py</code>）。优化只改变速度，不改变任何一个决定。</p>
+</section>
+</section>
+<section id="三笔账偏差噪声吞吐" class="level2">
+<h2 class="anchored" data-anchor-id="三笔账偏差噪声吞吐">5 三笔账：偏差、噪声、吞吐</h2>
+<p>这道题有两个目标：<strong>质量</strong>（留下的样本要均匀）和<strong>数量</strong>（在均匀的前提下留得越多越好）。质量会因为两种原因变差，数量会因为一种原因变少，一共三笔账。格子数 <span class="math inline">k</span> 同时影响这三笔账，所以要分开讲清楚，最后再合起来。</p>
+<section id="偏差格子太粗格子内部不平" class="level3">
+<h3 class="anchored" data-anchor-id="偏差格子太粗格子内部不平">5.1 偏差：格子太粗，格子内部不平</h3>
+<p><strong>什么是偏差。</strong> 偏差是”数据再多也消不掉”的系统性误差，像一把刻度印错了的尺子，量多少次都偏同一个方向。和它相对的是噪声，噪声是随机的，数据越多越小。</p>
+<p><strong>从哪来。</strong> 算法只保证每一格的<strong>总数</strong>相等。同一格里所有样本的留下概率是同一个 <span class="math inline">p_j</span>，所以留下的样本在格子内部，仍然保持原来 <span class="math inline">f</span> 的形状。<span class="math inline">f</span> 是斜的，格子内部就是斜的。</p>
+<p>先看 <span class="math inline">k=4</span>、样本无穷多（计数完全准确）时留下样本的密度：</p>
+<div id="cell-fig-sawtooth" class="cell" data-execution_count="11">
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb14"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a>x4, g4, acc4 <span class="op">=</span> kept_density(<span class="dv">4</span>, bin_probs(<span class="dv">4</span>) <span class="op">*</span> <span class="fl">1e12</span>)</span>
+<span id="cb14-2"><a href="#cb14-2" aria-hidden="true" tabindex="-1"></a>fig, ax <span class="op">=</span> ps.small((<span class="fl">6.4</span>, <span class="fl">3.0</span>))</span>
+<span id="cb14-3"><a href="#cb14-3" aria-hidden="true" tabindex="-1"></a>ax.plot(x4, g4, color<span class="op">=</span>ps.BLUE, lw<span class="op">=</span><span class="dv">2</span>, label<span class="op">=</span><span class="st">"留下样本的密度"</span>)</span>
+<span id="cb14-4"><a href="#cb14-4" aria-hidden="true" tabindex="-1"></a>ax.axhline(<span class="dv">1</span>, color<span class="op">=</span>ps.TEXT2, lw<span class="op">=</span><span class="dv">1</span>, ls<span class="op">=</span><span class="st">"--"</span>, label<span class="op">=</span><span class="st">"完美均匀"</span>)</span>
+<span id="cb14-5"><a href="#cb14-5" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> e <span class="kw">in</span> np.linspace(<span class="dv">0</span>, <span class="dv">1</span>, <span class="dv">5</span>)[<span class="dv">1</span>:<span class="op">-</span><span class="dv">1</span>]:</span>
+<span id="cb14-6"><a href="#cb14-6" aria-hidden="true" tabindex="-1"></a>    ax.axvline(e, color<span class="op">=</span><span class="st">"#cccccc"</span>, lw<span class="op">=</span><span class="fl">0.8</span>)</span>
+<span id="cb14-7"><a href="#cb14-7" aria-hidden="true" tabindex="-1"></a>ax.set_ylim(<span class="fl">0.7</span>, <span class="fl">1.3</span>)<span class="op">;</span> ax.set_xlabel(<span class="st">"x"</span>)<span class="op">;</span> ax.set_ylabel(<span class="st">"密度"</span>)</span>
+<span id="cb14-8"><a href="#cb14-8" aria-hidden="true" tabindex="-1"></a>ax.legend(loc<span class="op">=</span><span class="st">"upper center"</span>, ncol<span class="op">=</span><span class="dv">2</span>)</span>
+<span id="cb14-9"><a href="#cb14-9" aria-hidden="true" tabindex="-1"></a>plt.show()</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="cell-output cell-output-display">
+<div id="fig-sawtooth" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-sawtooth-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<img src="index_files/figure-html/fig-sawtooth-output-1.png" width="716" height="342" class="figure-img">
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-sawtooth-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+图&nbsp;3: k = 4，样本无穷多时留下样本的密度。每一格的平均值都是 1（各格总数相等），但格子内部跟着 f 斜着走，形成锯齿。
+</figcaption>
+</figure>
+</div>
+</div>
+</div>
+<p><strong>有多大：用直觉推一遍，不跳步。</strong></p>
+<ol type="1">
+<li><strong>格子里的 <span class="math inline">f</span> 近似成一条直线。</strong> 格子很窄时，曲线在格子里几乎是直的。设格子中心的高度是 <span class="math inline">f_j</span>，斜率是 <span class="math inline">f'</span>，离中心的距离是 <span class="math inline">u</span>（从 <span class="math inline">-h/2</span> 到 <span class="math inline">h/2</span>），那么 <span class="math inline">f\approx f_j+f'u=f_j\,(1+\tfrac{f'}{f_j}u)</span>。</li>
+<li><strong>留下的密度在格子里也是这条直线，只是被缩放了。</strong> 整格的平均值已经被拉成 1，所以留下的密度约等于 <span class="math inline">1+\tfrac{f'}{f}u</span>。这一格中心正好是 1，两端分别偏低、偏高 <span class="math inline">\tfrac{f'}{f}\cdot\tfrac h2</span>。</li>
+<li><strong>偏离量的平均。</strong> 偏离量是 <span class="math inline">\big|\tfrac{f'}{f}\big|\cdot|u|</span>。<span class="math inline">|u|</span> 在 <span class="math inline">0</span> 到 <span class="math inline">h/2</span> 之间均匀分布，平均是 <span class="math inline">h/4</span>，所以平均偏离是 <span class="math inline">\big|\tfrac{f'}{f}\big|\cdot\tfrac h4</span>。</li>
+<li><strong>TV 是平均偏离的一半。</strong> 多出来的质量和缺掉的质量是同一份，搬一次就够，所以只算一半：每一格的 TV 贡献约 <span class="math inline">\big|\tfrac{f'}{f}\big|\cdot\tfrac h8</span>。</li>
+<li><strong>对所有格子取平均。</strong> <span class="math inline">h=L/k</span>，<span class="math inline">\tfrac{f'}{f}</span> 就是 <span class="math inline">(\ln f)'</span>，对整个区间平均：</li>
+</ol>
+<p><span class="math display">\text{TV}_{\text{偏差}}\approx\frac{1}{8k}\int_a^b\big|(\ln f)'\big|\,dx=\frac{\ln(f_{\max}/f_{\min})}{8k}\quad(f\text{ 单调时})</span></p>
+<p>读法：<strong><span class="math inline">f</span> 起伏越大（最高和最低差的倍数越大），需要的格子越多；格子数翻倍，偏差减半。</strong> 它和区间长度无关。例子里 <span class="math inline">\ln 4/8=0.173</span>，所以 <span class="math inline">\text{TV}\approx0.173/k</span>。数值核对（样本无穷多，只剩偏差）：</p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb15"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"k"</span>, <span class="st">"实测偏差 TV"</span>, <span class="st">"公式 0.173 / k"</span>, <span class="st">"偏差 KS"</span>, <span class="st">"公式 0.375 / k²（k 大时才准）"</span>],</span>
+<span id="cb15-2"><a href="#cb15-2" aria-hidden="true" tabindex="-1"></a>         [[k, <span class="ss">f"</span><span class="sc">{</span>pure_bias(k)[<span class="dv">0</span>]<span class="sc">:.4f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>BIAS_CONST <span class="op">/</span> k<span class="sc">:.4f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>pure_bias(k)[<span class="dv">1</span>]<span class="sc">:.5f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span><span class="fl">0.375</span> <span class="op">/</span> k<span class="op">**</span><span class="dv">2</span><span class="sc">:.5f}</span><span class="ss">"</span>]</span>
+<span id="cb15-3"><a href="#cb15-3" aria-hidden="true" tabindex="-1"></a>          <span class="cf">for</span> k <span class="kw">in</span> (<span class="dv">4</span>, <span class="dv">10</span>, <span class="dv">20</span>, <span class="dv">100</span>)])</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">k</th>
+<th style="text-align: right;">实测偏差 TV</th>
+<th style="text-align: right;">公式 0.173 / k</th>
+<th style="text-align: right;">偏差 KS</th>
+<th style="text-align: right;">公式 0.375 / k²（k 大时才准）</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">4</td>
+<td style="text-align: right;">0.0427</td>
+<td style="text-align: right;">0.0433</td>
+<td style="text-align: right;">0.01705</td>
+<td style="text-align: right;">0.02344</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">10</td>
+<td style="text-align: right;">0.0173</td>
+<td style="text-align: right;">0.0173</td>
+<td style="text-align: right;">0.00326</td>
+<td style="text-align: right;">0.00375</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">20</td>
+<td style="text-align: right;">0.0087</td>
+<td style="text-align: right;">0.0087</td>
+<td style="text-align: right;">0.00087</td>
+<td style="text-align: right;">0.00094</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">100</td>
+<td style="text-align: right;">0.0017</td>
+<td style="text-align: right;">0.0017</td>
+<td style="text-align: right;">0.00004</td>
+<td style="text-align: right;">0.00004</td>
+</tr>
+</tbody>
+</table>
+<p>最后两列是换成 KS 指标时的偏差，它小得多，原因在 <a href="#ks">6.4 节</a>。</p>
+</section>
+<section id="噪声样本太少计数不准" class="level3">
+<h3 class="anchored" data-anchor-id="噪声样本太少计数不准">5.2 噪声：样本太少，计数不准</h3>
+<p><strong>最基本的事实：期望数到 <span class="math inline">m</span> 个，实际大约在 <span class="math inline">m\pm\sqrt m</span> 之间晃。</strong> 抛 100 次硬币，正面大约 <span class="math inline">50\pm5</span>；抛 1 万次，大约 <span class="math inline">5000\pm50</span>。为什么是 <span class="math inline">\sqrt m</span>：</p>
+<ul>
+<li>只看一个样本：落进这一格记 1（概率 <span class="math inline">P</span>），没落进记 0（概率 <span class="math inline">1-P</span>）。平均值是 <span class="math inline">P</span>。</li>
+<li>方差是”离平均值的距离的平方”的平均：记 1 时距离 <span class="math inline">1-P</span>，记 0 时距离 <span class="math inline">P</span>，所以方差 <span class="math inline">=P(1-P)^2+(1-P)P^2=P(1-P)</span>。</li>
+<li>格子多时 <span class="math inline">P</span> 很小，<span class="math inline">1-P</span> 接近 1，<span class="math inline">P(1-P)\approx P</span>（<span class="math inline">k=20</span> 时只差 5%，<span class="math inline">k=100</span> 时差 1%）。</li>
+<li><span class="math inline">N</span> 个样本互相独立，方差直接相加：<span class="math inline">N\cdot P=m</span>，标准差是 <span class="math inline">\sqrt m</span>。</li>
+</ul>
+<p><strong>计数错几个百分点，这一格留下的份额就错几个百分点。</strong> 留下的量 = 来了多少 × 留下的比例 = <span class="math inline">P_j\times\frac{n_{\min}}{n_j}</span>。第一项用真实的 <span class="math inline">P_j</span>，因为样本是按真实分布来的，不是按我们数出来的数来的。<span class="math inline">n_{\min}</span> 对每格都一样，只影响总共留多少，不影响各格比例。所以决定各格比例的是 <span class="math inline">P_j/n_j</span>：数准了每格都是 <span class="math inline">1/N</span>，完全相同；某格多数了 4%，这一格的份额就少 4%。</p>
+<p>两格的例子：真实概率 25% 和 75%，左格数得准（250），右格本该 750，碰巧数成 780：</p>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th></th>
+<th style="text-align: right;">真实概率</th>
+<th style="text-align: right;">计数</th>
+<th style="text-align: right;"><span class="math inline">p=n_{\min}/n_j</span></th>
+<th style="text-align: right;">留下的量 = 概率 × <span class="math inline">p</span></th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>左</td>
+<td style="text-align: right;">0.25</td>
+<td style="text-align: right;">250</td>
+<td style="text-align: right;">250/250 = 1</td>
+<td style="text-align: right;">0.250</td>
+</tr>
+<tr class="even">
+<td>右</td>
+<td style="text-align: right;">0.75</td>
+<td style="text-align: right;">780（多数 4%）</td>
+<td style="text-align: right;">250/780 = 0.321</td>
+<td style="text-align: right;">0.240（少了 4%）</td>
+</tr>
+</tbody>
+</table>
+<p><strong>合起来就是 <span class="math inline">\sqrt{k/N}</span>。</strong> <span class="math inline">N</span> 个样本分到 <span class="math inline">k</span> 格，每格约 <span class="math inline">N/k</span> 个，晃动约 <span class="math inline">\sqrt{N/k}</span>，相对误差 <span class="math inline">\dfrac{\sqrt{N/k}}{N/k}=\sqrt{k/N}</span>，每格份额的误差就是这么大。下表的”实测噪声 TV”是：同样的 <span class="math inline">k</span>，有限样本时留下的密度和样本无穷多时相比差多少（只看噪声，不含偏差），200 次重复取平均：</p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb16"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb16-1"><a href="#cb16-1" aria-hidden="true" tabindex="-1"></a>rng <span class="op">=</span> np.random.default_rng(<span class="dv">0</span>)</span>
+<span id="cb16-2"><a href="#cb16-2" aria-hidden="true" tabindex="-1"></a>rows <span class="op">=</span> []</span>
+<span id="cb16-3"><a href="#cb16-3" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> k <span class="kw">in</span> (<span class="dv">10</span>, <span class="dv">40</span>, <span class="dv">160</span>):</span>
+<span id="cb16-4"><a href="#cb16-4" aria-hidden="true" tabindex="-1"></a>    P <span class="op">=</span> bin_probs(k)<span class="op">;</span> _, g_inf, _ <span class="op">=</span> kept_density(k, P <span class="op">*</span> <span class="fl">1e12</span>)</span>
+<span id="cb16-5"><a href="#cb16-5" aria-hidden="true" tabindex="-1"></a>    tvs <span class="op">=</span> []</span>
+<span id="cb16-6"><a href="#cb16-6" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> _ <span class="kw">in</span> <span class="bu">range</span>(<span class="dv">200</span>):</span>
+<span id="cb16-7"><a href="#cb16-7" aria-hidden="true" tabindex="-1"></a>        c <span class="op">=</span> rng.multinomial(<span class="dv">10_000</span>, P)</span>
+<span id="cb16-8"><a href="#cb16-8" aria-hidden="true" tabindex="-1"></a>        _, g, _ <span class="op">=</span> kept_density(k, c)</span>
+<span id="cb16-9"><a href="#cb16-9" aria-hidden="true" tabindex="-1"></a>        tvs.append(<span class="fl">0.5</span> <span class="op">*</span> np.<span class="bu">abs</span>(g <span class="op">-</span> g_inf).mean())</span>
+<span id="cb16-10"><a href="#cb16-10" aria-hidden="true" tabindex="-1"></a>    m <span class="op">=</span> <span class="dv">10_000</span> <span class="op">/</span> k</span>
+<span id="cb16-11"><a href="#cb16-11" aria-hidden="true" tabindex="-1"></a>    rows.append([k, <span class="ss">f"</span><span class="sc">{</span>m<span class="sc">:,.1f}</span><span class="ss">"</span>, <span class="ss">f"±</span><span class="sc">{</span>math<span class="sc">.</span>sqrt(m)<span class="sc">:.1f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span><span class="dv">1</span><span class="op">/</span>math<span class="sc">.</span>sqrt(m)<span class="sc">:.1%}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>np<span class="sc">.</span>mean(tvs)<span class="sc">:.4f}</span><span class="ss">"</span>])</span>
+<span id="cb16-12"><a href="#cb16-12" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"k"</span>, <span class="st">"每格平均有几个"</span>, <span class="st">"晃动 ±√"</span>, <span class="st">"相对误差 √(k/N)"</span>, <span class="st">"实测噪声 TV"</span>], rows)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: left;">k</th>
+<th style="text-align: right;">每格平均有几个</th>
+<th style="text-align: right;">晃动 ±√</th>
+<th style="text-align: right;">相对误差 √(k/N)</th>
+<th style="text-align: right;">实测噪声 TV</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">10</td>
+<td style="text-align: right;">1,000.0</td>
+<td style="text-align: right;">±31.6</td>
+<td style="text-align: right;">3.2%</td>
+<td style="text-align: right;">0.0126</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">40</td>
+<td style="text-align: right;">250.0</td>
+<td style="text-align: right;">±15.8</td>
+<td style="text-align: right;">6.3%</td>
+<td style="text-align: right;">0.0263</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">160</td>
+<td style="text-align: right;">62.5</td>
+<td style="text-align: right;">±7.9</td>
+<td style="text-align: right;">12.6%</td>
+<td style="text-align: right;">0.0537</td>
+</tr>
+</tbody>
+</table>
+<p>格子数每乘 4，每格的样本少到 1/4，相对误差翻倍，实测 TV 也翻倍。反过来，<span class="math inline">N</span> 乘 4，误差减半。TV 大约是相对误差的 0.4 倍：一半来自 TV 定义里的”只算一半”，另一半 0.8 是因为随机误差的平均大小约是标准差的 0.8 倍。这个常数不影响”按 <span class="math inline">\sqrt{k/N}</span> 变化”的规律。</p>
+</section>
+<section id="吞吐最小计数总是偏低" class="level3">
+<h3 class="anchored" data-anchor-id="吞吐最小计数总是偏低">5.3 吞吐：最小计数总是偏低</h3>
+<p><strong>吞吐率就是接受率：每来 100 个样本，最后留下几个。</strong> 它不影响均匀，只影响留下多少。为什么在乎：要攒 1 万个均匀样本，吞吐率 40% 需要喂 2.5 万个，10% 就要喂 10 万个。</p>
+<p><strong>单独看这笔账：假设数据本来就是均匀的。</strong> 3 个格子，理想情况下一个都不用丢，吞吐率应该是 100%。但算法看不到”本来均匀”，只看计数，而计数有随机波动。下面是真实抽出来的例子，最后一列是 1 万次重复的平均吞吐率：</p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb17"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb17-1"><a href="#cb17-1" aria-hidden="true" tabindex="-1"></a>rng <span class="op">=</span> np.random.default_rng(<span class="dv">3</span>)</span>
+<span id="cb17-2"><a href="#cb17-2" aria-hidden="true" tabindex="-1"></a>rows <span class="op">=</span> []</span>
+<span id="cb17-3"><a href="#cb17-3" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> n <span class="kw">in</span> (<span class="dv">30</span>, <span class="dv">300</span>, <span class="dv">30_000</span>):</span>
+<span id="cb17-4"><a href="#cb17-4" aria-hidden="true" tabindex="-1"></a>    c <span class="op">=</span> rng.multinomial(n, [<span class="dv">1</span><span class="op">/</span><span class="dv">3</span>] <span class="op">*</span> <span class="dv">3</span>)</span>
+<span id="cb17-5"><a href="#cb17-5" aria-hidden="true" tabindex="-1"></a>    avg <span class="op">=</span> np.mean([<span class="dv">3</span> <span class="op">*</span> rng.multinomial(n, [<span class="dv">1</span><span class="op">/</span><span class="dv">3</span>] <span class="op">*</span> <span class="dv">3</span>).<span class="bu">min</span>() <span class="op">/</span> n <span class="cf">for</span> _ <span class="kw">in</span> <span class="bu">range</span>(<span class="dv">10_000</span>)])</span>
+<span id="cb17-6"><a href="#cb17-6" aria-hidden="true" tabindex="-1"></a>    rows.append([<span class="ss">f"</span><span class="sc">{</span>n<span class="sc">:,}</span><span class="ss">"</span>, <span class="bu">str</span>([<span class="bu">int</span>(v) <span class="cf">for</span> v <span class="kw">in</span> c]), <span class="bu">int</span>(c.<span class="bu">min</span>()), <span class="ss">f"</span><span class="sc">{</span><span class="dv">3</span> <span class="op">*</span> c<span class="sc">.</span><span class="bu">min</span>() <span class="op">/</span> n<span class="sc">:.0%}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>avg<span class="sc">:.1%}</span><span class="ss">"</span>])</span>
+<span id="cb17-7"><a href="#cb17-7" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"来了几个"</span>, <span class="st">"这一次的三格计数"</span>, <span class="st">"n_min"</span>, <span class="st">"这一次的吞吐率"</span>, <span class="st">"平均吞吐率"</span>], rows, [<span class="st">"r"</span>, <span class="st">"l"</span>, <span class="st">"r"</span>, <span class="st">"r"</span>, <span class="st">"r"</span>])</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: right;">来了几个</th>
+<th style="text-align: left;">这一次的三格计数</th>
+<th style="text-align: right;">n_min</th>
+<th style="text-align: right;">这一次的吞吐率</th>
+<th style="text-align: right;">平均吞吐率</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: right;">30</td>
+<td style="text-align: left;">[7, 10, 13]</td>
+<td style="text-align: right;">7</td>
+<td style="text-align: right;">70%</td>
+<td style="text-align: right;">73.7%</td>
+</tr>
+<tr class="even">
+<td style="text-align: right;">300</td>
+<td style="text-align: left;">[107, 100, 93]</td>
+<td style="text-align: right;">93</td>
+<td style="text-align: right;">93%</td>
+<td style="text-align: right;">91.6%</td>
+</tr>
+<tr class="odd">
+<td style="text-align: right;">30,000</td>
+<td style="text-align: left;">[10107, 10049, 9844]</td>
+<td style="text-align: right;">9844</td>
+<td style="text-align: right;">98%</td>
+<td style="text-align: right;">99.2%</td>
+</tr>
+</tbody>
+</table>
+<p>来 30 个时，某一格碰巧少来几个，算法以为那里天生稀，就让其他格子都向它看齐，白白丢掉一批本来可以留的样本。</p>
+<p><strong>为什么最小值总是偏低：“最低分效应”。</strong> 10 个水平一样的学生考试，每人期望 50 分，最低分通常只有 40 分左右，因为最低分挑出来的正是发挥最差的那个人。<span class="math inline">n_{\min}</span> 专门挑运气最差的格子。格子越多，碰上一个特别倒霉的格子的机会越大；每格样本越少，倒霉的程度越深。</p>
+<p><strong>回到例子（<span class="math inline">N</span> = 1 万）：</strong></p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb18"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb18-1"><a href="#cb18-1" aria-hidden="true" tabindex="-1"></a>rng <span class="op">=</span> np.random.default_rng(<span class="dv">1</span>)</span>
+<span id="cb18-2"><a href="#cb18-2" aria-hidden="true" tabindex="-1"></a>rows <span class="op">=</span> []</span>
+<span id="cb18-3"><a href="#cb18-3" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> k <span class="kw">in</span> (<span class="dv">20</span>, <span class="dv">80</span>, <span class="dv">320</span>, <span class="dv">640</span>):</span>
+<span id="cb18-4"><a href="#cb18-4" aria-hidden="true" tabindex="-1"></a>    P <span class="op">=</span> bin_probs(k)</span>
+<span id="cb18-5"><a href="#cb18-5" aria-hidden="true" tabindex="-1"></a>    accs <span class="op">=</span> [k <span class="op">*</span> rng.multinomial(<span class="dv">10_000</span>, P).<span class="bu">min</span>() <span class="op">/</span> <span class="dv">10_000</span> <span class="cf">for</span> _ <span class="kw">in</span> <span class="bu">range</span>(<span class="dv">200</span>)]</span>
+<span id="cb18-6"><a href="#cb18-6" aria-hidden="true" tabindex="-1"></a>    rows.append([k, <span class="ss">f"</span><span class="sc">{</span><span class="dv">10_000</span> <span class="op">*</span> P<span class="sc">.</span><span class="bu">min</span>()<span class="sc">:.1f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>k <span class="op">*</span> P<span class="sc">.</span><span class="bu">min</span>()<span class="sc">:.3f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>np<span class="sc">.</span>mean(accs)<span class="sc">:.3f}</span><span class="ss">"</span>])</span>
+<span id="cb18-7"><a href="#cb18-7" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"k"</span>, <span class="st">"最稀那格的期望样本数"</span>, <span class="st">"没有噪声时的接受率 k·P_min"</span>, <span class="st">"实际平均接受率"</span>], rows)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">k</th>
+<th style="text-align: right;">最稀那格的期望样本数</th>
+<th style="text-align: right;">没有噪声时的接受率 k·P_min</th>
+<th style="text-align: right;">实际平均接受率</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">20</td>
+<td style="text-align: right;">215.0</td>
+<td style="text-align: right;">0.430</td>
+<td style="text-align: right;">0.429</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">80</td>
+<td style="text-align: right;">50.9</td>
+<td style="text-align: right;">0.408</td>
+<td style="text-align: right;">0.363</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">320</td>
+<td style="text-align: right;">12.6</td>
+<td style="text-align: right;">0.402</td>
+<td style="text-align: right;">0.218</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">640</td>
+<td style="text-align: right;">6.3</td>
+<td style="text-align: right;">0.401</td>
+<td style="text-align: right;">0.100</td>
+</tr>
+</tbody>
+</table>
+<p><strong>经验规则：最稀的格子期望有一两百个样本时，这笔损失可以忽略；五十个左右损失一成多；十来个损失过半。</strong></p>
+</section>
+<section id="三笔账合起来" class="level3">
+<h3 class="anchored" data-anchor-id="三笔账合起来">5.4 三笔账合起来</h3>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th><span class="math inline">k</span> 变大时</th>
+<th>偏差</th>
+<th>噪声</th>
+<th>吞吐</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>变化</td>
+<td>↓ 约按 <span class="math inline">1/k</span></td>
+<td>↑ 约按 <span class="math inline">\sqrt{k/N}</span></td>
+<td>↓（最稀格样本变少）</td>
+</tr>
+<tr class="even">
+<td>原因</td>
+<td>格子变窄，内部更平</td>
+<td>每格样本变少，计数不准</td>
+<td>最低分效应加重</td>
+</tr>
+<tr class="odd">
+<td>数据变多能不能消掉</td>
+<td>不能</td>
+<td>能</td>
+<td>能</td>
+</tr>
+</tbody>
+</table>
+</section>
+</section>
+<section id="怎么选格子数" class="level2">
+<h2 class="anchored" data-anchor-id="怎么选格子数">6 怎么选格子数</h2>
+<section id="跷跷板最低点在两项差不多大的地方" class="level3">
+<h3 class="anchored" data-anchor-id="跷跷板最低点在两项差不多大的地方">6.1 跷跷板：最低点在两项差不多大的地方</h3>
+<p>总误差约等于偏差加噪声：</p>
+<p><span class="math display">E(k)\approx\frac{a}{k}+b\sqrt{\frac kN},\qquad a=0.173,\ b\approx0.42\ (\text{本例})</span></p>
+<p><strong>直觉。</strong> <span class="math inline">k</span> 往哪边挪，都是一项变小、另一项变大：格子数翻倍，偏差减半，噪声变成 1.41 倍。如果偏差比噪声大很多（比如 10 对 1），翻倍后变成 5 加 1.41，总误差从 11 降到 6.4，划算；如果噪声大很多，就该减半。只要一边远大于另一边，就总能往某个方向挪一下让总误差下降。挪不动的地方，只能是两项差不多大的时候。</p>
+<p><strong>用数字看一遍（<span class="math inline">N</span> = 100 万）：</strong></p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb19"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb19-1"><a href="#cb19-1" aria-hidden="true" tabindex="-1"></a>a, b, Nn <span class="op">=</span> BIAS_CONST, NOISE_CONST, <span class="fl">1e6</span></span>
+<span id="cb19-2"><a href="#cb19-2" aria-hidden="true" tabindex="-1"></a>rows <span class="op">=</span> []</span>
+<span id="cb19-3"><a href="#cb19-3" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> k <span class="kw">in</span> (<span class="dv">10</span>, <span class="dv">20</span>, <span class="dv">40</span>, <span class="dv">55</span>, <span class="dv">88</span>, <span class="dv">160</span>, <span class="dv">320</span>):</span>
+<span id="cb19-4"><a href="#cb19-4" aria-hidden="true" tabindex="-1"></a>    B, V <span class="op">=</span> a <span class="op">/</span> k, b <span class="op">*</span> math.sqrt(k <span class="op">/</span> Nn)</span>
+<span id="cb19-5"><a href="#cb19-5" aria-hidden="true" tabindex="-1"></a>    rows.append([k, <span class="ss">f"</span><span class="sc">{</span>B<span class="sc">:.4f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>V<span class="sc">:.4f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>B <span class="op">+</span> V<span class="sc">:.4f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>B <span class="op">/</span> V<span class="sc">:.2f}</span><span class="ss">"</span>])</span>
+<span id="cb19-6"><a href="#cb19-6" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"k"</span>, <span class="st">"偏差"</span>, <span class="st">"噪声"</span>, <span class="st">"总误差"</span>, <span class="st">"偏差 ÷ 噪声"</span>], rows)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: left;">k</th>
+<th style="text-align: right;">偏差</th>
+<th style="text-align: right;">噪声</th>
+<th style="text-align: right;">总误差</th>
+<th style="text-align: right;">偏差 ÷ 噪声</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">10</td>
+<td style="text-align: right;">0.0173</td>
+<td style="text-align: right;">0.0013</td>
+<td style="text-align: right;">0.0187</td>
+<td style="text-align: right;">13.05</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">20</td>
+<td style="text-align: right;">0.0087</td>
+<td style="text-align: right;">0.0019</td>
+<td style="text-align: right;">0.0105</td>
+<td style="text-align: right;">4.61</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">40</td>
+<td style="text-align: right;">0.0043</td>
+<td style="text-align: right;">0.0027</td>
+<td style="text-align: right;">0.0070</td>
+<td style="text-align: right;">1.63</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">55</td>
+<td style="text-align: right;">0.0032</td>
+<td style="text-align: right;">0.0031</td>
+<td style="text-align: right;">0.0063</td>
+<td style="text-align: right;">1.01</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">88</td>
+<td style="text-align: right;">0.0020</td>
+<td style="text-align: right;">0.0039</td>
+<td style="text-align: right;">0.0059</td>
+<td style="text-align: right;">0.50</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">160</td>
+<td style="text-align: right;">0.0011</td>
+<td style="text-align: right;">0.0053</td>
+<td style="text-align: right;">0.0064</td>
+<td style="text-align: right;">0.20</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">320</td>
+<td style="text-align: right;">0.0005</td>
+<td style="text-align: right;">0.0075</td>
+<td style="text-align: right;">0.0081</td>
+<td style="text-align: right;">0.07</td>
+</tr>
+</tbody>
+</table>
+<p>两项正好相等在 <span class="math inline">k\approx55</span>；真正的最低点在 <span class="math inline">k\approx88</span>，此时偏差约是噪声的一半。两者的总误差只差 6%。</p>
+<p><strong>推出 <span class="math inline">N^{1/3}</span>。</strong> 令两项相等：<span class="math inline">\dfrac ak=b\sqrt{\dfrac kN}</span>，两边平方得 <span class="math inline">k^3=\dfrac{a^2}{b^2}N</span>，所以 <span class="math inline">k\propto N^{1/3}</span>。精确求导（令 <span class="math inline">E'(k)=0</span>）得到 <span class="math inline">k^*=\big(\tfrac{2a}{b}\big)^{2/3}N^{1/3}</span>，本例约 <span class="math inline">0.88\,N^{1/3}</span>。两种算法只差一个常数倍，<strong>指数都是 1/3</strong>。</p>
+<p><strong>实测。</strong> 每个格子里是 40 次重复的平均 TV，粗体是每一行的最小值：</p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb20"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb20-1"><a href="#cb20-1" aria-hidden="true" tabindex="-1"></a>rng <span class="op">=</span> np.random.default_rng(<span class="dv">0</span>)</span>
+<span id="cb20-2"><a href="#cb20-2" aria-hidden="true" tabindex="-1"></a>ks_list <span class="op">=</span> [<span class="dv">5</span>, <span class="dv">10</span>, <span class="dv">20</span>, <span class="dv">40</span>, <span class="dv">80</span>, <span class="dv">160</span>, <span class="dv">320</span>, <span class="dv">640</span>]</span>
+<span id="cb20-3"><a href="#cb20-3" aria-hidden="true" tabindex="-1"></a>Ns <span class="op">=</span> [<span class="dv">10</span><span class="op">**</span><span class="dv">4</span>, <span class="dv">10</span><span class="op">**</span><span class="dv">5</span>, <span class="dv">10</span><span class="op">**</span><span class="dv">6</span>, <span class="dv">10</span><span class="op">**</span><span class="dv">7</span>]</span>
+<span id="cb20-4"><a href="#cb20-4" aria-hidden="true" tabindex="-1"></a>TV <span class="op">=</span> np.zeros((<span class="bu">len</span>(Ns), <span class="bu">len</span>(ks_list)))<span class="op">;</span> KS <span class="op">=</span> np.zeros_like(TV)<span class="op">;</span> ACC <span class="op">=</span> np.zeros_like(TV)</span>
+<span id="cb20-5"><a href="#cb20-5" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> a_i, Nv <span class="kw">in</span> <span class="bu">enumerate</span>(Ns):</span>
+<span id="cb20-6"><a href="#cb20-6" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> b_i, k <span class="kw">in</span> <span class="bu">enumerate</span>(ks_list):</span>
+<span id="cb20-7"><a href="#cb20-7" aria-hidden="true" tabindex="-1"></a>        res <span class="op">=</span> simulate(k, Nv, <span class="dv">40</span>, rng)</span>
+<span id="cb20-8"><a href="#cb20-8" aria-hidden="true" tabindex="-1"></a>        TV[a_i, b_i], KS[a_i, b_i], ACC[a_i, b_i] <span class="op">=</span> np.nanmean(res[:, <span class="dv">0</span>]), np.nanmean(res[:, <span class="dv">1</span>]), res[:, <span class="dv">2</span>].mean()</span>
+<span id="cb20-9"><a href="#cb20-9" aria-hidden="true" tabindex="-1"></a>rows <span class="op">=</span> []</span>
+<span id="cb20-10"><a href="#cb20-10" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> a_i, Nv <span class="kw">in</span> <span class="bu">enumerate</span>(Ns):</span>
+<span id="cb20-11"><a href="#cb20-11" aria-hidden="true" tabindex="-1"></a>    best <span class="op">=</span> <span class="bu">int</span>(np.nanargmin(TV[a_i]))</span>
+<span id="cb20-12"><a href="#cb20-12" aria-hidden="true" tabindex="-1"></a>    cells <span class="op">=</span> [(<span class="ss">f"**</span><span class="sc">{</span>v<span class="sc">:.4f}</span><span class="ss">**"</span> <span class="cf">if</span> b_i <span class="op">==</span> best <span class="cf">else</span> <span class="ss">f"</span><span class="sc">{</span>v<span class="sc">:.4f}</span><span class="ss">"</span>) <span class="cf">for</span> b_i, v <span class="kw">in</span> <span class="bu">enumerate</span>(TV[a_i])]</span>
+<span id="cb20-13"><a href="#cb20-13" aria-hidden="true" tabindex="-1"></a>    rows.append([<span class="ss">f"1e</span><span class="sc">{</span><span class="bu">int</span>(math.log10(Nv))<span class="sc">}</span><span class="ss">"</span>] <span class="op">+</span> cells <span class="op">+</span> [ks_list[best], <span class="bu">round</span>(<span class="fl">0.879</span> <span class="op">*</span> Nv <span class="op">**</span> (<span class="dv">1</span> <span class="op">/</span> <span class="dv">3</span>))])</span>
+<span id="cb20-14"><a href="#cb20-14" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"N </span><span class="ch">\\</span><span class="st"> k"</span>] <span class="op">+</span> [<span class="bu">str</span>(k) <span class="cf">for</span> k <span class="kw">in</span> ks_list] <span class="op">+</span> [<span class="st">"实测最优 k"</span>, <span class="st">"0.88·N^⅓"</span>], rows)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 9%">
+<col style="width: 9%">
+<col style="width: 9%">
+<col style="width: 9%">
+<col style="width: 9%">
+<col style="width: 9%">
+<col style="width: 9%">
+<col style="width: 9%">
+<col style="width: 9%">
+<col style="width: 9%">
+<col style="width: 9%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">N &nbsp;k</th>
+<th style="text-align: right;">5</th>
+<th style="text-align: right;">10</th>
+<th style="text-align: right;">20</th>
+<th style="text-align: right;">40</th>
+<th style="text-align: right;">80</th>
+<th style="text-align: right;">160</th>
+<th style="text-align: right;">320</th>
+<th style="text-align: right;">640</th>
+<th style="text-align: right;">实测最优 k</th>
+<th style="text-align: right;">0.88·N^⅓</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">1e4</td>
+<td style="text-align: right;">0.0353</td>
+<td style="text-align: right;">0.0212</td>
+<td style="text-align: right;"><strong>0.0203</strong></td>
+<td style="text-align: right;">0.0264</td>
+<td style="text-align: right;">0.0378</td>
+<td style="text-align: right;">0.0551</td>
+<td style="text-align: right;">0.0793</td>
+<td style="text-align: right;">0.1186</td>
+<td style="text-align: right;">20</td>
+<td style="text-align: right;">19</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">1e5</td>
+<td style="text-align: right;">0.0344</td>
+<td style="text-align: right;">0.0177</td>
+<td style="text-align: right;">0.0103</td>
+<td style="text-align: right;"><strong>0.0095</strong></td>
+<td style="text-align: right;">0.0120</td>
+<td style="text-align: right;">0.0169</td>
+<td style="text-align: right;">0.0239</td>
+<td style="text-align: right;">0.0338</td>
+<td style="text-align: right;">40</td>
+<td style="text-align: right;">41</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">1e6</td>
+<td style="text-align: right;">0.0343</td>
+<td style="text-align: right;">0.0173</td>
+<td style="text-align: right;">0.0088</td>
+<td style="text-align: right;">0.0050</td>
+<td style="text-align: right;"><strong>0.0043</strong></td>
+<td style="text-align: right;">0.0054</td>
+<td style="text-align: right;">0.0076</td>
+<td style="text-align: right;">0.0106</td>
+<td style="text-align: right;">80</td>
+<td style="text-align: right;">88</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">1e7</td>
+<td style="text-align: right;">0.0343</td>
+<td style="text-align: right;">0.0173</td>
+<td style="text-align: right;">0.0087</td>
+<td style="text-align: right;">0.0044</td>
+<td style="text-align: right;">0.0024</td>
+<td style="text-align: right;"><strong>0.0020</strong></td>
+<td style="text-align: right;">0.0024</td>
+<td style="text-align: right;">0.0034</td>
+<td style="text-align: right;">160</td>
+<td style="text-align: right;">189</td>
+</tr>
+</tbody>
+</table>
+<div id="cell-fig-ucurve" class="cell" data-execution_count="18">
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb21"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb21-1"><a href="#cb21-1" aria-hidden="true" tabindex="-1"></a>fig, ax <span class="op">=</span> ps.small((<span class="fl">6.4</span>, <span class="fl">3.6</span>))</span>
+<span id="cb21-2"><a href="#cb21-2" aria-hidden="true" tabindex="-1"></a>cols <span class="op">=</span> [ps.BLUE, ps.ORANGE, ps.AQUA, <span class="st">"#6a4ce2"</span>]</span>
+<span id="cb21-3"><a href="#cb21-3" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> a_i, Nv <span class="kw">in</span> <span class="bu">enumerate</span>(Ns):</span>
+<span id="cb21-4"><a href="#cb21-4" aria-hidden="true" tabindex="-1"></a>    ax.plot(ks_list, TV[a_i], color<span class="op">=</span>cols[a_i], marker<span class="op">=</span><span class="st">"o"</span>, ms<span class="op">=</span><span class="dv">4</span>, lw<span class="op">=</span><span class="dv">2</span>)</span>
+<span id="cb21-5"><a href="#cb21-5" aria-hidden="true" tabindex="-1"></a>    best <span class="op">=</span> <span class="bu">int</span>(np.nanargmin(TV[a_i]))</span>
+<span id="cb21-6"><a href="#cb21-6" aria-hidden="true" tabindex="-1"></a>    ax.text(ks_list[<span class="op">-</span><span class="dv">1</span>] <span class="op">*</span> <span class="fl">1.08</span>, TV[a_i, <span class="op">-</span><span class="dv">1</span>], <span class="ss">f"N=1e</span><span class="sc">{</span><span class="bu">int</span>(math.log10(Nv))<span class="sc">}</span><span class="ss">"</span>, color<span class="op">=</span>cols[a_i], va<span class="op">=</span><span class="st">"center"</span>, fontsize<span class="op">=</span><span class="fl">9.5</span>)</span>
+<span id="cb21-7"><a href="#cb21-7" aria-hidden="true" tabindex="-1"></a>ax.set_xscale(<span class="st">"log"</span>)<span class="op">;</span> ax.set_yscale(<span class="st">"log"</span>)</span>
+<span id="cb21-8"><a href="#cb21-8" aria-hidden="true" tabindex="-1"></a>ax.set_xlabel(<span class="st">"格子数 k"</span>)<span class="op">;</span> ax.set_ylabel(<span class="st">"TV（越小越均匀）"</span>)</span>
+<span id="cb21-9"><a href="#cb21-9" aria-hidden="true" tabindex="-1"></a>ax.set_xlim(<span class="dv">4</span>, <span class="dv">1100</span>)</span>
+<span id="cb21-10"><a href="#cb21-10" aria-hidden="true" tabindex="-1"></a>plt.show()</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="cell-output cell-output-display">
+<div id="fig-ucurve" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-ucurve-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<img src="index_files/figure-html/fig-ucurve-output-1.png" width="716" height="408" class="figure-img">
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-ucurve-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+图&nbsp;4: 每条线是一个 N 下 TV 随 k 的变化（双对数坐标）。左边被偏差压着，右边被噪声压着，所以是 U 形；N 每乘 10，最低点右移约 10^(1/3) ≈ 2.15 倍。
+</figcaption>
+</figure>
+</div>
+</div>
+</div>
+<p>每一行都是 U 形，实测最优位置和 <span class="math inline">0.88N^{1/3}</span> 一致。理论式把两项直接相加，略微高估了总误差（两种误差方向随机，会部分抵消），但最低点的位置是准的。</p>
+</section>
+<section id="自己拖一拖" class="level3">
+<h3 class="anchored" data-anchor-id="自己拖一拖">6.2 自己拖一拖</h3>
+<p>下面用的是上面的两个理论公式（偏差 <span class="math inline">0.173/k</span>，噪声 <span class="math inline">0.42\sqrt{k/N}</span>）。拖动 <span class="math inline">N</span> 和 <span class="math inline">k</span>，看最低点怎么移动、格子内部的锯齿怎么变：</p>
+<div class="cell">
+<details class="code-fold hidden">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code hidden" id="cb22" data-startfrom="534" data-source-offset="-0"><pre class="sourceCode js code-with-copy"><code class="sourceCode javascript" style="counter-reset: source-line 533;"><span id="cb22-534"><a href="#cb22-534" aria-hidden="true" tabindex="-1"></a>viewof logN <span class="op">=</span> Inputs<span class="op">.</span><span class="fu">range</span>([<span class="dv">3</span><span class="op">,</span> <span class="dv">8</span>]<span class="op">,</span> {<span class="dt">step</span><span class="op">:</span> <span class="fl">0.1</span><span class="op">,</span> <span class="dt">value</span><span class="op">:</span> <span class="dv">6</span><span class="op">,</span> <span class="dt">label</span><span class="op">:</span> <span class="st">"样本数 N = 10^"</span>})</span>
+<span id="cb22-535"><a href="#cb22-535" aria-hidden="true" tabindex="-1"></a>viewof kSel <span class="op">=</span> Inputs<span class="op">.</span><span class="fu">range</span>([<span class="dv">2</span><span class="op">,</span> <span class="dv">400</span>]<span class="op">,</span> {<span class="dt">step</span><span class="op">:</span> <span class="dv">1</span><span class="op">,</span> <span class="dt">value</span><span class="op">:</span> <span class="dv">20</span><span class="op">,</span> <span class="dt">label</span><span class="op">:</span> <span class="st">"格子数 k"</span>})</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="cell-output cell-output-display">
+<div>
+<div id="ojs-cell-1-1" data-nodetype="declaration">
+
+</div>
+</div>
+</div>
+<div class="cell-output cell-output-display">
+<div>
+<div id="ojs-cell-1-2" data-nodetype="declaration">
+
+</div>
+</div>
+</div>
+</div>
+<div class="cell">
+<details class="code-fold hidden">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code hidden" id="cb23" data-startfrom="540" data-source-offset="-0"><pre class="sourceCode js code-with-copy"><code class="sourceCode javascript" style="counter-reset: source-line 539;"><span id="cb23-540"><a href="#cb23-540" aria-hidden="true" tabindex="-1"></a>Nv <span class="op">=</span> <span class="bu">Math</span><span class="op">.</span><span class="fu">pow</span>(<span class="dv">10</span><span class="op">,</span> logN)</span>
+<span id="cb23-541"><a href="#cb23-541" aria-hidden="true" tabindex="-1"></a>Fcdf <span class="op">=</span> x <span class="kw">=&gt;</span> (x <span class="op">+</span> <span class="fl">1.5</span> <span class="op">*</span> x <span class="op">*</span> x) <span class="op">/</span> <span class="fl">2.5</span></span>
+<span id="cb23-542"><a href="#cb23-542" aria-hidden="true" tabindex="-1"></a>fden <span class="op">=</span> x <span class="kw">=&gt;</span> (<span class="dv">1</span> <span class="op">+</span> <span class="dv">3</span> <span class="op">*</span> x) <span class="op">/</span> <span class="fl">2.5</span></span>
+<span id="cb23-543"><a href="#cb23-543" aria-hidden="true" tabindex="-1"></a>curve <span class="op">=</span> d3<span class="op">.</span><span class="fu">range</span>(<span class="dv">2</span><span class="op">,</span> <span class="dv">401</span>)<span class="op">.</span><span class="fu">flatMap</span>(k <span class="kw">=&gt;</span> {</span>
+<span id="cb23-544"><a href="#cb23-544" aria-hidden="true" tabindex="-1"></a>  <span class="kw">const</span> b <span class="op">=</span> <span class="fl">0.173</span> <span class="op">/</span> k<span class="op">,</span> v <span class="op">=</span> <span class="fl">0.42</span> <span class="op">*</span> <span class="bu">Math</span><span class="op">.</span><span class="fu">sqrt</span>(k <span class="op">/</span> Nv)</span>
+<span id="cb23-545"><a href="#cb23-545" aria-hidden="true" tabindex="-1"></a>  <span class="cf">return</span> [{k<span class="op">,</span> <span class="dt">误差</span><span class="op">:</span> b<span class="op">,</span> <span class="dt">项</span><span class="op">:</span> <span class="st">"偏差"</span>}<span class="op">,</span> {k<span class="op">,</span> <span class="dt">误差</span><span class="op">:</span> v<span class="op">,</span> <span class="dt">项</span><span class="op">:</span> <span class="st">"噪声"</span>}<span class="op">,</span> {k<span class="op">,</span> <span class="dt">误差</span><span class="op">:</span> b <span class="op">+</span> v<span class="op">,</span> <span class="dt">项</span><span class="op">:</span> <span class="st">"总误差"</span>}]</span>
+<span id="cb23-546"><a href="#cb23-546" aria-hidden="true" tabindex="-1"></a>})</span>
+<span id="cb23-547"><a href="#cb23-547" aria-hidden="true" tabindex="-1"></a>kStar <span class="op">=</span> <span class="fl">0.879</span> <span class="op">*</span> <span class="bu">Math</span><span class="op">.</span><span class="fu">cbrt</span>(Nv)</span>
+<span id="cb23-548"><a href="#cb23-548" aria-hidden="true" tabindex="-1"></a>pmin <span class="op">=</span> <span class="fu">Fcdf</span>(<span class="dv">1</span> <span class="op">/</span> kSel) <span class="op">-</span> <span class="fu">Fcdf</span>(<span class="dv">0</span>)</span>
+<span id="cb23-549"><a href="#cb23-549" aria-hidden="true" tabindex="-1"></a><span class="fu">md</span><span class="vs">`**N = </span><span class="sc">${</span><span class="bu">Math</span><span class="op">.</span><span class="fu">round</span>(Nv)<span class="op">.</span><span class="fu">toLocaleString</span>()<span class="sc">}</span><span class="vs">，k = </span><span class="sc">${</span>kSel<span class="sc">}</span><span class="vs">**：偏差 </span><span class="sc">${</span>(<span class="fl">0.173</span> <span class="op">/</span> kSel)<span class="op">.</span><span class="fu">toFixed</span>(<span class="dv">4</span>)<span class="sc">}</span><span class="vs">，噪声 </span><span class="sc">${</span>(<span class="fl">0.42</span> <span class="op">*</span> <span class="bu">Math</span><span class="op">.</span><span class="fu">sqrt</span>(kSel <span class="op">/</span> Nv))<span class="op">.</span><span class="fu">toFixed</span>(<span class="dv">4</span>)<span class="sc">}</span><span class="vs">，总误差 </span><span class="sc">${</span>(<span class="fl">0.173</span> <span class="op">/</span> kSel <span class="op">+</span> <span class="fl">0.42</span> <span class="op">*</span> <span class="bu">Math</span><span class="op">.</span><span class="fu">sqrt</span>(kSel <span class="op">/</span> Nv))<span class="op">.</span><span class="fu">toFixed</span>(<span class="dv">4</span>)<span class="sc">}</span><span class="vs">。理论最优 k ≈ </span><span class="sc">${</span>kStar<span class="op">.</span><span class="fu">toFixed</span>(<span class="dv">0</span>)<span class="sc">}</span><span class="vs">。最稀那格期望有 </span><span class="sc">${</span>(Nv <span class="op">*</span> pmin)<span class="op">.</span><span class="fu">toFixed</span>(<span class="dv">0</span>)<span class="sc">}</span><span class="vs"> 个样本</span><span class="sc">${</span>Nv <span class="op">*</span> pmin <span class="op">&lt;</span> <span class="dv">100</span> <span class="op">?</span> <span class="st">"（少于 100，吞吐率会明显下降）"</span> <span class="op">:</span> <span class="st">""</span><span class="sc">}</span><span class="vs">，没有噪声时的接受率上限 k·P_min = </span><span class="sc">${</span>(kSel <span class="op">*</span> pmin)<span class="op">.</span><span class="fu">toFixed</span>(<span class="dv">3</span>)<span class="sc">}</span><span class="vs">。`</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="cell-output cell-output-display">
+<div>
+<div id="ojs-cell-2-1" data-nodetype="declaration">
+
+</div>
+</div>
+</div>
+<div class="cell-output cell-output-display">
+<div>
+<div id="ojs-cell-2-2" data-nodetype="declaration">
+
+</div>
+</div>
+</div>
+<div class="cell-output cell-output-display">
+<div>
+<div id="ojs-cell-2-3" data-nodetype="declaration">
+
+</div>
+</div>
+</div>
+<div class="cell-output cell-output-display">
+<div>
+<div id="ojs-cell-2-4" data-nodetype="declaration">
+
+</div>
+</div>
+</div>
+<div class="cell-output cell-output-display">
+<div>
+<div id="ojs-cell-2-5" data-nodetype="declaration">
+
+</div>
+</div>
+</div>
+<div class="cell-output cell-output-display">
+<div>
+<div id="ojs-cell-2-6" data-nodetype="declaration">
+
+</div>
+</div>
+</div>
+<div class="cell-output cell-output-display">
+<div>
+<div id="ojs-cell-2-7" data-nodetype="expression">
+
+</div>
+</div>
+</div>
+</div>
+<div class="cell">
+<details class="code-fold hidden">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code hidden" id="cb24" data-startfrom="553" data-source-offset="0"><pre class="sourceCode js code-with-copy"><code class="sourceCode javascript" style="counter-reset: source-line 552;"><span id="cb24-553"><a href="#cb24-553" aria-hidden="true" tabindex="-1"></a>Plot<span class="op">.</span><span class="fu">plot</span>({</span>
+<span id="cb24-554"><a href="#cb24-554" aria-hidden="true" tabindex="-1"></a>  <span class="dt">height</span><span class="op">:</span> <span class="dv">300</span><span class="op">,</span> <span class="dt">marginLeft</span><span class="op">:</span> <span class="dv">55</span><span class="op">,</span></span>
+<span id="cb24-555"><a href="#cb24-555" aria-hidden="true" tabindex="-1"></a>  <span class="dt">x</span><span class="op">:</span> {<span class="dt">type</span><span class="op">:</span> <span class="st">"log"</span><span class="op">,</span> <span class="dt">label</span><span class="op">:</span> <span class="st">"格子数 k"</span>}<span class="op">,</span></span>
+<span id="cb24-556"><a href="#cb24-556" aria-hidden="true" tabindex="-1"></a>  <span class="dt">y</span><span class="op">:</span> {<span class="dt">type</span><span class="op">:</span> <span class="st">"log"</span><span class="op">,</span> <span class="dt">label</span><span class="op">:</span> <span class="st">"TV"</span><span class="op">,</span> <span class="dt">grid</span><span class="op">:</span> <span class="kw">true</span>}<span class="op">,</span></span>
+<span id="cb24-557"><a href="#cb24-557" aria-hidden="true" tabindex="-1"></a>  <span class="dt">color</span><span class="op">:</span> {<span class="dt">domain</span><span class="op">:</span> [<span class="st">"偏差"</span><span class="op">,</span> <span class="st">"噪声"</span><span class="op">,</span> <span class="st">"总误差"</span>]<span class="op">,</span> <span class="dt">range</span><span class="op">:</span> [<span class="st">"#257de0"</span><span class="op">,</span> <span class="st">"#f47230"</span><span class="op">,</span> <span class="st">"#191919"</span>]<span class="op">,</span> <span class="dt">legend</span><span class="op">:</span> <span class="kw">true</span>}<span class="op">,</span></span>
+<span id="cb24-558"><a href="#cb24-558" aria-hidden="true" tabindex="-1"></a>  <span class="dt">marks</span><span class="op">:</span> [</span>
+<span id="cb24-559"><a href="#cb24-559" aria-hidden="true" tabindex="-1"></a>    Plot<span class="op">.</span><span class="fu">line</span>(curve<span class="op">,</span> {<span class="dt">x</span><span class="op">:</span> <span class="st">"k"</span><span class="op">,</span> <span class="dt">y</span><span class="op">:</span> <span class="st">"误差"</span><span class="op">,</span> <span class="dt">stroke</span><span class="op">:</span> <span class="st">"项"</span><span class="op">,</span> <span class="dt">strokeWidth</span><span class="op">:</span> <span class="dv">2</span>})<span class="op">,</span></span>
+<span id="cb24-560"><a href="#cb24-560" aria-hidden="true" tabindex="-1"></a>    Plot<span class="op">.</span><span class="fu">ruleX</span>([kSel]<span class="op">,</span> {<span class="dt">stroke</span><span class="op">:</span> <span class="st">"#666666"</span><span class="op">,</span> <span class="dt">strokeDasharray</span><span class="op">:</span> <span class="st">"4,3"</span>})<span class="op">,</span></span>
+<span id="cb24-561"><a href="#cb24-561" aria-hidden="true" tabindex="-1"></a>    Plot<span class="op">.</span><span class="fu">dot</span>([{<span class="dt">k</span><span class="op">:</span> kStar<span class="op">,</span> <span class="dt">误差</span><span class="op">:</span> <span class="fl">0.173</span> <span class="op">/</span> kStar <span class="op">+</span> <span class="fl">0.42</span> <span class="op">*</span> <span class="bu">Math</span><span class="op">.</span><span class="fu">sqrt</span>(kStar <span class="op">/</span> Nv)}]<span class="op">,</span> {<span class="dt">x</span><span class="op">:</span> <span class="st">"k"</span><span class="op">,</span> <span class="dt">y</span><span class="op">:</span> <span class="st">"误差"</span><span class="op">,</span> <span class="dt">r</span><span class="op">:</span> <span class="dv">5</span><span class="op">,</span> <span class="dt">fill</span><span class="op">:</span> <span class="st">"#191919"</span>})<span class="op">,</span></span>
+<span id="cb24-562"><a href="#cb24-562" aria-hidden="true" tabindex="-1"></a>    Plot<span class="op">.</span><span class="fu">tip</span>(curve<span class="op">,</span> Plot<span class="op">.</span><span class="fu">pointerX</span>({<span class="dt">x</span><span class="op">:</span> <span class="st">"k"</span><span class="op">,</span> <span class="dt">y</span><span class="op">:</span> <span class="st">"误差"</span><span class="op">,</span> <span class="dt">stroke</span><span class="op">:</span> <span class="st">"项"</span>}))</span>
+<span id="cb24-563"><a href="#cb24-563" aria-hidden="true" tabindex="-1"></a>  ]</span>
+<span id="cb24-564"><a href="#cb24-564" aria-hidden="true" tabindex="-1"></a>})</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="cell-output cell-output-display">
+<div id="ojs-cell-3" data-nodetype="expression">
+
+</div>
+</div>
+</div>
+<div class="cell">
+<details class="code-fold hidden">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code hidden" id="cb25" data-startfrom="570" data-source-offset="-0"><pre class="sourceCode js code-with-copy"><code class="sourceCode javascript" style="counter-reset: source-line 569;"><span id="cb25-570"><a href="#cb25-570" aria-hidden="true" tabindex="-1"></a>saw <span class="op">=</span> d3<span class="op">.</span><span class="fu">range</span>(<span class="dv">0</span><span class="op">,</span> <span class="dv">1</span><span class="op">,</span> <span class="dv">1</span> <span class="op">/</span> <span class="dv">800</span>)<span class="op">.</span><span class="fu">map</span>(x <span class="kw">=&gt;</span> {</span>
+<span id="cb25-571"><a href="#cb25-571" aria-hidden="true" tabindex="-1"></a>  <span class="kw">const</span> j <span class="op">=</span> <span class="bu">Math</span><span class="op">.</span><span class="fu">min</span>(<span class="bu">Math</span><span class="op">.</span><span class="fu">floor</span>(x <span class="op">*</span> kSel)<span class="op">,</span> kSel <span class="op">-</span> <span class="dv">1</span>)</span>
+<span id="cb25-572"><a href="#cb25-572" aria-hidden="true" tabindex="-1"></a>  <span class="kw">const</span> P <span class="op">=</span> <span class="fu">Fcdf</span>((j <span class="op">+</span> <span class="dv">1</span>) <span class="op">/</span> kSel) <span class="op">-</span> <span class="fu">Fcdf</span>(j <span class="op">/</span> kSel)</span>
+<span id="cb25-573"><a href="#cb25-573" aria-hidden="true" tabindex="-1"></a>  <span class="cf">return</span> {x<span class="op">,</span> <span class="dt">密度</span><span class="op">:</span> <span class="fu">fden</span>(x) <span class="op">/</span> (kSel <span class="op">*</span> P)}</span>
+<span id="cb25-574"><a href="#cb25-574" aria-hidden="true" tabindex="-1"></a>})</span>
+<span id="cb25-575"><a href="#cb25-575" aria-hidden="true" tabindex="-1"></a>Plot<span class="op">.</span><span class="fu">plot</span>({</span>
+<span id="cb25-576"><a href="#cb25-576" aria-hidden="true" tabindex="-1"></a>  <span class="dt">height</span><span class="op">:</span> <span class="dv">220</span><span class="op">,</span> <span class="dt">marginLeft</span><span class="op">:</span> <span class="dv">55</span><span class="op">,</span></span>
+<span id="cb25-577"><a href="#cb25-577" aria-hidden="true" tabindex="-1"></a>  <span class="dt">x</span><span class="op">:</span> {<span class="dt">label</span><span class="op">:</span> <span class="st">"x"</span>}<span class="op">,</span> <span class="dt">y</span><span class="op">:</span> {<span class="dt">label</span><span class="op">:</span> <span class="st">"留下样本的密度（N 无穷大）"</span><span class="op">,</span> <span class="dt">domain</span><span class="op">:</span> [<span class="fl">0.6</span><span class="op">,</span> <span class="fl">1.4</span>]<span class="op">,</span> <span class="dt">grid</span><span class="op">:</span> <span class="kw">true</span>}<span class="op">,</span></span>
+<span id="cb25-578"><a href="#cb25-578" aria-hidden="true" tabindex="-1"></a>  <span class="dt">marks</span><span class="op">:</span> [</span>
+<span id="cb25-579"><a href="#cb25-579" aria-hidden="true" tabindex="-1"></a>    Plot<span class="op">.</span><span class="fu">ruleY</span>([<span class="dv">1</span>]<span class="op">,</span> {<span class="dt">stroke</span><span class="op">:</span> <span class="st">"#666666"</span><span class="op">,</span> <span class="dt">strokeDasharray</span><span class="op">:</span> <span class="st">"4,3"</span>})<span class="op">,</span></span>
+<span id="cb25-580"><a href="#cb25-580" aria-hidden="true" tabindex="-1"></a>    Plot<span class="op">.</span><span class="fu">line</span>(saw<span class="op">,</span> {<span class="dt">x</span><span class="op">:</span> <span class="st">"x"</span><span class="op">,</span> <span class="dt">y</span><span class="op">:</span> <span class="st">"密度"</span><span class="op">,</span> <span class="dt">stroke</span><span class="op">:</span> <span class="st">"#257de0"</span><span class="op">,</span> <span class="dt">strokeWidth</span><span class="op">:</span> <span class="dv">2</span>})<span class="op">,</span></span>
+<span id="cb25-581"><a href="#cb25-581" aria-hidden="true" tabindex="-1"></a>    Plot<span class="op">.</span><span class="fu">tip</span>(saw<span class="op">,</span> Plot<span class="op">.</span><span class="fu">pointerX</span>({<span class="dt">x</span><span class="op">:</span> <span class="st">"x"</span><span class="op">,</span> <span class="dt">y</span><span class="op">:</span> <span class="st">"密度"</span>}))</span>
+<span id="cb25-582"><a href="#cb25-582" aria-hidden="true" tabindex="-1"></a>  ]</span>
+<span id="cb25-583"><a href="#cb25-583" aria-hidden="true" tabindex="-1"></a>})</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="cell-output cell-output-display">
+<div>
+<div id="ojs-cell-4-1" data-nodetype="declaration">
+
+</div>
+</div>
+</div>
+<div class="cell-output cell-output-display">
+<div>
+<div id="ojs-cell-4-2" data-nodetype="expression">
+
+</div>
+</div>
+</div>
+</div>
+</section>
+<section id="和直方图是同一个问题" class="level3">
+<h3 class="anchored" data-anchor-id="和直方图是同一个问题">6.3 和直方图是同一个问题</h3>
+<p><strong>直方图解决的问题</strong>：手里有一堆数据，不知道分布，想知道形状。做法是切成 <span class="math inline">k</span> 格，柱高 = 这格的个数 ÷（总个数 × 格宽）。它会犯两种错：格子太粗，柱子是平的，盖不住真实的斜坡（偏差）；样本太少，柱子随机忽高忽低（噪声）。经典结论是格子数取 <span class="math inline">N^{1/3}</span> 量级，Scott 规则 <span class="math inline">h=3.49\,\sigma N^{-1/3}</span>、Freedman–Diaconis 规则 <span class="math inline">h=2\cdot\text{IQR}\cdot N^{-1/3}</span> 都是这个指数。</p>
+<p><strong>这道题解决的问题</strong>：不是画出形状，而是把形状抹平。算法 = <strong>先测一个直方图，再用 1 除以它</strong>：<span class="math inline">p_j\propto 1/\text{柱高}</span>。</p>
+<p><strong>为什么错误一一对应。</strong> 留下样本在某处的相对密度是</p>
+<p><span class="math display">\frac{\text{真实密度 } f(x)}{\text{直方图柱高}}</span></p>
+<p>直方图在哪里高估 10%，那里留下的样本就偏少约 10%；在哪里低估，那里就偏多。像照镜子一样，直方图的两种错原样变成这道题的两种错，调节的旋钮也是同一个 <span class="math inline">k</span>，所以最优格子数也是 <span class="math inline">N^{1/3}</span> 量级。</p>
+<p>一个物理上的类比：天文相机的<strong>平场校正</strong>。先对着一块均匀的光源拍一张”平场”，记下每个像素有多灵敏；以后每张照片都除以这张平场。平场拍得粗糙或者噪点多，校正后的照片就会留下同样的痕迹。这道题就是给一个概率分布做平场校正，直方图就是那张平场。</p>
+<p>两处不同：方向相反（高估对应偏少）；这道题看的是<strong>相对</strong>误差，所以稀疏的地方更要紧，公式里的常数会变（出现 <span class="math inline">\ln(f_{\max}/f_{\min})</span>），但随 <span class="math inline">k</span> 和 <span class="math inline">N</span> 变化的规律不变。</p>
+</section>
+<section id="ks" class="level3">
+<h3 class="anchored" data-anchor-id="ks">6.4 换一个指标，答案会变</h3>
+<p>如果面试官关心的是累积分布（KS 距离，两条累积曲线之间最大的竖直差距）：</p>
+<ul>
+<li><strong>偏差变成 <span class="math inline">O(1/k^2)</span>。</strong> 每个格子边界上的累积量是对的，锯齿只在格子内部起伏，不会一格一格累积。</li>
+<li><strong>噪声和 <span class="math inline">k</span> 基本无关，约 <span class="math inline">1/\sqrt N</span>。</strong> 每格误差约 <span class="math inline">1/\sqrt{kN}</span>，累加 <span class="math inline">k</span> 格像随机游走，得到 <span class="math inline">\sqrt k\cdot1/\sqrt{kN}=1/\sqrt N</span>。</li>
+</ul>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb26"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb26-1"><a href="#cb26-1" aria-hidden="true" tabindex="-1"></a>rows <span class="op">=</span> []</span>
+<span id="cb26-2"><a href="#cb26-2" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> a_i, Nv <span class="kw">in</span> <span class="bu">enumerate</span>(Ns):</span>
+<span id="cb26-3"><a href="#cb26-3" aria-hidden="true" tabindex="-1"></a>    rows.append([<span class="ss">f"1e</span><span class="sc">{</span><span class="bu">int</span>(math.log10(Nv))<span class="sc">}</span><span class="ss">"</span>] <span class="op">+</span> [<span class="ss">f"</span><span class="sc">{</span>v<span class="sc">:.4f}</span><span class="ss">"</span> <span class="cf">for</span> v <span class="kw">in</span> KS[a_i]])</span>
+<span id="cb26-4"><a href="#cb26-4" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"N </span><span class="ch">\\</span><span class="st"> k（KS）"</span>] <span class="op">+</span> [<span class="bu">str</span>(k) <span class="cf">for</span> k <span class="kw">in</span> ks_list], rows)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 11%">
+<col style="width: 11%">
+<col style="width: 11%">
+<col style="width: 11%">
+<col style="width: 11%">
+<col style="width: 11%">
+<col style="width: 11%">
+<col style="width: 11%">
+<col style="width: 11%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">N &nbsp;k（KS）</th>
+<th style="text-align: right;">5</th>
+<th style="text-align: right;">10</th>
+<th style="text-align: right;">20</th>
+<th style="text-align: right;">40</th>
+<th style="text-align: right;">80</th>
+<th style="text-align: right;">160</th>
+<th style="text-align: right;">320</th>
+<th style="text-align: right;">640</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">1e4</td>
+<td style="text-align: right;">0.0124</td>
+<td style="text-align: right;">0.0082</td>
+<td style="text-align: right;">0.0086</td>
+<td style="text-align: right;">0.0085</td>
+<td style="text-align: right;">0.0091</td>
+<td style="text-align: right;">0.0105</td>
+<td style="text-align: right;">0.0128</td>
+<td style="text-align: right;">0.0238</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">1e5</td>
+<td style="text-align: right;">0.0117</td>
+<td style="text-align: right;">0.0038</td>
+<td style="text-align: right;">0.0028</td>
+<td style="text-align: right;">0.0029</td>
+<td style="text-align: right;">0.0028</td>
+<td style="text-align: right;">0.0028</td>
+<td style="text-align: right;">0.0029</td>
+<td style="text-align: right;">0.0035</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">1e6</td>
+<td style="text-align: right;">0.0116</td>
+<td style="text-align: right;">0.0033</td>
+<td style="text-align: right;">0.0011</td>
+<td style="text-align: right;">0.0009</td>
+<td style="text-align: right;">0.0009</td>
+<td style="text-align: right;">0.0010</td>
+<td style="text-align: right;">0.0009</td>
+<td style="text-align: right;">0.0009</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">1e7</td>
+<td style="text-align: right;">0.0115</td>
+<td style="text-align: right;">0.0033</td>
+<td style="text-align: right;">0.0009</td>
+<td style="text-align: right;">0.0003</td>
+<td style="text-align: right;">0.0003</td>
+<td style="text-align: right;">0.0003</td>
+<td style="text-align: right;">0.0003</td>
+<td style="text-align: right;">0.0003</td>
+</tr>
+</tbody>
+</table>
+<p><span class="math inline">N</span> 固定时，<span class="math inline">k</span> 从 40 往上 KS 基本不再变化。所以<strong>用 KS 衡量时，格子越细越好，直到最稀的格子样本太少、吞吐率开始掉</strong>。面试里被问”最优 bin size”，可以先反问：“您关心的是密度（TV），还是累积分布（KS）？”</p>
+</section>
+<section id="实际怎么定-k一个目标两个上限" class="level3">
+<h3 class="anchored" data-anchor-id="实际怎么定-k一个目标两个上限">6.5 实际怎么定 <span class="math inline">k</span>：一个目标、两个上限</h3>
+<ol type="1">
+<li><strong>目标</strong>：<span class="math inline">k\approx N^{1/3}</span>（TV 意义下的最优）。</li>
+<li><strong>吞吐上限</strong>：最稀的格子至少一两百个样本。最稀格的期望样本数约 <span class="math inline">N\cdot\min f\cdot L/k</span>，要 <span class="math inline">\ge150</span>，就得 <span class="math inline">k\le N\cdot L\min f/150</span>。</li>
+<li><strong>内存上限</strong>：<span class="math inline">k</span> 个计数放得下。</li>
+</ol>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb27"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb27-1"><a href="#cb27-1" aria-hidden="true" tabindex="-1"></a>rows <span class="op">=</span> []</span>
+<span id="cb27-2"><a href="#cb27-2" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> Nv <span class="kw">in</span> (<span class="dv">10</span><span class="op">**</span><span class="dv">4</span>, <span class="dv">10</span><span class="op">**</span><span class="dv">5</span>, <span class="dv">10</span><span class="op">**</span><span class="dv">6</span>, <span class="dv">10</span><span class="op">**</span><span class="dv">9</span>):</span>
+<span id="cb27-3"><a href="#cb27-3" aria-hidden="true" tabindex="-1"></a>    rows.append([<span class="ss">f"</span><span class="sc">{</span>Nv<span class="sc">:,}</span><span class="ss">"</span>, <span class="bu">round</span>(<span class="fl">0.879</span> <span class="op">*</span> Nv <span class="op">**</span> (<span class="dv">1</span><span class="op">/</span><span class="dv">3</span>)), <span class="ss">f"</span><span class="sc">{</span><span class="bu">int</span>(Nv <span class="op">*</span> <span class="fl">0.4</span> <span class="op">/</span> <span class="dv">150</span>)<span class="sc">:,}</span><span class="ss">"</span>])</span>
+<span id="cb27-4"><a href="#cb27-4" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"N"</span>, <span class="st">"目标 0.88·N^⅓"</span>, <span class="st">"吞吐上限 N·L·min f / 150"</span>], rows)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: left;">N</th>
+<th style="text-align: right;">目标 0.88·N^⅓</th>
+<th style="text-align: right;">吞吐上限 N·L·min f / 150</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">10,000</td>
+<td style="text-align: right;">19</td>
+<td style="text-align: right;">26</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">100,000</td>
+<td style="text-align: right;">41</td>
+<td style="text-align: right;">266</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">1,000,000</td>
+<td style="text-align: right;">88</td>
+<td style="text-align: right;">2,666</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">1,000,000,000</td>
+<td style="text-align: right;">879</td>
+<td style="text-align: right;">2,666,666</td>
+</tr>
+</tbody>
+</table>
+<p>样本少时两个数差不多，两个约束都要看；样本多时 <span class="math inline">N^{1/3}</span> 远小于吞吐上限。<span class="math inline">N=10</span> 亿时最优也就约 900 个格子，“<span class="math inline">k\ll N</span>”的内存限制几乎不构成约束。</p>
+<p><strong>固定 <span class="math inline">k</span> 不算真正收敛。</strong> <span class="math inline">k</span> 固定时，<span class="math inline">N</span> 再大，误差也只降到偏差的底线 <span class="math inline">\ln(f_{\max}/f_{\min})/(8k)</span>：格子之间越来越平，格子内部的锯齿一直在。要真正收敛到均匀，<span class="math inline">k</span> 必须随 <span class="math inline">N</span> 增长，做法见<a href="../../problems/uniform-resampler/followups.html#adaptive">追问 1</a>。</p>
+</section>
+</section>
+<section id="一分钟口述" class="level2">
+<h2 class="anchored" data-anchor-id="一分钟口述">7 一分钟口述</h2>
+<div class="oneliner">
+<p>留下的样本密度正比于 <span class="math inline">f\cdot p</span>，要均匀就要 <span class="math inline">p=c/f</span>；概率不能超过 1，所以 <span class="math inline">c\le\min f</span>，接受率最多 <span class="math inline">L\cdot\min f</span>，这对任何精确方法都成立，取等号就是以数据流为提议分布的拒绝采样。<span class="math inline">f</span> 未知，我用 <span class="math inline">k</span> 个等宽格子的计数估计，<span class="math inline">p_j=n_{\min}/n_j</span>，先更新计数再决定；内存 <span class="math inline">O(k)</span>，维护最小值的方法让每个样本摊还 <span class="math inline">O(1)</span>。格子内部仍保留 <span class="math inline">f</span> 的形状，偏差约 <span class="math inline">\ln(f_{\max}/f_{\min})/(8k)</span>；计数噪声约 <span class="math inline">\sqrt{k/N}</span>；所以最优 <span class="math inline">k</span> 在 <span class="math inline">N^{1/3}</span> 量级，和直方图选宽度是同一个问题。我会保证最稀的格子至少有一两百个样本，否则最小计数被噪声拉低、吞吐率下降。</p>
+</div>
+<blockquote class="blockquote">
+<p>“The kept density is proportional to <span class="math inline">f\cdot p</span>, so uniformity needs <span class="math inline">p=c/f</span>; since <span class="math inline">p\le1</span>, <span class="math inline">c\le\min f</span>, which caps the acceptance rate at <span class="math inline">L\min f</span> for any exact method — this is rejection sampling with the stream as the proposal. Since <span class="math inline">f</span> is unknown I estimate it with a <span class="math inline">k</span>-bin histogram and keep with probability <span class="math inline">n_{\min}/n_j</span>, updating the count first. Memory is <span class="math inline">O(k)</span> and tracking the minimum incrementally makes it amortized <span class="math inline">O(1)</span> per sample. Within-bin shape is not corrected, giving bias about <span class="math inline">\ln(f_{\max}/f_{\min})/8k</span>, while count noise scales like <span class="math inline">\sqrt{k/N}</span>, so the optimal <span class="math inline">k</span> grows like <span class="math inline">N^{1/3}</span> — the same trade-off as choosing a histogram bin width. I’d also keep at least a hundred or two expected samples in the sparsest bin so the noisy minimum doesn’t throttle throughput.”</p>
+</blockquote>
+
+
+</section>
+
+</main> <!-- /main -->
+<script type="ojs-module-contents">
+eyJjb250ZW50cyI6W3sibWV0aG9kTmFtZSI6ImludGVycHJldCIsImNlbGxOYW1lIjoib2pzLWNlbGwtMSIsImlubGluZSI6ZmFsc2UsInNvdXJjZSI6InZpZXdvZiBsb2dOID0gSW5wdXRzLnJhbmdlKFszLCA4XSwge3N0ZXA6IDAuMSwgdmFsdWU6IDYsIGxhYmVsOiBcIuagt+acrOaVsCBOID0gMTBeXCJ9KVxudmlld29mIGtTZWwgPSBJbnB1dHMucmFuZ2UoWzIsIDQwMF0sIHtzdGVwOiAxLCB2YWx1ZTogMjAsIGxhYmVsOiBcIuagvOWtkOaVsCBrXCJ9KVxuIn0seyJtZXRob2ROYW1lIjoiaW50ZXJwcmV0IiwiY2VsbE5hbWUiOiJvanMtY2VsbC0yIiwiaW5saW5lIjpmYWxzZSwic291cmNlIjoiTnYgPSBNYXRoLnBvdygxMCwgbG9nTilcbkZjZGYgPSB4ID0+ICh4ICsgMS41ICogeCAqIHgpIC8gMi41XG5mZGVuID0geCA9PiAoMSArIDMgKiB4KSAvIDIuNVxuY3VydmUgPSBkMy5yYW5nZSgyLCA0MDEpLmZsYXRNYXAoayA9PiB7XG4gIGNvbnN0IGIgPSAwLjE3MyAvIGssIHYgPSAwLjQyICogTWF0aC5zcXJ0KGsgLyBOdilcbiAgcmV0dXJuIFt7aywg6K+v5beuOiBiLCDpobk6IFwi5YGP5beuXCJ9LCB7aywg6K+v5beuOiB2LCDpobk6IFwi5Zmq5aOwXCJ9LCB7aywg6K+v5beuOiBiICsgdiwg6aG5OiBcIuaAu+ivr+W3rlwifV1cbn0pXG5rU3RhciA9IDAuODc5ICogTWF0aC5jYnJ0KE52KVxucG1pbiA9IEZjZGYoMSAvIGtTZWwpIC0gRmNkZigwKVxubWRgKipOID0gJHtNYXRoLnJvdW5kKE52KS50b0xvY2FsZVN0cmluZygpfe+8jGsgPSAke2tTZWx9KirvvJrlgY/lt64gJHsoMC4xNzMgLyBrU2VsKS50b0ZpeGVkKDQpfe+8jOWZquWjsCAkeygwLjQyICogTWF0aC5zcXJ0KGtTZWwgLyBOdikpLnRvRml4ZWQoNCl977yM5oC76K+v5beuICR7KDAuMTczIC8ga1NlbCArIDAuNDIgKiBNYXRoLnNxcnQoa1NlbCAvIE52KSkudG9GaXhlZCg0KX3jgILnkIborrrmnIDkvJggayDiiYggJHtrU3Rhci50b0ZpeGVkKDApfeOAguacgOeogOmCo+agvOacn+acm+aciSAkeyhOdiAqIHBtaW4pLnRvRml4ZWQoMCl9IOS4quagt+acrCR7TnYgKiBwbWluIDwgMTAwID8gXCLvvIjlsJHkuo4gMTAw77yM5ZCe5ZCQ546H5Lya5piO5pi+5LiL6ZmN77yJXCIgOiBcIlwife+8jOayoeacieWZquWjsOaXtueahOaOpeWPl+eOh+S4iumZkCBrwrdQX21pbiA9ICR7KGtTZWwgKiBwbWluKS50b0ZpeGVkKDMpfeOAgmBcbiJ9LHsibWV0aG9kTmFtZSI6ImludGVycHJldCIsImNlbGxOYW1lIjoib2pzLWNlbGwtMyIsImlubGluZSI6ZmFsc2UsInNvdXJjZSI6IlBsb3QucGxvdCh7XG4gIGhlaWdodDogMzAwLCBtYXJnaW5MZWZ0OiA1NSxcbiAgeDoge3R5cGU6IFwibG9nXCIsIGxhYmVsOiBcIuagvOWtkOaVsCBrXCJ9LFxuICB5OiB7dHlwZTogXCJsb2dcIiwgbGFiZWw6IFwiVFZcIiwgZ3JpZDogdHJ1ZX0sXG4gIGNvbG9yOiB7ZG9tYWluOiBbXCLlgY/lt65cIiwgXCLlmarlo7BcIiwgXCLmgLvor6/lt65cIl0sIHJhbmdlOiBbXCIjMjU3ZGUwXCIsIFwiI2Y0NzIzMFwiLCBcIiMxOTE5MTlcIl0sIGxlZ2VuZDogdHJ1ZX0sXG4gIG1hcmtzOiBbXG4gICAgUGxvdC5saW5lKGN1cnZlLCB7eDogXCJrXCIsIHk6IFwi6K+v5beuXCIsIHN0cm9rZTogXCLpoblcIiwgc3Ryb2tlV2lkdGg6IDJ9KSxcbiAgICBQbG90LnJ1bGVYKFtrU2VsXSwge3N0cm9rZTogXCIjNjY2NjY2XCIsIHN0cm9rZURhc2hhcnJheTogXCI0LDNcIn0pLFxuICAgIFBsb3QuZG90KFt7azoga1N0YXIsIOivr+W3rjogMC4xNzMgLyBrU3RhciArIDAuNDIgKiBNYXRoLnNxcnQoa1N0YXIgLyBOdil9XSwge3g6IFwia1wiLCB5OiBcIuivr+W3rlwiLCByOiA1LCBmaWxsOiBcIiMxOTE5MTlcIn0pLFxuICAgIFBsb3QudGlwKGN1cnZlLCBQbG90LnBvaW50ZXJYKHt4OiBcImtcIiwgeTogXCLor6/lt65cIiwgc3Ryb2tlOiBcIumhuVwifSkpXG4gIF1cbn0pXG4ifSx7Im1ldGhvZE5hbWUiOiJpbnRlcnByZXQiLCJjZWxsTmFtZSI6Im9qcy1jZWxsLTQiLCJpbmxpbmUiOmZhbHNlLCJzb3VyY2UiOiJzYXcgPSBkMy5yYW5nZSgwLCAxLCAxIC8gODAwKS5tYXAoeCA9PiB7XG4gIGNvbnN0IGogPSBNYXRoLm1pbihNYXRoLmZsb29yKHggKiBrU2VsKSwga1NlbCAtIDEpXG4gIGNvbnN0IFAgPSBGY2RmKChqICsgMSkgLyBrU2VsKSAtIEZjZGYoaiAvIGtTZWwpXG4gIHJldHVybiB7eCwg5a+G5bqmOiBmZGVuKHgpIC8gKGtTZWwgKiBQKX1cbn0pXG5QbG90LnBsb3Qoe1xuICBoZWlnaHQ6IDIyMCwgbWFyZ2luTGVmdDogNTUsXG4gIHg6IHtsYWJlbDogXCJ4XCJ9LCB5OiB7bGFiZWw6IFwi55WZ5LiL5qC35pys55qE5a+G5bqm77yITiDml6DnqbflpKfvvIlcIiwgZG9tYWluOiBbMC42LCAxLjRdLCBncmlkOiB0cnVlfSxcbiAgbWFya3M6IFtcbiAgICBQbG90LnJ1bGVZKFsxXSwge3N0cm9rZTogXCIjNjY2NjY2XCIsIHN0cm9rZURhc2hhcnJheTogXCI0LDNcIn0pLFxuICAgIFBsb3QubGluZShzYXcsIHt4OiBcInhcIiwgeTogXCLlr4bluqZcIiwgc3Ryb2tlOiBcIiMyNTdkZTBcIiwgc3Ryb2tlV2lkdGg6IDJ9KSxcbiAgICBQbG90LnRpcChzYXcsIFBsb3QucG9pbnRlclgoe3g6IFwieFwiLCB5OiBcIuWvhuW6plwifSkpXG4gIF1cbn0pXG4ifSx7Im1ldGhvZE5hbWUiOiJpbnRlcnByZXRRdWlldCIsInNvdXJjZSI6InNoaW55SW5wdXQoJ2xvZ04nKSJ9LHsibWV0aG9kTmFtZSI6ImludGVycHJldFF1aWV0Iiwic291cmNlIjoic2hpbnlJbnB1dCgna1NlbCcpIn1dfQ==
+</script>
+<script type="module">
+if (window.location.protocol === "file:") { alert("The OJS runtime does not work with file:// URLs. Please use a web server to view this document."); }
+window._ojs.paths.runtimeToDoc = "../../problems/uniform-resampler";
+window._ojs.paths.runtimeToRoot = "../..";
+window._ojs.paths.docToRoot = "../..";
+window._ojs.selfContained = false;
+window._ojs.runtime.interpretFromScriptTags();
+</script>
+<script id="quarto-html-after-body" type="application/javascript">
+  window.document.addEventListener("DOMContentLoaded", function (event) {
+    const icon = "";
+    const anchorJS = new window.AnchorJS();
+    anchorJS.options = {
+      placement: 'right',
+      icon: icon
+    };
+    anchorJS.add('.anchored');
+    const isCodeAnnotation = (el) => {
+      for (const clz of el.classList) {
+        if (clz.startsWith('code-annotation-')) {                     
+          return true;
+        }
+      }
+      return false;
+    }
+    const onCopySuccess = function(e) {
+      // button target
+      const button = e.trigger;
+      // don't keep focus
+      button.blur();
+      // flash "checked"
+      button.classList.add('code-copy-button-checked');
+      var currentTitle = button.getAttribute("title");
+      button.setAttribute("title", "已复制");
+      let tooltip;
+      if (window.bootstrap) {
+        button.setAttribute("data-bs-toggle", "tooltip");
+        button.setAttribute("data-bs-placement", "left");
+        button.setAttribute("data-bs-title", "已复制");
+        tooltip = new bootstrap.Tooltip(button, 
+          { trigger: "manual", 
+            customClass: "code-copy-button-tooltip",
+            offset: [0, -8]});
+        tooltip.show();    
+      }
+      setTimeout(function() {
+        if (tooltip) {
+          tooltip.hide();
+          button.removeAttribute("data-bs-title");
+          button.removeAttribute("data-bs-toggle");
+          button.removeAttribute("data-bs-placement");
+        }
+        button.setAttribute("title", currentTitle);
+        button.classList.remove('code-copy-button-checked');
+      }, 1000);
+      // clear code selection
+      e.clearSelection();
+    }
+    const getTextToCopy = function(trigger) {
+      const outerScaffold = trigger.parentElement.cloneNode(true);
+      const codeEl = outerScaffold.querySelector('code');
+      for (const childEl of codeEl.children) {
+        if (isCodeAnnotation(childEl)) {
+          childEl.remove();
+        }
+      }
+      return codeEl.innerText;
+    }
+    const clipboard = new window.ClipboardJS('.code-copy-button:not([data-in-quarto-modal])', {
+      text: getTextToCopy
+    });
+    clipboard.on('success', onCopySuccess);
+    if (window.document.getElementById('quarto-embedded-source-code-modal')) {
+      const clipboardModal = new window.ClipboardJS('.code-copy-button[data-in-quarto-modal]', {
+        text: getTextToCopy,
+        container: window.document.getElementById('quarto-embedded-source-code-modal')
+      });
+      clipboardModal.on('success', onCopySuccess);
+    }
+      var localhostRegex = new RegExp(/^(?:http|https):\/\/localhost\:?[0-9]*\//);
+      var mailtoRegex = new RegExp(/^mailto:/);
+        var filterRegex = new RegExp('/' + window.location.host + '/');
+      var isInternal = (href) => {
+          return filterRegex.test(href) || localhostRegex.test(href) || mailtoRegex.test(href);
+      }
+      // Inspect non-navigation links and adorn them if external
+      window.quartoDecorateExternalLinks = function (root) {
+     var links = (root || window.document).querySelectorAll('a[href]:not(.nav-link):not(.navbar-brand):not(.toc-action):not(.sidebar-link):not(.sidebar-item-toggle):not(.pagination-link):not(.no-external):not([aria-hidden]):not(.dropdown-item):not(.quarto-navigation-tool):not(.about-link)');
+      for (var i=0; i<links.length; i++) {
+        const link = links[i];
+        if (!isInternal(link.href)) {
+          // undo the damage that might have been done by quarto-nav.js in the case of
+          // links that we want to consider external
+          if (link.dataset.originalHref !== undefined) {
+            link.href = link.dataset.originalHref;
+          }
+          if (!link.classList.contains('no-external-icon')) {
+          }
+        }
+      }
+      };
+      window.quartoDecorateExternalLinks(window.document);
+    // Esc closes the popup (WCAG 1.4.13) and focus leaving both trigger and
+    // popup closes it (WCAG 2.4.11); tippy handles neither for interactive popups.
+    const hideOnEscAndFocusOut = {
+      name: 'hideOnEscAndFocusOut',
+      defaultValue: true,
+      fn(instance) {
+        const dismiss = () => {
+          // A show scheduled by the trigger delay would otherwise reopen it
+          instance.clearDelayTimeouts();
+          instance.hide();
+        };
+        const onKeyDown = (event) => {
+          if (event.key !== 'Escape') {
+            return;
+          }
+          // Keep Esc from also reaching page handlers (e.g. reveal.js overview),
+          // except an open reveal.js slide menu, which Esc should close too.
+          // The menu handles keys only when its keyboard option is on.
+          const menuHandlesEsc = window.Reveal?.getPlugin?.('menu')?.isOpen() &&
+            window.Reveal.getConfig().menu?.keyboard !== false;
+          if (!menuHandlesEsc) {
+            event.stopPropagation();
+          }
+          if (instance.popper.contains(window.document.activeElement)) {
+            // Disabled while refocusing so the focus trigger does not reopen it
+            instance.disable();
+            instance.reference.focus();
+            instance.enable();
+          }
+          dismiss();
+        };
+        const onFocusOut = (event) => {
+          const target = event.relatedTarget;
+          if (target && !instance.reference.contains(target) &&
+              !instance.popper.contains(target)) {
+            dismiss();
+          }
+        };
+        // On the trigger too: a click trigger (code-annotations: select) has no
+        // blur handling. Attached for the instance's lifetime so leaving the
+        // trigger also cancels a show still pending on the trigger delay.
+        instance.reference.addEventListener('focusout', onFocusOut);
+        return {
+          onShow() {
+            window.document.addEventListener('keydown', onKeyDown, true);
+            instance.popper.addEventListener('focusout', onFocusOut);
+          },
+          onHide() {
+            window.document.removeEventListener('keydown', onKeyDown, true);
+            instance.popper.removeEventListener('focusout', onFocusOut);
+          },
+          onDestroy() {
+            instance.reference.removeEventListener('focusout', onFocusOut);
+          },
+        };
+      },
+    };
+    function tippyHover(el, contentFn, onTriggerFn, onUntriggerFn) {
+      const config = {
+        allowHTML: true,
+        maxWidth: 500,
+        delay: 100,
+        arrow: false,
+        appendTo: function(el) {
+            return el.parentElement;
+        },
+        interactive: true,
+        interactiveBorder: 10,
+        theme: 'quarto',
+        placement: 'bottom-start',
+        plugins: [hideOnEscAndFocusOut],
+      };
+      if (contentFn) {
+        config.content = contentFn;
+      }
+      if (onTriggerFn) {
+        config.onTrigger = onTriggerFn;
+      }
+      if (onUntriggerFn) {
+        config.onUntrigger = onUntriggerFn;
+      }
+      window.tippy(el, config); 
+    }
+    const noterefs = window.document.querySelectorAll('a[role="doc-noteref"]');
+    for (var i=0; i<noterefs.length; i++) {
+      const ref = noterefs[i];
+      tippyHover(ref, function() {
+        // use id or data attribute instead here
+        let href = ref.getAttribute('data-footnote-href') || ref.getAttribute('href');
+        try { href = new URL(href).hash; } catch {}
+        const id = href.replace(/^#\/?/, "");
+        const note = window.document.getElementById(id);
+        if (note) {
+          return note.innerHTML;
+        } else {
+          return "";
+        }
+      });
+    }
+    const xrefs = window.document.querySelectorAll('a.quarto-xref');
+    const processXRef = (id, note) => {
+      // Strip column container classes
+      const stripColumnClz = (el) => {
+        el.classList.remove("page-full", "page-columns");
+        if (el.children) {
+          for (const child of el.children) {
+            stripColumnClz(child);
+          }
+        }
+      }
+      stripColumnClz(note)
+      if (id === null || id.startsWith('sec-')) {
+        // Special case sections, only their first couple elements
+        const container = document.createElement("div");
+        if (note.children && note.children.length > 2) {
+          container.appendChild(note.children[0].cloneNode(true));
+          for (let i = 1; i < note.children.length; i++) {
+            const child = note.children[i];
+            if (child.tagName === "P" && child.innerText === "") {
+              continue;
+            } else {
+              container.appendChild(child.cloneNode(true));
+              break;
+            }
+          }
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(container);
+          }
+          return container.innerHTML
+        } else {
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(note);
+          }
+          return note.innerHTML;
+        }
+      } else {
+        // Remove any anchor links if they are present
+        const anchorLink = note.querySelector('a.anchorjs-link');
+        if (anchorLink) {
+          anchorLink.remove();
+        }
+        if (window.Quarto?.typesetMath) {
+          window.Quarto.typesetMath(note);
+        }
+        if (note.classList.contains("callout")) {
+          return note.outerHTML;
+        } else {
+          return note.innerHTML;
+        }
+      }
+    }
+    for (var i=0; i<xrefs.length; i++) {
+      const xref = xrefs[i];
+      tippyHover(xref, undefined, function(instance) {
+        instance.disable();
+        let url = xref.getAttribute('href');
+        let hash = undefined; 
+        if (url.startsWith('#')) {
+          hash = url;
+        } else {
+          try { hash = new URL(url).hash; } catch {}
+        }
+        if (hash) {
+          const id = hash.replace(/^#\/?/, "");
+          const note = window.document.getElementById(id);
+          if (note !== null) {
+            try {
+              const html = processXRef(id, note.cloneNode(true));
+              instance.setContent(html);
+            } finally {
+              instance.enable();
+              instance.show();
+            }
+          } else {
+            // See if we can fetch this
+            fetch(url.split('#')[0])
+            .then(res => res.text())
+            .then(html => {
+              const parser = new DOMParser();
+              const htmlDoc = parser.parseFromString(html, "text/html");
+              const note = htmlDoc.getElementById(id);
+              if (note !== null) {
+                const html = processXRef(id, note);
+                instance.setContent(html);
+              } 
+            }).finally(() => {
+              instance.enable();
+              instance.show();
+            });
+          }
+        } else {
+          // See if we can fetch a full url (with no hash to target)
+          // This is a special case and we should probably do some content thinning / targeting
+          fetch(url)
+          .then(res => res.text())
+          .then(html => {
+            const parser = new DOMParser();
+            const htmlDoc = parser.parseFromString(html, "text/html");
+            const note = htmlDoc.querySelector('main.content');
+            if (note !== null) {
+              // This should only happen for chapter cross references
+              // (since there is no id in the URL)
+              // remove the first header
+              if (note.children.length > 0 && note.children[0].tagName === "HEADER") {
+                note.children[0].remove();
+              }
+              const html = processXRef(null, note);
+              instance.setContent(html);
+            } 
+          }).finally(() => {
+            instance.enable();
+            instance.show();
+          });
+        }
+      }, function(instance) {
+      });
+    }
+        let selectedAnnoteEl;
+        const selectorForAnnotation = ( cell, annotation) => {
+          let cellAttr = 'data-code-cell="' + cell + '"';
+          let lineAttr = 'data-code-annotation="' +  annotation + '"';
+          const selector = 'span[' + cellAttr + '][' + lineAttr + ']';
+          return selector;
+        }
+        const selectCodeLines = (annoteEl) => {
+          const doc = window.document;
+          const targetCell = annoteEl.getAttribute("data-target-cell");
+          const targetAnnotation = annoteEl.getAttribute("data-target-annotation");
+          const annoteSpan = window.document.querySelector(selectorForAnnotation(targetCell, targetAnnotation));
+          const lines = annoteSpan.getAttribute("data-code-lines").split(",");
+          const lineIds = lines.map((line) => {
+            return targetCell + "-" + line;
+          })
+          // Each band is positioned against its own containing block, which is
+          // not the offsetParent of the lines, so place it from client rects.
+          const placeBand = (band, firstEl, lastEl, codeBlock) => {
+            const container = band.offsetParent;
+            if (container === null) {
+              return;
+            }
+            const containerRect = container.getBoundingClientRect();
+            // Reveal.js scales slides with a transform, so convert client
+            // pixels back to the CSS pixels of the container.
+            const scale = containerRect.height / container.offsetHeight || 1;
+            const firstRect = firstEl.getBoundingClientRect();
+            const lastRect = lastEl.getBoundingClientRect();
+            const top = (firstRect.top - containerRect.top) / scale - container.clientTop + container.scrollTop;
+            const height = (lastRect.bottom - firstRect.top) / scale;
+            band.style.top = top - 2 + "px";
+            band.style.height = height + 4 + "px";
+            if (codeBlock) {
+              // Without the copy button wrapper, the containing block is wider
+              // than the code block, so span the code block explicitly.
+              const blockRect = codeBlock.getBoundingClientRect();
+              band.style.left = (blockRect.left - containerRect.left) / scale - container.clientLeft + container.scrollLeft + "px";
+              band.style.width = blockRect.width / scale + "px";
+            }
+          };
+          if (lineIds.length > 0) {
+            const el = window.document.getElementById(lineIds[0]);
+            const lastEl = window.document.getElementById(lineIds[lineIds.length - 1]);
+            const parent = el.parentElement.parentElement;
+            // cook up a div (if necessary) and position it
+            let div = window.document.getElementById("code-annotation-line-highlight");
+            if (div === null) {
+              div = window.document.createElement("div");
+              div.setAttribute("id", "code-annotation-line-highlight");
+              div.style.position = 'absolute';
+              parent.appendChild(div);
+            }
+            placeBand(div, el, lastEl, parent.closest("div.sourceCode") || parent);
+            let gutterDiv = window.document.getElementById("code-annotation-line-highlight-gutter");
+            if (gutterDiv === null) {
+              gutterDiv = window.document.createElement("div");
+              gutterDiv.setAttribute("id", "code-annotation-line-highlight-gutter");
+              gutterDiv.style.position = 'absolute';
+              const codeCell = window.document.getElementById(targetCell);
+              const gutter = codeCell.querySelector('.code-annotation-gutter');
+              gutter.appendChild(gutterDiv);
+            }
+            placeBand(gutterDiv, el, lastEl);
+            selectedAnnoteEl = annoteEl;
+          }
+        };
+        const unselectCodeLines = () => {
+          const elementsIds = ["code-annotation-line-highlight", "code-annotation-line-highlight-gutter"];
+          elementsIds.forEach((elId) => {
+            const div = window.document.getElementById(elId);
+            if (div) {
+              div.remove();
+            }
+          });
+          selectedAnnoteEl = undefined;
+        };
+          // Handle positioning of the toggle
+      window.addEventListener(
+        "resize",
+        throttle(() => {
+          elRect = undefined;
+          if (selectedAnnoteEl) {
+            selectCodeLines(selectedAnnoteEl);
+          }
+        }, 10)
+      );
+      function throttle(fn, ms) {
+      let throttle = false;
+      let timer;
+        return (...args) => {
+          if(!throttle) { // first call gets through
+              fn.apply(this, args);
+              throttle = true;
+          } else { // all the others get throttled
+              if(timer) clearTimeout(timer); // cancel #2
+              timer = setTimeout(() => {
+                fn.apply(this, args);
+                timer = throttle = false;
+              }, ms);
+          }
+        };
+      }
+        // Attach click handler to the DT
+        const annoteDls = window.document.querySelectorAll('dt[data-target-cell]');
+        for (const annoteDlNode of annoteDls) {
+          annoteDlNode.addEventListener('click', (event) => {
+            const clickedEl = event.target;
+            if (clickedEl !== selectedAnnoteEl) {
+              unselectCodeLines();
+              const activeEl = window.document.querySelector('dt[data-target-cell].code-annotation-active');
+              if (activeEl) {
+                activeEl.classList.remove('code-annotation-active');
+              }
+              selectCodeLines(clickedEl);
+              clickedEl.classList.add('code-annotation-active');
+            } else {
+              // Unselect the line
+              unselectCodeLines();
+              clickedEl.classList.remove('code-annotation-active');
+            }
+          });
+        }
+    const findCites = (el) => {
+      const parentEl = el.parentElement;
+      if (parentEl) {
+        const cites = parentEl.dataset.cites;
+        if (cites) {
+          return {
+            el,
+            cites: cites.split(' ')
+          };
+        } else {
+          return findCites(el.parentElement)
+        }
+      } else {
+        return undefined;
+      }
+    };
+    var bibliorefs = window.document.querySelectorAll('a[role="doc-biblioref"]');
+    for (var i=0; i<bibliorefs.length; i++) {
+      const ref = bibliorefs[i];
+      const citeInfo = findCites(ref);
+      if (citeInfo) {
+        tippyHover(citeInfo.el, function() {
+          var popup = window.document.createElement('div');
+          citeInfo.cites.forEach(function(cite) {
+            var citeDiv = window.document.createElement('div');
+            citeDiv.classList.add('hanging-indent');
+            citeDiv.classList.add('csl-entry');
+            var biblioDiv = window.document.getElementById('ref-' + cite);
+            if (biblioDiv) {
+              citeDiv.innerHTML = biblioDiv.innerHTML;
+            }
+            popup.appendChild(citeDiv);
+          });
+          return popup.innerHTML;
+        });
+      }
+    }
+  });
+  </script>
+  <script type="application/javascript">
+  window.quartoScrollableRegionsLabels = {"code":"可滚动的代码","output":"可滚动的输出"};
+  </script>
+<nav class="page-navigation" aria-label="页面">
+  <div class="nav-page nav-page-previous">
+      <a href="../../index.html" class="pagination-link" aria-label="首页">
+        <i class="bi bi-arrow-left-short"></i> <span class="nav-page-text">首页</span>
+      </a>          
+  </div>
+  <div class="nav-page nav-page-next">
+      <a href="../../problems/uniform-resampler/followups.html" class="pagination-link" aria-label="追问与实际用途">
+        <span class="nav-page-text">追问与实际用途</span> <i class="bi bi-arrow-right-short"></i>
+      </a>
+  </div>
+</nav>
+</div> <!-- /content -->
+
+
+
+
+<script src="../../site_libs/quarto-html/zenscroll-min.js"></script>
+</body></html>
