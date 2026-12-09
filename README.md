@@ -21,6 +21,7 @@ problems/
   topo-sort/           第 2 题：依赖排序（index / followups / engineering，code/ tests/ results/）
   random-subspace/     第 3 题：随机子空间投影（index / followups / engineering，code/ tests/）
   lob-code-test/       第 4 题：订单簿 code test
+  twap/                第 5 题：从匿名成交里识别 TWAP 母单（index / followups / engineering，code/ tests/ results/）
 docs/                  生成好的网站（不要手改）
 _freeze/               代码块的运行结果缓存（不要手改）
 ```
@@ -33,6 +34,8 @@ quarto preview              # 本地预览，改完自动刷新
 quarto render               # 生成到 docs/
 pytest problems             # 跑所有测试
 ```
+
+网站是黑底白字：主题在 `custom.scss`（基于 Bootswatch 的 darkly），图的配色在 `shared/plotstyle.py`。
 
 画图用到中文字体 Noto Sans CJK SC；Linux 上装 `fonts-noto-cjk`，macOS 自带的苹方也可以（改 `shared/plotstyle.py` 里的字体名）。
 

@@ -1,0 +1,1806 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="zh-Hans" xml:lang="zh-Hans"><head>
+
+<meta charset="utf-8">
+<meta name="generator" content="quarto-1.11.9">
+
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+
+
+<title>从匿名成交里识别 TWAP 母单 – 面试题笔记</title>
+<style>
+/* Default styles provided by pandoc.
+** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
+*/
+span.smallcaps{font-variant: small-caps;}
+div.columns{display: flex; gap: 1.5em;}
+div.column{flex: auto;}
+@media screen {
+div.columns{gap: min(4vw, 1.5em);}
+div.column{overflow-x: auto;}
+}
+div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+ul.task-list{list-style: none;}
+ul.task-list li input[type="checkbox"] {
+  width: 0.8em;
+  margin: 0 0.8em 0.2em -1em; /* quarto-specific, see https://github.com/quarto-dev/quarto-cli/issues/4556 */ 
+  vertical-align: middle;
+}
+/* CSS for syntax highlighting */
+html { -webkit-text-size-adjust: 100%; }
+pre > code.sourceCode { white-space: pre; position: relative; }
+pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+pre > code.sourceCode > span:empty { height: 1.2em; }
+.sourceCode { overflow: visible; }
+code.sourceCode > span { color: inherit; text-decoration: inherit; }
+div.sourceCode { margin: 1em 0; }
+pre.sourceCode { margin: 0; }
+@media screen {
+div.sourceCode { overflow: auto; }
+}
+@media print {
+pre > code.sourceCode { white-space: pre-wrap; }
+pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+}
+pre.numberSource code
+  { counter-reset: source-line 0; }
+pre.numberSource code > span
+  { position: relative; left: -4em; counter-increment: source-line; }
+pre.numberSource code > span > a:first-child::before
+  { content: counter(source-line);
+    position: relative; left: -1em; text-align: right; vertical-align: baseline;
+    border: none; display: inline-block;
+    -webkit-touch-callout: none; -webkit-user-select: none;
+    -khtml-user-select: none; -moz-user-select: none;
+    -ms-user-select: none; user-select: none;
+    padding: 0 4px; width: 4em;
+  }
+pre.numberSource { margin-left: 3em;  padding-left: 4px; }
+div.sourceCode
+  {   }
+@media screen {
+pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+}
+</style>
+
+
+<script src="../../site_libs/quarto-nav/quarto-nav.js"></script>
+<script src="../../site_libs/quarto-nav/headroom.min.js"></script>
+<script src="../../site_libs/clipboard/clipboard.min.js"></script>
+<script src="../../site_libs/quarto-search/autocomplete.umd.js"></script>
+<script src="../../site_libs/quarto-search/fuse.min.js"></script>
+<script src="../../site_libs/quarto-search/quarto-search.js"></script>
+<meta name="quarto:offset" content="../../">
+<link href="../../problems/twap/followups.html" rel="next">
+<link href="../../problems/lob-code-test/improve.html" rel="prev">
+<script src="../../site_libs/quarto-html/quarto.js" type="module"></script>
+<script src="../../site_libs/quarto-html/tabsets/tabsets.js" type="module"></script>
+<script src="../../site_libs/quarto-html/scrollable-regions/scrollable-regions.js" type="module"></script>
+<script src="../../site_libs/quarto-html/popper.min.js"></script>
+<script src="../../site_libs/quarto-html/tippy.umd.min.js"></script>
+<script src="../../site_libs/quarto-html/anchor.min.js"></script>
+<link href="../../site_libs/quarto-html/tippy.css" rel="stylesheet">
+<link href="../../site_libs/quarto-html/quarto-syntax-highlighting-dark-3218d7d29a29f08bc4fdf3802c3e3ca5.css" rel="stylesheet" id="quarto-text-highlighting-styles">
+<script src="../../site_libs/bootstrap/bootstrap.min.js"></script>
+<link href="../../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
+<link href="../../site_libs/bootstrap/bootstrap-91bb3ce94e140ecad6a7fe1a21c7b583.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="dark">
+<script id="quarto-search-options" type="application/json">{
+  "location": "sidebar",
+  "copy-button": false,
+  "collapse-after": 3,
+  "panel-placement": "start",
+  "type": "textbox",
+  "limit": 50,
+  "keyboard-shortcut": [
+    "f",
+    "/",
+    "s"
+  ],
+  "show-item-context": false,
+  "language": {
+    "search-no-results-text": "没有结果",
+    "search-matching-documents-text": "匹配的文档",
+    "search-copy-link-title": "复制搜索链接",
+    "search-hide-matches-text": "隐藏其它匹配结果",
+    "search-more-match-text": "更多匹配结果",
+    "search-more-matches-text": "更多匹配结果",
+    "search-clear-button-title": "清除",
+    "search-text-placeholder": "",
+    "search-detached-cancel-button-title": "取消",
+    "search-submit-button-title": "提交",
+    "search-label": "搜索"
+  }
+}</script>
+<style>html{ scroll-behavior: smooth; }</style>
+
+  <script>window.backupDefine = window.define; window.define = undefined;</script><script src="https://cdn.jsdelivr.net/npm/katex@latest/dist/katex.min.js"></script>
+  <script>document.addEventListener("DOMContentLoaded", function () {
+ var mathElements = document.getElementsByClassName("math");
+ var macros = [];
+ for (var i = 0; i < mathElements.length; i++) {
+  var texText = mathElements[i].firstChild;
+  if (mathElements[i].tagName == "SPAN") {
+   katex.render(texText.data, mathElements[i], {
+    displayMode: mathElements[i].classList.contains('display'),
+    throwOnError: false,
+    macros: macros,
+    fleqn: false
+   });
+}}});
+  </script>
+  <script>window.define = window.backupDefine; window.backupDefine = undefined;</script><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@latest/dist/katex.min.css">
+
+<script type="text/javascript">
+const typesetMath = (el) => {
+  if (window.MathJax) {
+    // MathJax Typeset
+    window.MathJax.typeset([el]);
+  } else if (window.katex) {
+    // KaTeX Render
+    var mathElements = el.getElementsByClassName("math");
+    var macros = [];
+    for (var i = 0; i < mathElements.length; i++) {
+      var texText = mathElements[i].firstChild;
+      if (mathElements[i].tagName == "SPAN" && texText && texText.data) {
+        window.katex.render(texText.data, mathElements[i], {
+          displayMode: mathElements[i].classList.contains('display'),
+          throwOnError: false,
+          macros: macros,
+          fleqn: false
+        });
+      }
+    }
+  }
+}
+window.Quarto = {
+  typesetMath
+};
+</script>
+
+<link rel="stylesheet" href="../../styles.css">
+</head>
+
+<body class="nav-sidebar docked quarto-light"><a id="quarto-skip-link" class="visually-hidden-focusable" href="#quarto-document-content">跳至主要内容</a>
+
+<div id="quarto-search-results"></div>
+  <header id="quarto-header" class="headroom fixed-top">
+  <nav class="quarto-secondary-nav" aria-label="工具栏">
+    <div class="container-fluid d-flex">
+      <button type="button" class="quarto-btn-toggle btn" data-bs-toggle="collapse" role="button" data-bs-target=".quarto-sidebar-collapse-item" aria-controls="quarto-sidebar" aria-expanded="false" aria-label="展开或折叠侧边栏导航" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">
+        <i class="bi bi-layout-text-sidebar-reverse"></i>
+      </button>
+        <nav class="quarto-page-breadcrumbs" aria-label="路径"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="../../problems/twap/index.html">5 · TWAP 母单识别</a></li><li class="breadcrumb-item"><a href="../../problems/twap/index.html">主讲义</a></li></ol></nav>
+        <a class="flex-grow-1" data-bs-toggle="collapse" data-bs-target=".quarto-sidebar-collapse-item" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">      
+        </a>
+      <button type="button" class="btn quarto-search-button" aria-label="搜索" onclick="window.quartoOpenSearch();">
+        <i class="bi bi-search"></i>
+      </button>
+    </div>
+  </nav>
+</header>
+<!-- content -->
+<div id="quarto-content" class="quarto-container page-columns page-rows-contents page-layout-article">
+<!-- sidebar -->
+  <nav id="quarto-sidebar" class="sidebar collapse collapse-horizontal quarto-sidebar-collapse-item sidebar-navigation docked overflow-auto" aria-label="网站">
+    <div class="pt-lg-2 mt-2 text-left sidebar-header">
+    <div class="sidebar-title mb-0 py-0">
+      <a href="../../">面试题笔记</a> 
+    </div>
+      </div>
+        <div class="mt-2 flex-shrink-0 align-items-center">
+        <div class="sidebar-search">
+        <div id="quarto-search" class="" title="搜索"></div>
+        </div>
+        </div>
+    <div class="sidebar-menu-container"> 
+    <ul class="list-unstyled mt-1">
+        <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">首页</span></a>
+  </div>
+</li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-1" aria-controls="quarto-sidebar-section-1" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-1-label">1 · 均匀重采样</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-1" aria-labelledby="quarto-sidebar-section-1-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/uniform-resampler/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">主讲义</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/uniform-resampler/followups.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">追问与实际用途</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/uniform-resampler/engineering.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">代码与工程</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/uniform-resampler/faq.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">疑难问答与自测</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-2" aria-controls="quarto-sidebar-section-2" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-2-label">2 · 依赖排序</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-2" aria-labelledby="quarto-sidebar-section-2-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/topo-sort/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">主讲义</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/topo-sort/followups.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">追问与实际用途</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/topo-sort/engineering.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">代码、工程与自测</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-3" aria-controls="quarto-sidebar-section-3" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-3-label">3 · 随机子空间投影</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-3" aria-labelledby="quarto-sidebar-section-3-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/random-subspace/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">主讲义</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/random-subspace/followups.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">追问与实际用途</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/random-subspace/engineering.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">代码、工程与自测</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-4" aria-controls="quarto-sidebar-section-4" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-4-label">4 · 订单簿 code test</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-4" aria-labelledby="quarto-sidebar-section-4-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/lob-code-test/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">题目与总览</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/lob-code-test/eda.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">数据全貌（EDA）</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/lob-code-test/round1.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">第一轮：每秒采样 + Lasso</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/lob-code-test/round2.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">第二轮：成交时刻 + markout</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/lob-code-test/improve.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">质疑与改进</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-5" aria-controls="quarto-sidebar-section-5" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-5-label">5 · TWAP 母单识别</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-5" aria-labelledby="quarto-sidebar-section-5-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/twap/index.html" class="sidebar-item-text sidebar-link active">
+ <span class="menu-text">主讲义</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/twap/followups.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">追问与实际用途</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/twap/engineering.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">代码、工程与自测</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+    </ul>
+    </div>
+</nav>
+<div id="quarto-sidebar-glass" class="quarto-sidebar-collapse-item" data-bs-toggle="collapse" data-bs-target=".quarto-sidebar-collapse-item"></div>
+<!-- margin-sidebar -->
+    <div id="quarto-margin-sidebar" class="sidebar margin-sidebar">
+        <nav id="TOC" role="doc-toc" aria-labelledby="toc-title" class="toc-active">
+    <h2 id="toc-title">本页目录</h2>
+   
+  <ul>
+  <li><a href="#题干和上一题的关系符号表" id="toc-题干和上一题的关系符号表" class="nav-link active" data-scroll-target="#题干和上一题的关系符号表">0 题干、和上一题的关系、符号表</a></li>
+  <li><a href="#第-40-题twap-是什么为什么有人用" id="toc-第-40-题twap-是什么为什么有人用" class="nav-link" data-scroll-target="#第-40-题twap-是什么为什么有人用">1 第 40 题：TWAP 是什么，为什么有人用</a></li>
+  <li><a href="#第-41-题为什么能认出来" id="toc-第-41-题为什么能认出来" class="nav-link" data-scroll-target="#第-41-题为什么能认出来">2 第 41 题：为什么能认出来</a></li>
+  <li><a href="#第-42-题为什么一张子单-一行这么关键" id="toc-第-42-题为什么一张子单-一行这么关键" class="nav-link" data-scroll-target="#第-42-题为什么一张子单-一行这么关键">3 第 42 题：为什么”一张子单 = 一行”这么关键</a></li>
+  <li><a href="#第-43-题怎样找最长的连续成交链" id="toc-第-43-题怎样找最长的连续成交链" class="nav-link" data-scroll-target="#第-43-题怎样找最长的连续成交链">4 第 43 题：怎样找最长的连续成交链</a>
+  <ul class="collapse">
+  <li><a href="#间隔已知图上的最长路径" id="toc-间隔已知图上的最长路径" class="nav-link" data-scroll-target="#间隔已知图上的最长路径">4.1 间隔已知：图上的最长路径</a></li>
+  <li><a href="#间隔未知每一对成交都当一次种子" id="toc-间隔未知每一对成交都当一次种子" class="nav-link" data-scroll-target="#间隔未知每一对成交都当一次种子">4.2 间隔未知：每一对成交都当一次”种子”</a></li>
+  <li><a href="#子单时间有抖动时" id="toc-子单时间有抖动时" class="nav-link" data-scroll-target="#子单时间有抖动时">4.3 子单时间有抖动时</a></li>
+  </ul></li>
+  <li><a href="#多长的链才不是巧合" id="toc-多长的链才不是巧合" class="nav-link" data-scroll-target="#多长的链才不是巧合">5 多长的链才不是巧合</a></li>
+  <li><a href="#第-44-题最早什么时候能判断-twap-已经结束" id="toc-第-44-题最早什么时候能判断-twap-已经结束" class="nav-link" data-scroll-target="#第-44-题最早什么时候能判断-twap-已经结束">6 第 44 题：最早什么时候能判断 TWAP 已经结束</a></li>
+  <li><a href="#代码" id="toc-代码" class="nav-link" data-scroll-target="#代码">7 代码</a>
+  <ul class="collapse">
+  <li><a href="#考场版" id="toc-考场版" class="nav-link" data-scroll-target="#考场版">7.1 考场版</a></li>
+  <li><a href="#讲义里用的完整实现" id="toc-讲义里用的完整实现" class="nav-link" data-scroll-target="#讲义里用的完整实现">7.2 讲义里用的完整实现</a></li>
+  </ul></li>
+  <li><a href="#面试时一分钟的回答" id="toc-面试时一分钟的回答" class="nav-link" data-scroll-target="#面试时一分钟的回答">8 面试时一分钟的回答</a></li>
+  </ul>
+</nav>
+    </div>
+<!-- main -->
+<main class="content" id="quarto-document-content" tabindex="-1">
+
+<header id="title-block-header" class="quarto-title-block default"><nav class="quarto-page-breadcrumbs quarto-title-breadcrumbs d-none d-lg-block" aria-label="路径"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="../../problems/twap/index.html">5 · TWAP 母单识别</a></li><li class="breadcrumb-item"><a href="../../problems/twap/index.html">主讲义</a></li></ol></nav>
+<div class="quarto-title">
+<h1 class="title">从匿名成交里识别 TWAP 母单</h1>
+<p class="subtitle lead">主讲义：TWAP 是什么、为什么能被认出来、分组后找最长等间隔链、多长才不是巧合、最早什么时候能判断结束</p>
+</div>
+
+
+
+<div class="quarto-title-meta">
+
+    
+  
+    
+  </div>
+  
+
+
+</header>
+
+
+<section id="题干和上一题的关系符号表" class="level2">
+<h2 class="anchored" data-anchor-id="题干和上一题的关系符号表">0 题干、和上一题的关系、符号表</h2>
+<p>这道题接在<a href="../../problems/lob-code-test/index.html">订单簿 code test</a> 后面。面试官先给了一份数据：</p>
+<blockquote class="blockquote">
+<p>“And it has timestamp, side, so buy or sell, price, and quantity. Okay, so the status of the trades. And then have you ever heard of what are called TWAP algorithms?”（第 40 题）</p>
+</blockquote>
+<p>然后是完整的题干：</p>
+<blockquote class="blockquote">
+<p>“So you have a set of trades, and you want to detect all the instances of someone trading with a TWAP algorithm. So you want to find the metadata of quantity per trade, time interval between trades, and number of trades. So, like they broke up this parent order into a bunch of child orders, and you have all these anonymous trades. You want to detect the parent orders. How do you approach this?”（第 41 题）</p>
+<p>他举的例子：“Starting at a specific time, 20 buys every 6.5 seconds.”（结合后面的澄清：从某个时刻开始，每 6.5 秒买 20 手。）</p>
+</blockquote>
+<p><strong>和上一题的关系。</strong> 上一题只有订单更新，要从”哪张挂单消失了”去<strong>推测</strong>哪里发生了成交。这一题成交本身是已知的（时间、方向、价格、数量），未知的是<strong>哪些成交属于同一张母单</strong>。</p>
+<p><strong>你当时先问的问题（第 42 题）</strong>，这一问直接决定了做法：</p>
+<blockquote class="blockquote">
+<p>你：“Is one child order corresponding to the one trade in the data, like one line, one row?”</p>
+<p>面试官：“Yeah, so each time they have a new child order they want to execute, they just send a market order immediately, so you would see a trade.”</p>
+<p>你：“Okay. So one child order is one trade?” 面试官：“Yes.”</p>
+</blockquote>
+<p><strong>还值得问清的几件事：</strong></p>
+<ol type="1">
+<li>间隔是严格固定的，还是有随机抖动？（决定容差怎么设，第 4 节）</li>
+<li>同一张母单的每笔数量都一样吗？（题目说要找 “quantity per trade”，默认一样）</li>
+<li>是事后把全天的母单都找出来，还是实时尽早发现、尽早判断结束？（第 6 节）</li>
+<li>不同母单会不会重叠、甚至同方向同数量？（第 4 节）</li>
+<li>背景成交大概多密、每笔多大？（决定多长的链才不是巧合，第 5 节）</li>
+</ol>
+<p><strong>符号表。</strong></p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>符号</th>
+<th>是什么</th>
+<th>在面试官的例子里</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><span class="math inline">t_i,\ s_i,\ q_i</span></td>
+<td>第 <span class="math inline">i</span> 笔成交的时间（秒）、方向（+1 买方主动，−1 卖方主动）、数量（手）</td>
+<td></td>
+</tr>
+<tr class="even">
+<td>母单 <span class="math inline">(s,q,\Delta,t_0,m)</span></td>
+<td>方向、每笔数量、间隔、开始时间、子单笔数</td>
+<td><span class="math inline">(+1, 20, 6.5, t_0, m)</span></td>
+</tr>
+<tr class="odd">
+<td>组</td>
+<td>方向和数量都相同的成交放在一起</td>
+<td>“买方、20 手”这一组</td>
+</tr>
+<tr class="even">
+<td><span class="math inline">\varepsilon</span></td>
+<td>容差：相邻两笔的间隔允许偏离 <span class="math inline">\Delta</span> 多少</td>
+<td>没有抖动时取 0.05 秒</td>
+</tr>
+<tr class="odd">
+<td><span class="math inline">\lambda</span></td>
+<td>某一组里背景成交的到达速率（每秒几笔）</td>
+<td></td>
+</tr>
+<tr class="even">
+<td><span class="math inline">m_{\min}</span></td>
+<td>至少多长的链才认为不是巧合</td>
+<td></td>
+</tr>
+</tbody>
+</table>
+<div class="callout callout-style-default callout-tip callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">提示</span>30 秒答案
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p>TWAP 母单留下三个指纹：<strong>方向相同、每笔数量相同、时间等间隔</strong>。既然一张子单就是一行，先按（方向，数量）把成交分组，母单的子单一定全在同一组里。在每一组里，任取两笔成交，它们的时间差就是一个候选间隔，从后一笔往后按这个间隔一笔一笔地接（允许 <span class="math inline">\pm\varepsilon</span> 的误差），接到接不上为止，得到一条等间隔链。间隔已知时，这就是一张”时间差约等于 <span class="math inline">\Delta</span> 就连边”的有向无环图上的最长路径，按时间顺序做动态规划即可。链要足够长才不是巧合：背景速率 <span class="math inline">\lambda</span> 下，碰巧接上一笔的概率约 <span class="math inline">2\varepsilon\lambda</span>，长度 <span class="math inline">m</span> 的假链期望个数约为 <span class="math inline">n\cdot(2\varepsilon\lambda)^{m-1}</span> 再乘上试过的间隔个数。实时判断结束时，最早也要等到”该来的下一笔”没来，也就是 <span class="math inline">t_{\text{last}}+\Delta+\varepsilon</span>。在此之前，“计划 4 笔已完成”和”计划 5 笔还差 1 笔”的历史完全一样。</p>
+</div>
+</div>
+</section>
+<section id="第-40-题twap-是什么为什么有人用" class="level2">
+<h2 class="anchored" data-anchor-id="第-40-题twap-是什么为什么有人用">1 第 40 题：TWAP 是什么，为什么有人用</h2>
+<p><strong>TWAP</strong> 是 time-weighted average price（时间加权平均价）的缩写。一个人要买一大笔，比如 600 手，如果一次性用市价单买，会把卖一、卖二、卖三一路吃上去，越买越贵（这叫<strong>市场冲击</strong>，第 4 题里看到过：卖一常常只有几十手）。TWAP 算法的做法是把这张<strong>母单</strong>（parent order）拆成很多张小的<strong>子单</strong>（child order），按时间均匀地执行：每 6.5 秒买 20 手，30 次买完，大约 3 分钟。</p>
+<ul>
+<li><strong>好处</strong>：每次只买一点，冲击小；成交均价接近这段时间市场的平均价格，这个平均价就叫 TWAP 基准，交易员拿它来评估执行质量。</li>
+<li><strong>代价</strong>：这 3 分钟里价格可能朝不利方向走（时间风险）；而且行为非常规律，规律就会被别人认出来，这正是这道题。</li>
+<li><strong>相关的算法</strong>：VWAP（按成交量加权，交易多的时段多买）、POV（每笔跟随市场成交量的一个固定比例）。它们的子单大小不固定，更难认，见<a href="../../problems/twap/followups.html#others">追问</a>。</li>
+</ul>
+</section>
+<section id="第-41-题为什么能认出来" class="level2">
+<h2 class="anchored" data-anchor-id="第-41-题为什么能认出来">2 第 41 题：为什么能认出来</h2>
+<p>先看一张模拟的成交流。背景成交按第 4 题真实数据的节奏生成：平均每秒 0.3 笔，方向随机，每笔数量按真实的分布抽（一半是 1 手，20 手只占约 0.4%）。再混进三张母单：</p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb1"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"母单"</span>, <span class="st">"方向"</span>, <span class="st">"每笔数量"</span>, <span class="st">"间隔（秒）"</span>, <span class="st">"笔数"</span>, <span class="st">"开始（秒）"</span>],</span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a>         [[i, <span class="st">"买"</span> <span class="cf">if</span> p[<span class="st">"side"</span>] <span class="op">&gt;</span> <span class="dv">0</span> <span class="cf">else</span> <span class="st">"卖"</span>, p[<span class="st">"q"</span>], p[<span class="st">"dt"</span>], p[<span class="st">"m"</span>], p[<span class="st">"t0"</span>]] <span class="cf">for</span> i, p <span class="kw">in</span> <span class="bu">enumerate</span>(PARENTS)], align<span class="op">=</span>[<span class="st">"c"</span>] <span class="op">*</span> <span class="dv">6</span>)</span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"整张成交流一共 </span><span class="sc">{</span><span class="bu">len</span>(TAPE)<span class="sc">:,}</span><span class="ss"> 笔，其中母单的子单 </span><span class="sc">{</span><span class="bu">int</span>((TAPE.parent <span class="op">&gt;=</span> <span class="dv">0</span>).<span class="bu">sum</span>())<span class="sc">}</span><span class="ss"> 笔。"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: center;">母单</th>
+<th style="text-align: center;">方向</th>
+<th style="text-align: center;">每笔数量</th>
+<th style="text-align: center;">间隔（秒）</th>
+<th style="text-align: center;">笔数</th>
+<th style="text-align: center;">开始（秒）</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: center;">0</td>
+<td style="text-align: center;">买</td>
+<td style="text-align: center;">20</td>
+<td style="text-align: center;">6.5</td>
+<td style="text-align: center;">30</td>
+<td style="text-align: center;">300</td>
+</tr>
+<tr class="even">
+<td style="text-align: center;">1</td>
+<td style="text-align: center;">卖</td>
+<td style="text-align: center;">5</td>
+<td style="text-align: center;">10.0</td>
+<td style="text-align: center;">40</td>
+<td style="text-align: center;">1500</td>
+</tr>
+<tr class="odd">
+<td style="text-align: center;">2</td>
+<td style="text-align: center;">买</td>
+<td style="text-align: center;">1</td>
+<td style="text-align: center;">4.0</td>
+<td style="text-align: center;">60</td>
+<td style="text-align: center;">2200</td>
+</tr>
+</tbody>
+</table>
+<p>整张成交流一共 1,167 笔，其中母单的子单 130 笔。</p>
+<div id="cell-fig-raster" class="cell" data-execution_count="3">
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb2"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a>fig, axs <span class="op">=</span> plt.subplots(<span class="dv">2</span>, <span class="dv">1</span>, figsize<span class="op">=</span>(<span class="dv">10</span>, <span class="fl">5.6</span>), layout<span class="op">=</span><span class="st">"constrained"</span>, sharex<span class="op">=</span><span class="va">True</span>)</span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a>ax <span class="op">=</span> axs[<span class="dv">0</span>]</span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> side, c <span class="kw">in</span> [(<span class="dv">1</span>, ps.BLUE), (<span class="op">-</span><span class="dv">1</span>, ps.ORANGE)]:</span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a>    g <span class="op">=</span> TAPE[TAPE.side <span class="op">==</span> side]</span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a>    ax.scatter(g.t, side <span class="op">*</span> np.log2(g.qty <span class="op">+</span> <span class="dv">1</span>), s<span class="op">=</span><span class="dv">4</span>, color<span class="op">=</span>c, alpha<span class="op">=</span><span class="fl">0.7</span>, lw<span class="op">=</span><span class="dv">0</span>, label<span class="op">=</span><span class="st">"买方主动"</span> <span class="cf">if</span> side <span class="op">&gt;</span> <span class="dv">0</span> <span class="cf">else</span> <span class="st">"卖方主动"</span>)</span>
+<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a>ax.set_ylabel(<span class="st">"± log₂(数量 + 1)"</span>)<span class="op">;</span> ax.legend(loc<span class="op">=</span><span class="st">"upper right"</span>, fontsize<span class="op">=</span><span class="dv">9</span>, markerscale<span class="op">=</span><span class="dv">3</span>)</span>
+<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a>ax <span class="op">=</span> axs[<span class="dv">1</span>]</span>
+<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> (side, q), y, c <span class="kw">in</span> [((<span class="dv">1</span>, <span class="dv">20</span>), <span class="dv">1</span>, ps.BLUE), ((<span class="op">-</span><span class="dv">1</span>, <span class="dv">5</span>), <span class="dv">0</span>, ps.ORANGE)]:</span>
+<span id="cb2-9"><a href="#cb2-9" aria-hidden="true" tabindex="-1"></a>    g <span class="op">=</span> TAPE[(TAPE.side <span class="op">==</span> side) <span class="op">&amp;</span> (TAPE.qty <span class="op">==</span> q)]</span>
+<span id="cb2-10"><a href="#cb2-10" aria-hidden="true" tabindex="-1"></a>    child <span class="op">=</span> g.parent <span class="op">&gt;=</span> <span class="dv">0</span></span>
+<span id="cb2-11"><a href="#cb2-11" aria-hidden="true" tabindex="-1"></a>    ax.scatter(g.t[<span class="op">~</span>child], np.full((<span class="op">~</span>child).<span class="bu">sum</span>(), y), s<span class="op">=</span><span class="dv">18</span>, color<span class="op">=</span>ps.EDGE, marker<span class="op">=</span><span class="st">"|"</span>)</span>
+<span id="cb2-12"><a href="#cb2-12" aria-hidden="true" tabindex="-1"></a>    ax.scatter(g.t[child], np.full(child.<span class="bu">sum</span>(), y), s<span class="op">=</span><span class="dv">40</span>, color<span class="op">=</span>c, marker<span class="op">=</span><span class="st">"|"</span>, lw<span class="op">=</span><span class="fl">1.6</span>)</span>
+<span id="cb2-13"><a href="#cb2-13" aria-hidden="true" tabindex="-1"></a>ax.set_yticks([<span class="dv">1</span>, <span class="dv">0</span>], [<span class="st">"买方 20 手"</span>, <span class="st">"卖方 5 手"</span>])<span class="op">;</span> ax.set_ylim(<span class="op">-</span><span class="fl">0.6</span>, <span class="fl">1.6</span>)<span class="op">;</span> ax.grid(axis<span class="op">=</span><span class="st">"y"</span>, visible<span class="op">=</span><span class="va">False</span>)</span>
+<span id="cb2-14"><a href="#cb2-14" aria-hidden="true" tabindex="-1"></a>ax.set_xlabel(<span class="st">"时间（秒）"</span>)</span>
+<span id="cb2-15"><a href="#cb2-15" aria-hidden="true" tabindex="-1"></a>plt.show()</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="cell-output cell-output-display">
+<div id="fig-raster" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-raster-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<img src="index_files/figure-html/fig-raster-output-1.png" width="1112" height="628" class="figure-img">
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-raster-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+图&nbsp;1: 上：整张成交流，每个点一笔成交（横轴时间，纵轴数量取对数；买在上半、卖在下半）。下：只看两组（买方 20 手、卖方 5 手），橙蓝色是母单的子单，灰色是同组的背景成交。
+</figcaption>
+</figure>
+</div>
+</div>
+</div>
+<p>上图里背景成交有上千笔。仔细看能发现几段特别密的水平线：同一个数量的成交在一段时间里异常集中，这正是母单留下的痕迹。但光看这张图，说不出间隔是多少、从哪开始到哪结束、有几张母单。下图只保留两组，规律就清楚了。TWAP 的子单有三个共同点，背景成交一个都没有：</p>
+<ol type="1">
+<li><strong>方向相同</strong>：一张母单要么全是买，要么全是卖。</li>
+<li><strong>每笔数量相同</strong>：都是 20 手。背景里 20 手的成交很少，这本身就是很强的”指纹”。</li>
+<li><strong>时间等间隔</strong>：0、6.5、13、19.5……</li>
+</ol>
+<p>所以思路是两步：<strong>先按（方向，数量）分组</strong>，把”指纹”相同的放在一起；<strong>再在每组里找时间上的等差数列</strong>。第一步把问题缩小了几百倍：买方 20 手这一组里，背景成交一小时只有个位数。</p>
+<p><strong>间隔未知时，可以先看两两时间差。</strong> 一组里任意两笔成交的时间差，如果有一张间隔 6.5 秒的母单，6.5、13、19.5……这些值会特别多：</p>
+<div id="cell-fig-lags" class="cell" data-execution_count="4">
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb3"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a>fig, axs <span class="op">=</span> plt.subplots(<span class="dv">1</span>, <span class="dv">2</span>, figsize<span class="op">=</span>(<span class="dv">10</span>, <span class="fl">2.9</span>), layout<span class="op">=</span><span class="st">"constrained"</span>)</span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> ax, (side, q, title) <span class="kw">in</span> <span class="bu">zip</span>(axs, [(<span class="dv">1</span>, <span class="dv">20</span>, <span class="st">"买方 20 手"</span>), (<span class="dv">1</span>, <span class="dv">1</span>, <span class="st">"买方 1 手"</span>)]):</span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a>    t <span class="op">=</span> TAPE[(TAPE.side <span class="op">==</span> side) <span class="op">&amp;</span> (TAPE.qty <span class="op">==</span> q)].t.to_numpy()</span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a>    lags <span class="op">=</span> tw.pair_lags(t, <span class="dv">60</span>)</span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a>    ax.hist(lags, bins<span class="op">=</span>np.arange(<span class="dv">0</span>, <span class="fl">60.1</span>, <span class="fl">0.1</span>), color<span class="op">=</span>ps.FILL, edgecolor<span class="op">=</span>ps.FILL)</span>
+<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a>    ax.set_title(title, fontsize<span class="op">=</span><span class="dv">11</span>)<span class="op">;</span> ax.set_xlabel(<span class="st">"两笔成交的时间差（秒）"</span>)</span>
+<span id="cb3-7"><a href="#cb3-7" aria-hidden="true" tabindex="-1"></a>axs[<span class="dv">0</span>].set_ylabel(<span class="st">"对数"</span>)</span>
+<span id="cb3-8"><a href="#cb3-8" aria-hidden="true" tabindex="-1"></a>plt.show()</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="cell-output cell-output-display">
+<div id="fig-lags" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-lags-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<img src="index_files/figure-html/fig-lags-output-1.png" width="1112" height="331" class="figure-img">
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-lags-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+图&nbsp;2: 两组里所有两两时间差（60 秒以内）的分布。买方 20 手这组在 6.5 秒的整数倍上出现尖峰；买方 1 手这组背景很多，4 秒的尖峰也看得出来，但没那么突出。
+</figcaption>
+</figure>
+</div>
+</div>
+</div>
+<p>这个直方图适合用来<strong>猜</strong>间隔，但不能直接拿来下结论：真实成交是扎堆的，两阵爆发之间的距离也会制造尖峰（<a href="../../problems/twap/followups.html#real">追问第 1 节</a>在真实数据上看到了这个陷阱）。所以下面用一个更直接的办法：直接把链找出来，再看它够不够长。</p>
+</section>
+<section id="第-42-题为什么一张子单-一行这么关键" class="level2">
+<h2 class="anchored" data-anchor-id="第-42-题为什么一张子单-一行这么关键">3 第 42 题：为什么”一张子单 = 一行”这么关键</h2>
+<p>如果一张 20 手的市价单同时吃掉了卖一上两张挂单（8 手和 12 手），交易所往往会报<strong>两笔</strong>成交：8 手和 12 手，时间戳相同。这时按”数量 = 20”去筛，这张子单就漏掉了；按 8 手或 12 手分组也不行，因为每次拆法不同。下面模拟这种情况：每张子单随机拆成 1 到 3 笔，时间戳相同。</p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb4"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a>rng2 <span class="op">=</span> np.random.default_rng(<span class="dv">5</span>)</span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a>rows <span class="op">=</span> []</span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> _, r <span class="kw">in</span> TAPE.iterrows():</span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> r.parent <span class="op">&gt;=</span> <span class="dv">0</span> <span class="kw">and</span> r.qty <span class="op">&gt;</span> <span class="dv">1</span>:</span>
+<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a>        k <span class="op">=</span> rng2.integers(<span class="dv">1</span>, <span class="bu">min</span>(<span class="dv">3</span>, <span class="bu">int</span>(r.qty)) <span class="op">+</span> <span class="dv">1</span>)</span>
+<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a>        cuts <span class="op">=</span> np.sort(rng2.choice(np.arange(<span class="dv">1</span>, <span class="bu">int</span>(r.qty)), k <span class="op">-</span> <span class="dv">1</span>, replace<span class="op">=</span><span class="va">False</span>)) <span class="cf">if</span> k <span class="op">&gt;</span> <span class="dv">1</span> <span class="cf">else</span> []</span>
+<span id="cb4-7"><a href="#cb4-7" aria-hidden="true" tabindex="-1"></a>        parts <span class="op">=</span> np.diff(np.r_[<span class="dv">0</span>, cuts, <span class="bu">int</span>(r.qty)])</span>
+<span id="cb4-8"><a href="#cb4-8" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> q <span class="kw">in</span> parts:</span>
+<span id="cb4-9"><a href="#cb4-9" aria-hidden="true" tabindex="-1"></a>            rows.append([r.t, r.side, r.price, <span class="bu">int</span>(q), r.parent])</span>
+<span id="cb4-10"><a href="#cb4-10" aria-hidden="true" tabindex="-1"></a>    <span class="cf">else</span>:</span>
+<span id="cb4-11"><a href="#cb4-11" aria-hidden="true" tabindex="-1"></a>        rows.append([r.t, r.side, r.price, <span class="bu">int</span>(r.qty), r.parent])</span>
+<span id="cb4-12"><a href="#cb4-12" aria-hidden="true" tabindex="-1"></a>SPLIT <span class="op">=</span> pd.DataFrame(rows, columns<span class="op">=</span>[<span class="st">"t"</span>, <span class="st">"side"</span>, <span class="st">"price"</span>, <span class="st">"qty"</span>, <span class="st">"parent"</span>])</span>
+<span id="cb4-13"><a href="#cb4-13" aria-hidden="true" tabindex="-1"></a>det_raw <span class="op">=</span> tw.detect(SPLIT, tol<span class="op">=</span><span class="fl">0.05</span>, m_min<span class="op">=</span><span class="dv">6</span>)</span>
+<span id="cb4-14"><a href="#cb4-14" aria-hidden="true" tabindex="-1"></a>AGG <span class="op">=</span> SPLIT.groupby([<span class="st">"t"</span>, <span class="st">"side"</span>], as_index<span class="op">=</span><span class="va">False</span>).agg(price<span class="op">=</span>(<span class="st">"price"</span>, <span class="st">"first"</span>), qty<span class="op">=</span>(<span class="st">"qty"</span>, <span class="st">"sum"</span>), parent<span class="op">=</span>(<span class="st">"parent"</span>, <span class="st">"max"</span>))</span>
+<span id="cb4-15"><a href="#cb4-15" aria-hidden="true" tabindex="-1"></a>det_agg <span class="op">=</span> tw.detect(AGG, tol<span class="op">=</span><span class="fl">0.05</span>, m_min<span class="op">=</span><span class="dv">6</span>)</span>
+<span id="cb4-16"><a href="#cb4-16" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> per_parent(det, tape):</span>
+<span id="cb4-17"><a href="#cb4-17" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> [<span class="ss">f"</span><span class="sc">{</span>v<span class="sc">:.0%}</span><span class="ss">"</span> <span class="cf">for</span> v <span class="kw">in</span> tw.score(det, tape)[<span class="dv">2</span>].values()]</span>
+<span id="cb4-18"><a href="#cb4-18" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"做法"</span>, <span class="st">"母单 0（买 20 手）"</span>, <span class="st">"母单 1（卖 5 手）"</span>, <span class="st">"母单 2（买 1 手）"</span>],</span>
+<span id="cb4-19"><a href="#cb4-19" aria-hidden="true" tabindex="-1"></a>         [[<span class="st">"拆开的成交直接分组"</span>, <span class="op">*</span>per_parent(det_raw, SPLIT)],</span>
+<span id="cb4-20"><a href="#cb4-20" aria-hidden="true" tabindex="-1"></a>          [<span class="st">"先把同一时间戳、同一方向的成交加起来，再分组"</span>, <span class="op">*</span>per_parent(det_agg, AGG)]])</span>
+<span id="cb4-21"><a href="#cb4-21" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="st">"表里是每张母单有多少比例的子单被找回来。"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: left;">做法</th>
+<th style="text-align: right;">母单 0（买 20 手）</th>
+<th style="text-align: right;">母单 1（卖 5 手）</th>
+<th style="text-align: right;">母单 2（买 1 手）</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">拆开的成交直接分组</td>
+<td style="text-align: right;">0%</td>
+<td style="text-align: right;">7%</td>
+<td style="text-align: right;">100%</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">先把同一时间戳、同一方向的成交加起来，再分组</td>
+<td style="text-align: right;">100%</td>
+<td style="text-align: right;">100%</td>
+<td style="text-align: right;">100%</td>
+</tr>
+</tbody>
+</table>
+<p>表里是每张母单有多少比例的子单被找回来。</p>
+<p>直接分组时，前两张母单基本找不回来（1 手的子单拆不开，不受影响）。先把同一时间戳、同一方向的成交加总，就还原成了”一张子单 = 一行”。第 4 题推断成交时做的正是这一步：同一微秒、同一方向的队首删除合成一笔主动单。</p>
+<p>面试官确认了”一张子单 = 一行”，所以可以直接从成交行找规律。但说出这个前提、以及前提不成立时怎么补救，正是这一问想看到的。还有更难的情况：子单是限价单，分好几次成交，时间也不一样。那时就只能放宽到”一段时间内同方向的累计量”，见<a href="../../problems/twap/followups.html#others">追问</a>。</p>
+</section>
+<section id="第-43-题怎样找最长的连续成交链" class="level2">
+<h2 class="anchored" data-anchor-id="第-43-题怎样找最长的连续成交链">4 第 43 题：怎样找最长的连续成交链</h2>
+<section id="间隔已知图上的最长路径" class="level3">
+<h3 class="anchored" data-anchor-id="间隔已知图上的最长路径">4.1 间隔已知：图上的最长路径</h3>
+<p>先假设间隔 <span class="math inline">\Delta</span> 已知。在某一组（比如买方 20 手）里：</p>
+<ul>
+<li><strong>每笔成交是一个点。</strong></li>
+<li><strong>如果 <span class="math inline">t_j-t_i</span> 落在 <span class="math inline">[\Delta-\varepsilon,\ \Delta+\varepsilon]</span> 里，就从 <span class="math inline">i</span> 向 <span class="math inline">j</span> 连一条边。</strong> 边总是从早指向晚，所以不可能绕回来，这是一张<strong>有向无环图</strong>（和<a href="../../problems/topo-sort/index.html">第 2 题</a>一样）。</li>
+<li><strong>一张母单就是图上的一条路径</strong>：<span class="math inline">t_0\to t_0+\Delta\to t_0+2\Delta\to\cdots</span>。要找的是<strong>最长路径</strong>。</li>
+</ul>
+<p>有向无环图上的最长路径，按时间顺序（这本身就是一个拓扑顺序）做动态规划：</p>
+<p><span class="math display">L[j]=1+\max_{i\to j}L[i]\qquad(\text{没有前驱时 }L[j]=1)</span></p>
+<p><span class="math inline">L[j]</span> 是”以第 <span class="math inline">j</span> 笔结尾的最长链有几笔”。顺便记下取到最大值的前驱 <span class="math inline">\text{prev}[j]</span>，最后从 <span class="math inline">L</span> 最大的点沿 prev 往回走，就得到整条链。</p>
+<p><strong>手算一个小例子。</strong> 某组里有 8 笔成交，<span class="math inline">\Delta=6.5</span>，<span class="math inline">\varepsilon=0.1</span>：</p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb5"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a>t_ex <span class="op">=</span> np.array([<span class="fl">0.0</span>, <span class="fl">3.1</span>, <span class="fl">6.5</span>, <span class="fl">9.0</span>, <span class="fl">13.0</span>, <span class="fl">15.2</span>, <span class="fl">19.5</span>, <span class="fl">26.0</span>])</span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a>L, prev <span class="op">=</span> tw.longest_chain_fixed_dt(t_ex, <span class="fl">6.5</span>, <span class="fl">0.1</span>)</span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a>rows <span class="op">=</span> []</span>
+<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> j <span class="kw">in</span> <span class="bu">range</span>(<span class="bu">len</span>(t_ex)):</span>
+<span id="cb5-5"><a href="#cb5-5" aria-hidden="true" tabindex="-1"></a>    lo, hi <span class="op">=</span> t_ex[j] <span class="op">-</span> <span class="fl">6.6</span>, t_ex[j] <span class="op">-</span> <span class="fl">6.4</span></span>
+<span id="cb5-6"><a href="#cb5-6" aria-hidden="true" tabindex="-1"></a>    pre <span class="op">=</span> [i <span class="cf">for</span> i <span class="kw">in</span> <span class="bu">range</span>(<span class="bu">len</span>(t_ex)) <span class="cf">if</span> lo <span class="op">&lt;=</span> t_ex[i] <span class="op">&lt;=</span> hi]</span>
+<span id="cb5-7"><a href="#cb5-7" aria-hidden="true" tabindex="-1"></a>    rows.append([j, <span class="ss">f"</span><span class="sc">{</span>t_ex[j]<span class="sc">:.1f}</span><span class="ss">"</span>, <span class="ss">f"[</span><span class="sc">{</span>lo<span class="sc">:.1f}</span><span class="ss">, </span><span class="sc">{</span>hi<span class="sc">:.1f}</span><span class="ss">]"</span>, <span class="st">", "</span>.join(<span class="ss">f"</span><span class="sc">{</span>i<span class="sc">}</span><span class="ss">（</span><span class="sc">{</span>t_ex[i]<span class="sc">:.1f}</span><span class="ss">）"</span> <span class="cf">for</span> i <span class="kw">in</span> pre) <span class="kw">or</span> <span class="st">"无"</span>, L[j], prev[j] <span class="cf">if</span> prev[j] <span class="op">&gt;=</span> <span class="dv">0</span> <span class="cf">else</span> <span class="st">"—"</span>])</span>
+<span id="cb5-8"><a href="#cb5-8" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"j"</span>, <span class="st">"t_j"</span>, <span class="st">"前驱必须落在"</span>, <span class="st">"落在里面的成交"</span>, <span class="st">"L[j]"</span>, <span class="st">"prev[j]"</span>], rows, align<span class="op">=</span>[<span class="st">"c"</span>, <span class="st">"r"</span>, <span class="st">"c"</span>, <span class="st">"l"</span>, <span class="st">"c"</span>, <span class="st">"c"</span>])</span>
+<span id="cb5-9"><a href="#cb5-9" aria-hidden="true" tabindex="-1"></a>chain <span class="op">=</span> tw.backtrack(prev, <span class="bu">int</span>(L.argmax()))</span>
+<span id="cb5-10"><a href="#cb5-10" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"最长链：</span><span class="sc">{</span><span class="st">' → '</span><span class="sc">.</span>join(<span class="ss">f'</span><span class="sc">{</span>t_ex[i]<span class="sc">:.1f}</span><span class="ss">'</span> <span class="cf">for</span> i <span class="kw">in</span> chain)<span class="sc">}</span><span class="ss">，共 </span><span class="sc">{</span><span class="bu">len</span>(chain)<span class="sc">}</span><span class="ss"> 笔。3.1、9.0、15.2 这三笔是背景成交：它们之间也差了 5.9、6.2，但不在 6.5 ± 0.1 里，连不上。"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: center;">j</th>
+<th style="text-align: right;">t_j</th>
+<th style="text-align: center;">前驱必须落在</th>
+<th style="text-align: left;">落在里面的成交</th>
+<th style="text-align: center;">L[j]</th>
+<th style="text-align: center;">prev[j]</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: center;">0</td>
+<td style="text-align: right;">0.0</td>
+<td style="text-align: center;">[-6.6, -6.4]</td>
+<td style="text-align: left;">无</td>
+<td style="text-align: center;">1</td>
+<td style="text-align: center;">—</td>
+</tr>
+<tr class="even">
+<td style="text-align: center;">1</td>
+<td style="text-align: right;">3.1</td>
+<td style="text-align: center;">[-3.5, -3.3]</td>
+<td style="text-align: left;">无</td>
+<td style="text-align: center;">1</td>
+<td style="text-align: center;">—</td>
+</tr>
+<tr class="odd">
+<td style="text-align: center;">2</td>
+<td style="text-align: right;">6.5</td>
+<td style="text-align: center;">[-0.1, 0.1]</td>
+<td style="text-align: left;">0（0.0）</td>
+<td style="text-align: center;">2</td>
+<td style="text-align: center;">0</td>
+</tr>
+<tr class="even">
+<td style="text-align: center;">3</td>
+<td style="text-align: right;">9.0</td>
+<td style="text-align: center;">[2.4, 2.6]</td>
+<td style="text-align: left;">无</td>
+<td style="text-align: center;">1</td>
+<td style="text-align: center;">—</td>
+</tr>
+<tr class="odd">
+<td style="text-align: center;">4</td>
+<td style="text-align: right;">13.0</td>
+<td style="text-align: center;">[6.4, 6.6]</td>
+<td style="text-align: left;">2（6.5）</td>
+<td style="text-align: center;">3</td>
+<td style="text-align: center;">2</td>
+</tr>
+<tr class="even">
+<td style="text-align: center;">5</td>
+<td style="text-align: right;">15.2</td>
+<td style="text-align: center;">[8.6, 8.8]</td>
+<td style="text-align: left;">无</td>
+<td style="text-align: center;">1</td>
+<td style="text-align: center;">—</td>
+</tr>
+<tr class="odd">
+<td style="text-align: center;">6</td>
+<td style="text-align: right;">19.5</td>
+<td style="text-align: center;">[12.9, 13.1]</td>
+<td style="text-align: left;">4（13.0）</td>
+<td style="text-align: center;">4</td>
+<td style="text-align: center;">4</td>
+</tr>
+<tr class="even">
+<td style="text-align: center;">7</td>
+<td style="text-align: right;">26.0</td>
+<td style="text-align: center;">[19.4, 19.6]</td>
+<td style="text-align: left;">6（19.5）</td>
+<td style="text-align: center;">5</td>
+<td style="text-align: center;">6</td>
+</tr>
+</tbody>
+</table>
+<p>最长链：0.0 → 6.5 → 13.0 → 19.5 → 26.0，共 5 笔。3.1、9.0、15.2 这三笔是背景成交：它们之间也差了 5.9、6.2，但不在 6.5 ± 0.1 里，连不上。</p>
+<div id="cell-fig-dp" class="cell" data-execution_count="7">
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb6"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a>fig, ax <span class="op">=</span> plt.subplots(figsize<span class="op">=</span>(<span class="dv">9</span>, <span class="fl">2.4</span>), layout<span class="op">=</span><span class="st">"constrained"</span>)</span>
+<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> matplotlib.patches <span class="im">import</span> Arc</span>
+<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> j <span class="kw">in</span> <span class="bu">range</span>(<span class="bu">len</span>(t_ex)):</span>
+<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> i <span class="kw">in</span> <span class="bu">range</span>(j):</span>
+<span id="cb6-5"><a href="#cb6-5" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="bu">abs</span>(t_ex[j] <span class="op">-</span> t_ex[i] <span class="op">-</span> <span class="fl">6.5</span>) <span class="op">&lt;=</span> <span class="fl">0.1</span>:</span>
+<span id="cb6-6"><a href="#cb6-6" aria-hidden="true" tabindex="-1"></a>            on <span class="op">=</span> i <span class="kw">in</span> chain <span class="kw">and</span> j <span class="kw">in</span> chain</span>
+<span id="cb6-7"><a href="#cb6-7" aria-hidden="true" tabindex="-1"></a>            c <span class="op">=</span> (t_ex[i] <span class="op">+</span> t_ex[j]) <span class="op">/</span> <span class="dv">2</span><span class="op">;</span> w <span class="op">=</span> t_ex[j] <span class="op">-</span> t_ex[i]</span>
+<span id="cb6-8"><a href="#cb6-8" aria-hidden="true" tabindex="-1"></a>            ax.add_patch(Arc((c, <span class="dv">0</span>), w, w <span class="op">*</span> <span class="fl">0.45</span>, theta1<span class="op">=</span><span class="dv">0</span>, theta2<span class="op">=</span><span class="dv">180</span>, color<span class="op">=</span>ps.ORANGE <span class="cf">if</span> on <span class="cf">else</span> ps.EDGE, lw<span class="op">=</span><span class="fl">2.2</span> <span class="cf">if</span> on <span class="cf">else</span> <span class="dv">1</span>))</span>
+<span id="cb6-9"><a href="#cb6-9" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> i, x <span class="kw">in</span> <span class="bu">enumerate</span>(t_ex):</span>
+<span id="cb6-10"><a href="#cb6-10" aria-hidden="true" tabindex="-1"></a>    col <span class="op">=</span> ps.ORANGE <span class="cf">if</span> i <span class="kw">in</span> chain <span class="cf">else</span> ps.NODE</span>
+<span id="cb6-11"><a href="#cb6-11" aria-hidden="true" tabindex="-1"></a>    ax.plot(x, <span class="dv">0</span>, <span class="st">"o"</span>, ms<span class="op">=</span><span class="dv">13</span>, mfc<span class="op">=</span>col, mec<span class="op">=</span>ps.TEXT2 <span class="cf">if</span> col <span class="op">==</span> ps.NODE <span class="cf">else</span> col)</span>
+<span id="cb6-12"><a href="#cb6-12" aria-hidden="true" tabindex="-1"></a>    ax.text(x, <span class="op">-</span><span class="fl">0.55</span>, <span class="ss">f"</span><span class="sc">{</span>x<span class="sc">:.1f}</span><span class="ss">"</span>, ha<span class="op">=</span><span class="st">"center"</span>, fontsize<span class="op">=</span><span class="fl">9.5</span>, color<span class="op">=</span>ps.TEXT2)</span>
+<span id="cb6-13"><a href="#cb6-13" aria-hidden="true" tabindex="-1"></a>ax.set_ylim(<span class="op">-</span><span class="fl">0.9</span>, <span class="fl">2.0</span>)<span class="op">;</span> ax.set_xlim(<span class="op">-</span><span class="fl">1.5</span>, <span class="fl">27.5</span>)<span class="op">;</span> ax.axis(<span class="st">"off"</span>)</span>
+<span id="cb6-14"><a href="#cb6-14" aria-hidden="true" tabindex="-1"></a>plt.show()</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="cell-output cell-output-display">
+<div id="fig-dp" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-dp-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<img src="index_files/figure-html/fig-dp-output-1.png" width="1002" height="276" class="figure-img">
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-dp-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+图&nbsp;3: 同一个例子画成图：点是成交，弧线是”间隔约 6.5 秒”的边，橙色是最长路径。
+</figcaption>
+</figure>
+</div>
+</div>
+</div>
+<p><strong>复杂度。</strong> 成交按时间排好后，<span class="math inline">j</span> 的前驱只可能在 <span class="math inline">[t_j-\Delta-\varepsilon,\ t_j-\Delta+\varepsilon]</span> 这个窗口里，用二分查找定位，总共 <span class="math inline">O(n\log n)</span> 加上边数。</p>
+</section>
+<section id="间隔未知每一对成交都当一次种子" class="level3">
+<h3 class="anchored" data-anchor-id="间隔未知每一对成交都当一次种子">4.2 间隔未知：每一对成交都当一次”种子”</h3>
+<p>实际中 <span class="math inline">\Delta</span> 不知道。一个直接的办法：<strong>任取两笔成交 <span class="math inline">i&lt;j</span>，它们的时间差 <span class="math inline">b=t_j-t_i</span> 就是一个候选间隔</strong>，从 <span class="math inline">j</span> 出发，在”上一笔 <span class="math inline">+\,b</span>“附近（<span class="math inline">\pm\varepsilon</span>）找下一笔，一直接到接不上为止。</p>
+<ul>
+<li>这相当于把所有出现过的间隔都试一遍，每个间隔下做一次 4.1 的延伸，只是只从可能的起点出发。</li>
+<li><strong>只从真正的起点出发</strong>：如果 <span class="math inline">i</span> 往前 <span class="math inline">b</span> 的地方还有一笔，说明 <span class="math inline">i</span> 不是链的起点，从它开始只会得到一条更短的后缀，跳过。</li>
+<li><strong>多张母单一起找</strong>：把所有长度 <span class="math inline">\ge m_{\min}</span> 的链按长度从长到短排，依次接受，和已接受的链共用成交的就丢掉（“剥洋葱”）。两张同方向、同数量、同间隔但起点错开的母单，只要错开超过 <span class="math inline">\varepsilon</span>，就是两条互不相交的链，会被分别找出来（测试里专门验证了这一点）。</li>
+<li><strong>复杂度</strong>：每笔成交和它后面 maxlag 秒内的 <span class="math inline">k</span> 笔配对，每条链延伸 <span class="math inline">m</span> 步，约 <span class="math inline">O(n\,k\,m\log n)</span>。分组以后每组的 <span class="math inline">n</span> 和 <span class="math inline">k</span> 都很小，所以很快。</li>
+</ul>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb7"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a>det <span class="op">=</span> tw.detect(TAPE, tol<span class="op">=</span><span class="fl">0.05</span>, m_min<span class="op">=</span><span class="dv">6</span>)</span>
+<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a>show <span class="op">=</span> det.drop(columns<span class="op">=</span><span class="st">"rows"</span>).copy()</span>
+<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a>show[<span class="st">"side"</span>] <span class="op">=</span> show.side.<span class="bu">map</span>({<span class="dv">1</span>: <span class="st">"买"</span>, <span class="op">-</span><span class="dv">1</span>: <span class="st">"卖"</span>})</span>
+<span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"方向"</span>, <span class="st">"每笔数量"</span>, <span class="st">"间隔（秒）"</span>, <span class="st">"笔数"</span>, <span class="st">"开始（秒）"</span>, <span class="st">"结束（秒）"</span>, <span class="st">"巧合的期望个数"</span>],</span>
+<span id="cb7-5"><a href="#cb7-5" aria-hidden="true" tabindex="-1"></a>         [[r.side, <span class="bu">int</span>(r.qty), <span class="ss">f"</span><span class="sc">{</span>r[<span class="st">'dt'</span>]<span class="sc">:.2f}</span><span class="ss">"</span>, <span class="bu">int</span>(r[<span class="st">'m'</span>]), <span class="ss">f"</span><span class="sc">{</span>r<span class="sc">.</span>start<span class="sc">:.1f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>r<span class="sc">.</span>end<span class="sc">:.1f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>r<span class="sc">.</span>surprise<span class="sc">:.1e}</span><span class="ss">"</span>] <span class="cf">for</span> _, r <span class="kw">in</span> show.iterrows()])</span>
+<span id="cb7-6"><a href="#cb7-6" aria-hidden="true" tabindex="-1"></a>rec, prec, per <span class="op">=</span> tw.score(det, TAPE)</span>
+<span id="cb7-7"><a href="#cb7-7" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"三张母单的参数（方向、每笔数量、间隔、笔数、开始时间）全部准确还原；召回率 </span><span class="sc">{</span>rec<span class="sc">:.0%}</span><span class="ss">，精确率 </span><span class="sc">{</span>prec<span class="sc">:.0%}</span><span class="ss">。"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 14%">
+<col style="width: 14%">
+<col style="width: 14%">
+<col style="width: 14%">
+<col style="width: 14%">
+<col style="width: 14%">
+<col style="width: 14%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">方向</th>
+<th style="text-align: right;">每笔数量</th>
+<th style="text-align: right;">间隔（秒）</th>
+<th style="text-align: right;">笔数</th>
+<th style="text-align: right;">开始（秒）</th>
+<th style="text-align: right;">结束（秒）</th>
+<th style="text-align: right;">巧合的期望个数</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">卖</td>
+<td style="text-align: right;">5</td>
+<td style="text-align: right;">10.00</td>
+<td style="text-align: right;">40</td>
+<td style="text-align: right;">1500.0</td>
+<td style="text-align: right;">1890.0</td>
+<td style="text-align: right;">3.9e-118</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">买</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">4.00</td>
+<td style="text-align: right;">60</td>
+<td style="text-align: right;">2200.0</td>
+<td style="text-align: right;">2436.0</td>
+<td style="text-align: right;">1.9e-127</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">买</td>
+<td style="text-align: right;">20</td>
+<td style="text-align: right;">6.50</td>
+<td style="text-align: right;">30</td>
+<td style="text-align: right;">300.0</td>
+<td style="text-align: right;">488.5</td>
+<td style="text-align: right;">6.4e-92</td>
+</tr>
+</tbody>
+</table>
+<p>三张母单的参数（方向、每笔数量、间隔、笔数、开始时间）全部准确还原；召回率 100%，精确率 100%。</p>
+</section>
+<section id="子单时间有抖动时" class="level3">
+<h3 class="anchored" data-anchor-id="子单时间有抖动时">4.3 子单时间有抖动时</h3>
+<p>真实的执行算法常常给每笔子单的时间加一点随机抖动（比如 <span class="math inline">\pm0.3</span> 秒），既为了不那么好认，也因为发单、撮合本身有延迟。设每笔各自抖动 <span class="math inline">\pm\delta</span>，那么<strong>相邻两笔的间隔</strong>会在 <span class="math inline">\Delta\pm2\delta</span> 之间波动。所以：</p>
+<ul>
+<li>容差要放宽到 <span class="math inline">\varepsilon=2\delta</span>；</li>
+<li>第一对成交给出的间隔估计可能偏 <span class="math inline">2\delta</span>，一路按它往后推，误差会让链提前断掉。改进办法是<strong>每接上一笔，就用已经接上的所有成交拟合一条直线 <span class="math inline">t\approx a+bk</span></strong>（<span class="math inline">k</span> 是第几笔），用斜率 <span class="math inline">b</span> 作为新的间隔估计。链越长，估计越准。</li>
+</ul>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb8"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a>rng3 <span class="op">=</span> np.random.default_rng(<span class="dv">8</span>)</span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a>res <span class="op">=</span> {<span class="va">True</span>: [], <span class="va">False</span>: []}</span>
+<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> rep <span class="kw">in</span> <span class="bu">range</span>(<span class="dv">20</span>):</span>
+<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a>    tape_j <span class="op">=</span> tw.make_tape(<span class="dv">1800</span>, <span class="fl">0.3</span>, [<span class="bu">dict</span>(t0<span class="op">=</span><span class="dv">200</span>, dt<span class="op">=</span><span class="fl">6.5</span>, q<span class="op">=</span><span class="dv">1</span>, m<span class="op">=</span><span class="dv">30</span>, side<span class="op">=</span><span class="dv">1</span>, jitter<span class="op">=</span><span class="fl">0.3</span>),</span>
+<span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a>                                       <span class="bu">dict</span>(t0<span class="op">=</span><span class="dv">600</span>, dt<span class="op">=</span><span class="fl">6.5</span>, q<span class="op">=</span><span class="dv">20</span>, m<span class="op">=</span><span class="dv">30</span>, side<span class="op">=</span><span class="dv">1</span>, jitter<span class="op">=</span><span class="fl">0.3</span>)], rng3)</span>
+<span id="cb8-6"><a href="#cb8-6" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> refit <span class="kw">in</span> (<span class="va">True</span>, <span class="va">False</span>):</span>
+<span id="cb8-7"><a href="#cb8-7" aria-hidden="true" tabindex="-1"></a>        res[refit].append(tw.score(tw.detect(tape_j, tol<span class="op">=</span><span class="fl">0.6</span>, m_min<span class="op">=</span><span class="dv">6</span>, refit<span class="op">=</span>refit), tape_j)[<span class="dv">2</span>])</span>
+<span id="cb8-8"><a href="#cb8-8" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"延伸时怎么估计间隔"</span>, <span class="st">"买 1 手的母单：子单找回比例"</span>, <span class="st">"买 20 手的母单：子单找回比例"</span>],</span>
+<span id="cb8-9"><a href="#cb8-9" aria-hidden="true" tabindex="-1"></a>         [[<span class="st">"一直用第一对的时间差"</span>, <span class="ss">f"</span><span class="sc">{</span>np<span class="sc">.</span>mean([r[<span class="dv">0</span>] <span class="cf">for</span> r <span class="kw">in</span> res[<span class="va">False</span>]])<span class="sc">:.0%}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>np<span class="sc">.</span>mean([r[<span class="dv">1</span>] <span class="cf">for</span> r <span class="kw">in</span> res[<span class="va">False</span>]])<span class="sc">:.0%}</span><span class="ss">"</span>],</span>
+<span id="cb8-10"><a href="#cb8-10" aria-hidden="true" tabindex="-1"></a>          [<span class="st">"每接一笔就重新拟合"</span>, <span class="ss">f"</span><span class="sc">{</span>np<span class="sc">.</span>mean([r[<span class="dv">0</span>] <span class="cf">for</span> r <span class="kw">in</span> res[<span class="va">True</span>]])<span class="sc">:.0%}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>np<span class="sc">.</span>mean([r[<span class="dv">1</span>] <span class="cf">for</span> r <span class="kw">in</span> res[<span class="va">True</span>]])<span class="sc">:.0%}</span><span class="ss">"</span>]])</span>
+<span id="cb8-11"><a href="#cb8-11" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="st">"每笔子单抖动 ±0.3 秒，容差取 0.6 秒，各模拟 20 次。"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">延伸时怎么估计间隔</th>
+<th style="text-align: right;">买 1 手的母单：子单找回比例</th>
+<th style="text-align: right;">买 20 手的母单：子单找回比例</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">一直用第一对的时间差</td>
+<td style="text-align: right;">86%</td>
+<td style="text-align: right;">93%</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">每接一笔就重新拟合</td>
+<td style="text-align: right;">94%</td>
+<td style="text-align: right;">99%</td>
+</tr>
+</tbody>
+</table>
+<p>每笔子单抖动 ±0.3 秒，容差取 0.6 秒，各模拟 20 次。</p>
+</section>
+</section>
+<section id="多长的链才不是巧合" class="level2">
+<h2 class="anchored" data-anchor-id="多长的链才不是巧合">5 多长的链才不是巧合</h2>
+<p>背景成交是随机的，碰巧也能凑出几笔等间隔的。要回答”这条链是不是真的母单”，先算纯背景里凑出一条长度为 <span class="math inline">m</span> 的链有多容易。</p>
+<p><strong>一步一步推。</strong> 设某一组里背景成交按泊松过程到达，平均每秒 <span class="math inline">\lambda</span> 笔。</p>
+<ol type="1">
+<li>给定一笔成交和一个间隔 <span class="math inline">\Delta</span>，“下一笔恰好落在 <span class="math inline">[t+\Delta-\varepsilon,\ t+\Delta+\varepsilon]</span> 里”的概率是：宽为 <span class="math inline">2\varepsilon</span> 的窗口里至少有一笔，<span class="math inline">p=1-e^{-2\varepsilon\lambda}\approx2\varepsilon\lambda</span>。</li>
+<li>要碰巧接上 <span class="math inline">m-1</span> 次，概率是 <span class="math inline">p^{m-1}</span>（每一步的窗口互不重叠，相互独立）。</li>
+<li>起点有 <span class="math inline">n</span> 个（这一组的成交数），候选间隔相当于试了 <span class="math inline">N_\Delta\approx\dfrac{\text{maxlag}}{2\varepsilon}</span> 个互不重叠的值，所以</li>
+</ol>
+<p><span class="math display">\mathbb E[\text{长度}\ge m\text{ 的假链个数}]\approx N_\Delta\cdot n\cdot p^{m-1}</span></p>
+<ol start="4" type="1">
+<li>要求这个期望小于 <span class="math inline">\alpha</span>（比如 0.05），解出</li>
+</ol>
+<p><span class="math display">m_{\min}=1+\left\lceil\frac{\ln\big(\alpha/(N_\Delta n)\big)}{\ln p}\right\rceil</span></p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb9"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a>pmf <span class="op">=</span> tw.SIZE_PMF.set_index(<span class="st">"qty"</span>).p</span>
+<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a>rate, dur <span class="op">=</span> <span class="fl">0.3</span>, <span class="dv">6</span> <span class="op">*</span> <span class="dv">3600</span></span>
+<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a>rows <span class="op">=</span> []</span>
+<span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> q <span class="kw">in</span> [<span class="dv">1</span>, <span class="dv">2</span>, <span class="dv">5</span>, <span class="dv">20</span>]:</span>
+<span id="cb9-5"><a href="#cb9-5" aria-hidden="true" tabindex="-1"></a>    lam <span class="op">=</span> rate <span class="op">*</span> <span class="fl">0.5</span> <span class="op">*</span> pmf[q]</span>
+<span id="cb9-6"><a href="#cb9-6" aria-hidden="true" tabindex="-1"></a>    n <span class="op">=</span> lam <span class="op">*</span> dur</span>
+<span id="cb9-7"><a href="#cb9-7" aria-hidden="true" tabindex="-1"></a>    row <span class="op">=</span> [q, <span class="ss">f"</span><span class="sc">{</span>pmf[q]<span class="sc">:.1%}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>lam <span class="op">*</span> <span class="dv">3600</span><span class="sc">:.1f}</span><span class="ss">"</span>]</span>
+<span id="cb9-8"><a href="#cb9-8" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> eps <span class="kw">in</span> [<span class="fl">0.05</span>, <span class="fl">0.6</span>]:</span>
+<span id="cb9-9"><a href="#cb9-9" aria-hidden="true" tabindex="-1"></a>        row.append(tw.m_min_for(n, lam, eps, (<span class="dv">120</span> <span class="op">-</span> <span class="fl">0.5</span>) <span class="op">/</span> (<span class="dv">2</span> <span class="op">*</span> eps)))</span>
+<span id="cb9-10"><a href="#cb9-10" aria-hidden="true" tabindex="-1"></a>    rows.append(row)</span>
+<span id="cb9-11"><a href="#cb9-11" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"每笔数量"</span>, <span class="st">"占全部成交"</span>, <span class="st">"这一组每小时几笔（一个方向）"</span>, <span class="st">"m_min（ε = 0.05 秒）"</span>, <span class="st">"m_min（ε = 0.6 秒）"</span>], rows)</span>
+<span id="cb9-12"><a href="#cb9-12" aria-hidden="true" tabindex="-1"></a>MM <span class="op">=</span> {r[<span class="dv">0</span>]: r[<span class="dv">3</span>:] <span class="cf">for</span> r <span class="kw">in</span> rows}</span>
+<span id="cb9-13"><a href="#cb9-13" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="st">"背景速率按第 4 题真实数据：每秒 0.3 笔、买卖各半、6 小时，候选间隔 0.5 到 120 秒。"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">每笔数量</th>
+<th style="text-align: right;">占全部成交</th>
+<th style="text-align: right;">这一组每小时几笔（一个方向）</th>
+<th style="text-align: right;">m_min（ε = 0.05 秒）</th>
+<th style="text-align: right;">m_min（ε = 0.6 秒）</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">1</td>
+<td style="text-align: right;">50.6%</td>
+<td style="text-align: right;">273.0</td>
+<td style="text-align: right;">5</td>
+<td style="text-align: right;">8</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">2</td>
+<td style="text-align: right;">14.4%</td>
+<td style="text-align: right;">77.5</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">5</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">5</td>
+<td style="text-align: right;">3.4%</td>
+<td style="text-align: right;">18.6</td>
+<td style="text-align: right;">3</td>
+<td style="text-align: right;">4</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">20</td>
+<td style="text-align: right;">0.4%</td>
+<td style="text-align: right;">2.2</td>
+<td style="text-align: right;">3</td>
+<td style="text-align: right;">3</td>
+</tr>
+</tbody>
+</table>
+<p>背景速率按第 4 题真实数据：每秒 0.3 笔、买卖各半、6 小时，候选间隔 0.5 到 120 秒。</p>
+<p>读法：<strong>数量越常见、容差越大，需要的链越长。</strong> 20 手的子单，3 笔等间隔就足够可信；1 手的子单和背景混在一起，容差 0.6 秒时要 8 笔以上才敢说不是巧合。面试官的例子选了 20 手，正是因为它好认。</p>
+<p>用模拟检验这个公式：只生成背景成交（不放母单），数一数凑出了多少条假链：</p>
+<div id="cell-fig-false" class="cell" data-execution_count="11">
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb10"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a>rng4 <span class="op">=</span> np.random.default_rng(<span class="dv">3</span>)</span>
+<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a>dur2, ms <span class="op">=</span> <span class="dv">7200</span>, np.arange(<span class="dv">3</span>, <span class="dv">10</span>)</span>
+<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a>fig, ax <span class="op">=</span> ps.small((<span class="fl">6.6</span>, <span class="fl">3.4</span>))</span>
+<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> q, c <span class="kw">in</span> [(<span class="dv">1</span>, ps.BLUE), (<span class="dv">2</span>, ps.ORANGE), (<span class="dv">5</span>, ps.AQUA)]:</span>
+<span id="cb10-5"><a href="#cb10-5" aria-hidden="true" tabindex="-1"></a>    lam <span class="op">=</span> rate <span class="op">*</span> <span class="fl">0.5</span> <span class="op">*</span> pmf[q]</span>
+<span id="cb10-6"><a href="#cb10-6" aria-hidden="true" tabindex="-1"></a>    sims <span class="op">=</span> np.zeros(<span class="bu">len</span>(ms))</span>
+<span id="cb10-7"><a href="#cb10-7" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> _ <span class="kw">in</span> <span class="bu">range</span>(<span class="dv">20</span>):</span>
+<span id="cb10-8"><a href="#cb10-8" aria-hidden="true" tabindex="-1"></a>        bg <span class="op">=</span> tw.background(dur2, rate, rng4)</span>
+<span id="cb10-9"><a href="#cb10-9" aria-hidden="true" tabindex="-1"></a>        t <span class="op">=</span> np.sort(bg[(bg.side <span class="op">==</span> <span class="dv">1</span>) <span class="op">&amp;</span> (bg.qty <span class="op">==</span> q)].t.to_numpy())</span>
+<span id="cb10-10"><a href="#cb10-10" aria-hidden="true" tabindex="-1"></a>        lens <span class="op">=</span> np.array([<span class="bu">len</span>(cc) <span class="cf">for</span> cc, _ <span class="kw">in</span> tw.find_chains(t, <span class="fl">0.3</span>, <span class="dv">3</span>, refit<span class="op">=</span><span class="va">False</span>)])</span>
+<span id="cb10-11"><a href="#cb10-11" aria-hidden="true" tabindex="-1"></a>        sims <span class="op">+=</span> np.array([(lens <span class="op">&gt;=</span> m).<span class="bu">sum</span>() <span class="cf">for</span> m <span class="kw">in</span> ms]) <span class="op">/</span> <span class="dv">20</span></span>
+<span id="cb10-12"><a href="#cb10-12" aria-hidden="true" tabindex="-1"></a>    theo <span class="op">=</span> [tw.expected_false_chains(lam <span class="op">*</span> dur2, lam, <span class="fl">0.3</span>, m, (<span class="dv">120</span> <span class="op">-</span> <span class="fl">0.5</span>) <span class="op">/</span> <span class="fl">0.6</span>) <span class="cf">for</span> m <span class="kw">in</span> ms]</span>
+<span id="cb10-13"><a href="#cb10-13" aria-hidden="true" tabindex="-1"></a>    ax.semilogy(ms, theo, color<span class="op">=</span>c, lw<span class="op">=</span><span class="fl">1.5</span>, label<span class="op">=</span><span class="ss">f"</span><span class="sc">{</span>q<span class="sc">}</span><span class="ss"> 手：公式"</span>)</span>
+<span id="cb10-14"><a href="#cb10-14" aria-hidden="true" tabindex="-1"></a>    ok <span class="op">=</span> sims <span class="op">&gt;</span> <span class="dv">0</span></span>
+<span id="cb10-15"><a href="#cb10-15" aria-hidden="true" tabindex="-1"></a>    ax.semilogy(ms[ok], sims[ok], <span class="st">"o"</span>, color<span class="op">=</span>c, ms<span class="op">=</span><span class="dv">7</span>, label<span class="op">=</span><span class="ss">f"</span><span class="sc">{</span>q<span class="sc">}</span><span class="ss"> 手：模拟"</span>)</span>
+<span id="cb10-16"><a href="#cb10-16" aria-hidden="true" tabindex="-1"></a>ax.set_xlabel(<span class="st">"链长 m"</span>)<span class="op">;</span> ax.set_ylabel(<span class="st">"假链个数"</span>)<span class="op">;</span> ax.set_ylim(<span class="fl">1e-4</span>, <span class="dv">100</span>)<span class="op">;</span> ax.legend(fontsize<span class="op">=</span><span class="fl">8.5</span>, ncol<span class="op">=</span><span class="dv">2</span>)</span>
+<span id="cb10-17"><a href="#cb10-17" aria-hidden="true" tabindex="-1"></a>plt.show()</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="cell-output cell-output-display">
+<div id="fig-false" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-false-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<img src="index_files/figure-html/fig-false-output-1.png" width="738" height="386" class="figure-img">
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-false-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+图&nbsp;4: 纯背景里长度至少为 m 的假链个数（每 2 小时、一个方向，容差 0.3 秒）。点是 20 次模拟的平均，线是公式。纵轴是对数。
+</figcaption>
+</figure>
+</div>
+</div>
+</div>
+<p>公式和模拟吻合（模拟里没出现的长度不画点）。实际数据还有一个麻烦：成交是<strong>扎堆</strong>的，一阵爆发里十几秒挤进几十笔，什么间隔的链都容易凑出来。所以检验时，背景速率要在<strong>链本身覆盖的那段时间里</strong>量，而不是用全天平均。<a href="../../problems/twap/followups.html#real">追问第 1 节</a>在真实数据上看到，用全天平均会把爆发里的假链误判成显著。</p>
+</section>
+<section id="第-44-题最早什么时候能判断-twap-已经结束" class="level2">
+<h2 class="anchored" data-anchor-id="第-44-题最早什么时候能判断-twap-已经结束">6 第 44 题：最早什么时候能判断 TWAP 已经结束</h2>
+<p>面试官的两句追问：“How would you detect when one is done?” 和 “How can you tell when a chain is done as early as possible?”</p>
+<p><strong>先想清楚信息的极限。</strong> 假设在 0、6.5、13、19.5 秒各看到一笔买方 20 手。此刻有两种可能：</p>
+<ul>
+<li>原计划买 80 手（4 笔），已经结束；</li>
+<li>原计划买 100 手（5 笔），第 26 秒还会来一笔。</li>
+</ul>
+<p><strong>到 19.5 秒为止，这两种情况产生的历史一模一样。</strong> 任何算法只能根据已经看到的数据判断，所以在第 26 秒之前，不可能区分这两种情况。这不是算法不够聪明，而是数据里没有这个信息。</p>
+<p><strong>没有漏单、间隔固定时</strong>：最早在 <span class="math inline">t_{\text{last}}+\Delta+\varepsilon</span> 这一刻，“该来的那笔没来”，就可以确定结束了。例子里就是 <span class="math inline">19.5+6.5+\varepsilon=26+\varepsilon</span> 秒。</p>
+<p><strong>可能漏单时</strong>（子单没成交、被拆开、数据缺失），一次没来不一定是结束。设每到一个该来的时刻，母单以概率 <span class="math inline">\rho</span> 继续发单、以 <span class="math inline">1-\rho</span> 结束；发了的子单以概率 <span class="math inline">\pi</span> 没出现在数据里。连续 <span class="math inline">j</span> 个时刻都没看到时：</p>
+<ul>
+<li>母单还在继续、只是连漏了 <span class="math inline">j</span> 次：概率 <span class="math inline">(\rho\pi)^j</span>；</li>
+<li>母单在这 <span class="math inline">j</span> 个时刻里的某一个结束了（之前恰好都漏了）：<span class="math inline">\sum_{i=0}^{j-1}(\rho\pi)^i(1-\rho)</span>。</li>
+</ul>
+<p>所以</p>
+<p><span class="math display">P(\text{还在继续}\mid\text{连续 }j\text{ 次没看到})=\frac{(\rho\pi)^j}{(\rho\pi)^j+(1-\rho)\dfrac{1-(\rho\pi)^j}{1-\rho\pi}}</span></p>
+<p><span class="math inline">\pi=0</span> 时，<span class="math inline">j=1</span> 这个概率就是 0：一次没来就确定结束，和上面一致。</p>
+<div id="cell-fig-end" class="cell" data-execution_count="12">
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb11"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a>fig, ax <span class="op">=</span> ps.small((<span class="fl">6.4</span>, <span class="fl">3.2</span>))</span>
+<span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a>js <span class="op">=</span> np.arange(<span class="dv">0</span>, <span class="dv">9</span>)</span>
+<span id="cb11-3"><a href="#cb11-3" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> miss, c <span class="kw">in</span> [(<span class="fl">0.0</span>, ps.BLUE), (<span class="fl">0.1</span>, ps.ORANGE), (<span class="fl">0.3</span>, ps.AQUA), (<span class="fl">0.5</span>, ps.VIOLET)]:</span>
+<span id="cb11-4"><a href="#cb11-4" aria-hidden="true" tabindex="-1"></a>    post <span class="op">=</span> [<span class="fl">1.0</span>] <span class="op">+</span> [tw.alive_posterior(j, <span class="fl">0.95</span>, miss) <span class="cf">for</span> j <span class="kw">in</span> js[<span class="dv">1</span>:]]</span>
+<span id="cb11-5"><a href="#cb11-5" aria-hidden="true" tabindex="-1"></a>    ax.plot(js, post, <span class="st">"o-"</span>, color<span class="op">=</span>c, ms<span class="op">=</span><span class="dv">5</span>, label<span class="op">=</span><span class="ss">f"漏单概率 π = </span><span class="sc">{</span>miss<span class="sc">}</span><span class="ss">"</span>)</span>
+<span id="cb11-6"><a href="#cb11-6" aria-hidden="true" tabindex="-1"></a>ax.axhline(<span class="fl">0.05</span>, color<span class="op">=</span>ps.EDGE, ls<span class="op">=</span><span class="st">"--"</span>, lw<span class="op">=</span><span class="dv">1</span>)</span>
+<span id="cb11-7"><a href="#cb11-7" aria-hidden="true" tabindex="-1"></a>ax.set_xlabel(<span class="st">"连续没看到的次数 j"</span>)<span class="op">;</span> ax.set_ylabel(<span class="st">"还在继续的概率"</span>)<span class="op">;</span> ax.legend(fontsize<span class="op">=</span><span class="dv">9</span>)</span>
+<span id="cb11-8"><a href="#cb11-8" aria-hidden="true" tabindex="-1"></a>plt.show()</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="cell-output cell-output-display">
+<div id="fig-end" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-end-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<img src="index_files/figure-html/fig-end-output-1.png" width="716" height="364" class="figure-img">
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-end-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+图&nbsp;5: 连续 j 个”该来的时刻”都没看到子单时，母单还在继续的后验概率（ρ = 0.95，也就是平均 20 笔结束）。虚线是 5%。
+</figcaption>
+</figure>
+</div>
+</div>
+</div>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb12"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"漏单概率 π"</span>, <span class="st">"后验降到 5% 以下要等几个空时刻"</span>, <span class="st">"也就是最后一笔之后多久（Δ = 6.5 秒）"</span>],</span>
+<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a>         [[m, tw.slots_to_declare(<span class="fl">0.95</span>, m), <span class="ss">f"</span><span class="sc">{</span>tw<span class="sc">.</span>slots_to_declare(<span class="fl">0.95</span>, m) <span class="op">*</span> <span class="fl">6.5</span> <span class="op">+</span> <span class="fl">0.05</span><span class="sc">:.2f}</span><span class="ss"> 秒"</span>] <span class="cf">for</span> m <span class="kw">in</span> [<span class="fl">0.0</span>, <span class="fl">0.1</span>, <span class="fl">0.3</span>, <span class="fl">0.5</span>]])</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">漏单概率 π</th>
+<th style="text-align: right;">后验降到 5% 以下要等几个空时刻</th>
+<th style="text-align: right;">也就是最后一笔之后多久（Δ = 6.5 秒）</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">0.0</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">6.55 秒</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">0.1</td>
+<td style="text-align: right;">3</td>
+<td style="text-align: right;">19.55 秒</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">0.3</td>
+<td style="text-align: right;">5</td>
+<td style="text-align: right;">32.55 秒</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">0.5</td>
+<td style="text-align: right;">8</td>
+<td style="text-align: right;">52.05 秒</td>
+</tr>
+</tbody>
+</table>
+<p><strong>还能更早吗？只能靠先验知识。</strong> 历史本身不包含结束的信息，但对”母单一般多大”的了解可以帮忙。比如交易员下单常用整数（总量 100、500 手，或者跑 5 分钟、10 分钟），那么已经买满 100 手时，“就此结束”的先验概率就会跳高，在下一笔该来之前就可以提高”已结束”的判断，这相当于让 <span class="math inline">\rho</span> 随累计量变化。这是概率判断，不是确定的结论。</p>
+<p><strong>实时怎么做。</strong> 维护一张”活跃链”表，每条记着方向、数量、间隔估计、最后一笔的时间和连续空缺次数。每来一笔成交，看它能不能接到某条活跃链上（方向、数量相同，时间落在”最后一笔 + 间隔”的容差里）；每到某条链”该来却没来”的时刻，空缺次数加 1，用上面的公式更新后验，低于阈值就宣布结束、移出活跃表。</p>
+</section>
+<section id="代码" class="level2">
+<h2 class="anchored" data-anchor-id="代码">7 代码</h2>
+<section id="考场版" class="level3">
+<h3 class="anchored" data-anchor-id="考场版">7.1 考场版</h3>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb13"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a>src(tw.find_twaps)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb14"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> find_twaps(trades, tol<span class="op">=</span><span class="fl">0.05</span>, m_min<span class="op">=</span><span class="dv">6</span>, maxlag<span class="op">=</span><span class="fl">120.0</span>):</span>
+<span id="cb14-2"><a href="#cb14-2" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""trades: [(t, side, qty), ...]。返回 [(side, qty, 间隔, [时间...]), ...]。"""</span></span>
+<span id="cb14-3"><a href="#cb14-3" aria-hidden="true" tabindex="-1"></a>    groups <span class="op">=</span> defaultdict(<span class="bu">list</span>)</span>
+<span id="cb14-4"><a href="#cb14-4" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> t, side, qty <span class="kw">in</span> trades:</span>
+<span id="cb14-5"><a href="#cb14-5" aria-hidden="true" tabindex="-1"></a>        groups[(side, qty)].append(t)                   <span class="co"># 一张子单 = 一行：按（方向，数量）分组</span></span>
+<span id="cb14-6"><a href="#cb14-6" aria-hidden="true" tabindex="-1"></a>    found <span class="op">=</span> []</span>
+<span id="cb14-7"><a href="#cb14-7" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> key, ts <span class="kw">in</span> groups.items():</span>
+<span id="cb14-8"><a href="#cb14-8" aria-hidden="true" tabindex="-1"></a>        ts.sort()</span>
+<span id="cb14-9"><a href="#cb14-9" aria-hidden="true" tabindex="-1"></a>        <span class="kw">def</span> near(x):                                    <span class="co"># 在 x ± tol 里找一笔成交，返回下标或 -1</span></span>
+<span id="cb14-10"><a href="#cb14-10" aria-hidden="true" tabindex="-1"></a>            k <span class="op">=</span> bisect.bisect_left(ts, x <span class="op">-</span> tol)</span>
+<span id="cb14-11"><a href="#cb14-11" aria-hidden="true" tabindex="-1"></a>            <span class="cf">return</span> k <span class="cf">if</span> k <span class="op">&lt;</span> <span class="bu">len</span>(ts) <span class="kw">and</span> ts[k] <span class="op">&lt;=</span> x <span class="op">+</span> tol <span class="cf">else</span> <span class="op">-</span><span class="dv">1</span></span>
+<span id="cb14-12"><a href="#cb14-12" aria-hidden="true" tabindex="-1"></a>        cand <span class="op">=</span> []</span>
+<span id="cb14-13"><a href="#cb14-13" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> i <span class="kw">in</span> <span class="bu">range</span>(<span class="bu">len</span>(ts)):</span>
+<span id="cb14-14"><a href="#cb14-14" aria-hidden="true" tabindex="-1"></a>            <span class="cf">for</span> j <span class="kw">in</span> <span class="bu">range</span>(i <span class="op">+</span> <span class="dv">1</span>, bisect.bisect_right(ts, ts[i] <span class="op">+</span> maxlag)):</span>
+<span id="cb14-15"><a href="#cb14-15" aria-hidden="true" tabindex="-1"></a>                b <span class="op">=</span> ts[j] <span class="op">-</span> ts[i]                       <span class="co"># 候选间隔</span></span>
+<span id="cb14-16"><a href="#cb14-16" aria-hidden="true" tabindex="-1"></a>                <span class="cf">if</span> near(ts[i] <span class="op">-</span> b) <span class="op">&gt;=</span> <span class="dv">0</span>:                <span class="co"># 前面还能接：不是起点</span></span>
+<span id="cb14-17"><a href="#cb14-17" aria-hidden="true" tabindex="-1"></a>                    <span class="cf">continue</span></span>
+<span id="cb14-18"><a href="#cb14-18" aria-hidden="true" tabindex="-1"></a>                chain <span class="op">=</span> [i, j]</span>
+<span id="cb14-19"><a href="#cb14-19" aria-hidden="true" tabindex="-1"></a>                <span class="cf">while</span> (k <span class="op">:=</span> near(ts[chain[<span class="op">-</span><span class="dv">1</span>]] <span class="op">+</span> b)) <span class="op">&gt;</span> chain[<span class="op">-</span><span class="dv">1</span>]:</span>
+<span id="cb14-20"><a href="#cb14-20" aria-hidden="true" tabindex="-1"></a>                    chain.append(k)</span>
+<span id="cb14-21"><a href="#cb14-21" aria-hidden="true" tabindex="-1"></a>                <span class="cf">if</span> <span class="bu">len</span>(chain) <span class="op">&gt;=</span> m_min:</span>
+<span id="cb14-22"><a href="#cb14-22" aria-hidden="true" tabindex="-1"></a>                    cand.append(chain)</span>
+<span id="cb14-23"><a href="#cb14-23" aria-hidden="true" tabindex="-1"></a>        used <span class="op">=</span> <span class="bu">set</span>()</span>
+<span id="cb14-24"><a href="#cb14-24" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> chain <span class="kw">in</span> <span class="bu">sorted</span>(cand, key<span class="op">=</span><span class="bu">len</span>, reverse<span class="op">=</span><span class="va">True</span>):   <span class="co"># 从长到短，剥洋葱</span></span>
+<span id="cb14-25"><a href="#cb14-25" aria-hidden="true" tabindex="-1"></a>            <span class="cf">if</span> used.isdisjoint(chain):</span>
+<span id="cb14-26"><a href="#cb14-26" aria-hidden="true" tabindex="-1"></a>                used.update(chain)</span>
+<span id="cb14-27"><a href="#cb14-27" aria-hidden="true" tabindex="-1"></a>                found.append((<span class="op">*</span>key, ts[chain[<span class="dv">1</span>]] <span class="op">-</span> ts[chain[<span class="dv">0</span>]], [ts[i] <span class="cf">for</span> i <span class="kw">in</span> chain]))</span>
+<span id="cb14-28"><a href="#cb14-28" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> found</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+<p>逐行解释：</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>代码</th>
+<th>意思</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>groups = defaultdict(list)</code></td>
+<td>一个字典，访问不存在的键时自动给一个空列表</td>
+</tr>
+<tr class="even">
+<td><code>groups[(side, qty)].append(t)</code></td>
+<td>用（方向，数量）这一对当键，把时间放进对应的组</td>
+</tr>
+<tr class="odd">
+<td><code>ts.sort()</code></td>
+<td>组内按时间排序，后面才能二分查找</td>
+</tr>
+<tr class="even">
+<td><code>bisect.bisect_left(ts, x - tol)</code></td>
+<td>二分查找：第一个不小于 <code>x − tol</code> 的位置</td>
+</tr>
+<tr class="odd">
+<td><code>k &lt; len(ts) and ts[k] &lt;= x + tol</code></td>
+<td>那个位置上的成交确实落在 <code>x ± tol</code> 里</td>
+</tr>
+<tr class="even">
+<td><code>bisect.bisect_right(ts, ts[i] + maxlag)</code></td>
+<td>只和后面 maxlag 秒以内的成交配对，控制计算量</td>
+</tr>
+<tr class="odd">
+<td><code>if near(ts[i] - b) &gt;= 0: continue</code></td>
+<td>往前一个间隔还有成交，说明 i 不是起点，跳过，避免重复</td>
+</tr>
+<tr class="even">
+<td><code>while (k := near(...)) &gt; chain[-1]:</code></td>
+<td><code>:=</code> 是”边赋值边判断”（Python 3.8 起）。能接上下一笔就一直接</td>
+</tr>
+<tr class="odd">
+<td><code>sorted(cand, key=len, reverse=True)</code></td>
+<td>按链长从长到短排</td>
+</tr>
+<tr class="even">
+<td><code>used.isdisjoint(chain)</code></td>
+<td>这条链和已经接受的链没有共用成交</td>
+</tr>
+</tbody>
+</table>
+<p>口头补三句：“容差 tol 管的是相邻两笔间隔的偏差；子单有抖动时取两倍抖动，并且边接边重新拟合间隔。最短链长按背景速率算，保证纯背景里凑出假链的期望个数很小。实时判断结束，最早是下一笔该来却没来的那一刻。”</p>
+</section>
+<section id="讲义里用的完整实现" class="level3">
+<h3 class="anchored" data-anchor-id="讲义里用的完整实现">7.2 讲义里用的完整实现</h3>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb15"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a>src(tw.find_chains)</span>
+<span id="cb15-2"><a href="#cb15-2" aria-hidden="true" tabindex="-1"></a>src(tw.longest_chain_fixed_dt)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb16"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb16-1"><a href="#cb16-1" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> find_chains(times, tol, m_min, minlag<span class="op">=</span><span class="fl">0.5</span>, maxlag<span class="op">=</span><span class="fl">120.0</span>, refit<span class="op">=</span><span class="va">True</span>):</span>
+<span id="cb16-2"><a href="#cb16-2" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""在一组同方向、同手数的成交里找所有等间隔链。</span></span>
+<span id="cb16-3"><a href="#cb16-3" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb16-4"><a href="#cb16-4" aria-hidden="true" tabindex="-1"></a><span class="co">    任取两笔成交 i &lt; j，它们的时间差就是一个候选间隔 b；从 j 出发，在"上一笔 + b"附近（±tol）找下一笔，</span></span>
+<span id="cb16-5"><a href="#cb16-5" aria-hidden="true" tabindex="-1"></a><span class="co">    一直延伸到找不到为止。tol 管的是相邻两笔的间隔能偏离多少：子单时间各自抖动 ±δ 时，相邻间隔会在 b ± 2δ 之间，</span></span>
+<span id="cb16-6"><a href="#cb16-6" aria-hidden="true" tabindex="-1"></a><span class="co">    所以 tol 取 2δ。refit=True 时，每接上一笔，就用已经接上的所有成交拟合 t ≈ a + b·k（k 是第几笔），</span></span>
+<span id="cb16-7"><a href="#cb16-7" aria-hidden="true" tabindex="-1"></a><span class="co">    更新间隔 b；子单有抖动时，第一对给出的间隔可能偏得多，越往后估计越准。</span></span>
+<span id="cb16-8"><a href="#cb16-8" aria-hidden="true" tabindex="-1"></a><span class="co">    为了不重复，只从"真正的起点"出发：i 往前一个间隔的地方不能还有成交。</span></span>
+<span id="cb16-9"><a href="#cb16-9" aria-hidden="true" tabindex="-1"></a><span class="co">    最后按长度从长到短挑，和已挑中的链共用成交的就不要（剥洋葱）。</span></span>
+<span id="cb16-10"><a href="#cb16-10" aria-hidden="true" tabindex="-1"></a><span class="co">    返回 [(下标列表, 间隔)]。"""</span></span>
+<span id="cb16-11"><a href="#cb16-11" aria-hidden="true" tabindex="-1"></a>    t <span class="op">=</span> np.asarray(times)</span>
+<span id="cb16-12"><a href="#cb16-12" aria-hidden="true" tabindex="-1"></a>    n <span class="op">=</span> <span class="bu">len</span>(t)</span>
+<span id="cb16-13"><a href="#cb16-13" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb16-14"><a href="#cb16-14" aria-hidden="true" tabindex="-1"></a>    <span class="kw">def</span> near(x):                                                         <span class="co"># 离 x 最近、且在 ±tol 内的成交下标</span></span>
+<span id="cb16-15"><a href="#cb16-15" aria-hidden="true" tabindex="-1"></a>        k <span class="op">=</span> np.searchsorted(t, x <span class="op">-</span> tol)</span>
+<span id="cb16-16"><a href="#cb16-16" aria-hidden="true" tabindex="-1"></a>        best, bd <span class="op">=</span> <span class="op">-</span><span class="dv">1</span>, tol</span>
+<span id="cb16-17"><a href="#cb16-17" aria-hidden="true" tabindex="-1"></a>        <span class="cf">while</span> k <span class="op">&lt;</span> n <span class="kw">and</span> t[k] <span class="op">&lt;=</span> x <span class="op">+</span> tol:</span>
+<span id="cb16-18"><a href="#cb16-18" aria-hidden="true" tabindex="-1"></a>            <span class="cf">if</span> <span class="bu">abs</span>(t[k] <span class="op">-</span> x) <span class="op">&lt;=</span> bd:</span>
+<span id="cb16-19"><a href="#cb16-19" aria-hidden="true" tabindex="-1"></a>                best, bd <span class="op">=</span> k, <span class="bu">abs</span>(t[k] <span class="op">-</span> x)</span>
+<span id="cb16-20"><a href="#cb16-20" aria-hidden="true" tabindex="-1"></a>            k <span class="op">+=</span> <span class="dv">1</span></span>
+<span id="cb16-21"><a href="#cb16-21" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> best</span>
+<span id="cb16-22"><a href="#cb16-22" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb16-23"><a href="#cb16-23" aria-hidden="true" tabindex="-1"></a>    cand <span class="op">=</span> []</span>
+<span id="cb16-24"><a href="#cb16-24" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> i <span class="kw">in</span> <span class="bu">range</span>(n):</span>
+<span id="cb16-25"><a href="#cb16-25" aria-hidden="true" tabindex="-1"></a>        j0 <span class="op">=</span> np.searchsorted(t, t[i] <span class="op">+</span> minlag)</span>
+<span id="cb16-26"><a href="#cb16-26" aria-hidden="true" tabindex="-1"></a>        j1 <span class="op">=</span> np.searchsorted(t, t[i] <span class="op">+</span> maxlag, side<span class="op">=</span><span class="st">"right"</span>)</span>
+<span id="cb16-27"><a href="#cb16-27" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> j <span class="kw">in</span> <span class="bu">range</span>(j0, j1):</span>
+<span id="cb16-28"><a href="#cb16-28" aria-hidden="true" tabindex="-1"></a>            L <span class="op">=</span> t[j] <span class="op">-</span> t[i]</span>
+<span id="cb16-29"><a href="#cb16-29" aria-hidden="true" tabindex="-1"></a>            <span class="cf">if</span> near(t[i] <span class="op">-</span> L) <span class="op">&gt;=</span> <span class="dv">0</span>:                                      <span class="co"># 不是起点：前面还能接</span></span>
+<span id="cb16-30"><a href="#cb16-30" aria-hidden="true" tabindex="-1"></a>                <span class="cf">continue</span></span>
+<span id="cb16-31"><a href="#cb16-31" aria-hidden="true" tabindex="-1"></a>            chain <span class="op">=</span> [i, j]</span>
+<span id="cb16-32"><a href="#cb16-32" aria-hidden="true" tabindex="-1"></a>            b <span class="op">=</span> L</span>
+<span id="cb16-33"><a href="#cb16-33" aria-hidden="true" tabindex="-1"></a>            <span class="cf">while</span> <span class="va">True</span>:</span>
+<span id="cb16-34"><a href="#cb16-34" aria-hidden="true" tabindex="-1"></a>                k <span class="op">=</span> near(t[chain[<span class="op">-</span><span class="dv">1</span>]] <span class="op">+</span> b)</span>
+<span id="cb16-35"><a href="#cb16-35" aria-hidden="true" tabindex="-1"></a>                <span class="cf">if</span> k <span class="op">&lt;</span> <span class="dv">0</span> <span class="kw">or</span> k <span class="op">&lt;=</span> chain[<span class="op">-</span><span class="dv">1</span>]:</span>
+<span id="cb16-36"><a href="#cb16-36" aria-hidden="true" tabindex="-1"></a>                    <span class="cf">break</span></span>
+<span id="cb16-37"><a href="#cb16-37" aria-hidden="true" tabindex="-1"></a>                chain.append(k)</span>
+<span id="cb16-38"><a href="#cb16-38" aria-hidden="true" tabindex="-1"></a>                <span class="cf">if</span> refit:                                                <span class="co"># 最小二乘重新估计间隔 b（直线的斜率）</span></span>
+<span id="cb16-39"><a href="#cb16-39" aria-hidden="true" tabindex="-1"></a>                    b <span class="op">=</span> np.polyfit(np.arange(<span class="bu">len</span>(chain)), t[chain], <span class="dv">1</span>)[<span class="dv">0</span>]</span>
+<span id="cb16-40"><a href="#cb16-40" aria-hidden="true" tabindex="-1"></a>            <span class="cf">if</span> <span class="bu">len</span>(chain) <span class="op">&gt;=</span> m_min:</span>
+<span id="cb16-41"><a href="#cb16-41" aria-hidden="true" tabindex="-1"></a>                cand.append((chain, b))</span>
+<span id="cb16-42"><a href="#cb16-42" aria-hidden="true" tabindex="-1"></a>    cand.sort(key<span class="op">=</span><span class="kw">lambda</span> c: <span class="op">-</span><span class="bu">len</span>(c[<span class="dv">0</span>]))</span>
+<span id="cb16-43"><a href="#cb16-43" aria-hidden="true" tabindex="-1"></a>    used, out <span class="op">=</span> <span class="bu">set</span>(), []</span>
+<span id="cb16-44"><a href="#cb16-44" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> chain, b <span class="kw">in</span> cand:</span>
+<span id="cb16-45"><a href="#cb16-45" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> used.isdisjoint(chain):</span>
+<span id="cb16-46"><a href="#cb16-46" aria-hidden="true" tabindex="-1"></a>            out.append((chain, <span class="bu">float</span>(b)))</span>
+<span id="cb16-47"><a href="#cb16-47" aria-hidden="true" tabindex="-1"></a>            used.update(chain)</span>
+<span id="cb16-48"><a href="#cb16-48" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> out</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb17"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb17-1"><a href="#cb17-1" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> longest_chain_fixed_dt(times, dt, tol):</span>
+<span id="cb17-2"><a href="#cb17-2" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""间隔 dt 已知时：每笔成交是一个点，t_j − t_i 落在 [dt − tol, dt + tol] 就连一条 i → j 的边。</span></span>
+<span id="cb17-3"><a href="#cb17-3" aria-hidden="true" tabindex="-1"></a><span class="co">    按时间顺序做动态规划：L[j] = 1 + max L[i]（i 是 j 的前驱），没有前驱时 L[j] = 1。</span></span>
+<span id="cb17-4"><a href="#cb17-4" aria-hidden="true" tabindex="-1"></a><span class="co">    返回 (L, prev)：每个点结尾的最长链长度，以及链上的前一个点（−1 表示没有）。"""</span></span>
+<span id="cb17-5"><a href="#cb17-5" aria-hidden="true" tabindex="-1"></a>    t <span class="op">=</span> np.asarray(times)</span>
+<span id="cb17-6"><a href="#cb17-6" aria-hidden="true" tabindex="-1"></a>    n <span class="op">=</span> <span class="bu">len</span>(t)</span>
+<span id="cb17-7"><a href="#cb17-7" aria-hidden="true" tabindex="-1"></a>    L <span class="op">=</span> np.ones(n, <span class="bu">int</span>)</span>
+<span id="cb17-8"><a href="#cb17-8" aria-hidden="true" tabindex="-1"></a>    prev <span class="op">=</span> np.full(n, <span class="op">-</span><span class="dv">1</span>)</span>
+<span id="cb17-9"><a href="#cb17-9" aria-hidden="true" tabindex="-1"></a>    lo <span class="op">=</span> np.searchsorted(t, t <span class="op">-</span> dt <span class="op">-</span> tol, side<span class="op">=</span><span class="st">"left"</span>)                  <span class="co"># 前驱只可能在这个下标区间里</span></span>
+<span id="cb17-10"><a href="#cb17-10" aria-hidden="true" tabindex="-1"></a>    hi <span class="op">=</span> np.searchsorted(t, t <span class="op">-</span> dt <span class="op">+</span> tol, side<span class="op">=</span><span class="st">"right"</span>)</span>
+<span id="cb17-11"><a href="#cb17-11" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> j <span class="kw">in</span> <span class="bu">range</span>(n):</span>
+<span id="cb17-12"><a href="#cb17-12" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> i <span class="kw">in</span> <span class="bu">range</span>(lo[j], <span class="bu">min</span>(hi[j], j)):</span>
+<span id="cb17-13"><a href="#cb17-13" aria-hidden="true" tabindex="-1"></a>            <span class="cf">if</span> L[i] <span class="op">+</span> <span class="dv">1</span> <span class="op">&gt;</span> L[j]:</span>
+<span id="cb17-14"><a href="#cb17-14" aria-hidden="true" tabindex="-1"></a>                L[j], prev[j] <span class="op">=</span> L[i] <span class="op">+</span> <span class="dv">1</span>, i</span>
+<span id="cb17-15"><a href="#cb17-15" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> L, prev</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</section>
+</section>
+<section id="面试时一分钟的回答" class="level2">
+<h2 class="anchored" data-anchor-id="面试时一分钟的回答">8 面试时一分钟的回答</h2>
+<div class="oneliner">
+<p>先确认一张子单就是一行成交。TWAP 子单有三个指纹：方向相同、每笔数量相同、时间等间隔，所以我先按（方向，数量）分组，母单的子单一定在同一组里，而且这一步把背景筛掉了大部分，尤其是 20 手这种不常见的数量。每组里任取两笔，时间差当候选间隔，从后一笔往后在”上一笔加间隔、容差 ε”里一笔笔地接，只从真正的起点出发，最后按长度从长到短剥离，就能同时找出多张母单，得到每笔数量、间隔、笔数和起止时间。间隔已知时，这就是”时间差约等于 Δ 就连边”的有向无环图上的最长路径，按时间顺序动态规划。链多长才算数：背景速率 λ 下碰巧接上一笔的概率约 2ελ，假链期望个数约 N_Δ·n·(2ελ)^(m−1)，据此定最短链长，并且速率要在链覆盖的时段里量，因为成交是扎堆的。实时判断结束，最早要等到下一笔该来却没来，也就是最后一笔加 Δ 加 ε；在此之前，“计划 4 笔已完成”和”计划 5 笔还差 1 笔”的历史完全相同。允许漏单时，用连续空缺次数算后验概率再判断。</p>
+</div>
+<p><strong>English version:</strong> “One child is one trade, so a TWAP leaves three fingerprints: same side, same size, equal spacing. I group trades by (side, size), then inside each group treat every pair as a seed interval and extend forward within a tolerance, peeling chains from longest to shortest. With a known interval it’s a longest path in a DAG where edges join trades about Δ apart, solved by DP in time order. A chain counts only if it is unlikely under the background rate — roughly n·(2ελ)^(m−1) false chains per interval tried. You can only call a TWAP finished once the next expected child fails to show up, at t_last + Δ + ε; before that, a 4-slice and a 5-slice parent have identical histories.”</p>
+
+
+</section>
+
+</main> <!-- /main -->
+<script id="quarto-html-after-body" type="application/javascript">
+  window.document.addEventListener("DOMContentLoaded", function (event) {
+    const icon = "";
+    const anchorJS = new window.AnchorJS();
+    anchorJS.options = {
+      placement: 'right',
+      icon: icon
+    };
+    anchorJS.add('.anchored');
+    const isCodeAnnotation = (el) => {
+      for (const clz of el.classList) {
+        if (clz.startsWith('code-annotation-')) {                     
+          return true;
+        }
+      }
+      return false;
+    }
+    const onCopySuccess = function(e) {
+      // button target
+      const button = e.trigger;
+      // don't keep focus
+      button.blur();
+      // flash "checked"
+      button.classList.add('code-copy-button-checked');
+      var currentTitle = button.getAttribute("title");
+      button.setAttribute("title", "已复制");
+      let tooltip;
+      if (window.bootstrap) {
+        button.setAttribute("data-bs-toggle", "tooltip");
+        button.setAttribute("data-bs-placement", "left");
+        button.setAttribute("data-bs-title", "已复制");
+        tooltip = new bootstrap.Tooltip(button, 
+          { trigger: "manual", 
+            customClass: "code-copy-button-tooltip",
+            offset: [0, -8]});
+        tooltip.show();    
+      }
+      setTimeout(function() {
+        if (tooltip) {
+          tooltip.hide();
+          button.removeAttribute("data-bs-title");
+          button.removeAttribute("data-bs-toggle");
+          button.removeAttribute("data-bs-placement");
+        }
+        button.setAttribute("title", currentTitle);
+        button.classList.remove('code-copy-button-checked');
+      }, 1000);
+      // clear code selection
+      e.clearSelection();
+    }
+    const getTextToCopy = function(trigger) {
+      const outerScaffold = trigger.parentElement.cloneNode(true);
+      const codeEl = outerScaffold.querySelector('code');
+      for (const childEl of codeEl.children) {
+        if (isCodeAnnotation(childEl)) {
+          childEl.remove();
+        }
+      }
+      return codeEl.innerText;
+    }
+    const clipboard = new window.ClipboardJS('.code-copy-button:not([data-in-quarto-modal])', {
+      text: getTextToCopy
+    });
+    clipboard.on('success', onCopySuccess);
+    if (window.document.getElementById('quarto-embedded-source-code-modal')) {
+      const clipboardModal = new window.ClipboardJS('.code-copy-button[data-in-quarto-modal]', {
+        text: getTextToCopy,
+        container: window.document.getElementById('quarto-embedded-source-code-modal')
+      });
+      clipboardModal.on('success', onCopySuccess);
+    }
+      var localhostRegex = new RegExp(/^(?:http|https):\/\/localhost\:?[0-9]*\//);
+      var mailtoRegex = new RegExp(/^mailto:/);
+        var filterRegex = new RegExp('/' + window.location.host + '/');
+      var isInternal = (href) => {
+          return filterRegex.test(href) || localhostRegex.test(href) || mailtoRegex.test(href);
+      }
+      // Inspect non-navigation links and adorn them if external
+      window.quartoDecorateExternalLinks = function (root) {
+     var links = (root || window.document).querySelectorAll('a[href]:not(.nav-link):not(.navbar-brand):not(.toc-action):not(.sidebar-link):not(.sidebar-item-toggle):not(.pagination-link):not(.no-external):not([aria-hidden]):not(.dropdown-item):not(.quarto-navigation-tool):not(.about-link)');
+      for (var i=0; i<links.length; i++) {
+        const link = links[i];
+        if (!isInternal(link.href)) {
+          // undo the damage that might have been done by quarto-nav.js in the case of
+          // links that we want to consider external
+          if (link.dataset.originalHref !== undefined) {
+            link.href = link.dataset.originalHref;
+          }
+          if (!link.classList.contains('no-external-icon')) {
+          }
+        }
+      }
+      };
+      window.quartoDecorateExternalLinks(window.document);
+    // Esc closes the popup (WCAG 1.4.13) and focus leaving both trigger and
+    // popup closes it (WCAG 2.4.11); tippy handles neither for interactive popups.
+    const hideOnEscAndFocusOut = {
+      name: 'hideOnEscAndFocusOut',
+      defaultValue: true,
+      fn(instance) {
+        const dismiss = () => {
+          // A show scheduled by the trigger delay would otherwise reopen it
+          instance.clearDelayTimeouts();
+          instance.hide();
+        };
+        const onKeyDown = (event) => {
+          if (event.key !== 'Escape') {
+            return;
+          }
+          // Keep Esc from also reaching page handlers (e.g. reveal.js overview),
+          // except an open reveal.js slide menu, which Esc should close too.
+          // The menu handles keys only when its keyboard option is on.
+          const menuHandlesEsc = window.Reveal?.getPlugin?.('menu')?.isOpen() &&
+            window.Reveal.getConfig().menu?.keyboard !== false;
+          if (!menuHandlesEsc) {
+            event.stopPropagation();
+          }
+          if (instance.popper.contains(window.document.activeElement)) {
+            // Disabled while refocusing so the focus trigger does not reopen it
+            instance.disable();
+            instance.reference.focus();
+            instance.enable();
+          }
+          dismiss();
+        };
+        const onFocusOut = (event) => {
+          const target = event.relatedTarget;
+          if (target && !instance.reference.contains(target) &&
+              !instance.popper.contains(target)) {
+            dismiss();
+          }
+        };
+        // On the trigger too: a click trigger (code-annotations: select) has no
+        // blur handling. Attached for the instance's lifetime so leaving the
+        // trigger also cancels a show still pending on the trigger delay.
+        instance.reference.addEventListener('focusout', onFocusOut);
+        return {
+          onShow() {
+            window.document.addEventListener('keydown', onKeyDown, true);
+            instance.popper.addEventListener('focusout', onFocusOut);
+          },
+          onHide() {
+            window.document.removeEventListener('keydown', onKeyDown, true);
+            instance.popper.removeEventListener('focusout', onFocusOut);
+          },
+          onDestroy() {
+            instance.reference.removeEventListener('focusout', onFocusOut);
+          },
+        };
+      },
+    };
+    function tippyHover(el, contentFn, onTriggerFn, onUntriggerFn) {
+      const config = {
+        allowHTML: true,
+        maxWidth: 500,
+        delay: 100,
+        arrow: false,
+        appendTo: function(el) {
+            return el.parentElement;
+        },
+        interactive: true,
+        interactiveBorder: 10,
+        theme: 'quarto',
+        placement: 'bottom-start',
+        plugins: [hideOnEscAndFocusOut],
+      };
+      if (contentFn) {
+        config.content = contentFn;
+      }
+      if (onTriggerFn) {
+        config.onTrigger = onTriggerFn;
+      }
+      if (onUntriggerFn) {
+        config.onUntrigger = onUntriggerFn;
+      }
+      window.tippy(el, config); 
+    }
+    const noterefs = window.document.querySelectorAll('a[role="doc-noteref"]');
+    for (var i=0; i<noterefs.length; i++) {
+      const ref = noterefs[i];
+      tippyHover(ref, function() {
+        // use id or data attribute instead here
+        let href = ref.getAttribute('data-footnote-href') || ref.getAttribute('href');
+        try { href = new URL(href).hash; } catch {}
+        const id = href.replace(/^#\/?/, "");
+        const note = window.document.getElementById(id);
+        if (note) {
+          return note.innerHTML;
+        } else {
+          return "";
+        }
+      });
+    }
+    const xrefs = window.document.querySelectorAll('a.quarto-xref');
+    const processXRef = (id, note) => {
+      // Strip column container classes
+      const stripColumnClz = (el) => {
+        el.classList.remove("page-full", "page-columns");
+        if (el.children) {
+          for (const child of el.children) {
+            stripColumnClz(child);
+          }
+        }
+      }
+      stripColumnClz(note)
+      if (id === null || id.startsWith('sec-')) {
+        // Special case sections, only their first couple elements
+        const container = document.createElement("div");
+        if (note.children && note.children.length > 2) {
+          container.appendChild(note.children[0].cloneNode(true));
+          for (let i = 1; i < note.children.length; i++) {
+            const child = note.children[i];
+            if (child.tagName === "P" && child.innerText === "") {
+              continue;
+            } else {
+              container.appendChild(child.cloneNode(true));
+              break;
+            }
+          }
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(container);
+          }
+          return container.innerHTML
+        } else {
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(note);
+          }
+          return note.innerHTML;
+        }
+      } else {
+        // Remove any anchor links if they are present
+        const anchorLink = note.querySelector('a.anchorjs-link');
+        if (anchorLink) {
+          anchorLink.remove();
+        }
+        if (window.Quarto?.typesetMath) {
+          window.Quarto.typesetMath(note);
+        }
+        if (note.classList.contains("callout")) {
+          return note.outerHTML;
+        } else {
+          return note.innerHTML;
+        }
+      }
+    }
+    for (var i=0; i<xrefs.length; i++) {
+      const xref = xrefs[i];
+      tippyHover(xref, undefined, function(instance) {
+        instance.disable();
+        let url = xref.getAttribute('href');
+        let hash = undefined; 
+        if (url.startsWith('#')) {
+          hash = url;
+        } else {
+          try { hash = new URL(url).hash; } catch {}
+        }
+        if (hash) {
+          const id = hash.replace(/^#\/?/, "");
+          const note = window.document.getElementById(id);
+          if (note !== null) {
+            try {
+              const html = processXRef(id, note.cloneNode(true));
+              instance.setContent(html);
+            } finally {
+              instance.enable();
+              instance.show();
+            }
+          } else {
+            // See if we can fetch this
+            fetch(url.split('#')[0])
+            .then(res => res.text())
+            .then(html => {
+              const parser = new DOMParser();
+              const htmlDoc = parser.parseFromString(html, "text/html");
+              const note = htmlDoc.getElementById(id);
+              if (note !== null) {
+                const html = processXRef(id, note);
+                instance.setContent(html);
+              } 
+            }).finally(() => {
+              instance.enable();
+              instance.show();
+            });
+          }
+        } else {
+          // See if we can fetch a full url (with no hash to target)
+          // This is a special case and we should probably do some content thinning / targeting
+          fetch(url)
+          .then(res => res.text())
+          .then(html => {
+            const parser = new DOMParser();
+            const htmlDoc = parser.parseFromString(html, "text/html");
+            const note = htmlDoc.querySelector('main.content');
+            if (note !== null) {
+              // This should only happen for chapter cross references
+              // (since there is no id in the URL)
+              // remove the first header
+              if (note.children.length > 0 && note.children[0].tagName === "HEADER") {
+                note.children[0].remove();
+              }
+              const html = processXRef(null, note);
+              instance.setContent(html);
+            } 
+          }).finally(() => {
+            instance.enable();
+            instance.show();
+          });
+        }
+      }, function(instance) {
+      });
+    }
+        let selectedAnnoteEl;
+        const selectorForAnnotation = ( cell, annotation) => {
+          let cellAttr = 'data-code-cell="' + cell + '"';
+          let lineAttr = 'data-code-annotation="' +  annotation + '"';
+          const selector = 'span[' + cellAttr + '][' + lineAttr + ']';
+          return selector;
+        }
+        const selectCodeLines = (annoteEl) => {
+          const doc = window.document;
+          const targetCell = annoteEl.getAttribute("data-target-cell");
+          const targetAnnotation = annoteEl.getAttribute("data-target-annotation");
+          const annoteSpan = window.document.querySelector(selectorForAnnotation(targetCell, targetAnnotation));
+          const lines = annoteSpan.getAttribute("data-code-lines").split(",");
+          const lineIds = lines.map((line) => {
+            return targetCell + "-" + line;
+          })
+          // Each band is positioned against its own containing block, which is
+          // not the offsetParent of the lines, so place it from client rects.
+          const placeBand = (band, firstEl, lastEl, codeBlock) => {
+            const container = band.offsetParent;
+            if (container === null) {
+              return;
+            }
+            const containerRect = container.getBoundingClientRect();
+            // Reveal.js scales slides with a transform, so convert client
+            // pixels back to the CSS pixels of the container.
+            const scale = containerRect.height / container.offsetHeight || 1;
+            const firstRect = firstEl.getBoundingClientRect();
+            const lastRect = lastEl.getBoundingClientRect();
+            const top = (firstRect.top - containerRect.top) / scale - container.clientTop + container.scrollTop;
+            const height = (lastRect.bottom - firstRect.top) / scale;
+            band.style.top = top - 2 + "px";
+            band.style.height = height + 4 + "px";
+            if (codeBlock) {
+              // Without the copy button wrapper, the containing block is wider
+              // than the code block, so span the code block explicitly.
+              const blockRect = codeBlock.getBoundingClientRect();
+              band.style.left = (blockRect.left - containerRect.left) / scale - container.clientLeft + container.scrollLeft + "px";
+              band.style.width = blockRect.width / scale + "px";
+            }
+          };
+          if (lineIds.length > 0) {
+            const el = window.document.getElementById(lineIds[0]);
+            const lastEl = window.document.getElementById(lineIds[lineIds.length - 1]);
+            const parent = el.parentElement.parentElement;
+            // cook up a div (if necessary) and position it
+            let div = window.document.getElementById("code-annotation-line-highlight");
+            if (div === null) {
+              div = window.document.createElement("div");
+              div.setAttribute("id", "code-annotation-line-highlight");
+              div.style.position = 'absolute';
+              parent.appendChild(div);
+            }
+            placeBand(div, el, lastEl, parent.closest("div.sourceCode") || parent);
+            let gutterDiv = window.document.getElementById("code-annotation-line-highlight-gutter");
+            if (gutterDiv === null) {
+              gutterDiv = window.document.createElement("div");
+              gutterDiv.setAttribute("id", "code-annotation-line-highlight-gutter");
+              gutterDiv.style.position = 'absolute';
+              const codeCell = window.document.getElementById(targetCell);
+              const gutter = codeCell.querySelector('.code-annotation-gutter');
+              gutter.appendChild(gutterDiv);
+            }
+            placeBand(gutterDiv, el, lastEl);
+            selectedAnnoteEl = annoteEl;
+          }
+        };
+        const unselectCodeLines = () => {
+          const elementsIds = ["code-annotation-line-highlight", "code-annotation-line-highlight-gutter"];
+          elementsIds.forEach((elId) => {
+            const div = window.document.getElementById(elId);
+            if (div) {
+              div.remove();
+            }
+          });
+          selectedAnnoteEl = undefined;
+        };
+          // Handle positioning of the toggle
+      window.addEventListener(
+        "resize",
+        throttle(() => {
+          elRect = undefined;
+          if (selectedAnnoteEl) {
+            selectCodeLines(selectedAnnoteEl);
+          }
+        }, 10)
+      );
+      function throttle(fn, ms) {
+      let throttle = false;
+      let timer;
+        return (...args) => {
+          if(!throttle) { // first call gets through
+              fn.apply(this, args);
+              throttle = true;
+          } else { // all the others get throttled
+              if(timer) clearTimeout(timer); // cancel #2
+              timer = setTimeout(() => {
+                fn.apply(this, args);
+                timer = throttle = false;
+              }, ms);
+          }
+        };
+      }
+        // Attach click handler to the DT
+        const annoteDls = window.document.querySelectorAll('dt[data-target-cell]');
+        for (const annoteDlNode of annoteDls) {
+          annoteDlNode.addEventListener('click', (event) => {
+            const clickedEl = event.target;
+            if (clickedEl !== selectedAnnoteEl) {
+              unselectCodeLines();
+              const activeEl = window.document.querySelector('dt[data-target-cell].code-annotation-active');
+              if (activeEl) {
+                activeEl.classList.remove('code-annotation-active');
+              }
+              selectCodeLines(clickedEl);
+              clickedEl.classList.add('code-annotation-active');
+            } else {
+              // Unselect the line
+              unselectCodeLines();
+              clickedEl.classList.remove('code-annotation-active');
+            }
+          });
+        }
+    const findCites = (el) => {
+      const parentEl = el.parentElement;
+      if (parentEl) {
+        const cites = parentEl.dataset.cites;
+        if (cites) {
+          return {
+            el,
+            cites: cites.split(' ')
+          };
+        } else {
+          return findCites(el.parentElement)
+        }
+      } else {
+        return undefined;
+      }
+    };
+    var bibliorefs = window.document.querySelectorAll('a[role="doc-biblioref"]');
+    for (var i=0; i<bibliorefs.length; i++) {
+      const ref = bibliorefs[i];
+      const citeInfo = findCites(ref);
+      if (citeInfo) {
+        tippyHover(citeInfo.el, function() {
+          var popup = window.document.createElement('div');
+          citeInfo.cites.forEach(function(cite) {
+            var citeDiv = window.document.createElement('div');
+            citeDiv.classList.add('hanging-indent');
+            citeDiv.classList.add('csl-entry');
+            var biblioDiv = window.document.getElementById('ref-' + cite);
+            if (biblioDiv) {
+              citeDiv.innerHTML = biblioDiv.innerHTML;
+            }
+            popup.appendChild(citeDiv);
+          });
+          return popup.innerHTML;
+        });
+      }
+    }
+  });
+  </script>
+  <script type="application/javascript">
+  window.quartoScrollableRegionsLabels = {"code":"可滚动的代码","output":"可滚动的输出"};
+  </script>
+<nav class="page-navigation" aria-label="页面">
+  <div class="nav-page nav-page-previous">
+      <a href="../../problems/lob-code-test/improve.html" class="pagination-link" aria-label="质疑与改进">
+        <i class="bi bi-arrow-left-short"></i> <span class="nav-page-text">质疑与改进</span>
+      </a>          
+  </div>
+  <div class="nav-page nav-page-next">
+      <a href="../../problems/twap/followups.html" class="pagination-link" aria-label="追问与实际用途">
+        <span class="nav-page-text">追问与实际用途</span> <i class="bi bi-arrow-right-short"></i>
+      </a>
+  </div>
+</nav>
+</div> <!-- /content -->
+
+
+
+
+<script src="../../site_libs/quarto-html/zenscroll-min.js"></script>
+</body></html>

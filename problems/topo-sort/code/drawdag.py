@@ -29,7 +29,7 @@ def layout(deps, order_hint=None):
 
 def draw_dag(ax, deps, pos=None, fill=None, edge_color=None, bad_edges=(), r=0.28, fontsize=12,
              title=None, xpad=0.6):
-    """fill[v]：节点填充色（缺省白色）；bad_edges：要标成橙色粗线的边 (d, v)。"""
+    """fill[v]：节点填充色（缺省深灰）；bad_edges：要标成橙色粗线的边 (d, v)。"""
     pos = pos or layout(deps)
     fill = fill or {}
     for v, ds in deps.items():
@@ -40,14 +40,13 @@ def draw_dag(ax, deps, pos=None, fill=None, edge_color=None, bad_edges=(), r=0.2
             ux, uy = (x1 - x0) / L, (y1 - y0) / L          # 单位方向：箭头从圆边出发、停在圆边
             arr = FancyArrowPatch((x0 + r * ux, y0 + r * uy), (x1 - r * ux, y1 - r * uy),
                                   arrowstyle="-|>", mutation_scale=14, shrinkA=0, shrinkB=0,
-                                  color=ps.ORANGE if bad else (edge_color or "#9a9a9a"),
+                                  color=ps.ORANGE if bad else (edge_color or ps.EDGE),
                                   linewidth=2.6 if bad else 1.4, zorder=1)
             ax.add_patch(arr)
     for v, (x, y) in pos.items():
-        c = fill.get(v, "white")
-        dark = c in (ps.BLUE, ps.ORANGE)
-        ax.add_patch(Circle((x, y), r, facecolor=c, edgecolor=ps.TEXT2 if c == "white" else c, linewidth=1.4, zorder=2))
-        ax.text(x, y, v, ha="center", va="center", fontsize=fontsize, color="white" if dark else ps.TEXT, zorder=3)
+        c = fill.get(v, ps.NODE)
+        ax.add_patch(Circle((x, y), r, facecolor=c, edgecolor=ps.TEXT2 if c == ps.NODE else c, linewidth=1.4, zorder=2))
+        ax.text(x, y, v, ha="center", va="center", fontsize=fontsize, color=ps.on(c), zorder=3)
     xs = [p[0] for p in pos.values()]
     ys = [p[1] for p in pos.values()]
     ax.set_xlim(min(xs) - xpad, max(xs) + xpad)
@@ -66,12 +65,11 @@ def draw_dag_boxes(ax, deps, pos, label=None, fill=None, bad_edges=(), crit_edge
     fill = fill or {}
     texts = {}
     for v, (x, y) in pos.items():
-        c = fill.get(v, "white")
-        dark = c in (ps.BLUE, ps.ORANGE)
+        c = fill.get(v, ps.NODE)
         texts[v] = ax.text(x, y, label.get(v, v), ha="center", va="center", fontsize=fontsize,
-                           color="white" if dark else ps.TEXT, zorder=3,
+                           color=ps.on(c), zorder=3,
                            bbox=dict(boxstyle="round,pad=0.35", facecolor=c,
-                                     edgecolor=ps.TEXT2 if c == "white" else c, linewidth=1.2))
+                                     edgecolor=ps.TEXT2 if c == ps.NODE else c, linewidth=1.2))
     ax.figure.canvas.draw()                       # 先让方框有尺寸，箭头才能裁到方框边上
     for v, ds in deps.items():
         for d in ds:
@@ -79,7 +77,7 @@ def draw_dag_boxes(ax, deps, pos, label=None, fill=None, bad_edges=(), crit_edge
             bad = (d, v) in bad_edges
             ax.annotate("", xy=pos[v], xytext=pos[d], zorder=1,
                         arrowprops=dict(arrowstyle="-|>", mutation_scale=12, shrinkA=1, shrinkB=1,
-                                        color=ps.ORANGE if (hot or bad) else "#a8a8a8",
+                                        color=ps.ORANGE if (hot or bad) else ps.EDGE,
                                         linewidth=2.4 if (hot or bad) else 1.0,
                                         patchA=texts[d].get_bbox_patch(), patchB=texts[v].get_bbox_patch()))
     xs = [p[0] for p in pos.values()]

@@ -195,6 +195,66 @@ nb.table(["特征"] + [f"6/{d[-2:]}" for d in DAYS], rows)
 - 队首消耗单独用几乎没用，原因在第 38 题：它在两种状态下作用相反，放在一起就抵消了。
 - 过去的中点变化是负的：价格刚涨，接下来倾向于回落一点。
 
+### 补充：原来没测的两个特征 {#age-refill}
+
+当时还提到两个想法没有实测：**被删的订单挂了多久**，以及**被吃掉以后多快补回来**。
+
+**订单年龄和排队位置是两种信息。** 一张单被删的时候，可以问两个问题：它排在第几位？它挂了多久？两者相关（排到队首通常要等很久），但不是一回事：
+
+- 排在队首、挂了很久的单消失，最可能是被成交了（第 36 题）；
+- 排在后面、挂了很久的单被撤，是一个耐心等待的挂单者放弃了，可能真的改变了看法；
+- 排在后面、刚挂上不到 1 秒就撤，多半是高频报价在闪烁，信息可能少。
+
+所以把"非队首删除"按订单年龄拆成两部分。订单年龄从订单进入当前排队位置算起（新增，或者加量后重新排到队尾），算法是回放时给每张单记下出生时间。
+
+```{python}
+#| output: asis
+import age_features as af
+rows, ages = [], []
+for d in DAYS:
+    R = af.removal_ages(d); m = R.q > 0
+    ages.append([f"6/{d[-2:]}", f"{R.age[m & R.front].median():.1f}", f"{R.age[m & ~R.front].median():.2f}",
+                 f"{((R.age < 1) & m & ~R.front).sum() / (m & ~R.front).sum():.0%}"])
+nb.table(["日期", "队首被删的单：年龄中位数（秒）", "非队首被删的单：年龄中位数（秒）", "非队首被删的单里，不到 1 秒的比例"], ages)
+```
+
+队首被删的单中位数挂了七到十八秒，非队首被删的只挂了一秒左右，而且一半左右不到 1 秒。年龄确实把两类删除分得很开。
+
+再把过去 5 秒带方向的最优档删除量拆成三份（卖方被删记 +，买方被删记 −），加上**补单速度**：过去 5 秒每一边"在最优价新增的量"相对"从队首被吃掉的量"的对数比，卖方减买方。卖一补得比被吃得快，说明卖方在吸收买盘，预期偏看跌。
+
+```{python}
+#| output: asis
+extra = []
+for d in DAYS:
+    t = G.loc[G.day == d, "t"].to_numpy()
+    A = af.grid_age_features(d, t, 5_000_000); A.columns = [c + "_5s" for c in A.columns]
+    A["refill_imb_5s"] = af.grid_refill(d, t).to_numpy()
+    extra.append(A)
+XA = pd.concat(extra, ignore_index=True)
+Gr = G.reset_index(drop=True)
+names = {"front_rm_5s": "队首删除（任何年龄）", "back_old_5s": "非队首删除，订单挂了 ≥ 1 秒", "back_young_5s": "非队首删除，订单挂了 < 1 秒", "refill_imb_5s": "补单速度（卖方减买方）"}
+nb.table(["特征（过去 5 秒）"] + [f"6/{d[-2:]}" for d in DAYS],
+         [[names[c]] + [f"{np.corrcoef(XA.loc[(Gr.day == d).to_numpy(), c], Gr.loc[Gr.day == d, 'y5'])[0, 1]:+.3f}" for d in DAYS] for c in XA.columns])
+base_X = prep(Gr, inter=True); full_X = base_X.copy()
+for c in XA.columns:
+    full_X[c] = XA[c] if c == "refill_imb_5s" else slog(XA[c])
+res = {}
+for nm, XX in [("原来的全部特征", base_X), ("加上这四个", full_X)]:
+    ics, _ = lodo(lasso(0.001), XX, Gr)
+    trm = Gr.day.isin(DEV).to_numpy(); tem = (Gr.day == TEST).to_numpy()
+    f = lasso(0.001)(XX[trm], clip(Gr.loc[trm, "y5"]))
+    res[nm] = (ics.mean(), ic(f(XX[tem]), Gr.loc[tem, "y5"]), f)
+nb.table(["Lasso", "开发期平均 IC", "测试日 IC"], [[k, f"{v[0]:.4f}", f"{v[1]:.4f}"] for k, v in res.items()])
+cf = dict(zip(res["加上这四个"][2].cols, res["加上这四个"][2].model.coef_))
+print("Lasso 给这四个特征的系数（每个标准差，价格单位）：" + "；".join(f"{names[c]} {cf[c]:+.4f}" for c in XA.columns) + "。")
+```
+
+读法：
+
+- **方向都和直觉一致**：非队首撤单看涨（卖方撤）；补单速度为负（卖一补得快看跌）。在 Lasso 里，"挂了很久的单被撤"拿到的系数明显大于"刚挂上就撤"，说明控制住其他特征以后，老订单的撤单信息更多。
+- **但对整体几乎没有增益**：IC 只在小数点后第三四位变化。原因是这些信息大部分已经被现有特征吸收了：挂单笔数不平衡、非队首撤单量、最优档新增量都在里面。
+- 面试时可以这样说：年龄和排队位置是两个维度，我拆开测过，方向符合预期，但边际贡献很小。这比只说"可以加这个特征"有说服力得多。
+
 ## 第 38 题：同样大量买入，为什么有时涨有时不涨
 
 **原理。** 价格变化大约等于流量除以深度：卖一只有 100 手，你一次买 250 手，就要连吃两档。同样的流量，深度薄就推动价格，深度厚就被吸收（Kyle 模型里冲击系数 λ 和深度成反比）。如果模型只看"买了多少"，被吸收和推动了价格这两种情况的输入一模一样。
