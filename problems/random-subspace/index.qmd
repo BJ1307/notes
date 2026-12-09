@@ -1,37 +1,260 @@
 ---
 title: "随机子空间投影"
-subtitle: "题目与已有结论；完整讲义待写"
+subtitle: "主讲义：从平面上的一个圆出发，用对称性和迹三步推出答案"
 ---
 
-::: {.callout-note}
-完整讲义（n=2 的几何动画、逐步推导、模拟代码）还没写。下面先放题干和讨论过的结论。
-:::
+```{python}
+#| include: false
+import sys, inspect
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import subspace as s
 
-## 题干
+V = np.array([3.0, -1.0, 2.0, 0.5, 1.0])
+N, K, T = 5, 2, 200_000
+rng = np.random.default_rng(0)
+U = s.random_basis(T, N, K, rng)
+VH = s.project(U, V)
+```
+
+## 0 题干、背景、符号表
 
 > Suppose we are given a fixed vector $v$ in an $n$-dimensional Euclidean space. We uniformly randomly select a $k$-dimensional subspace, where $k \le n$. Let $U$ be an $n\times k$ matrix whose columns form an orthonormal basis of this randomly selected subspace, so $U^\top U = I_k$. We project $v$ onto the subspace, $y = U^\top v$, then map it back, $\hat v = U U^\top v$. What is $\mathbb E[U U^\top v]$, the expectation taken over the uniformly random subspace?
 
-## 结论
+**题意用大白话说一遍。** 空间里有一个固定的向量 $v$。随机选一个过原点的 $k$ 维"平面"，把 $v$ 投影上去，得到平面里离 $v$ 最近的点 $\hat v$。每次选的平面不同，$\hat v$ 也不同。问：把所有可能的 $\hat v$ 平均起来，得到什么？
 
-$$\mathbb E[UU^\top v]=\frac{k}{n}\,v$$
+**需要的背景，从零讲起：**
 
-三步推出来：
+- **子空间**：$n$ 维空间里一个过原点的 $k$ 维"平面"。三维空间里，过原点的一条直线是 1 维子空间，过原点的一个平面是 2 维子空间。
+- **标准正交基**：$k$ 个互相垂直、长度都是 1 的向量，它们的组合能表示子空间里的每一个点。把这 $k$ 个向量排成 $U$ 的 $k$ 列，"互相垂直、长度为 1"写成矩阵就是 $U^\top U=I_k$（第 $i$ 列和第 $j$ 列的内积，$i=j$ 时是 1，否则是 0）。
+- **$y=U^\top v$**：$v$ 在这组基下的 $k$ 个坐标。第 $i$ 个坐标是 $v$ 和第 $i$ 个基向量的内积，也就是 $v$ 在这个方向上的"影子"有多长。
+- **$\hat v=Uy=UU^\top v$**：用这 $k$ 个坐标把点拼回原来的 $n$ 维空间。它就是 $v$ 在子空间上的**正交投影**：子空间里离 $v$ 最近的点，$v-\hat v$ 和子空间垂直。
+- **投影矩阵 $P=UU^\top$**。同一个子空间可以选不同的基（把基向量转一下、或者换个符号），$U$ 会变，但 $P$ 不变，它只由子空间本身决定。所以题目问的期望和选哪组基无关，是良定义的。$P$ 有三个性质，后面都要用：
+  1. $P^\top=P$（对称）；
+  2. $P^2=P$（投影两次和投影一次一样：已经在平面上的点，再投影还是它自己）；
+  3. $\operatorname{tr}P=k$。迹（trace）是对角元之和，有个性质 $\operatorname{tr}(AB)=\operatorname{tr}(BA)$，所以 $\operatorname{tr}(UU^\top)=\operatorname{tr}(U^\top U)=\operatorname{tr}I_k=k$。**不管抽到哪个子空间，迹都恰好是 $k$**，这一点是最后定常数的关键。
+- **"均匀随机地选一个子空间"**：没有任何方向被特殊照顾。精确的说法是，把整个空间任意旋转（或反射），子空间的分布不变。实际生成方法：取一个 $n\times k$ 的矩阵，元素全是独立的标准正态随机数，做 QR 分解，$Q$ 的列就是一组合格的基。正态分布在旋转下不变，所以这样得到的子空间是均匀的（细节和陷阱见[代码与工程](engineering.qmd#sample)）。
 
-1. 期望是线性的：$\mathbb E[UU^\top v]=\mathbb E[UU^\top]\,v$，只需求 $M=\mathbb E[UU^\top]$。
-2. 旋转对称：子空间的分布在任何旋转、反射下不变，所以 $RMR^\top=M$ 对所有正交矩阵 $R$ 成立。取"翻转一个坐标"推出非对角元为 0，取"交换两个坐标"推出对角元相等，于是 $M=cI$。
-3. 定常数：投影矩阵 $P=UU^\top$ 的迹恒等于 $k$，所以 $nc=k$，$c=k/n$。
+**动手之前值得问清的一件事**：期望是对子空间取的，还是对 $U$ 取的？对 $UU^\top v$ 来说两者一样，因为它只依赖子空间。但如果追问 $\mathbb E[U^\top v]$ 这种只依赖 $U$ 的量，就要说清楚 $U$ 本身怎么随机，见[追问](followups.qmd#signs)。
 
-- **最简单的例子**：$n=2,k=1$，$v=(1,0)$。投影点总落在以 0 和 $v$ 为直径的圆上（泰勒斯定理），直线方向均匀转半圈时投影点匀速转一整圈，平均位置是圆心 $\tfrac12 v$。
-- **长度和波动**：$\mathbb E\|\hat v\|^2=\frac{k}{n}\|v\|^2$；$\mathbb E\|\hat v-\frac kn v\|^2=\frac kn(1-\frac kn)\|v\|^2$。平均向量的长度是 $\frac kn\|v\|$，单次重建的典型长度却是 $\sqrt{k/n}\,\|v\|$。
-- **模拟**：$n=5,k=2$，20 万个随机子空间，平均值 (1.198, −0.399, 0.800, 0.201, 0.398)，理论 (1.2, −0.4, 0.8, 0.2, 0.4)。
-- **追问**：乘 $n/k$ 得到无偏重建；$\mathbb E[U^\top v]=0$（$U$ 和 $-U$ 张成同一个子空间）；$\|U^\top v\|^2/\|v\|^2\sim\mathrm{Beta}(\tfrac k2,\tfrac{n-k}2)$；随机投影降维和随机子空间集成里要乘回 $n/k$。
+**符号表。**
 
-```python
+| 符号 | 是什么 | 在模拟例子里 |
+|---|---|---|
+| $n$，$k$ | 空间维数；子空间维数 | 5，2 |
+| $v$ | 固定的向量 | $(3,-1,2,0.5,1)$ |
+| $U$ | $n\times k$，列是子空间的标准正交基 | 每次随机生成 |
+| $P=UU^\top$ | 投影矩阵，$n\times n$，只由子空间决定 | |
+| $\hat v=Pv$ | $v$ 的投影（重建） | |
+| $M=\mathbb E[P]$ | 投影矩阵的平均 | 要证明它是 $\frac{k}{n}I$ |
+| $R$ | 任意一个正交矩阵（旋转或反射），$R^\top R=I$ | |
+
+::: {.callout-tip}
+## 30 秒答案
+$\mathbb E[UU^\top v]=\dfrac{k}{n}\,v$。期望是线性的，只需求 $M=\mathbb E[UU^\top]$；子空间的分布在任何旋转下不变，所以 $M$ 和所有正交矩阵交换，只能是 $cI$；投影矩阵的迹恒等于 $k$，所以 $nc=k$，$c=k/n$。平均下来方向不变，长度缩到 $k/n$。
+:::
+
+## 1 最简单的例子：平面上随机一条直线
+
+取 $n=2$，$k=1$：在平面上随机取一条过原点的直线，方向角 $\theta$ 在 $[0,\pi)$ 上均匀分布（$\theta$ 和 $\theta+\pi$ 是同一条直线）。单位方向向量 $u=(\cos\theta,\sin\theta)$，取 $v=(1,0)$：
+
+$$\hat v=u\,(u^\top v)=\cos\theta\,(\cos\theta,\ \sin\theta)=\Big(\tfrac12,0\Big)+\tfrac12(\cos2\theta,\ \sin2\theta)$$
+
+最后一步用了 $\cos^2\theta=\tfrac{1+\cos2\theta}{2}$ 和 $\cos\theta\sin\theta=\tfrac{\sin2\theta}{2}$。
+
+这个式子有一个漂亮的几何意义：**投影点总落在以 $0$ 和 $v$ 为直径两端的圆上**。这就是泰勒斯定理：从直径两端看圆上任意一点，夹角都是直角，而投影点 $\hat v$ 正好满足 $\hat v\perp v-\hat v$。$\theta$ 均匀转半圈时，$2\theta$ 均匀转一整圈，投影点绕这个圆匀速转一圈，平均位置就是圆心 $(\tfrac12,0)=\tfrac12v=\tfrac{k}{n}v$。
+
+```{python}
+#| label: fig-thales
+#| fig-cap: "n = 2、k = 1。左：几条随机直线和 v 在上面的投影（橙点），投影点都在以 0 和 v 为直径的圆上。右：400 条随机直线的投影点，它们的平均（深蓝十字）落在圆心 v/2。"
+v2 = np.array([1.0, 0.0])
+fig, axs = plt.subplots(1, 2, figsize=(9, 4.3), layout="constrained")
+circ = np.linspace(0, 2 * np.pi, 200)
+for ax in axs:
+    ax.plot(0.5 + 0.5 * np.cos(circ), 0.5 * np.sin(circ), color="#bbbbbb", lw=1.2, ls="--")
+    ax.annotate("", xy=v2, xytext=(0, 0), arrowprops=dict(arrowstyle="-|>", color=ps.BLUE, lw=2.2))
+    ax.text(1.03, 0.03, "v", color=ps.BLUE, fontsize=13)
+    ax.set_aspect("equal"); ax.set_xlim(-0.75, 1.25); ax.set_ylim(-0.75, 0.75)
+    ax.axhline(0, color="#dddddd", lw=0.8, zorder=0); ax.axvline(0, color="#dddddd", lw=0.8, zorder=0)
+for th in [0.35, 0.9, 1.4, 2.2, 2.7]:
+    d = np.array([np.cos(th), np.sin(th)])
+    axs[0].plot([-1.2 * d[0], 1.2 * d[0]], [-1.2 * d[1], 1.2 * d[1]], color="#9a9a9a", lw=1)
+    p = s.line_projections(np.array([th]), v2)[0]
+    axs[0].plot([v2[0], p[0]], [v2[1], p[1]], color=ps.ORANGE, lw=1, ls=":")
+    axs[0].plot(*p, "o", color=ps.ORANGE, ms=7)
+axs[0].set_title("每条直线上的投影点", fontsize=11)
+th = np.random.default_rng(1).uniform(0, np.pi, 400)
+P2 = s.line_projections(th, v2)
+axs[1].plot(P2[:, 0], P2[:, 1], "o", color=ps.ORANGE, ms=3.5, alpha=0.5)
+m2 = P2.mean(0)
+axs[1].plot(*m2, "P", color=ps.BLUE, ms=13, mec="white", mew=1.2)
+axs[1].text(m2[0], m2[1] - 0.13, f"平均 ({m2[0]:.3f}, {m2[1]:.3f})", fontsize=10, color=ps.TEXT, ha="center")
+axs[1].set_title("400 条随机直线", fontsize=11)
+plt.show()
+```
+
+这个例子还透露了一件事：**平均向量比每一次的投影都短。** 每次投影的长度是 $|\cos\theta|$，长度平方的平均是 $1/2$，典型长度约 $0.71$；但平均向量的长度只有 $1/2$。多出来的缩短，来自不同方向的投影在平均时互相抵消（右图里圆周上的点左右、上下对称地分布在圆心周围）。第 5 节会把这一点推广到一般情况。
+
+## 2 一般情形：三步推出来
+
+**第 1 步：期望是线性的，所以 $v$ 可以提出来。**
+
+$$\mathbb E[Pv]=\mathbb E[P]\,v=Mv$$
+
+$v$ 是固定的，不随子空间变，所以可以拿到期望外面。问题变成：求矩阵 $M=\mathbb E[P]$。
+
+**第 2 步：用对称性，证明 $M$ 一定是单位矩阵的倍数。**
+
+对任意正交矩阵 $R$，把子空间整体用 $R$ 转一下，基从 $U$ 变成 $RU$，投影矩阵从 $P$ 变成 $RU(RU)^\top=RPR^\top$。子空间的分布在旋转下不变，所以 $RPR^\top$ 和 $P$ 同分布，两边取期望：
+
+$$RMR^\top=M\quad\text{对所有正交矩阵 }R\text{ 成立}$$
+
+挑两种最简单的 $R$ 代进去（以 $n=3$ 为例，一般情况完全一样）：
+
+- **翻转第 1 个坐标**：$R=\operatorname{diag}(-1,1,1)$。$RMR^\top$ 把 $M$ 的第 1 行和第 1 列都乘 $-1$，对角元 $M_{11}$ 被乘了两次，不变：
+
+$$RMR^\top=\begin{pmatrix}M_{11}&-M_{12}&-M_{13}\\-M_{21}&M_{22}&M_{23}\\-M_{31}&M_{32}&M_{33}\end{pmatrix}=M\ \Rightarrow\ M_{12}=M_{13}=M_{21}=M_{31}=0$$
+
+  对每个坐标都这样翻一次，**所有非对角元都是 0**。
+
+- **交换第 1、2 个坐标**：$R$ 是把单位矩阵前两行对调的置换矩阵。$RMR^\top$ 把 $M_{11}$ 和 $M_{22}$ 换了位置，矩阵却必须不变，所以 $M_{11}=M_{22}$。对任意两个坐标都这样换，**所有对角元都相等**。
+
+于是 $M=cI$。
+
+**第 3 步：用迹定常数。**
+
+不管抽到哪个子空间，都有 $\operatorname{tr}P=k$，所以 $\operatorname{tr}M=\mathbb E[\operatorname{tr}P]=k$（迹是线性的，可以和期望交换）。另一方面 $\operatorname{tr}(cI)=nc$。所以 $c=k/n$：
+
+$$\boxed{\ \mathbb E[UU^\top]=\frac{k}{n}I,\qquad \mathbb E[UU^\top v]=\frac{k}{n}v\ }$$
+
+## 3 直观理解，以及两端检查
+
+**直观**：一共有 $n$ 个方向，子空间每次"保留"其中 $k$ 个方向的分量（迹 = $k$ 说的就是这个）。所有方向的地位完全平等，所以平均下来，每个方向都保留了 $k/n$。
+
+**两端检查**：
+
+- $k=n$：子空间就是整个空间，$U$ 是方阵，$UU^\top=I$，结果是 $v$ 本身。公式给 $\frac{n}{n}v=v$。✓
+- $k=0$：什么都不保留，结果是 0。公式给 0。✓
+- $n=2$，$k=1$：第 1 节的圆心 $\tfrac12v$。✓
+
+**注意证明里真正用到了什么。** 第 2 步只用了"翻转一个坐标的符号"和"交换两个坐标"这两种变换。所以结论其实对**任何**在这两种变换下分布不变的随机子空间都成立，比如"随机挑 $k$ 个坐标轴"。这一点在机器学习里很有用，见[追问第 4 节](followups.qmd#symmetry)。
+
+## 4 模拟验证
+
+取 $n=5$，$k=2$，$v=(3,-1,2,0.5,1)$，抽 `{python} f"{T:,}"` 个随机子空间：
+
+```{python}
+#| output: asis
+m_th, e2_th, var_th = s.theory(V, N, K)
+fmt = lambda a: "(" + ", ".join(f"{x:.3f}" for x in a) + ")"
+M = s.mean_P(U)
+off = np.abs(M - np.diag(np.diag(M))).max()
+nb.table(["量", "模拟", "理论"], [
+    [r"$\mathbb E[UU^\top v]$", fmt(VH.mean(0)), fmt(m_th)],
+    [r"$\mathbb E[UU^\top]$ 的对角元", f"{np.diag(M).min():.3f} 到 {np.diag(M).max():.3f}", f"{K / N:.3f}"],
+    [r"$\mathbb E[UU^\top]$ 非对角元的最大绝对值", f"{off:.4f}", "0"],
+    [r"$\mathbb E\|\hat v\|^2$", f"{(VH ** 2).sum(1).mean():.3f}", f"{e2_th:.3f}"],
+    [r"$\mathbb E\|\hat v-\frac kn v\|^2$", f"{((VH - m_th) ** 2).sum(1).mean():.3f}", f"{var_th:.3f}"],
+], align=["l", "l", "l"])
+```
+
+模拟平均值离理论值有多远，应该按 $1/\sqrt{T}$ 缩小（抽 4 倍的子空间，误差减半）：
+
+```{python}
+#| label: fig-converge
+#| fig-cap: "前 T 个子空间的平均值离 (k/n)v 的距离。灰色虚线是按 1/√T 下降的参考线。"
+cum = np.cumsum(VH, axis=0) / np.arange(1, T + 1)[:, None]
+err = np.linalg.norm(cum - m_th, axis=1)
+ts = np.unique(np.logspace(1, np.log10(T), 60).astype(int))
+fig, ax = ps.small((6.4, 3.2))
+ax.loglog(ts, err[ts - 1], color=ps.BLUE)
+sd = np.sqrt(var_th)
+ax.loglog(ts, sd / np.sqrt(ts), color=ps.TEXT2, ls="--", lw=1.2)
+ax.text(ts[8], sd / np.sqrt(ts[8]) * 1.5, r"$\sqrt{\mathrm{波动}/T}$", color=ps.TEXT2, fontsize=10)
+ax.set_xlabel("抽了多少个子空间 T"); ax.set_ylabel("平均值的误差")
+plt.show()
+```
+
+## 5 平均向量之外：长度和波动
+
+题目只问平均，但面试官常接着问"单次重建有多准"。
+
+**长度平方的平均。** 因为 $P^\top=P$ 且 $P^2=P$：
+
+$$\|\hat v\|^2=\hat v^\top\hat v=v^\top P^\top Pv=v^\top Pv\quad\Rightarrow\quad\mathbb E\|\hat v\|^2=v^\top Mv=\frac{k}{n}\|v\|^2$$
+
+**单次重建离平均值有多远。** 展开平方，再代入上面两个结果：
+
+$$\mathbb E\Big\|\hat v-\tfrac kn v\Big\|^2=\mathbb E\|\hat v\|^2-2\tfrac kn v^\top\mathbb E[\hat v]+\tfrac{k^2}{n^2}\|v\|^2=\frac{k}{n}\Big(1-\frac{k}{n}\Big)\|v\|^2$$
+
+**一个容易搞混的地方：平均向量的长度是 $\frac kn\|v\|$，单次重建的典型长度却是 $\sqrt{k/n}\,\|v\|$。** $k/n<1$ 时 $\frac kn<\sqrt{\frac kn}$，所以平均向量比典型的单次重建短。原因和第 1 节一样：单次重建除了沿 $v$ 的分量，还有垂直于 $v$ 的随机分量，平均时这些垂直分量互相抵消，只剩沿 $v$ 的部分。
+
+```{python}
+#| label: fig-length
+#| fig-cap: "n = 5、k = 2 时，单次重建的长度 ‖v̂‖/‖v‖ 的分布。橙线：平均向量的长度 k/n；深蓝线：长度平方平均的平方根 √(k/n)。"
+L = np.linalg.norm(VH, axis=1) / np.linalg.norm(V)
+fig, ax = ps.small((6.4, 3.2))
+ax.hist(L, bins=80, color="#bcd6f5", edgecolor="white", linewidth=0.5)
+for x, c, t, side in [(K / N, ps.ORANGE, f"平均向量的长度 k/n = {K / N:.2f}", -1), (np.sqrt(K / N), ps.BLUE, f"√(k/n) = {np.sqrt(K / N):.2f}", 1)]:
+    ax.axvline(x, color=c, lw=2)
+    ax.text(x + side * 0.012, ax.get_ylim()[1] * 0.93, t, color=ps.TEXT, fontsize=10, ha="left" if side > 0 else "right")
+ax.set_xlabel("‖v̂‖ / ‖v‖"); ax.set_ylabel("子空间个数"); ax.set_xlim(0, 1)
+plt.show()
+print(f"实测：长度平方平均的平方根 {np.sqrt((L ** 2).mean()):.3f}，平均向量的长度 {np.linalg.norm(VH.mean(0)) / np.linalg.norm(V):.3f}。")
+```
+
+长度平方的精确分布是 $\mathrm{Beta}\big(\tfrac k2,\tfrac{n-k}{2}\big)$，见[追问第 3 节](followups.qmd#beta)。
+
+## 6 代码
+
+### 6.1 模拟（考场上验证答案用）
+
+```{python}
+#| output: asis
+print('''```python
 import numpy as np
 rng = np.random.default_rng(0)
 n, k, T = 5, 2, 200_000
 v = np.array([3.0, -1.0, 2.0, 0.5, 1.0])
 U, _ = np.linalg.qr(rng.standard_normal((T, n, k)))   # T 个均匀随机子空间的标准正交基
-vh = np.einsum('tij,tkj,k->ti', U, U, v)              # 每个都算 U U^T v
+y = np.einsum("tjk,j->tk", U, v)                      # y = Uᵀv，每个都是 k 维
+vh = np.einsum("tjk,tk->tj", U, y)                    # v̂ = U y，回到 n 维
 print(vh.mean(0), k / n * v)
+```''')
 ```
+
+逐行解释：
+
+| 代码 | 意思 |
+|---|---|
+| `rng = np.random.default_rng(0)` | 随机数发生器，种子 0，结果可复现 |
+| `rng.standard_normal((T, n, k))` | 一次生成 $T$ 个 $n\times k$ 的矩阵，元素独立标准正态 |
+| `np.linalg.qr(...)` | 对每个矩阵做 QR 分解（NumPy 会对最后两维批量做）。`Q` 的 $k$ 列互相垂直、长度为 1，张成的子空间就是那 $k$ 个正态向量张成的子空间，分布均匀 |
+| `U, _ = ...` | 只要 `Q`，不要 `R`。`_` 是 Python 里"这个值我不用"的习惯写法 |
+| `np.einsum("tjk,j->tk", U, v)` | 爱因斯坦求和：对下标 `j` 求和，`y[t,k] = Σ_j U[t,j,k]·v[j]`，就是每个 $U^\top v$ |
+| `np.einsum("tjk,tk->tj", U, y)` | `vh[t,j] = Σ_k U[t,j,k]·y[t,k]`，就是每个 $Uy$ |
+| `vh.mean(0)` | 对 $T$ 个结果按行取平均 |
+
+**为什么不直接算 `U @ U.T`？** 那会生成 $T$ 个 $n\times n$ 的矩阵。先算 $k$ 维的 $U^\top v$ 再乘回去，每个子空间只要 $O(nk)$ 次运算，而不是 $O(n^2k)$，见[代码与工程](engineering.qmd#cost)。
+
+### 6.2 考场上怎么写
+
+这是一道推导题，白板上写三行就够了，再口头补两句：
+
+$$\mathbb E[UU^\top v]=Mv,\qquad RMR^\top=M\ \ \forall R\Rightarrow M=cI,\qquad \operatorname{tr}M=k\Rightarrow c=\tfrac kn$$
+
+- "第二步只需要两种变换：翻转一个坐标推出非对角元为 0，交换两个坐标推出对角元相等。"
+- "可以用 $n=2,k=1$ 验证：投影点落在以 0 和 $v$ 为直径的圆上，平均是圆心 $v/2$。"
+
+如果面试官让你写代码验证，就写 6.1 那 7 行。
+
+## 7 面试时一分钟的回答
+
+::: {.oneliner}
+期望是线性的，所以只需要求 $M=\mathbb E[UU^\top]$。$UU^\top$ 是投影矩阵，只由子空间决定。子空间的分布在任何旋转下不变，所以对任意正交矩阵 $R$ 都有 $RMR^\top=M$：取翻转一个坐标的 $R$，非对角元必须为 0；取交换两个坐标的 $R$，对角元必须相等，所以 $M=cI$。投影矩阵的迹恒等于 $k$，所以 $nc=k$，答案是 $\frac kn v$：方向不变，长度缩到 $k/n$。用 $n=2$、$k=1$ 检验，投影点落在以 0 和 $v$ 为直径的圆上，平均是圆心 $v/2$。如果要无偏的重建就乘 $n/k$；单次重建的典型长度是 $\sqrt{k/n}\,\|v\|$，比平均向量长，因为垂直方向的随机分量在平均时抵消了。
+:::
+
+**English version:** "By linearity I only need $M=\mathbb E[UU^\top]$. Since the distribution of the subspace is rotation invariant, $RMR^\top=M$ for every orthogonal $R$; sign flips kill the off-diagonal entries and coordinate swaps make the diagonal constant, so $M=cI$. The trace of a rank-$k$ projection is always $k$, so $c=k/n$ and the answer is $\frac{k}{n}v$ — same direction, shrunk by $k/n$. Multiply by $n/k$ for an unbiased reconstruction."

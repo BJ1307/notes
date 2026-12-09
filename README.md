@@ -18,8 +18,8 @@ problems/
     code/                可单独运行的完整代码
     tests/               检查讲义结论的测试
     results/             测速结果（和机器有关，不在生成网站时重跑）
-  topo-sort/           第 2 题：依赖排序
-  random-subspace/     第 3 题：随机子空间投影
+  topo-sort/           第 2 题：依赖排序（index / followups / engineering，code/ tests/ results/）
+  random-subspace/     第 3 题：随机子空间投影（index / followups / engineering，code/ tests/）
   lob-code-test/       第 4 题：订单簿 code test
 docs/                  生成好的网站（不要手改）
 _freeze/               代码块的运行结果缓存（不要手改）
@@ -38,4 +38,5 @@ pytest problems             # 跑所有测试
 
 ## 上线
 
-仓库设为公开（或者账号是 GitHub Pro），然后在 Settings → Pages 里把来源设为 `main` 分支的 `/docs` 文件夹。
+网站已经上线：<https://bj1307.github.io/notes/>（GitHub Pages，来源是 `main` 分支的 `/docs` 文件夹）。
+改完讲义后运行 `quarto render`，把 `docs/` 和 `_freeze/` 一起提交推送，网站会在一两分钟内自动更新。
