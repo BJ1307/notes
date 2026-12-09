@@ -22,6 +22,10 @@ problems/
   random-subspace/     第 3 题：随机子空间投影（index / followups / engineering，code/ tests/）
   lob-code-test/       第 4 题：订单簿 code test
   twap/                第 5 题：从匿名成交里识别 TWAP 母单（index / followups / engineering，code/ tests/ results/）
+  portfolio-cash/      第 6 题：风险资产与现金（index，code/ tests/）
+  two-assets/          第 7 题：两项风险资产（index，code/ tests/）
+  autocorr-regression/ 第 8 题：自相关下的样本方差（index）与反向回归（reverse），code/ tests/
+  interaction-attenuation/ 第 9 题：交互项、显著性、检验与衰减偏差（index，code/ tests/）
 docs/                  生成好的网站（不要手改）
 _freeze/               代码块的运行结果缓存（不要手改）
 ```
@@ -29,7 +33,7 @@ _freeze/               代码块的运行结果缓存（不要手改）
 ## 本地运行
 
 ```bash
-pip install quarto-cli jupyter numpy matplotlib pytest
+pip install quarto-cli jupyter numpy scipy pandas matplotlib statsmodels scikit-learn pytest
 quarto preview              # 本地预览，改完自动刷新
 quarto render               # 生成到 docs/
 pytest problems             # 跑所有测试

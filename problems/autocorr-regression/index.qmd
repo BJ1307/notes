@@ -1,0 +1,236 @@
+---
+title: "A　收益有正自相关时，样本方差会怎样"
+subtitle: "从两天的例子讲起：样本均值\"跟着数据走\"，吃掉了一部分方差"
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import acvar as A
+```
+
+## 0 题干、背景、符号表
+
+> 你观察到 $n$ 天的收益 $r_1,\ldots,r_n$。每天收益的边际分布均为 $N(\mu,\sigma^2)$。目标是估计单日收益方差 $\sigma^2$。你使用 $s^2=\frac{1}{n-1}\sum_{t=1}^n(r_t-\bar r)^2$。主问题假设 $\operatorname{Corr}(r_t,r_{t+h})=\rho^h$，其中 $0<\rho<1$。
+>
+> 1. 先设 $n=2$。把 $s^2$ 写成只含 $r_1-r_2$ 的表达式，并计算 $\mathbb E[s^2]$。与真实单日方差比较，偏差方向是什么？
+> 2. 推广到一般的 $n$。用直觉解释偏差方向，再尝试用各阶自协方差 $\gamma_h$ 写出精确偏差。当 $\rho$ 固定、$n$ 增大时，偏差怎样变化？
+> 3. 如果已知真实均值 $\mu$，改用 $\frac1n\sum_t(r_t-\mu)^2$，其期望是多少？为什么是否需要从同一份样本估计均值，会影响答案？
+
+（题目来自面经回忆，原题号是第 4 题 A 部分。补充变题保留了三个，放在第 4 节。）
+
+**需要的背景，从零讲起：**
+
+- **自相关**：同一个序列在不同时间点之间的相关性。$\operatorname{Corr}(r_t,r_{t+1})=0.5$ 的意思是：今天收益偏高，明天也倾向于偏高。
+- **自协方差** $\gamma_h=\operatorname{Cov}(r_t,r_{t+h})=\sigma^2\rho_h$：相隔 $h$ 天的协方差。$\gamma_0=\sigma^2$ 就是方差本身。$\rho_h$ 是相隔 $h$ 天的自相关，主问题里 $\rho_h=\rho^h$：相隔越远，相关越弱。
+- **为什么除以 $n-1$**：独立数据下，$\frac{1}{n-1}\sum(r_t-\bar r)^2$ 的期望正好是 $\sigma^2$（**无偏**）。除以 $n$ 会偏小，因为 $\bar r$ 是从同一份数据算出来的，比真实的 $\mu$ 离数据更近。第 2 节会看到，这个"$n-1$ 修正"恰恰默认了数据是独立的。
+- **一个会反复用到的事实**：$\mathbb E[X^2]=\operatorname{Var}(X)+(\mathbb E X)^2$。均值为 0 时，平方的期望就是方差。
+
+**符号表。**
+
+| 符号 | 是什么 |
+|---|---|
+| $r_t$ | 第 $t$ 天的收益，$t=1,\dots,n$ |
+| $\mu,\ \sigma^2$ | 每天收益的真实均值和方差（每天一样） |
+| $\bar r=\frac1n\sum_tr_t$ | 样本均值 |
+| $s^2$ | 样本方差（除以 $n-1$） |
+| $\rho_h$，$\gamma_h=\sigma^2\rho_h$ | 相隔 $h$ 天的自相关、自协方差 |
+| $S=\sum_{h=1}^{n-1}\big(1-\frac hn\big)\rho_h$ | 自相关的加权和，所有结论都只通过它依赖自相关 |
+
+::: {.callout-tip}
+## 30 秒答案
+$n=2$ 时 $s^2=\frac{(r_1-r_2)^2}{2}$，$\mathbb E[s^2]=\sigma^2(1-\rho)$，正自相关让样本方差偏小。一般 $n$：$\mathbb E[s^2]=\sigma^2\big[1-\frac{2S}{n-1}\big]$，$S=\sum_{h=1}^{n-1}(1-\frac hn)\rho_h$。正自相关时样本挤在一起，样本均值跟着它们走，偏差为负；$\rho$ 固定时 $S$ 趋于 $\frac{\rho}{1-\rho}$，偏差按 $1/n$ 消失。如果已知 $\mu$，$\frac1n\sum(r_t-\mu)^2$ 的期望恰好是 $\sigma^2$，和自相关无关：偏差完全来自用同一份样本估计均值。
+:::
+
+## 1 第 1 问：两天的情况
+
+**第 1 步：把 $s^2$ 写成只含 $r_1-r_2$ 的式子。**
+
+- 样本均值 $\bar r=\frac{r_1+r_2}{2}$。
+- 两个偏差：$r_1-\bar r=r_1-\frac{r_1+r_2}{2}=\frac{r_1-r_2}{2}$，$r_2-\bar r=-\frac{r_1-r_2}{2}$。两个偏差大小一样、方向相反。
+- 平方和：$\big(\frac{r_1-r_2}{2}\big)^2+\big(\frac{r_1-r_2}{2}\big)^2=\frac{(r_1-r_2)^2}{2}$。
+- 除以 $n-1=1$：
+
+$$s^2=\frac{(r_1-r_2)^2}{2}$$
+
+**第 2 步：求期望。** $r_1-r_2$ 的均值是 $\mu-\mu=0$，所以 $\mathbb E[(r_1-r_2)^2]=\operatorname{Var}(r_1-r_2)$。用两个变量之差的方差公式：
+
+$$\operatorname{Var}(r_1-r_2)=\operatorname{Var}(r_1)+\operatorname{Var}(r_2)-2\operatorname{Cov}(r_1,r_2)=\sigma^2+\sigma^2-2\rho\sigma^2=2\sigma^2(1-\rho)$$
+
+所以 $\mathbb E[s^2]=\frac{2\sigma^2(1-\rho)}{2}=\sigma^2(1-\rho)$。
+
+**第 3 步：偏差方向。** $0<\rho<1$ 时 $\mathbb E[s^2]<\sigma^2$，**偏小**，偏差是 $-\rho\sigma^2$。$\rho=0.5$ 时，样本方差平均只有真实方差的一半。
+
+**直觉。** $s^2$ 只能从"两天之间差多少"来推断波动有多大。正相关让两天的收益倾向于接近（今天高，明天也高），差值就偏小，于是看起来波动没那么大。
+
+## 2 第 2 问：一般的 $n$
+
+### 2.1 直觉：样本均值跟着数据走
+
+```{python}
+#| label: fig-wander
+#| fig-cap: "一条 ρ = 0.9 的序列（灰色），切成 4 段、每段 10 天。每段的样本均值（彩色横线）跟着这一段的数据走，常常离真实均值 0（白色虚线）很远。用每段自己的均值去量偏差，量到的只是围绕各自中心的小幅波动。"
+rng = np.random.default_rng(3)
+r = A.ar1(1, 40, 0.9, rng)[0]
+fig, ax = ps.small((7.2, 3.2))
+ax.plot(np.arange(40), r, color=ps.EDGE, lw=1)
+for k, c in zip(range(4), [ps.BLUE, ps.ORANGE, ps.AQUA, ps.VIOLET]):
+    seg = slice(10 * k, 10 * k + 10)
+    ax.plot(np.arange(40)[seg], r[seg], "o", color=c, ms=5)
+    ax.hlines(r[seg].mean(), 10 * k, 10 * k + 9, color=c, lw=2.2)
+ax.axhline(0, color=ps.TEXT, ls="--", lw=1)
+ax.set_xlabel("天"); ax.set_ylabel("收益（以 σ 为单位）")
+plt.show()
+```
+
+正自相关时，一段样本里的数据会一起"漂"到某个地方，挤在一起。样本均值 $\bar r$ 是从这些数据算出来的，会跟着漂过去；用 $\bar r$ 去量偏差，量到的只是数据围绕自己中心的小幅波动，数据整体离真实均值 $\mu$ 的那一大截被样本均值"吃掉"了。所以 $s^2$ 偏小。
+
+$n-1$ 的修正只补回了独立数据下样本均值会吃掉的那一份（$\sigma^2/n$）。有正自相关时，样本均值本身的波动更大，吃掉得更多，修正就不够了。
+
+### 2.2 精确推导，一步不跳
+
+**第 1 步：一个恒等式。** 把 $r_t-\mu$ 拆成 $(r_t-\bar r)+(\bar r-\mu)$，平方后对 $t$ 求和：
+
+$$\sum_t(r_t-\mu)^2=\sum_t(r_t-\bar r)^2+2(\bar r-\mu)\sum_t(r_t-\bar r)+n(\bar r-\mu)^2$$
+
+中间项里 $\sum_t(r_t-\bar r)=\sum_tr_t-n\bar r=0$，所以
+
+$$\sum_t(r_t-\bar r)^2=\sum_t(r_t-\mu)^2-n(\bar r-\mu)^2$$
+
+读法：围绕样本均值的平方和 = 围绕真实均值的平方和 − 样本均值偏离真实均值的那一块。
+
+**第 2 步：两边取期望。**
+
+- $\mathbb E\big[\sum_t(r_t-\mu)^2\big]=\sum_t\operatorname{Var}(r_t)=n\sigma^2$。只用到每天的边际分布，和自相关无关。
+- $\mathbb E[n(\bar r-\mu)^2]=n\operatorname{Var}(\bar r)$（$\bar r$ 的均值是 $\mu$）。
+
+所以 $\mathbb E\big[\sum_t(r_t-\bar r)^2\big]=n\sigma^2-n\operatorname{Var}(\bar r)$。**自相关只通过 $\operatorname{Var}(\bar r)$ 起作用。**
+
+**第 3 步：算 $\operatorname{Var}(\bar r)$。** $\bar r=\frac1n\sum_tr_t$，和的方差等于所有两两协方差之和：
+
+$$\operatorname{Var}(\bar r)=\frac1{n^2}\sum_{s=1}^n\sum_{t=1}^n\operatorname{Cov}(r_s,r_t)=\frac1{n^2}\sum_{s,t}\gamma_{|s-t|}$$
+
+数一数相隔 $h$ 天的 $(s,t)$ 有几对：$h=0$ 有 $n$ 对（对角线）；$h\ge1$ 时，$s<t$ 的有 $n-h$ 对，$s>t$ 的也有 $n-h$ 对。所以
+
+$$\operatorname{Var}(\bar r)=\frac1{n^2}\Big[n\gamma_0+2\sum_{h=1}^{n-1}(n-h)\gamma_h\Big]=\frac{\sigma^2}{n}\Big[1+2\sum_{h=1}^{n-1}\Big(1-\frac hn\Big)\rho_h\Big]=\frac{\sigma^2}{n}(1+2S)$$
+
+独立时 $S=0$，就是熟悉的 $\sigma^2/n$。
+
+**第 4 步：合起来。**
+
+$$\mathbb E[s^2]=\frac{1}{n-1}\Big[n\sigma^2-\sigma^2(1+2S)\Big]=\sigma^2\cdot\frac{n-1-2S}{n-1}=\sigma^2\Big[1-\frac{2S}{n-1}\Big]$$
+
+偏差 $=-\dfrac{2\sigma^2}{n-1}\displaystyle\sum_{h=1}^{n-1}\Big(1-\frac hn\Big)\rho_h=-\dfrac{2}{n-1}\displaystyle\sum_{h=1}^{n-1}\Big(1-\frac hn\Big)\gamma_h$。
+
+**检查 $n=2$**：$S=(1-\frac12)\rho=\frac\rho2$，$\mathbb E[s^2]=\sigma^2(1-\rho)$，和第 1 节一致。
+
+### 2.3 $\rho$ 固定、$n$ 变大
+
+主问题里 $\rho_h=\rho^h$，每一项都是正的，所以 $S>0$，**偏差一定为负**。$n\to\infty$ 时权重 $1-\frac hn\to1$，$S\to\sum_{h\ge1}\rho^h=\frac{\rho}{1-\rho}$（等比数列求和），是一个有限的数，于是
+
+$$\text{偏差}\approx-\frac{2\sigma^2}{n-1}\cdot\frac{\rho}{1-\rho}\ \xrightarrow{\ n\to\infty\ }\ 0$$
+
+偏差按 $1/n$ 消失，但 $\rho$ 越接近 1，常数 $\frac{\rho}{1-\rho}$ 越大：$\rho=0.9$ 时是 9，需要 $n$ 远大于几十，偏差才可以忽略。
+
+```{python}
+#| label: fig-bias
+#| fig-cap: "E[s²]/σ² 随样本天数 n 的变化。线是公式，点是 2 万次模拟的平均。"
+rng = np.random.default_rng(0)
+ns = np.array([2, 3, 5, 10, 20, 50, 100])
+fig, ax = ps.small((6.4, 3.3))
+for rho, c in [(0.3, ps.BLUE), (0.6, ps.ORANGE), (0.9, ps.AQUA)]:
+    nn = np.unique(np.r_[np.arange(2, 101)])
+    ax.plot(nn, [A.es2_ratio(A.ar1_acf(n, rho)) for n in nn], color=c, label=f"ρ = {rho}")
+    sim = [A.ar1(20000, n, rho, rng).var(axis=1, ddof=1).mean() for n in ns]
+    ax.plot(ns, sim, "o", color=c, ms=5)
+ax.axhline(1, color=ps.TEXT2, ls="--", lw=1)
+ax.set_xscale("log"); ax.set_xlabel("样本天数 n"); ax.set_ylabel("E[s²] / σ²"); ax.legend(fontsize=9)
+plt.show()
+```
+
+```{python}
+#| output: asis
+rows = []
+for n in [2, 5, 20, 100]:
+    acf = A.ar1_acf(n, 0.5)
+    rows.append([n, f"{A.weighted_acf_sum(acf):.3f}", f"{A.es2_ratio(acf):.4f}", f"{A.var_mean_factor(acf):.3f}"])
+nb.table(["n", "S", "E[s²]/σ²", "Var(r̄) 相对独立情形的倍数 1 + 2S"], rows)
+print("ρ = 0.5。n 很大时 S → ρ/(1 − ρ) = 1，1 + 2S → 3。")
+```
+
+## 3 第 3 问：已知真实均值
+
+$$\mathbb E\Big[\frac1n\sum_t(r_t-\mu)^2\Big]=\frac1n\sum_t\mathbb E[(r_t-\mu)^2]=\frac1n\cdot n\sigma^2=\sigma^2$$
+
+**恰好无偏，不管自相关多强。** 期望是线性的，只需要每一天各自的分布，不涉及任何两天之间的关系。
+
+**为什么是否估计均值会影响答案。** 第 2.2 节的恒等式说明，用 $\bar r$ 代替 $\mu$，平方和恰好少了 $n(\bar r-\mu)^2$。这一块的期望 $n\operatorname{Var}(\bar r)$ 才是唯一受自相关影响的量。不需要估计均值，就不会被"吃掉"任何东西。
+
+## 4 核心变题
+
+### 4.1 三个估计量一起比
+
+```{python}
+#| output: asis
+rng = np.random.default_rng(1)
+n = 10
+rows = []
+for name, rho in [("独立（ρ = 0）", 0.0), ("正自相关（ρ = 0.5）", 0.5)]:
+    R = A.ar1(100_000, n, rho, rng); est = A.estimators(R, 0.0); f = A.es2_ratio(A.ar1_acf(n, rho))
+    rows.append([name, f"{(n - 1) / n * f:.4f}（模拟 {est['div_n'].mean():.4f}）", f"{f:.4f}（模拟 {est['div_n1'].mean():.4f}）",
+                 f"1（模拟 {est['true_mu'].mean():.4f}）"])
+nb.table(["n = 10，σ² = 1", "除以 n、用样本均值", "除以 n − 1、用样本均值", "除以 n、用真实均值"], rows)
+```
+
+独立时，除以 $n-1$ 修正了"用样本均值"带来的偏小，两者都无偏。有正自相关时，只有"用真实均值"的那个仍然无偏；除以 $n-1$ 只修正了一部分。
+
+### 4.2 只知道一阶相关为正，够不够判断偏差方向？
+
+**不够。** 偏差的符号由 $S=\sum_h(1-\frac hn)\rho_h$ 决定，它包含**所有**阶的自相关。一阶为正，更高阶可以是负的，而且大到让 $S<0$。
+
+例子：$n=3$，$\rho_1=0.1$，$\rho_2=-0.4$（这是一个合法的平稳过程：它的谱密度 $1+0.2\cos\omega-0.8\cos2\omega$ 处处不小于 0）。$S=\frac23\times0.1+\frac13\times(-0.4)=-0.067<0$：
+
+```{python}
+#| output: asis
+acf = np.array([1, 0.1, -0.4]); R = A.from_acf(400_000, acf, np.random.default_rng(2))
+print(f"公式：E[s²]/σ² = {A.es2_ratio(acf):.4f}；模拟 40 万次：{R.var(axis=1, ddof=1).mean():.4f}。一阶相关为正，样本方差却**偏大**。")
+```
+
+要判断方向，需要知道各阶自相关，或者至少知道加权和 $S$ 的符号。
+
+### 4.3 负自相关（$-1<\rho<0$）
+
+$n=2$ 时 $\mathbb E[s^2]=\sigma^2(1-\rho)>\sigma^2$，**偏大**：两天倾向于一高一低，差值被放大。一般 $n$ 时，$S=\sum(1-\frac hn)\rho^h$ 是正负交替、绝对值递减的级数，符号由第一项 $\rho<0$ 决定，所以 $S<0$，样本方差偏大。检查的东西仍然是 $S$ 的符号。
+
+```{python}
+#| output: asis
+print("ρ = −0.5 时：" + "；".join(f"n = {n}：E[s²]/σ² = {A.es2_ratio(A.ar1_acf(n, -0.5)):.4f}" for n in [2, 5, 20]) + "。")
+```
+
+### 4.4 换估计对象：均值的方差、20 日累计收益的方差
+
+这两个量和"单日方差 $\sigma^2$"不同，自相关对它们的影响**大得多**，因为它不会随 $n$ 增大而消失。
+
+**样本均值的方差。** 真实值是 $\operatorname{Var}(\bar r)=\frac{\sigma^2}{n}(1+2S)$。直接用 $s^2/n$ 有两层低估：$s^2$ 本身偏小（第 2 节），更严重的是漏掉了 $(1+2S)$ 这个倍数，而它在 $n$ 变大时**不会**趋于 1，而是趋于 $1+\frac{2\rho}{1-\rho}=\frac{1+\rho}{1-\rho}$。用低估的标准误算 $t$ 值，会让本来不显著的结果看起来显著。
+
+**这就是第 4 题第一轮里遇到的问题。** 每秒取一个样本、目标是未来 5 秒的价格变化，相邻目标有 4 秒重叠。实测相隔 1 到 4 秒的自相关是 0.76、0.54、0.33、0.12，样本很长时倍数是 $1+2\times(0.76+0.54+0.33+0.12)=4.5$，标准误要放大 $\sqrt{4.5}\approx2.1$ 倍（见[第 4 题第一轮](../lob-code-test/round1.qmd)第 32 题）。
+
+**20 日累计收益的方差。** $\operatorname{Var}\big(\sum_{t=1}^{20}r_t\big)=20\sigma^2\big[1+2\sum_{h=1}^{19}(1-\frac h{20})\rho_h\big]$，就是第 2.2 节第 3 步那个量乘以 $n^2$。直接用 $20\sigma^2$，等于假设没有自相关：有动量（正自相关）时低估长期风险，有均值回归（负自相关）时高估。两者的比值叫**方差比**，Lo 和 MacKinlay 的方差比检验就是用它来检验收益是否随机游走。
+
+```{python}
+#| output: asis
+nb.table(["每日自相关", "20 日方差 / (20σ²)"], [[f"ρ = {rho}（AR(1)）", f"{A.sum_var_ratio(A.ar1_acf(20, rho)):.3f}"] for rho in [-0.1, 0.0, 0.1, 0.3]])
+```
+
+## 5 面试时一分钟的回答
+
+::: {.oneliner}
+$n=2$ 时两天的偏差大小相同、方向相反，$s^2=(r_1-r_2)^2/2$，期望是 $\operatorname{Var}(r_1-r_2)/2=\sigma^2(1-\rho)$，正相关让它偏小。一般 $n$：围绕样本均值的平方和等于围绕真实均值的平方和减去 $n(\bar r-\mu)^2$；前者期望是 $n\sigma^2$，和自相关无关；后者期望是 $n\operatorname{Var}(\bar r)=\sigma^2(1+2S)$，$S=\sum(1-h/n)\rho_h$。所以 $\mathbb E[s^2]=\sigma^2[1-2S/(n-1)]$。正自相关时样本挤在一起、样本均值跟着漂，吃掉了一部分方差，$n-1$ 的修正只补回独立情形的那一份。$\rho$ 固定时 $S\to\rho/(1-\rho)$，偏差按 $1/n$ 消失。已知 $\mu$ 时，$\frac1n\sum(r_t-\mu)^2$ 恰好无偏，因为偏差完全来自用同一份样本估计均值。真正要小心的是均值的方差和多日累计方差：自相关带来的倍数 $1+2S$ 不会随 $n$ 消失。
+:::
+
+**English version:** "For two days $s^2=(r_1-r_2)^2/2$ with expectation $\sigma^2(1-\rho)$, biased down. In general the sum of squares around $\bar r$ equals the sum around $\mu$ minus $n(\bar r-\mu)^2$; the first has mean $n\sigma^2$, the second $\sigma^2(1+2S)$ with $S=\sum(1-h/n)\rho_h$, giving $\mathbb E[s^2]=\sigma^2[1-2S/(n-1)]$. Positive autocorrelation makes the sample mean drift with the data and absorb variance; the bias vanishes like $1/n$. With known $\mu$ the estimator is exactly unbiased — the bias comes only from estimating the mean."

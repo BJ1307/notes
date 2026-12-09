@@ -1,0 +1,165 @@
+---
+title: "B　把 X 对 Y 和 Y 对 X 跑反了"
+subtitle: "从\"斜率 = 协方差 ÷ 方差\"讲起：两个方向的斜率之积等于相关系数的平方"
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import regress as R
+X, Y = R.make_exact(200, 2.0, 4.0, 1.0, 1.2, 0.6, np.random.default_rng(0))   # 样本统计量恰好符合题目
+WRONG, RIGHT = R.ols(X, Y), R.ols(Y, X)                                       # ols(被解释变量, 解释变量)
+```
+
+## 0 题干、背景、符号表
+
+> 你本来想拟合带截距的一元回归 $Y=a+bX+\varepsilon$，同事却在同一批样本上拟合了 $X=c+dY+\eta$。你手里的错误方向输出为 $\hat d=0.5$，$R^2=0.36$，$\bar X=2$，$\bar Y=4$。假设两列变量均有正的样本方差。
+>
+> 4. 分别用样本协方差与方差写出两个方向的斜率。推导 $\hat b\hat d$ 与样本相关系数 $r$ 的关系。两个方向的 $R^2$ 是否相同？
+> 5. 从给出的错误方向输出恢复正确方向的斜率和截距。什么时候可以直接把 $\hat d$ 取倒数？
+> 6. 如果错误回归只留下斜率 0.5，哪些结果还能恢复？分别考虑额外获得 $R^2$、两列标准差、两列均值时，各自增加了哪些信息。
+
+（题目来自面经回忆，原题号是第 4 题 B 部分，小问编号沿用原题。补充变题保留了两个，放在第 4 节。）
+
+**需要的背景，从零讲起：**
+
+- **样本方差和协方差**：$s_X^2=\frac{1}{n-1}\sum_i(X_i-\bar X)^2$，$s_{XY}=\frac{1}{n-1}\sum_i(X_i-\bar X)(Y_i-\bar Y)$。协方差为正，说明 $X$ 偏高时 $Y$ 也倾向于偏高。
+- **样本相关系数** $r=\dfrac{s_{XY}}{s_Xs_Y}$：把协方差除以两边的标准差，变成 −1 到 1 之间、没有单位的数。
+- **$R^2$**：回归解释了 $Y$ 的多少比例的波动。$R^2=1-\dfrac{\text{残差平方和}}{\text{总平方和}}$，总平方和是 $\sum(Y_i-\bar Y)^2$。
+
+| 符号 | 是什么 |
+|---|---|
+| $\hat b,\ \hat a$ | 正确方向（$Y$ 对 $X$）的斜率和截距 |
+| $\hat d,\ \hat c$ | 错误方向（$X$ 对 $Y$）的斜率和截距 |
+| $s_X^2,\ s_Y^2,\ s_{XY}$ | 样本方差、样本协方差 |
+| $r$ | 样本相关系数 |
+
+::: {.callout-tip}
+## 30 秒答案
+$\hat b=s_{XY}/s_X^2$，$\hat d=s_{XY}/s_Y^2$，相乘得 $\hat b\hat d=s_{XY}^2/(s_X^2s_Y^2)=r^2$。一元回归的 $R^2=r^2$，对 $X$、$Y$ 对称，两个方向相同。所以 $\hat b=R^2/\hat d=0.36/0.5=0.72$，$\hat a=\bar Y-\hat b\bar X=4-1.44=2.56$。直接取倒数 $1/\hat d=2$ 只有在 $r^2=1$（所有点在一条直线上）时才对；否则 $|\hat b|=r^2/|\hat d|<1/|\hat d|$。只有斜率时恢复不了 $\hat b$，只知道它和 $\hat d$ 同号、且不超过 2；补上 $R^2$ 或两列标准差，都能恢复斜率；均值只用来补截距。
+:::
+
+## 1 先把一元回归的斜率推出来
+
+**最小二乘**：选 $a$、$b$，让 $\sum_i(Y_i-a-bX_i)^2$ 最小。
+
+1. **对 $a$ 求导、令为 0**：$-2\sum_i(Y_i-a-bX_i)=0\Rightarrow a=\bar Y-b\bar X$。回归线一定穿过均值点 $(\bar X,\bar Y)$。
+2. **代回，对 $b$ 求导、令为 0**：把 $a$ 代进去，残差变成 $(Y_i-\bar Y)-b(X_i-\bar X)$；对 $b$ 求导：$-2\sum_i(X_i-\bar X)\big[(Y_i-\bar Y)-b(X_i-\bar X)\big]=0$，解出
+
+$$\hat b=\frac{\sum_i(X_i-\bar X)(Y_i-\bar Y)}{\sum_i(X_i-\bar X)^2}=\frac{s_{XY}}{s_X^2}$$
+
+   （分子分母同除以 $n-1$。）
+
+**用一组最简单的数验证。** 三个点 $(0,1),(1,1),(2,4)$：$\bar X=1$，$\bar Y=2$；偏差乘积之和 $(-1)(-1)+0\cdot(-1)+1\cdot2=3$；$X$ 偏差平方和 $1+0+1=2$；所以 $\hat b=1.5$，$\hat a=2-1.5\times1=0.5$。
+
+## 2 第 4 问：两个方向的斜率，以及 $R^2$
+
+**两个斜率。** 把第 1 节的公式用在两个方向上，只是 $X$、$Y$ 互换角色：
+
+$$\hat b=\frac{s_{XY}}{s_X^2}\quad(Y\text{ 对 }X),\qquad\hat d=\frac{s_{XY}}{s_Y^2}\quad(X\text{ 对 }Y)$$
+
+分子都是同一个协方差，分母分别是**解释变量**的方差。
+
+**相乘：**
+
+$$\hat b\,\hat d=\frac{s_{XY}}{s_X^2}\cdot\frac{s_{XY}}{s_Y^2}=\frac{s_{XY}^2}{s_X^2s_Y^2}=\Big(\frac{s_{XY}}{s_Xs_Y}\Big)^2=r^2$$
+
+**两个方向的 $R^2$ 相同。** 以 $Y$ 对 $X$ 为例：
+
+1. 拟合值 $\hat Y_i=\hat a+\hat bX_i$，减去均值：$\hat Y_i-\bar Y=\hat b(X_i-\bar X)$（因为 $\hat a=\bar Y-\hat b\bar X$）。
+2. 总平方和可以拆成"解释了的"加"残差"（最小二乘的残差和拟合值不相关），所以 $R^2=\dfrac{\sum(\hat Y_i-\bar Y)^2}{\sum(Y_i-\bar Y)^2}$。
+3. 代入第 1 步：$R^2=\dfrac{\hat b^2\sum(X_i-\bar X)^2}{\sum(Y_i-\bar Y)^2}=\hat b^2\dfrac{s_X^2}{s_Y^2}=\dfrac{s_{XY}^2}{s_X^4}\cdot\dfrac{s_X^2}{s_Y^2}=\dfrac{s_{XY}^2}{s_X^2s_Y^2}=r^2$。
+
+$r^2$ 里 $X$、$Y$ 的地位完全对称，所以反过来回归，$R^2$ 还是 $r^2$。**一元回归里：$\hat b\hat d=r^2=R^2$。**
+
+## 3 第 5 问：从错误方向恢复正确方向
+
+**一步一步来：**
+
+1. $R^2=r^2=0.36$，所以 $\hat b=\dfrac{r^2}{\hat d}=\dfrac{0.36}{0.5}=0.72$。
+2. 回归线穿过均值点：$\hat a=\bar Y-\hat b\bar X=4-0.72\times2=2.56$。
+3. 顺便还能得到 $r=+0.6$（$\hat d>0$，所以协方差为正，$r$ 取正根）。
+
+**用一份样本统计量恰好符合题目的数据检验。** 我构造了 200 个点，均值、标准差、相关系数都精确设定，使错误方向的输出正好是 $\hat d=0.5$、$R^2=0.36$：
+
+```{python}
+#| output: asis
+b, a = R.recover_from_reverse(WRONG["b"], WRONG["r2"], X.mean(), Y.mean())
+nb.table(["", "斜率", "截距", "R²"], [
+    ["错误方向：X 对 Y（直接拟合）", f"{WRONG['b']:.4f}", f"{WRONG['a']:.4f}", f"{WRONG['r2']:.4f}"],
+    ["正确方向：Y 对 X（直接拟合）", f"{RIGHT['b']:.4f}", f"{RIGHT['a']:.4f}", f"{RIGHT['r2']:.4f}"],
+    ["正确方向：用公式从错误方向恢复", f"{b:.4f}", f"{a:.4f}", ""],
+    ["直接把 d̂ 取倒数（错误做法）", f"{1 / WRONG['b']:.4f}", f"{Y.mean() - X.mean() / WRONG['b']:.4f}", ""],
+])
+```
+
+**什么时候可以直接取倒数？** 只有 $\hat b=1/\hat d$，也就是 $r^2=1$：所有点恰好在一条直线上时。否则 $|\hat b|=r^2/|\hat d|<1/|\hat d|$，取倒数会**高估**斜率。
+
+```{python}
+#| label: fig-two-lines
+#| fig-cap: "同一份数据的两条回归线。蓝线是 Y 对 X（斜率 0.72），橙线是把 X 对 Y 的结果画在同一张图里（X = c + 0.5·Y，换成 Y 关于 X 的斜率是 1/0.5 = 2）。两条线都穿过均值点（白色十字），只有所有点在一条直线上时两线才重合。"
+fig, ax = ps.small((6.2, 4.0))
+ax.scatter(X, Y, s=10, color=ps.EDGE, alpha=0.6, lw=0)
+xs = np.linspace(X.min(), X.max(), 50)
+ax.plot(xs, RIGHT["a"] + RIGHT["b"] * xs, color=ps.BLUE, lw=2.2, label=f"Y 对 X：斜率 {RIGHT['b']:.2f}")
+ys = np.linspace(Y.min(), Y.max(), 50)
+ax.plot(WRONG["a"] + WRONG["b"] * ys, ys, color=ps.ORANGE, lw=2.2, label=f"X 对 Y：换算成斜率 {1 / WRONG['b']:.2f}")
+ax.plot(X.mean(), Y.mean(), "P", color=ps.TEXT, ms=12, mec=ps.BG)
+ax.set_xlabel("X"); ax.set_ylabel("Y"); ax.legend(fontsize=9)
+plt.show()
+```
+
+**为什么两条线不一样。** $Y$ 对 $X$ 回答"已知 $X$，$Y$ 平均是多少"；$X$ 对 $Y$ 回答"已知 $Y$，$X$ 平均是多少"。两者都会**向均值回归**：已知 $X$ 比均值高 1 个标准差，$Y$ 平均只比均值高 $r$ 个标准差（$r<1$）。两个方向都朝各自的均值收缩，所以两条线一条偏平、一条偏陡，不是互为反函数。
+
+## 4 第 6 问：只剩斜率 0.5，还能恢复什么
+
+| 手里有什么 | 能恢复什么 | 为什么 |
+|---|---|---|
+| 只有 $\hat d=0.5$ | $\hat b$ 和 $\hat d$ 同号（都由 $s_{XY}$ 的符号决定），且 $0<\hat b\le2$ | $\hat b=r^2/\hat d$，而 $r^2$ 可以是 $(0,1]$ 里任何值 |
+| 再加 $R^2$ | $\hat b=R^2/\hat d$，以及 $r=\operatorname{sign}(\hat d)\sqrt{R^2}$ | 第 4 问的恒等式 |
+| 再加两列标准差 | $\hat b=\hat d\,s_Y^2/s_X^2$，$r=\hat d\,s_Y/s_X$，$R^2=r^2$ | $\hat d=r\,s_X/s_Y$，$\hat b=r\,s_Y/s_X$ |
+| 再加两列均值 | 只多出截距：$\hat a=\bar Y-\hat b\bar X$ | 均值不含任何关于"一起变动"的信息，必须先有斜率 |
+
+**补充两点：**
+
+- **只知道符号**：$\hat d<0$ 时 $\hat b<0$；$\hat d=0$ 时协方差为 0，$\hat b=0$。
+- **知道 $t$ 值和样本量 $n$ 也能恢复。** 一元回归里斜率的 $t$ 统计量满足 $t^2=\dfrac{(n-2)R^2}{1-R^2}$（下面推导），反解 $R^2=\dfrac{t^2}{t^2+n-2}$，再用第 5 问的方法。
+
+```{python}
+#| output: asis
+print(f"检验：错误方向的 t = {WRONG['t']:.4f}，n = 200，反解 R² = {R.r2_from_t(WRONG['t'], 200):.4f}。")
+```
+
+## 5 核心变题：两个方向的显著性一样吗
+
+**常规标准误下完全一样。** 一元回归斜率的常规 $t$ 值可以写成只含 $r$ 和 $n$ 的式子：
+
+1. 斜率标准误 $\operatorname{se}(\hat b)=\sqrt{\dfrac{\hat\sigma^2}{\sum(X_i-\bar X)^2}}$，残差方差 $\hat\sigma^2=\dfrac{(1-r^2)\sum(Y_i-\bar Y)^2}{n-2}$（残差平方和 = 总平方和 × $(1-R^2)$）。
+2. $t=\dfrac{\hat b}{\operatorname{se}(\hat b)}$，代入 $\hat b=r\,s_Y/s_X$，化简得
+
+$$t=\frac{r\sqrt{n-2}}{\sqrt{1-r^2}}$$
+
+只依赖 $r$ 和 $n$，对 $X$、$Y$ 对称，所以两个方向的 $t$ 值和 $p$ 值完全相同。
+
+**换成异方差稳健标准误就不一定了。** 稳健标准误 $\operatorname{se}_{\text{HC}}(\hat b)=\dfrac{\sqrt{\sum(X_i-\bar X)^2e_i^2}}{\sum(X_i-\bar X)^2}$ 用到了每个点的残差 $e_i$ 和解释变量的乘积，两个方向的残差不同，结果不再对称。第 1 步里"残差平方和 = 总平方和 × $(1-R^2)$、再除以 $n-2$"这一步，正是常规标准误假设残差方差处处相同时才成立的，需要重新检查。
+
+```{python}
+#| output: asis
+Xh, Yh = R.make_data(500, 0.4, np.random.default_rng(5), hetero=2.0)
+f1, f2 = R.ols(Yh, Xh), R.ols(Xh, Yh)
+nb.table(["", "常规 t 值", "稳健（HC0）t 值"], [["Y 对 X", f"{f1['t']:.3f}", f"{f1['t_hc0']:.3f}"], ["X 对 Y", f"{f2['t']:.3f}", f"{f2['t_hc0']:.3f}"]])
+print("模拟数据：500 个点，Y 的噪声随 |X| 变大（异方差）。常规 t 值两个方向一模一样，稳健 t 值不同。")
+```
+
+## 6 面试时一分钟的回答
+
+::: {.oneliner}
+一元回归的斜率是协方差除以解释变量的方差：$\hat b=s_{XY}/s_X^2$，$\hat d=s_{XY}/s_Y^2$，相乘得 $r^2$。一元回归的 $R^2$ 也等于 $r^2$，对两个变量对称，所以两个方向的 $R^2$ 一样。于是 $\hat b=R^2/\hat d=0.36/0.5=0.72$，截距用"回归线过均值点"得到 $4-0.72\times2=2.56$。直接取倒数得 2，只有所有点共线时才对，否则会高估，因为两个方向都在向各自的均值回归。只有斜率时只能知道 $\hat b$ 同号且不超过 2；加上 $R^2$ 或两列标准差都能恢复斜率；均值只补截距。常规 $t$ 值等于 $r\sqrt{n-2}/\sqrt{1-r^2}$，两个方向相同；换成稳健标准误就不再对称。
+:::
+
+**English version:** "Both slopes are the covariance divided by the regressor's variance, so their product is $r^2$, which is also the $R^2$ in either direction. Hence $\hat b=R^2/\hat d=0.72$ and the intercept is $\bar Y-\hat b\bar X=2.56$. Inverting $\hat d$ gives 2, which is only right if all points lie on a line — regression to the mean makes the two lines differ. The classical $t$-statistic depends only on $r$ and $n$, so it's identical both ways; robust standard errors are not."
