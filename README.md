@@ -9,6 +9,7 @@ _quarto.yml            网站配置（侧边栏、主题）
 index.qmd              首页
 styles.css             样式
 shared/plotstyle.py    全站统一的作图风格
+shared/cpprun.py       测试里编译、运行 C++ 的小工具（g++ -std=c++17）
 problems/
   uniform-resampler/   第 1 题：均匀重采样
     index.qmd            主讲义
@@ -26,9 +27,25 @@ problems/
   two-assets/          第 7 题：两项风险资产（index，code/ tests/）
   autocorr-regression/ 第 8 题：自相关下的样本方差（index）与反向回归（reverse），code/ tests/
   interaction-attenuation/ 第 9 题：交互项、显著性、检验与衰减偏差（index，code/ tests/）
+  islands/             第 10 题：岛屿与飞地（index；code/ 里 Python 金标准和 C++，tests/ results/）
+  dice-game/           第 11 题：骰子游戏（同上）
+  is-square/           第 12 题：判断 4 个点是否构成正方形（同上）
+  swap-square/         第 13 题：交换一对数字后恢复 a² = b（同上）
 docs/                  生成好的网站（不要手改）
 _freeze/               代码块的运行结果缓存（不要手改）
 ```
+
+## 按公司和轮次归档
+
+| 公司 · 轮次 | 题目 |
+|---|---|
+| Headlands · on-site | 1 均匀重采样，2 依赖排序 |
+| Headlands · 第一轮 | 3 随机子空间投影 |
+| Three Red Partners | 4 订单簿 code test，5 TWAP 母单识别 |
+| Arrowstreet · on-site | 6 风险资产与现金，7 两项风险资产，8 自相关与反向回归，9 交互项与衰减偏差 |
+| HRT · 第一轮 | 10 岛屿与飞地，11 骰子游戏，12 判断正方形，13 交换恢复 a² = b |
+
+第 10–13 题的 Python 以练习 notebook 里的代码为金标准（原样保留函数体），C++ 一一对应；测试会编译 C++，在随机输入上和 Python、以及独立的暴力解逐项比较。
 
 ## 本地运行
 

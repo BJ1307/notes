@@ -124,8 +124,13 @@ def test_closure_and_downstream():
 def test_iterative_dfs_survives_long_chain():
     chain = {f"n{i}": {f"n{i-1}"} for i in range(20_000, 0, -1)}
     assert topo.check(chain, topo.dependency_order_dfs_iter(chain))[0]
-    with pytest.raises(RecursionError):
-        topo.dependency_order_dfs(chain)
+    old = sys.getrecursionlimit()              # 别的模块（比如第 10 题的金标准）可能调高过全局上限，这里按默认 1000 测
+    sys.setrecursionlimit(1000)
+    try:
+        with pytest.raises(RecursionError):
+            topo.dependency_order_dfs(chain)
+    finally:
+        sys.setrecursionlimit(old)
 
 
 def test_dynamic_topo_stays_valid_and_rejects_cycles():
