@@ -8,6 +8,7 @@
 _quarto.yml            网站配置（侧边栏、主题）
 index.qmd              首页
 styles.css             样式
+tracker.html           访问提醒：有人打开页面时用 Bark 推送到手机（自己的设备访问一次 ?notrack 即可排除）
 shared/plotstyle.py    全站统一的作图风格
 shared/cpprun.py       测试里编译、运行 C++ 的小工具（g++ -std=c++17）
 problems/
@@ -31,6 +32,9 @@ problems/
   dice-game/           第 11 题：骰子游戏（同上）
   is-square/           第 12 题：判断 4 个点是否构成正方形（同上）
   swap-square/         第 13 题：交换一对数字后恢复 a² = b（同上）
+  subjective-code-alpha/ 第 14 题：主观题（好代码、代码库变大、判断别人的 alpha）
+  param-change-backtest/ 第 15 题：改一个参数回测变好了，是真的还是噪声（index，code/ tests/）
+  optimal-trade-size/  第 16 题：15 分钟 alpha 该交易多少（index，code/ tests/）
 docs/                  生成好的网站（不要手改）
 _freeze/               代码块的运行结果缓存（不要手改）
 ```
@@ -39,7 +43,7 @@ _freeze/               代码块的运行结果缓存（不要手改）
 
 | 公司 · 轮次 | 题目 |
 |---|---|
-| Headlands · on-site | 1 均匀重采样，2 依赖排序 |
+| Headlands · on-site | 1 均匀重采样，2 依赖排序，14 主观题，15 改参数后回测变好，16 15 分钟 alpha 交易多少 |
 | Headlands · 第一轮 | 3 随机子空间投影 |
 | Three Red Partners | 4 订单簿 code test，5 TWAP 母单识别 |
 | Arrowstreet · on-site | 6 风险资产与现金，7 两项风险资产，8 自相关与反向回归，9 交互项与衰减偏差 |

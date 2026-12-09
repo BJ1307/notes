@@ -1,0 +1,213 @@
+---
+title: "15 分钟的 alpha 该交易多少"
+subtitle: "从\"一次下注下多大\"讲起：先把波动率换到同一个期限，再写出收益、风险、成本三项的目标函数；μ、σ、λ 各是什么、怎么定；为什么冲击是成交量的平方根"
+categories: [Headlands, on-site]
+---
+
+```{python}
+#| include: false
+import sys
+from math import sqrt
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import sizing as S
+BP = S.BP
+A = dict(mu=15 * BP, c=1 * BP, sigma=50 * BP, sigma_d=100 * BP * sqrt(6.5), V=2e8, eta=0.5)
+usd = lambda x: f"${x / 1e6:,.2f}M" if x >= 1e6 else f"${x / 1e3:,.0f}k"
+```
+
+## 0 题目
+
+> Suppose you have an alpha that predicts a return of 15 basis points over the next 15 minutes. The asset has a volatility of 100 basis points over a one-hour horizon. How would you determine the optimal amount to trade?
+>
+> Follow-ups: How would you formulate the optimization problem? What do $\mu$ and $\sigma$ represent in your objective function? How would you determine the risk-aversion parameter $\lambda$? Why does market impact approximately follow a square-root relationship with trading volume?
+
+翻译：一个 alpha 预测未来 15 分钟收益 15 个基点（bp，1 bp = 0.01%）。这个资产 1 小时的波动率是 100 bp。最优交易量怎么定？追问：优化问题怎么写；目标函数里的 $\mu$、$\sigma$ 是什么；风险厌恶系数 $\lambda$ 怎么定；为什么市场冲击大约和交易量的平方根成正比。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 不用任何数学，先想清楚
+**下注大小 ∝ 优势 ÷ 风险的平方。** 优势越大下得越多；风险越大下得越少，而且是按平方减少，因为仓位翻倍时风险（方差）变成 4 倍。
+
+**先把两个数换到同一个期限。** alpha 说的是 15 分钟，波动率说的是 1 小时。随机游走的方差和时间成正比，15 分钟是 1 小时的 1/4，方差是 1/4，波动率是一半：50 bp。
+
+**成本会吃掉优势，而且下得越大吃得越多。** 价差和手续费每交易 1 块钱都要付；冲击成本更麻烦：你买得越多，把价格推得越高，**每 1 块钱**的冲击成本还会随交易量上升。所以即使完全不怕风险，最优交易量也是有限的。
+
+**冲击为什么是平方根：** 离当前价格越远，愿意成交的人越多（挂单"越来越厚"）。吃掉的量是一个三角形的面积，和价格移动的距离的**平方**成正比；反过来，价格移动就和量的**平方根**成正比。
+:::
+
+## 2 背景，从零讲起
+
+### 2.1 一笔交易的收益和风险
+
+买入 $X$ 美元，持有一段时间，这段时间的收益率是随机变量 $R$，期望 $\mu$、标准差 $\sigma$。PnL 是 $XR$：期望 $X\mu$，方差 $X^2\sigma^2$（常数乘随机变量，方差乘常数的平方）。
+
+### 2.2 波动率随期限变化
+
+把 1 小时分成 4 个 15 分钟，如果每段收益互相独立、方差相同（随机游走），1 小时的方差是 4 段方差之和：$\sigma_{1h}^2=4\sigma_{15m}^2$，所以 $\sigma_{15m}=\sigma_{1h}/2=50$ bp。一般地，$\sigma_h=\sigma_{1h}\sqrt{h/1\text{小时}}$。
+
+### 2.3 均值-方差效用
+
+只看期望收益会无限加仓，所以要为风险付代价。最常用的是**均值-方差**：
+
+$$U(X)=X\mu-\frac\lambda2X^2\sigma^2$$
+
+$\lambda$ 越大越怕风险。对 $X$ 求导、令导数为 0：$\mu-\lambda X\sigma^2=0$，得 $X^*=\dfrac{\mu}{\lambda\sigma^2}$。这就是"下注 ∝ 优势 ÷ 风险平方"。（[第 6 题](../portfolio-cash/index.qmd)从零推过同一个公式。）
+
+### 2.4 交易成本的两类
+
+- **固定比例成本** $c$：半个买卖价差加手续费，每交易 1 美元花 $c$，总成本 $c|X|$。
+- **市场冲击**：大单把价格推向不利方向。经验规律（平方根定律）是价格移动约 $Y\sigma_d\sqrt{Q/V}$：$\sigma_d$ 是日波动率，$Q$ 是交易量，$V$ 是日成交量，$Y$ 是量级为 1 的常数。每 1 美元的冲击成本约 $\eta\sigma_d\sqrt{X/V}$，总成本约 $\eta\sigma_d X^{3/2}/\sqrt V$。
+
+## 3 一步一步
+
+### 3.1 换到同一个期限
+
+$\mu=15$ bp，$\sigma=100\cdot\sqrt{15/60}=50$ bp。单笔的"Sharpe" $\mu/\sigma=0.3$。
+
+**为什么持有期要跟 alpha 的期限一致：** alpha 在 15 分钟里兑现完，再拿着不会有更多的期望收益，风险却继续涨。拿 1 小时，期望还是约 15 bp，波动率变成 100 bp，单笔 Sharpe 降到 0.15。
+
+### 3.2 不计成本
+
+$$X^*=\frac{\mu}{\lambda\sigma^2}=\frac{0.0015}{\lambda\times0.0025}=\frac{0.6}{\lambda}$$
+
+$\lambda=1$（以资本为单位）时是全部资本的 60%：这正是 **Kelly 比例** $\mu/\sigma^2$（对数效用下的最优比例）。15 分钟一次、每次压 60% 的资本，回撤会很大，实际常用 Kelly 的一半或更小，相当于 $\lambda=2$ 或更大。
+
+### 3.3 加上固定成本
+
+目标变成 $X\mu-c|X|-\frac\lambda2X^2\sigma^2$。买入方向上求导：$\mu-c-\lambda X\sigma^2=0$，所以
+
+$$X^*=\frac{\max(\mu-c,0)}{\lambda\sigma^2}$$
+
+**预测的收益不超过成本就不交易。** 成本 1 bp 时，有效优势是 14 bp。
+
+### 3.4 加上市场冲击
+
+$$\max_X\ f(X)=X(\mu-c)-\eta\sigma_d\frac{X^{3/2}}{\sqrt V}-\frac\lambda2X^2\sigma^2$$
+
+一阶条件：
+
+$$\mu-c-\frac32\eta\sigma_d\sqrt{\frac XV}-\lambda\sigma^2X=0$$
+
+左边随 $X$ 增大而单调减小，所以根唯一。**先看完全不怕风险（$\lambda=0$）的情形**：
+
+$$\sqrt{\frac{X^*}V}=\frac{2(\mu-c)}{3\eta\sigma_d}\quad\Rightarrow\quad\frac{X^*}V=\Big(\frac{2(\mu-c)}{3\eta\sigma_d}\Big)^2$$
+
+代回去看最优点的冲击成本：每 1 美元 $\eta\sigma_d\sqrt{X^*/V}=\tfrac23(\mu-c)$。**最优点上冲击吃掉三分之二的优势，净赚三分之一。** 这个比例和参数无关，是"成本 ∝ $X^{3/2}$"的直接结果。
+
+代入数字：日波动率按一天 6.5 小时换算 $\sigma_d=100\sqrt{6.5}\approx$ `{python} f"{A['sigma_d'] / BP:.0f}"` bp，日成交额 $V$ = 2 亿美元，$\eta=0.5$：
+
+```{python}
+#| output: asis
+x0 = S.x_optimal(lam=0.0, **A)
+rows = []
+for x_risk in [1e8, 1e7, 3e6, 1e6, 3e5]:
+    lam = A["mu"] / (A["sigma"] ** 2 * x_risk)                   # 让"只考虑风险"时的最优仓位等于 x_risk
+    x = S.x_optimal(lam=lam, **A)
+    rows.append([f"{lam:.1e}", usd(x_risk), usd(x), f"{100 * x / A['V']:.2f}%", f"${S.objective(x, lam=lam, **A):,.0f}"])
+nb.table(["λ（每美元）", "只看风险的最优仓位 μ/(λσ²)", "加上成本后的最优仓位", "占日成交额", "目标函数值"], rows)
+print(f"完全不怕风险（λ = 0）时最优仓位是 {usd(x0)}，约日成交额的 {100 * x0 / A['V']:.2f}%。")
+```
+
+```{python}
+#| label: fig-objective
+#| fig-cap: "目标函数随交易量的变化（单位：美元）。灰线只算期望收益减固定成本；蓝线再减去冲击成本；橙线和紫线再减去不同强度的风险惩罚。圆点是各自的最优点。冲击让最优仓位停在约 100 万美元，风险厌恶很强时才会把它再往下压。"
+X = np.linspace(0, 2.6e6, 400)
+fig, ax = ps.small((7.2, 3.6))
+ax.plot(X / 1e6, X * (A["mu"] - A["c"]), color=ps.EDGE, lw=1.4, label="期望收益 − 固定成本")
+for lam, col, name in [(0.0, ps.BLUE, "再减冲击（λ = 0）"), (A["mu"] / (A["sigma"] ** 2 * 3e6), ps.ORANGE, "再减风险（λ 使只看风险的仓位 = 300 万）"),
+                       (A["mu"] / (A["sigma"] ** 2 * 1e6), ps.VIOLET, "再减风险（λ 使只看风险的仓位 = 100 万）")]:
+    f = np.array([S.objective(x, lam=lam, **A) for x in X])
+    ax.plot(X / 1e6, f, color=col, lw=2, label=name)
+    xs = S.x_optimal(lam=lam, **A)
+    ax.plot([xs / 1e6], [S.objective(xs, lam=lam, **A)], "o", color=col, ms=8, mec=ps.BG, mew=2)
+ax.set_xlabel("交易量（百万美元）"); ax.set_ylabel("美元"); ax.set_ylim(-200, 1600); ax.legend(fontsize=8, loc="upper left")
+plt.show()
+```
+
+### 3.5 交易需要时间：alpha 衰减
+
+上面假设瞬间成交。实际上 100 万美元要分很多笔，在 15 分钟里慢慢买，越晚买到的部分，剩下能吃到的 alpha 越少；买得越快冲击越大。这是执行层面的权衡：Almgren–Chriss 一类模型在"冲击"和"等待的风险"之间优化执行路径；Gârleanu 和 Pedersen 证明了有交易成本时的最优动态策略是"**瞄准目标前方，每次只往目标走一部分**"，衰减慢的信号在目标里权重更大。
+
+## 4 追问逐个回答
+
+### 4.1 优化问题怎么写
+
+单个资产就是 3.4 节的 $f(X)$。多个资产、已有持仓 $w_0$ 时：
+
+$$\max_w\ w^\top\mu-\frac\lambda2w^\top\Sigma w-\sum_i\Big(c_i|w_i-w_{0,i}|+\eta_i\sigma_{d,i}\frac{|w_i-w_{0,i}|^{3/2}}{\sqrt{V_i}}\Big)$$
+
+再加上约束：单个持仓上限、总杠杆、行业或因子暴露、参与率上限（比如不超过该时段成交量的 10%）。成本只对**变化量** $w-w_0$ 收，所以已有仓位时，小的 alpha 变化可能不值得交易。
+
+### 4.2 $\mu$ 和 $\sigma$ 是什么
+
+- $\mu$：**给定当前信号**，持有期内收益的条件期望，单位和 $\sigma$ 一致、期限一致（这里都是 15 分钟）。回测里直接拟合出来的 alpha 通常偏大（过拟合、选择偏差），要先打折。常用做法是 Grinold 的规则 $\mu=\text{IC}\times\sigma\times z$：$z$ 是标准化后的信号，IC 是信号和未来收益的相关系数。
+- $\sigma$：同一持有期内收益的条件标准差，衡量的是**你实际承担的风险**。如果用指数对冲掉了市场暴露，就该用对冲后的残差波动率，而不是 100 bp 的总波动率。多资产时 $\sigma^2$ 换成协方差矩阵 $\Sigma$。
+
+### 4.3 $\lambda$ 怎么定
+
+$\lambda$ 是"愿意为多承担一单位方差少拿多少期望收益"，常见的三种定法：
+
+1. **从风险预算反推。** 组合层面的最优仓位 $w^*=\Sigma^{-1}\mu/\lambda$，它的波动率是 $\sqrt{\mu^\top\Sigma^{-1}\mu}/\lambda=\text{SR}/\lambda$（SR 是能达到的最大 Sharpe）。要让组合波动率等于目标 $\sigma_{\text{target}}$，就取 $\lambda=\text{SR}/\sigma_{\text{target}}$。测试 `test_lambda_for_target_vol` 在随机的 5 资产例子上验证了这个关系。
+2. **风险约束的影子价格。** "在波动率不超过上限的条件下最大化期望收益"，用拉格朗日乘子解出来，形式和均值-方差完全一样，$\lambda$ 就是那个乘子：风险上限越紧，$\lambda$ 越大。
+3. **Kelly。** 对数效用相当于 $\lambda=1$（以资本为单位）；实际常用半 Kelly（$\lambda=2$），因为 $\mu$ 估计有误差，全 Kelly 对高估很敏感。
+
+实际中还会用回撤容忍度、交易台的风险限额来校准，并在实盘里看实现的波动率是否和目标一致。
+
+### 4.4 为什么冲击是成交量的平方根
+
+**经验事实。** 从 1990 年代起，股票、期货、期权、比特币上的大量研究都发现：一笔大单（拆成很多小单执行的"母单"）结束时的价格移动约为 $Y\sigma\sqrt{Q/V}$，和执行快慢、市场类型关系不大。不少研究者认为它是过去三十年里发现的最稳健的经验规律之一。
+
+**解释一：潜在订单簿（最常用的推导）。** 屏幕上看到的挂单很薄，但有大量"潜在"的买卖意愿：价格离当前价越远，愿意成交的人越多。最简单的假设是潜在挂单的密度随距离**线性**增加：离现价 $x$ 处的密度是 $Lx$。买入 $Q$，要把价格推高 $\Delta$，吃掉的量是三角形面积：
+
+$$Q=\int_0^\Delta Lx\,dx=\frac{L\Delta^2}2\quad\Rightarrow\quad\Delta=\sqrt{\frac{2Q}L}\propto\sqrt Q$$
+
+为什么密度在现价附近是线性的：Tóth 等人（2011）和后来的"局部线性订单簿"模型用反应-扩散方程描述买卖意愿在价格附近的演化，交易把现价附近的挂单"消耗"掉，稳态下密度从现价开始线性增长，就像化学反应界面附近的浓度分布。
+
+```{python}
+#| label: fig-latent
+#| fig-cap: "左：线性增长的潜在挂单（每个价位上的量随距离线性增加），买入 Q 吃掉的是一个三角形。右：在离散的价位上直接数\"吃掉 Q 需要推高几个价位\"，对数坐标下是斜率 1/2 的直线，就是平方根。"
+fig, axs = plt.subplots(1, 2, figsize=(9.6, 3.3), layout="constrained")
+L = 10.0; k = np.arange(1, 31)
+axs[0].bar(k, L * k, color=[ps.ORANGE if kk <= 14 else ps.FILL for kk in k], width=0.85)
+axs[0].set_xlabel("离现价几个价位"); axs[0].set_ylabel("这个价位上的潜在卖单")
+axs[0].set_title("买 1000 手要吃掉前 14 个价位", fontsize=10)
+Q = np.logspace(2, 7, 30); imp = [S.latent_book_impact(q, L) for q in Q]
+axs[1].loglog(Q, imp, "o", color=ps.BLUE, ms=4, label="离散价位上数出来的")
+axs[1].loglog(Q, np.sqrt(2 * Q / L), color=ps.ORANGE, lw=1.5, label="√(2Q/L)")
+axs[1].set_xlabel("买入量 Q"); axs[1].set_ylabel("价格移动（价位数）"); axs[1].legend(fontsize=8)
+plt.show()
+```
+
+**解释二：做市商承担风险的报酬（量纲论证）。** 你的单子最终由别人接走，接盘的人要持有这笔库存，直到别的买单把它消化掉，需要的时间大约和 $Q/V$（你的量占一天成交量的比例）成正比。持有期间他承担的价格风险是 $\sigma_d\sqrt{Q/V}$（2.2 节：波动率和时间的平方根成正比）。他要求的价格让步和这个风险成正比，于是冲击 $\propto\sigma_d\sqrt{Q/V}$。这个论证同时解释了为什么公式里出现的是 $\sigma$（冲击以波动率为单位）和 $Q/V$（量以日成交量为单位）。
+
+**要说明的局限。** 平方根是对**整笔母单**的平均冲击，很小的单子更接近线性；执行结束后冲击会部分回落；系数 $Y$ 因市场而异，需要用自己的成交数据估计。
+
+## 5 严格推导汇总
+
+**均值-方差最优。** $U'(X)=\mu-\lambda\sigma^2X$，$U''=-\lambda\sigma^2<0$，所以驻点是最大值，$X^*=\mu/(\lambda\sigma^2)$。
+
+**带冲击的最优。** $f'(X)=\mu-c-\tfrac32\eta\sigma_d\sqrt{X/V}-\lambda\sigma^2X$。在 $X>0$ 上严格递减（两项都递增），$f'(0)=\mu-c>0$，$f'(\infty)=-\infty$，所以有唯一的根，且是最大值。$\lambda=0$ 时解出 $X^*/V=\big(\tfrac{2(\mu-c)}{3\eta\sigma_d}\big)^2$，代回得每美元冲击 $=\tfrac23(\mu-c)$。代码 `sizing.x_optimal` 用二分法求根，测试和数值优化的结果比较，一致。
+
+**$\lambda$ 与目标波动率。** $w^*=\Sigma^{-1}\mu/\lambda$，$w^{*\top}\Sigma w^*=\mu^\top\Sigma^{-1}\mu/\lambda^2$，开方得 $\sigma_p=\text{SR}/\lambda$，其中 $\text{SR}=\sqrt{\mu^\top\Sigma^{-1}\mu}$。
+
+**潜在订单簿。** 价位 $k=1,2,\dots$ 上的量是 $Lk$，吃掉前 $k$ 个价位的总量是 $Lk(k+1)/2$。令它等于 $Q$，$k\approx\sqrt{2Q/L}$（$k$ 大时 $k(k+1)\approx k^2$）。
+
+## 6 面试时一分钟
+
+::: {.oneliner}
+先对齐期限：1 小时 100 bp，按随机游走 15 分钟是 50 bp，单笔 Sharpe 0.3。目标函数是 期望收益 − 固定成本 − 冲击成本 − 风险惩罚：$X(\mu-c)-\eta\sigma_dX^{3/2}/\sqrt V-\tfrac\lambda2X^2\sigma^2$。不计成本时 $X^*=\mu/(\lambda\sigma^2)$，$\lambda=1$ 就是 Kelly 的 60%；有固定成本时预测不超过成本就不交易；有平方根冲击时即使不怕风险最优量也有限，最优点上冲击吃掉三分之二的优势。$\mu$ 是给定信号后持有期内的条件期望（要打折），$\sigma$ 是同一期限、对冲后的残差风险。$\lambda$ 由风险预算反推：$\lambda=\text{SR}/\sigma_{\text{target}}$，或者是风险约束的拉格朗日乘子，或者用分数 Kelly。冲击是平方根，因为潜在挂单的密度从现价开始线性增加，吃掉的量和价格移动的平方成正比；也可以理解成接盘者持有库存的风险和 $\sigma\sqrt{Q/V}$ 成正比。
+:::
+
+**English version:** "First align horizons: 100 bp per hour is 50 bp per 15 minutes under a random walk, so the trade's Sharpe is 0.3. I'd maximize expected PnL minus linear costs minus square-root impact minus a risk penalty: $X(\mu-c)-\eta\sigma_dX^{3/2}/\sqrt V-\tfrac\lambda2X^2\sigma^2$. Without costs $X^*=\mu/(\lambda\sigma^2)$, and $\lambda=1$ is full Kelly at 60% of capital. Linear costs create a no-trade zone; with square-root impact the size is finite even when risk-neutral, and at the optimum impact eats two thirds of the edge. $\mu$ is the conditional expected return over the holding horizon, shrunk for overfitting; $\sigma$ is the conditional, hedged volatility over the same horizon. $\lambda$ comes from the risk budget, $\lambda=\text{SR}/\sigma_{\text{target}}$, or as the shadow price of a risk limit, or fractional Kelly. Impact is square-root because latent liquidity grows linearly away from the price, so the volume consumed scales with the square of the price move; equivalently, liquidity providers' inventory risk scales as $\sigma\sqrt{Q/V}$."
+
+## 参考资料
+
+- Tóth, B. et al., *Anomalous price impact and the critical nature of liquidity in financial markets* (2011). <https://www.arxiv.org/pdf/1105.1694>
+- Donier, J. et al., *A fully consistent, minimal model for non-linear market impact* (2015). <https://arxiv.org/pdf/1412.0141>
+- *Market Impact in a Latent Order Book*（arXiv:1802.06101，2018；第 1.5.1 节总结了平方根定律的经验证据）. <https://arxiv.org/pdf/1802.06101>
+- Gârleanu, N. and Pedersen, L. H., *Dynamic Trading with Predictable Returns and Transaction Costs*, Journal of Finance 68(6) (2013). <https://www.nber.org/papers/w15205>
