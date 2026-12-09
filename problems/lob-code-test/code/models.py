@@ -1,4 +1,4 @@
-"""两轮建模用到的模型和验证方法（和原分析脚本一致）。
+"""建模用到的模型和验证方法。
 
 - 前 4 天开发：每次留出一天验证（leave-one-day-out，LODO），用来挑参数和比较模型；
 - 第 5 天（6 月 14 日）只在最后测一次；
@@ -21,7 +21,7 @@ clip = lambda y: np.clip(y, -3, 3)
 ic = lambda a, b: float(np.corrcoef(a, b)[0, 1])
 slog = lambda x: np.sign(x) * np.log1p(np.abs(x))      # 带符号的对数，压住厚尾
 
-# ---------------- 第一轮：每秒网格 ----------------
+# ---------------- 每秒网格（EDA 和其他题目的对比实验用） ----------------
 META = ["day", "t"]
 TARGETS = ["y1", "y2", "y3", "y5", "y10", "y30", "y_smooth", "next_dir", "half_spread"]
 EXTRA = ["race_5s", "race_30s", "imb1_dm", "norders_dm"]
@@ -104,7 +104,7 @@ def zscore(v):
     return (v - v.mean()) / v.std()
 
 
-# ---------------- 第二轮：成交时刻 ----------------
+# ---------------- Part 2：成交时刻 ----------------
 TRADE_FEATS = ["size", "orders_hit", "frac_queue_eaten", "cleared", "moved", "qty_imb", "count_imb", "log_hit_q", "spread2",
                "flow_5s", "flow_30s", "log_gap_prev_trade", "prev_same_dir", "past_move_5s", "past_move_30s",
                "cancel_behind_5s", "cleared_x_size", "spread2_x_count_imb"]

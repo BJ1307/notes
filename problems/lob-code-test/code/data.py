@@ -58,8 +58,8 @@ def l3(day):
 
 @_cached(lambda: "grid_G2_E2")
 def grid_tables():
-    """第一轮的样本表：G = 每秒网格（去掉开头和结尾各 60 秒），E = 每个不同时间戳一个样本（按事件）。
-    再加上排队竞赛特征和去均值的不平衡（第一轮的 build.py + build2.py）。"""
+    """每秒网格样本表：G = 每秒网格（去掉开头和结尾各 60 秒），E = 每个不同时间戳一个样本（按事件）。
+    再加上排队竞赛特征和去均值的不平衡。"""
     from lobfeat import grid_features, race_features
     grid, evt = [], []
     for d in DAYS:
@@ -82,7 +82,7 @@ def grid_tables():
 
 @_cached(lambda: "trade_samples_S")
 def trade_table():
-    """第二轮的样本表：每笔推断出的主动单一行（去掉开头和结尾各 60 秒）。"""
+    """Part 2 的样本表：每笔推断出的主动单一行（去掉开头和结尾各 60 秒）。"""
     from pipeline import infer_trades, trade_samples
     S = []
     for d in DAYS:

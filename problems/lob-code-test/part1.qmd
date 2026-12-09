@@ -1,0 +1,382 @@
+---
+title: "Part 1：用 C++ 从逐单更新重建订单簿"
+subtitle: "从 10 行的小例子讲起：一本\"编号 → 订单\"的账，加上买卖两张按价格排好序的表；考场版和完整版逐行解释，并和 Python 逐行对拍"
+---
+
+```{python}
+#| include: false
+import sys, subprocess, tempfile, time
+from collections import OrderedDict
+from io import StringIO
+from pathlib import Path
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np, pandas as pd
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import data
+from data import DAYS
+pd.set_option("display.width", 200); pd.set_option("display.max_columns", 40)
+
+BIN = Path(tempfile.mkdtemp())
+for name in ("book", "book_min"):
+    subprocess.run(["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror", f"code/{name}.cpp", "-o", str(BIN / name)], check=True)
+
+def run_cpp(name, df):
+    out = subprocess.run([str(BIN / name)], input=df.to_csv(index=False), capture_output=True, text=True, check=True).stdout
+    return pd.read_csv(StringIO(out))
+```
+
+## 0 题目
+
+> Your task is to write a program which reads an input csv, builds/updates the aggregate order book for each order update, and outputs a new csv. The output csv should contain one row per input row and, at a minimum, have the timestamp of each update, the price and total quantity of the best 5 levels with non-zero quantity on each side of the book, and the price and side of the update. … For empty levels, quantity should be set to 0, and any price may be output. For this part, c++ is preferred.
+
+输入每行一条更新：`timestamp`（开盘后的微秒数）、`side`（b 买 / a 卖）、`action`（a 新增 / d 删除 / m 修改）、`id`（同一天同一边唯一）、`price`、`quantity`。输出列名必须是 `timestamp, price, side, bp0, bq0, …, bp4, bq4, ap0, aq0, …, ap4, aq4`：`bp0` 是最高买价，`bq0` 是这个价位上所有买单的总量，`ap0` 是最低卖价。每天从空的订单簿开始。**修改**的意思是"这张单的价格或数量变了"。题目文档的例子：
+
+| 更新 | 之后的订单簿 |
+|---|---|
+| 新增 1 号买单，15 元 3 手 | 买：15 元 3 手 |
+| 新增 2 号买单，15 元 5 手 | 买：15 元 8 手 |
+| 修改 1 号买单为 20 元 3 手 | 买：20 元 3 手；15 元 5 手 |
+| 新增 3 号卖单，30 元 1 手 | 买同上；卖：30 元 1 手 |
+| 删除 2 号买单 | 买：20 元 3 手；卖：30 元 1 手 |
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 不用任何术语，先把这道题想清楚
+- **订单簿就是两排柜台。** 买方的柜台按价格从高到低排，卖方的从低到高排；每个价格上排着一队单子。"最优 5 档"就是每排柜台最前面的 5 个价格，以及每个价格上一共有多少手。
+- **每一行只动一张单。** 新增：在某个价格上多了一张单。删除：某张单没了。修改：某张单的数量（或价格）变了。
+- **删除和修改只给编号，所以要一本账：编号 → 这张单挂在哪个价格、多少手。** 有了这本账，看到"删 2 号"，就知道去 15 元那一档减掉 5 手。
+- **每个价格只记一个总数。** 每读一行就把对应价格的总数加加减减；减到 0，这一档就从柜台上撤掉，否则它会以"0 手"的样子占住前 5 档的位置。
+- **修改 = 先整张撤下，再按新价格、新数量挂上。** 对"每个价格一共多少手"来说，这两件事完全等价。
+- **想在 Part 2 推断成交，还要知道每张单排在队伍第几。** 那就在每个价格上再存一条按先来后到排的队伍。前者是考场最简洁版（第 4 节），后者是完整版（第 5 节）。
+:::
+
+## 2 背景，从零讲起
+
+### 2.1 限价单、档位、买一卖一
+
+**限价单**：说好"最多花多少钱买"或"最少卖多少钱"的单子，没人接就挂在那里等。所有还挂着的买单和卖单合在一起就是**订单簿**。同一边、同一价格的所有挂单合成一个**档位**（price level），这个档位的**总量**是这些单子的数量之和。买方出价最高的档叫**买一**（`bp0`、`bq0`），卖方要价最低的档叫**卖一**（`ap0`、`aq0`），两者之差是**价差**。
+
+### 2.2 三种消息长什么样
+
+```{python}
+#| output: asis
+raw0 = data.raw(DAYS[0])
+ex_rows = pd.concat([raw0[raw0.action == a].iloc[[100]] for a in "adm"])
+nb.table(["timestamp", "side", "action", "id", "price", "quantity", "意思"],
+         [[*r[:6], m] for r, m in zip(ex_rows.itertuples(index=False),
+          ["新增：一张新单挂上来", "删除：这张单整张没了（价格和数量是它原来的）", "修改：这张单的数量变成新值"])])
+```
+
+把 5 天的修改全部数一遍（看每张单修改前后的价格和数量）：
+
+```{python}
+#| output: asis
+rows = []
+for d in DAYS:
+    df = data.raw(d); last = {}; c = {"改价": 0, "加量": 0, "减量": 0}
+    for s, a, i, p, q in zip(df.side, df.action, df.id, df.price, df.quantity):
+        if a == "m":
+            op, oq = last[(s, i)]
+            c["改价" if p != op else ("加量" if q > oq else "减量")] += 1
+        if a == "d": last.pop((s, i))
+        else: last[(s, i)] = (p, q)
+    vc = df.action.value_counts()
+    rows.append([f"6/{d[-2:]}", f"{len(df):,}", f"{vc['a']:,}", f"{vc['d']:,}", f"{vc['m']:,}", c["改价"], f"{c['加量']:,}", f"{c['减量']:,}"])
+nb.table(["日期", "行数", "新增", "删除", "修改", "其中改价", "其中加量", "其中减量"], rows)
+```
+
+修改从来不改价，大多是减量。删除行里的价格和数量，就是那张单原来的价格和数量（5 天逐行核对过）。
+
+### 2.3 排队规则，以及"修改"的两条假设
+
+交易所撮合的规则是**价格优先、时间优先**：先比价格，价格一样的先到先得。所以每个档位上的单子排成一队，**队首**是最早到的那张，有人来成交时先吃它（先进先出，FIFO）。
+
+题目没说修改之后排队位置怎么变。按常见交易所的规则做两条假设：
+
+- **同价减量：保留排队位置。** 少要一点，不影响别人，不该被罚。
+- **改价或加量：失去优先权，排到新价位的队尾。** 否则大家都会先挂 1 手占位置，再加到 1000 手。
+
+这两条只影响"排第几"，不影响"每个价位一共多少手"，所以题目要求的 5 档输出和假设无关。
+
+### 2.4 要用到的三种 C++ 容器
+
+| 容器 | 是什么 | 在这里存什么 | 为什么用它 |
+|---|---|---|---|
+| `std::map<K, V, Cmp>` | 按键**排好序**的表（内部是红黑树）。插入、查找、删除都是 $O(\log P)$，$P$ 是元素个数；从 `begin()` 开始按顺序遍历 | 价格 → 档位 | 要"最优 5 档"，必须有序；`Cmp` 用 `std::greater` 时从大到小排，`begin()` 就是买一 |
+| `std::unordered_map<K, V>` | **哈希表**：按键查找、插入、删除平均 $O(1)$，但没有顺序 | 编号 → 订单 | 删除和修改只给编号，要最快地找到这张单 |
+| `std::list<T>` | **双向链表**：每个元素知道前一个和后一个。拿着某个元素的位置（迭代器），$O(1)$ 就能把它摘下；别的元素插入删除时，它的位置**不会失效** | 每个档位上的订单编号，按先后排 | 撤单可能发生在队伍中间：`vector` 删中间要把后面的全部往前挪 $O(L)$，而且挪完以后存下来的位置全错了 |
+
+## 3 一步一步：10 行的小例子
+
+下面这 10 行覆盖了所有情况：新增、同价减量、加量、删空最优档、删除队首、改价。
+
+```{python}
+#| output: asis
+toy = pd.DataFrame([(0, "b", "a", 1, 15, 3), (1, "b", "a", 2, 15, 5), (2, "a", "a", 3, 30, 1), (3, "a", "a", 5, 30, 2),
+                    (4, "b", "a", 4, 20, 2), (5, "b", "m", 2, 15, 4), (6, "b", "m", 1, 15, 6), (7, "b", "d", 4, 20, 2),
+                    (8, "b", "d", 2, 15, 4), (9, "a", "m", 3, 25, 1)],
+                   columns=["timestamp", "side", "action", "id", "price", "quantity"])
+
+def trace(df):
+    """和 book.cpp 同样的规则，每行之后记下两边的档位和队伍（队首在左）。"""
+    lv = {"b": {}, "a": {}}; where = {"b": {}, "a": {}}; snaps = []
+    for r in df.itertuples(index=False):
+        s, a, i, p, q = r.side, r.action, r.id, r.price, r.quantity
+        L = lv[s]
+        if a == "a":
+            L.setdefault(p, OrderedDict())[i] = q; where[s][i] = p
+        else:
+            op = where[s][i]; oq = L[op][i]
+            if a == "m" and p == op and q < oq:
+                L[op][i] = q                                   # 同价减量：原地改，位置不变
+            else:
+                del L[op][i]; del where[s][i]                  # 删除，或改价/加量：先整张撤下
+                if not L[op]: del L[op]
+                if a == "m": L.setdefault(p, OrderedDict())[i] = q; where[s][i] = p   # 再排到队尾
+        snaps.append({sd: [(pp, list(lv[sd][pp].items())) for pp in sorted(lv[sd], reverse=(sd == "b"))] for sd in "ba"})
+    return snaps
+
+snaps = trace(toy)
+fmt = lambda side: "；".join(f"{p}：" + " ".join(f"#{i}×{q}" for i, q in qs) for p, qs in side) or "（空）"
+notes = ["新增，15 元这一档建立", "同价新增，排在 1 号后面", "卖方第一张单", "同价新增，排在 3 号后面",
+         "20 元比 15 元高，成为新的买一", "**同价减量**：2 号还排在 1 号后面", "**加量**：1 号失去优先权，排到队尾",
+         "**删空最优档**：20 元没了，15 元变成买一", "**删除最优档的队首**（Part 2 会把它当成一笔成交）", "**改价**：3 号离开 30 元，在 25 元新建一档"]
+nb.table(["行", "消息", "之后的买方（价格：队伍，队首在左，#编号×手数）", "之后的卖方", "说明"],
+         [[k, f"{r.action} {r.side} #{r.id} {r.price}×{r.quantity}", fmt(sn["b"]), fmt(sn["a"]), n]
+          for k, (r, sn, n) in enumerate(zip(toy.itertuples(index=False), snaps, notes))], ["r", "l", "l", "l", "l"])
+```
+
+同样的 10 行喂给完整版 C++ 程序（第 5 节），它输出的部分列：
+
+```{python}
+out_toy = run_cpp("book", toy)
+print(out_toy[["timestamp", "price", "side", "action", "bp0", "bq0", "bp1", "bq1", "ap0", "aq0", "ap1", "aq1", "nb0", "na0", "pos", "rm_qty", "cleared"]].to_string(index=False))
+```
+
+逐行对照上一张表：`bq0` 就是买一那一档所有单子的手数之和，`nb0` 是买一那一档排着几张单；第 7 行删掉 20 元的唯一一张单，`pos` = 0（它在队首）、`cleared` = 1（最优档被删空）；第 8 行删掉 15 元的队首 2 号，`pos` = 0、`rm_qty` = 4；第 9 行改价不算删除，所以 `pos` = −1。空档的价格和数量都输出 0。
+
+```{python}
+#| label: fig-queues
+#| fig-cap: "小例子里三个时刻的订单簿。每一横条是一个价位（上面卖、下面买），条里的每一段是一张单，按到达先后从左往右排，最左边是队首，长度是手数。"
+def draw_book(ax, snap, title):
+    prices = [("a", p, qs) for p, qs in reversed(snap["a"])] + [("b", p, qs) for p, qs in snap["b"]]
+    for y, (sd, p, qs) in enumerate(reversed(prices)):
+        x = 0
+        for i, q in qs:
+            col = ps.ORANGE if sd == "a" else ps.BLUE
+            ax.barh(y, q, left=x, height=0.62, color=col, edgecolor=ps.BG, linewidth=2)
+            ax.text(x + q / 2, y, f"#{i}", ha="center", va="center", fontsize=9, color=ps.on(col))
+            x += q
+    labels = [("卖 " if sd == "a" else "买 ") + str(p) for sd, p, _ in reversed(prices)]
+    ax.set_yticks(range(len(prices))); ax.set_yticklabels(labels, fontsize=9)
+    ax.set_xlim(0, 11); ax.set_title(title, fontsize=10); ax.grid(axis="y", visible=False)
+    ax.set_xlabel("手数（队首在左）", fontsize=9)
+
+fig, axs = plt.subplots(1, 3, figsize=(10, 3.0), layout="constrained")
+for ax, k, t in zip(axs, [4, 6, 9], ["第 4 行之后", "第 6 行之后：1 号加量排到队尾", "第 9 行之后"]):
+    draw_book(ax, snaps[k], t)
+plt.show()
+```
+
+## 4 考场最简洁版（只要题目要求的输出）
+
+只要求"每个价位一共多少手"时，不需要队伍：一本编号账，加两张"价格 → 总量"的有序表。修改直接写成"先整张撤下、再挂上"。
+
+```{python}
+#| output: asis
+nb.show_code("code/book_min.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `#include <bits/stdc++.h>` | g++ 特有的"一次包含全部标准库"的头文件，考场上省事；正式代码要逐个包含用到的头文件（第 5 节就是） |
+| `using namespace std;` | 之后写 `map` 就不用写成 `std::map` |
+| `using ll = long long;` | 给 64 位整数起个短名字。时间戳最大是 $3.6\times10^{10}$ 微秒（10 小时），超过 32 位 `int` 的上限约 $2.1\times10^9$，所以必须用 64 位 |
+| `map<ll, ll, greater<ll>> bid;` | 有序表：键是价格，值是这个价位的总量。第三个模板参数 `greater<ll>` 让它按价格**从大到小**排，`bid.begin()` 就是买一 |
+| `map<ll, ll> ask;` | 不写第三个参数时默认 `less`，从小到大，`ask.begin()` 就是卖一 |
+| `unordered_map<ll, pair<ll, ll>> ord[2];` | 两本账，`ord[0]` 记买单、`ord[1]` 记卖单：编号 → (价格, 数量)。编号只在同一边唯一，所以要分开记 |
+| `char hdr[128]; if (scanf("%127s", hdr) != 1) return 0;` | 读掉第一行表头。`%s` 读到空白为止，表头里没有空格，正好读完一整行；`127` 保证不会写出数组的边界（留一个位置给结尾的 `\0`）；文件是空的就直接结束 |
+| `printf("timestamp,price,side");` 和两个 `for` | 按题目规定的列名输出表头：`bp0,bq0,bp1,bq1,…`，再 `ap0,aq0,…` |
+| `while (scanf("%lld,%c,%c,%lld,%lld,%lld", &t, &s, &a, &id, &p, &q) == 6)` | 按"数,字符,字符,数,数,数"的格式读一行。格式里的逗号要求输入在这里正好是逗号；`%lld` 读 64 位整数，并且会先跳过空白（包括上一行末尾的换行）；`&t` 是把读到的值存进 `t`。返回值是成功读到的个数，读到文件尾就不再是 6，循环结束 |
+| `int k = (s == 'a');` | 卖方是 1、买方是 0，用来选 `ord[k]` |
+| `auto bump = [&](ll px, ll dq) {...};` | **lambda**：就地定义的小函数。`[&]` 表示它可以直接使用外面的变量（`k`、`bid`、`ask`）。作用：把价位 `px` 的总量加上 `dq`（`dq` 可以是负数） |
+| `if ((ask[px] += dq) == 0) ask.erase(px);` | `ask[px]`：价位不存在时自动插入一项、值为 0；加上 `dq` 以后如果是 0，说明这一档没单了，删掉，不然它会以"0 手"占住前 5 档 |
+| `if (a != 'a') { auto [op, oq] = ord[k][id]; bump(op, -oq); ord[k].erase(id); }` | 删除或修改：按编号查出这张单原来的价格 `op` 和数量 `oq`（`auto [op, oq]` 是**结构化绑定**，把 pair 拆成两个变量），从原价位减掉，再从账里删掉 |
+| `if (a != 'd') { ord[k][id] = {p, q}; bump(p, q); }` | 新增或修改：按这一行的价格、数量记账，加到对应价位上。修改正好两句都执行：先撤下、再挂上 |
+| `printf("%lld,%lld,%c", t, p, s);` | 输出这一行的时间、价格、方向 |
+| `auto dump = [](auto& m) {...};` | **泛型 lambda**：参数类型写成 `auto`，同一段代码可以分别用在 `bid` 和 `ask` 上（它们的类型不同，因为排序方式不同） |
+| `for (auto it = m.begin(); it != m.end() && n < 5; ++it, ++n) printf(",%lld,%lld", it->first, it->second);` | 从最优价开始，最多走 5 步；`it->first` 是价格，`it->second` 是总量 |
+| `for (; n < 5; ++n) printf(",0,0");` | 不够 5 档的补 0（题目：空档数量记 0，价格随意） |
+| `main` 末尾没有 `return` | C++ 规定 `main` 执行到结尾时自动返回 0 |
+
+## 5 完整版：保留排队顺序，给 Part 2 用
+
+Part 2 要用订单编号推断成交（"最优档队首的那张单消失了，多半是被成交了"），所以要知道每张被删的单**排在队伍第几**。在每个价位上存一条按先后排的队伍（`std::list`），每张单记住自己在队伍里的位置（迭代器）。题目允许加列，所以多输出 5 列：
+
+| 列 | 意思 |
+|---|---|
+| `nb0`、`na0` | 买一、卖一那一档上排着几张单 |
+| `pos` | 删除或减量时，这张单在**最优档**队伍里排第几（0 = 队首）；不在最优档，或这一行不是删除/减量，记 −1 |
+| `rm_qty` | 删除或减量删掉了多少手 |
+| `cleared` | 这次删除是否把最优档删空了 |
+
+```{python}
+#| output: asis
+nb.show_code("code/book.cpp")
+```
+
+**数据结构部分：**
+
+| 代码 | 意思 |
+|---|---|
+| `using i64 = long long;` | 64 位整数的短名字（原因同上：时间戳超过 32 位） |
+| `constexpr int LEVELS = 5;` | 编译期常量，输出几档；要 10 档只改这一处 |
+| `struct Level { i64 qty = 0; std::list<i64> fifo; };` | 一个档位：总量，和按先后排的订单编号队伍。`= 0` 是默认值，新建的档位总量从 0 开始 |
+| `struct Order { i64 price, qty; std::list<i64>::iterator where; };` | 一张订单：价格、数量，以及它在所属档位队伍里的**位置**。有了这个位置，删除时不用从头找 |
+| `struct Removal { int pos = -1; i64 qty = 0; bool cleared = false; };` | 一次删除或减量留下的信息。默认值就是"什么都没删"，所以 `return {};` 返回的就是 pos = −1、qty = 0、cleared = false |
+| `template <class Better> struct Side {...};` | **模板**：同一段代码，买方和卖方各生成一份，唯一的差别是 `Better`（哪个价格更好） |
+| `std::map<i64, Level, Better> levels;` | 价格 → 档位，按 `Better` 排序，`levels.begin()` 永远是这一边的最优价 |
+| `std::unordered_map<i64, Order> orders;` | 编号 → 订单 |
+
+**`add`：新增一张单**
+
+| 代码 | 意思 |
+|---|---|
+| `Level& L = levels[price];` | `operator[]`：价位存在就返回它，不存在就新建一个空的再返回。`&` 表示 `L` 是**引用**，改 `L` 就是改表里的那一项，不是改一份副本 |
+| `L.qty += qty; L.fifo.push_back(id);` | 总量加上；编号排到队尾 |
+| `orders[id] = {price, qty, std::prev(L.fifo.end())};` | 记账。`L.fifo.end()` 指向"最后一个元素的后面"，`std::prev` 往前退一步，就是刚刚放进去的那个元素的位置 |
+
+**`reduce`：把一张单减少 `dq` 手（减到 0 就删掉）**
+
+| 代码 | 意思 |
+|---|---|
+| `Order& o = orders.at(id);` | 按编号找到订单。`at` 找不到时会报错，不会像 `[]` 那样悄悄新建一张空订单 |
+| `auto it = levels.find(o.price); Level& L = it->second;` | 找到它所在的档位。`it` 是指向这一项的迭代器，`it->second` 是档位本身 |
+| `bool at_best = (it == levels.begin());` | 这一档是不是这一边的最优价 |
+| `if (at_best) r.pos = (int)std::distance(L.fifo.begin(), o.where);` | 在最优档时，从队首走到这张单要几步，就是它前面排着几张单。只在最优档算，走的步数就是位置本身，通常很小 |
+| `L.qty -= dq; o.qty -= dq;` | 档位和订单各减掉 `dq` |
+| `if (o.qty == 0) { L.fifo.erase(o.where); orders.erase(id); }` | 整张删掉：凭记下的位置 $O(1)$ 从链表里摘下，再从账里删除。删完以后 `o` 不能再用（它引用的那一项已经没了） |
+| `if (L.qty == 0) { levels.erase(it); r.cleared = at_best; }` | 档位空了就整档删掉；如果它是最优档，记下"最优档被删空" |
+
+**`apply`：按动作分派**
+
+| 代码 | 意思 |
+|---|---|
+| `if (action == 'a') { add(id, price, qty); return {}; }` | 新增 |
+| `if (action == 'd') return reduce(id, o.qty);` | 删除 = 减掉全部数量 |
+| `if (price == o.price && qty == o.qty) return {};` | 修改但什么都没变：什么也不做 |
+| `if (price == o.price && qty < o.qty) return reduce(id, o.qty - qty);` | 同价减量：只减数量，链表里的位置不动，所以保留排队位置 |
+| `reduce(id, o.qty); add(id, price, qty); return {};` | 改价或加量：先整张撤下，再按新价格、新数量排到队尾。这种情况不算"删除"，不返回排队信息 |
+
+**输出和 `main`**
+
+| 代码 | 意思 |
+|---|---|
+| `void print_top() const {...}` | 从 `begin()` 开始输出最多 5 档的 ",价格,数量"，不够的补 ",0,0"。`const` 表示这个函数不改订单簿 |
+| `i64 best_count() const` | 最优档有几张单：队伍的长度。`std::list::size()` 是 $O(1)$ |
+| `Side<std::greater<i64>> bids; Side<std::less<i64>> asks;` | 买方从高到低，卖方从低到高 |
+| `Removal r = (side == 'b') ? bids.apply(...) : asks.apply(...);` | 按方向交给对应的一边处理。两边返回同一种类型 `Removal`，所以能用三目运算符 |
+| `std::printf(",%lld,%lld,%d,%lld,%d\n", ...)` | 最后 5 列：`nb0`、`na0`、`pos`、`rm_qty`、`cleared`。`(int)r.cleared` 把 bool 输出成 0 或 1 |
+
+## 6 编译、运行、检查
+
+```bash
+g++ -std=c++17 -O2 -Wall -Wextra book.cpp -o book
+for f in res_*.csv; do ./book < "$f" > "book_${f#res_}"; done
+```
+
+`-std=c++17` 打开 C++17（结构化绑定要用）；`-O2` 打开优化；`-Wall -Wextra` 打开常见警告。`<` 把文件当作标准输入，`>` 把标准输出写进文件。
+
+```{python}
+#| output: asis
+rows = []
+for d in DAYS:
+    tt = []
+    for name in ("book", "book_min"):
+        with open(f"data/res_{d}.csv") as fin, open(BIN / "out.csv", "w") as fout:
+            t0 = time.perf_counter(); subprocess.run([str(BIN / name)], stdin=fin, stdout=fout, check=True); tt.append(time.perf_counter() - t0)
+    n = len(data.raw(d))
+    rows.append([f"6/{d[-2:]}", f"{n:,}", f"{tt[0]:.2f}", f"{tt[1]:.2f}", f"{tt[0] / n * 1e9:.0f}"])
+from book import replay
+t0 = time.perf_counter(); replay(data.raw(DAYS[0])); tpy = time.perf_counter() - t0
+nb.table(["日期", "行数", "完整版（秒）", "考场版（秒）", "完整版每行（纳秒，含读写文件）"], rows)
+print(f"作为对比，Python 参考实现 `code/book.py` 跑第一天要 {tpy:.1f} 秒。\n")
+```
+
+真实数据的输出（第一天，前 3 行，部分列）：
+
+```{python}
+full0 = pd.read_csv(StringIO(subprocess.run([str(BIN / "book")], stdin=open(f"data/res_{DAYS[0]}.csv"), capture_output=True, text=True, check=True).stdout))
+print(full0.iloc[:3, :8].to_string(index=False))
+print(f"\n输出 {len(full0):,} 行、{full0.shape[1]} 列，和输入行数相同。")
+```
+
+**怎么知道它是对的**（`tests/test_book.py`，两个版本都测）：
+
+1. 题目文档的 5 行例子，逐行和文档给的答案比。
+2. 随机生成 150 组合法的更新序列（新增、删除、减量、加量、改价、删空、超过 5 档都有），和"每一行之后，把所有还活着的订单从头按价格加总"的暴力解逐行比。暴力解每行 $O(\text{订单数})$，慢但不可能写错。
+3. 5 天真实数据：5 档的价格和数量与 Python 的 `book.replay` 逐行完全一致，排队信息的 5 列与 Part 2 用的 `pipeline.replay_l3` 逐行完全一致。
+
+```{python}
+#| output: asis
+rows = []
+for d in DAYS:
+    o = pd.read_csv(StringIO(subprocess.run([str(BIN / "book")], stdin=open(f"data/res_{d}.csv"), capture_output=True, text=True, check=True).stdout))
+    both = (o.bq0 > 0) & (o.aq0 > 0)
+    same_ts = (o.timestamp.to_numpy()[1:] == o.timestamp.to_numpy()[:-1]).mean()
+    rows.append([f"6/{d[-2:]}", int(((o.bp0 >= o.ap0) & both).sum()), f"{same_ts:.0%}"])
+nb.table(["日期", "买一 ≥ 卖一（交叉）的行数", "和下一行时间戳相同的行"], rows)
+```
+
+两个顺手的检查。**订单簿从不交叉**，说明数据是自洽的（[EDA](eda.qmd) 里解释了它还说明主动成交从不以"新增"出现）。**很多行和下一行的时间戳相同**：同一微秒里的几条消息是同一件事（比如一张主动单连吃几张挂单）的几个部分，处理到一半时的订单簿是"中间状态"。题目要求每行输出一行，照做；但 Part 2 算特征时，要用每个时间戳**最后一行**的状态。
+
+## 7 为什么是对的：严格证明
+
+记某一边在处理完第 $n$ 行之后，"还活着的订单"（新增过、还没被删除的）的集合为 $A_n$，每张订单有当前的价格和数量。数据里每张单的数量都是正数。
+
+**不变式。** 处理完每一行之后，对买卖两边都成立：
+
+- (I1) `orders` 恰好包含 $A_n$ 里的每张单，记录的价格和数量是它当前的价格和数量。
+- (I2) 对每个价格 $p$：`levels` 里有 $p$ 这一项，当且仅当 $A_n$ 里有价格为 $p$ 的订单；并且 `levels[p].qty` $=\sum_{o\in A_n,\ o.\text{price}=p}o.\text{qty}$。
+- (I3) `levels[p].fifo` 恰好是价格为 $p$ 的活订单的编号，按"最后一次排队的时间"从早到晚排；每张单的 `where` 指向自己的编号。
+
+**归纳。** 开始时都是空的，三条都成立。设第 $n-1$ 行之后成立，看第 $n$ 行：
+
+- **新增**：订单加进 $A$；`add` 把它记进 `orders`（I1），总量加上它的数量、必要时新建档位（I2），排到队尾、记下位置（I3）。
+- **删除**：订单离开 $A$；`reduce(id, 全部数量)` 把总量减掉它的数量，从链表摘下、从 `orders` 删掉。总量变成 0，当且仅当这个价格上没有别的活订单（因为每张单数量都是正数），这时删掉档位，(I2) 的"当且仅当"仍然成立。
+- **同价减量**：$A$ 不变，只是这张单的数量变小；总量减掉差值，链表不动（位置保留），(I1)–(I3) 成立。
+- **改价或加量**：等价于"删除这张单，再新增一张同编号、新价格新数量的单"，按上面两种情况各走一遍，它在新价位上的"最后一次排队时间"就是现在，排在队尾，(I3) 成立。
+
+**输出正确。** 由 (I2)，`levels` 里的价格恰好是总量非零的档位，值就是总量；`std::map` 按 `Better` 从 `begin()` 顺序遍历，所以前 5 项就是题目定义的"最优 5 档"。**`pos` 正确**：由 (I3)，从队首走到这张单的步数，就是排在它前面的订单数。**考场版**只维护 (I1) 和 (I2)，修改写成"删除 + 新增"，同样的归纳成立。
+
+**复杂度。** 设一边有 $P$ 个非空档位、全天 $N$ 行。每行：哈希表 $O(1)$（平均），`map` 的查找、插入、删除 $O(\log P)$，链表插入删除 $O(1)$，输出 5 档 $O(1)$；完整版在最优档删除时多走 `pos` 步。总共 $O(N\log P)$ 加上最优档删除位置之和。内存 $O(\text{活订单数}+P)$。
+
+## 8 追问
+
+- **价格为什么用整数？** 这份数据的价格本来就是整数（5 的倍数）。真实行情的价格常带小数，要先换算成整数个最小价位（tick）再当 `map` 的键：浮点数 `0.1 + 0.2 != 0.3`，同一个价格可能算出两个略有差别的键，变成两个档位。
+- **更快的写法？** 价格总在现价附近几百个 tick 里，可以用**数组**按 tick 直接寻址代替 `std::map`（下标 = 价格 − 基准价），再用一个位图或"当前最优价"变量找买一卖一；链表节点用预先分配的内存池，避免每次 `new`；输出用自己写的整数转字符串，代替 `printf`。这个程序每行要解析 6 个字段、格式化 29 个数，文本读写很可能比订单簿操作本身更花时间，所以先测量再优化。
+- **数据有错怎么办？**（删除一个不存在的编号、编号重复、订单簿交叉）真实系统不能崩溃：用 `find` 代替 `at`，记一条错误日志、计数，必要时标记这一边的订单簿"不可信"，等下一个快照重建。
+- **多个品种？** 外面再套一层"品种代码 → 订单簿"的哈希表。
+- **为什么不用 `std::vector` 存队伍？** 撤单常常发生在队伍中间，`vector` 删除中间元素要把后面的全部往前挪，而且挪完以后之前记下的位置全部失效；`std::list` 的节点不会移动。
+- **为什么档位用 `std::map` 不用 `std::unordered_map`？** 要按价格顺序取前 5 档，哈希表没有顺序。
+- **同样的逻辑用 Python 怎么写？** 见下面折叠的 `code/book.py`：用 `OrderedDict` 当带顺序的队伍，每行把档位排一次序，同样逐行和 C++ 一致，只是慢几倍。
+
+::: {.callout-note collapse="true"}
+## Python 参考实现 `code/book.py`
+
+```{python}
+#| output: asis
+nb.show_code("code/book.py")
+```
+:::
+
+## 9 面试时一分钟
+
+::: {.oneliner}
+两张按价格排序的表加一本编号账：买方用 `std::map<price, Level, greater>`，卖方用 `std::map<price, Level>`，`begin()` 就是最优价；`unordered_map<id, Order>` 记每张单的价格和数量，因为删除和修改只给编号。新增就是总量加上；删除就是按编号查到价位、总量减掉，减到 0 就删档；修改等于先整张撤下、再按新价格新数量挂上。每行从 `begin()` 往后数 5 档输出，不够的补 0。要给后面推断成交用，就在每个档位上再放一条 `std::list` 队伍，订单记住自己的迭代器，删除 $O(1)$，最优档删除时用 `distance` 算出它排第几；同价减量保留位置，改价或加量排到队尾。每行 $O(\log P)$，一天 28 万行不到半秒；两个版本都和暴力解、Python 版逐行对拍过。
+:::
+
+**English version:** "Two price-sorted maps plus an id lookup: bids in a `std::map` with `std::greater`, asks with `std::less`, so `begin()` is the touch; an `unordered_map` from id to price and quantity, because deletes and modifies only carry the id. An add increases the level total; a delete looks up the order and decreases its level, erasing the level at zero; a modify is a remove followed by an add. Each row prints the first five levels from `begin()`, padding with zeros. For queue-position fields I keep a `std::list` of ids per level with each order storing its iterator, so removal is O(1) and `std::distance` gives its position at the best level; a same-price size-down keeps priority, a price change or size-up goes to the back. It's O(log P) per row, under half a second for 280k rows, and both versions match a brute-force rebuild and the Python reference row by row."

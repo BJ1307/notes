@@ -1,4 +1,4 @@
-""""质疑与改进"一页用到的检验和改进实验。"""
+"""Part 2 用到的检验：成交推断有多可靠、延迟和被拆开的主动单；以及一个查表预测的小工具。"""
 import numpy as np
 import pandas as pd
 from scipy.optimize import brentq

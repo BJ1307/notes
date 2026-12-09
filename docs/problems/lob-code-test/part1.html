@@ -1,0 +1,2321 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="zh-Hans" xml:lang="zh-Hans"><head>
+
+<meta charset="utf-8">
+<meta name="generator" content="quarto-1.11.9">
+
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+
+
+<title>Part 1：用 C++ 从逐单更新重建订单簿 – 面试题笔记</title>
+<style>
+/* Default styles provided by pandoc.
+** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
+*/
+span.smallcaps{font-variant: small-caps;}
+div.columns{display: flex; gap: 1.5em;}
+div.column{flex: auto;}
+@media screen {
+div.columns{gap: min(4vw, 1.5em);}
+div.column{overflow-x: auto;}
+}
+div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+ul.task-list{list-style: none;}
+ul.task-list li input[type="checkbox"] {
+  width: 0.8em;
+  margin: 0 0.8em 0.2em -1em; /* quarto-specific, see https://github.com/quarto-dev/quarto-cli/issues/4556 */ 
+  vertical-align: middle;
+}
+/* CSS for syntax highlighting */
+html { -webkit-text-size-adjust: 100%; }
+pre > code.sourceCode { white-space: pre; position: relative; }
+pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+pre > code.sourceCode > span:empty { height: 1.2em; }
+.sourceCode { overflow: visible; }
+code.sourceCode > span { color: inherit; text-decoration: inherit; }
+div.sourceCode { margin: 1em 0; }
+pre.sourceCode { margin: 0; }
+@media screen {
+div.sourceCode { overflow: auto; }
+}
+@media print {
+pre > code.sourceCode { white-space: pre-wrap; }
+pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+}
+pre.numberSource code
+  { counter-reset: source-line 0; }
+pre.numberSource code > span
+  { position: relative; left: -4em; counter-increment: source-line; }
+pre.numberSource code > span > a:first-child::before
+  { content: counter(source-line);
+    position: relative; left: -1em; text-align: right; vertical-align: baseline;
+    border: none; display: inline-block;
+    -webkit-touch-callout: none; -webkit-user-select: none;
+    -khtml-user-select: none; -moz-user-select: none;
+    -ms-user-select: none; user-select: none;
+    padding: 0 4px; width: 4em;
+  }
+pre.numberSource { margin-left: 3em;  padding-left: 4px; }
+div.sourceCode
+  {   }
+@media screen {
+pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+}
+</style>
+
+
+<script src="../../site_libs/quarto-nav/quarto-nav.js"></script>
+<script src="../../site_libs/quarto-nav/headroom.min.js"></script>
+<script src="../../site_libs/clipboard/clipboard.min.js"></script>
+<script src="../../site_libs/quarto-search/autocomplete.umd.js"></script>
+<script src="../../site_libs/quarto-search/fuse.min.js"></script>
+<script src="../../site_libs/quarto-search/quarto-search.js"></script>
+<meta name="quarto:offset" content="../../">
+<link href="../../problems/lob-code-test/part2.html" rel="next">
+<link href="../../problems/lob-code-test/eda.html" rel="prev">
+<script src="../../site_libs/quarto-html/quarto.js" type="module"></script>
+<script src="../../site_libs/quarto-html/tabsets/tabsets.js" type="module"></script>
+<script src="../../site_libs/quarto-html/scrollable-regions/scrollable-regions.js" type="module"></script>
+<script src="../../site_libs/quarto-html/popper.min.js"></script>
+<script src="../../site_libs/quarto-html/tippy.umd.min.js"></script>
+<script src="../../site_libs/quarto-html/anchor.min.js"></script>
+<link href="../../site_libs/quarto-html/tippy.css" rel="stylesheet">
+<link href="../../site_libs/quarto-html/quarto-syntax-highlighting-dark-3218d7d29a29f08bc4fdf3802c3e3ca5.css" rel="stylesheet" id="quarto-text-highlighting-styles">
+<script src="../../site_libs/bootstrap/bootstrap.min.js"></script>
+<link href="../../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
+<link href="../../site_libs/bootstrap/bootstrap-91bb3ce94e140ecad6a7fe1a21c7b583.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="dark">
+<script id="quarto-search-options" type="application/json">{
+  "location": "sidebar",
+  "copy-button": false,
+  "collapse-after": 3,
+  "panel-placement": "start",
+  "type": "textbox",
+  "limit": 50,
+  "keyboard-shortcut": [
+    "f",
+    "/",
+    "s"
+  ],
+  "show-item-context": false,
+  "language": {
+    "search-no-results-text": "没有结果",
+    "search-matching-documents-text": "匹配的文档",
+    "search-copy-link-title": "复制搜索链接",
+    "search-hide-matches-text": "隐藏其它匹配结果",
+    "search-more-match-text": "更多匹配结果",
+    "search-more-matches-text": "更多匹配结果",
+    "search-clear-button-title": "清除",
+    "search-text-placeholder": "",
+    "search-detached-cancel-button-title": "取消",
+    "search-submit-button-title": "提交",
+    "search-label": "搜索"
+  }
+}</script>
+<style>html{ scroll-behavior: smooth; }</style>
+
+  <script>window.backupDefine = window.define; window.define = undefined;</script><script src="https://cdn.jsdelivr.net/npm/katex@latest/dist/katex.min.js"></script>
+  <script>document.addEventListener("DOMContentLoaded", function () {
+ var mathElements = document.getElementsByClassName("math");
+ var macros = [];
+ for (var i = 0; i < mathElements.length; i++) {
+  var texText = mathElements[i].firstChild;
+  if (mathElements[i].tagName == "SPAN") {
+   katex.render(texText.data, mathElements[i], {
+    displayMode: mathElements[i].classList.contains('display'),
+    throwOnError: false,
+    macros: macros,
+    fleqn: false
+   });
+}}});
+  </script>
+  <script>window.define = window.backupDefine; window.backupDefine = undefined;</script><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@latest/dist/katex.min.css">
+
+<script type="text/javascript">
+const typesetMath = (el) => {
+  if (window.MathJax) {
+    // MathJax Typeset
+    window.MathJax.typeset([el]);
+  } else if (window.katex) {
+    // KaTeX Render
+    var mathElements = el.getElementsByClassName("math");
+    var macros = [];
+    for (var i = 0; i < mathElements.length; i++) {
+      var texText = mathElements[i].firstChild;
+      if (mathElements[i].tagName == "SPAN" && texText && texText.data) {
+        window.katex.render(texText.data, mathElements[i], {
+          displayMode: mathElements[i].classList.contains('display'),
+          throwOnError: false,
+          macros: macros,
+          fleqn: false
+        });
+      }
+    }
+  }
+}
+window.Quarto = {
+  typesetMath
+};
+</script>
+
+<link rel="stylesheet" href="../../styles.css">
+</head>
+
+<body class="nav-sidebar docked quarto-light"><a id="quarto-skip-link" class="visually-hidden-focusable" href="#quarto-document-content">跳至主要内容</a>
+
+<div id="quarto-search-results"></div>
+  <header id="quarto-header" class="headroom fixed-top">
+  <nav class="quarto-secondary-nav" aria-label="工具栏">
+    <div class="container-fluid d-flex">
+      <button type="button" class="quarto-btn-toggle btn" data-bs-toggle="collapse" role="button" data-bs-target=".quarto-sidebar-collapse-item" aria-controls="quarto-sidebar" aria-expanded="false" aria-label="展开或折叠侧边栏导航" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">
+        <i class="bi bi-layout-text-sidebar-reverse"></i>
+      </button>
+        <nav class="quarto-page-breadcrumbs" aria-label="路径"><ol class="breadcrumb"><li class="breadcrumb-item">Three Red Partners</li><li class="breadcrumb-item"><a href="../../problems/lob-code-test/index.html">4 · 订单簿 code test</a></li><li class="breadcrumb-item"><a href="../../problems/lob-code-test/part1.html">Part 1：C++ 重建订单簿</a></li></ol></nav>
+        <a class="flex-grow-1" data-bs-toggle="collapse" data-bs-target=".quarto-sidebar-collapse-item" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">      
+        </a>
+      <button type="button" class="btn quarto-search-button" aria-label="搜索" onclick="window.quartoOpenSearch();">
+        <i class="bi bi-search"></i>
+      </button>
+    </div>
+  </nav>
+</header>
+<!-- content -->
+<div id="quarto-content" class="quarto-container page-columns page-rows-contents page-layout-article">
+<!-- sidebar -->
+  <nav id="quarto-sidebar" class="sidebar collapse collapse-horizontal quarto-sidebar-collapse-item sidebar-navigation docked overflow-auto" aria-label="网站">
+    <div class="pt-lg-2 mt-2 text-left sidebar-header">
+    <div class="sidebar-title mb-0 py-0">
+      <a href="../../">面试题笔记</a> 
+    </div>
+      </div>
+        <div class="mt-2 flex-shrink-0 align-items-center">
+        <div class="sidebar-search">
+        <div id="quarto-search" class="" title="搜索"></div>
+        </div>
+        </div>
+    <div class="sidebar-menu-container"> 
+    <ul class="list-unstyled mt-1">
+        <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">首页</span></a>
+  </div>
+</li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-1" aria-controls="quarto-sidebar-section-1" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-1-label">Headlands · on-site</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-1" aria-labelledby="quarto-sidebar-section-1-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-2" aria-controls="quarto-sidebar-section-2" aria-expanded="false">
+ <span class="menu-text" id="quarto-sidebar-section-2-label">1 · 均匀重采样</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-2" aria-labelledby="quarto-sidebar-section-2-label" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/uniform-resampler/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">主讲义</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/uniform-resampler/followups.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">追问与实际用途</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/uniform-resampler/engineering.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">代码与工程</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/uniform-resampler/faq.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">疑难问答与自测</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-3" aria-controls="quarto-sidebar-section-3" aria-expanded="false">
+ <span class="menu-text" id="quarto-sidebar-section-3-label">2 · 依赖排序</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-3" aria-labelledby="quarto-sidebar-section-3-label" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/topo-sort/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">主讲义</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/topo-sort/followups.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">追问与实际用途</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/topo-sort/engineering.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">代码、工程与自测</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/subjective-code-alpha/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">14 · 主观题：好代码、代码库、判断 alpha</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/param-change-backtest/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">15 · 改参数后回测变好：真的吗</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/optimal-trade-size/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">16 · 15 分钟 alpha 交易多少</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-4" aria-controls="quarto-sidebar-section-4" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-4-label">Headlands · 第一轮</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-4" aria-labelledby="quarto-sidebar-section-4-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-5" aria-controls="quarto-sidebar-section-5" aria-expanded="false">
+ <span class="menu-text" id="quarto-sidebar-section-5-label">3 · 随机子空间投影</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-5" aria-labelledby="quarto-sidebar-section-5-label" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/random-subspace/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">主讲义</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/random-subspace/followups.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">追问与实际用途</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/random-subspace/engineering.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">代码、工程与自测</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-6" aria-controls="quarto-sidebar-section-6" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-6-label">Three Red Partners</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-6" aria-labelledby="quarto-sidebar-section-6-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-7" aria-controls="quarto-sidebar-section-7" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-7-label">4 · 订单簿 code test</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-7" aria-labelledby="quarto-sidebar-section-7-label" class="collapse list-unstyled sidebar-section depth2 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/lob-code-test/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">题目与总览</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/lob-code-test/eda.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">数据全貌（EDA）</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/lob-code-test/part1.html" class="sidebar-item-text sidebar-link active">
+ <span class="menu-text">Part 1：C++ 重建订单簿</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/lob-code-test/part2.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Part 2：面试官想要的做法</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-8" aria-controls="quarto-sidebar-section-8" aria-expanded="false">
+ <span class="menu-text" id="quarto-sidebar-section-8-label">5 · TWAP 母单识别</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-8" aria-labelledby="quarto-sidebar-section-8-label" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/twap/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">主讲义</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/twap/followups.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">追问与实际用途</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/twap/engineering.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">代码、工程与自测</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-9" aria-controls="quarto-sidebar-section-9" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-9-label">Arrowstreet · on-site</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-9" aria-labelledby="quarto-sidebar-section-9-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/portfolio-cash/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">6 · 风险资产与现金</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/two-assets/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">7 · 两项风险资产</span></a>
+  </div>
+</li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-10" aria-controls="quarto-sidebar-section-10" aria-expanded="false">
+ <span class="menu-text" id="quarto-sidebar-section-10-label">8 · 自相关与反向回归</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-10" aria-labelledby="quarto-sidebar-section-10-label" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/autocorr-regression/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">A：自相关下的样本方差</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/autocorr-regression/reverse.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">B：反向回归</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/interaction-attenuation/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">9 · 交互项与衰减偏差</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-11" aria-controls="quarto-sidebar-section-11" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-11-label">HRT · 第一轮</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-11" aria-labelledby="quarto-sidebar-section-11-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/islands/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">10 · 岛屿与飞地</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/dice-game/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">11 · 骰子游戏</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/is-square/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">12 · 判断正方形</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/swap-square/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">13 · 交换恢复 a² = b</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+    </ul>
+    </div>
+</nav>
+<div id="quarto-sidebar-glass" class="quarto-sidebar-collapse-item" data-bs-toggle="collapse" data-bs-target=".quarto-sidebar-collapse-item"></div>
+<!-- margin-sidebar -->
+    <div id="quarto-margin-sidebar" class="sidebar margin-sidebar">
+        <nav id="TOC" role="doc-toc" aria-labelledby="toc-title" class="toc-active">
+    <h2 id="toc-title">本页目录</h2>
+   
+  <ul>
+  <li><a href="#题目" id="toc-题目" class="nav-link active" data-scroll-target="#题目">0 题目</a></li>
+  <li><a href="#先看直觉" id="toc-先看直觉" class="nav-link" data-scroll-target="#先看直觉">1 先看直觉</a></li>
+  <li><a href="#背景从零讲起" id="toc-背景从零讲起" class="nav-link" data-scroll-target="#背景从零讲起">2 背景，从零讲起</a>
+  <ul class="collapse">
+  <li><a href="#限价单档位买一卖一" id="toc-限价单档位买一卖一" class="nav-link" data-scroll-target="#限价单档位买一卖一">2.1 限价单、档位、买一卖一</a></li>
+  <li><a href="#三种消息长什么样" id="toc-三种消息长什么样" class="nav-link" data-scroll-target="#三种消息长什么样">2.2 三种消息长什么样</a></li>
+  <li><a href="#排队规则以及修改的两条假设" id="toc-排队规则以及修改的两条假设" class="nav-link" data-scroll-target="#排队规则以及修改的两条假设">2.3 排队规则，以及”修改”的两条假设</a></li>
+  <li><a href="#要用到的三种-c-容器" id="toc-要用到的三种-c-容器" class="nav-link" data-scroll-target="#要用到的三种-c-容器">2.4 要用到的三种 C++ 容器</a></li>
+  </ul></li>
+  <li><a href="#一步一步10-行的小例子" id="toc-一步一步10-行的小例子" class="nav-link" data-scroll-target="#一步一步10-行的小例子">3 一步一步：10 行的小例子</a></li>
+  <li><a href="#考场最简洁版只要题目要求的输出" id="toc-考场最简洁版只要题目要求的输出" class="nav-link" data-scroll-target="#考场最简洁版只要题目要求的输出">4 考场最简洁版（只要题目要求的输出）</a></li>
+  <li><a href="#完整版保留排队顺序给-part-2-用" id="toc-完整版保留排队顺序给-part-2-用" class="nav-link" data-scroll-target="#完整版保留排队顺序给-part-2-用">5 完整版：保留排队顺序，给 Part 2 用</a></li>
+  <li><a href="#编译运行检查" id="toc-编译运行检查" class="nav-link" data-scroll-target="#编译运行检查">6 编译、运行、检查</a></li>
+  <li><a href="#为什么是对的严格证明" id="toc-为什么是对的严格证明" class="nav-link" data-scroll-target="#为什么是对的严格证明">7 为什么是对的：严格证明</a></li>
+  <li><a href="#追问" id="toc-追问" class="nav-link" data-scroll-target="#追问">8 追问</a></li>
+  <li><a href="#面试时一分钟" id="toc-面试时一分钟" class="nav-link" data-scroll-target="#面试时一分钟">9 面试时一分钟</a></li>
+  </ul>
+</nav>
+    </div>
+<!-- main -->
+<main class="content" id="quarto-document-content" tabindex="-1">
+
+<header id="title-block-header" class="quarto-title-block default"><nav class="quarto-page-breadcrumbs quarto-title-breadcrumbs d-none d-lg-block" aria-label="路径"><ol class="breadcrumb"><li class="breadcrumb-item">Three Red Partners</li><li class="breadcrumb-item"><a href="../../problems/lob-code-test/index.html">4 · 订单簿 code test</a></li><li class="breadcrumb-item"><a href="../../problems/lob-code-test/part1.html">Part 1：C++ 重建订单簿</a></li></ol></nav>
+<div class="quarto-title">
+<h1 class="title">Part 1：用 C++ 从逐单更新重建订单簿</h1>
+<p class="subtitle lead">从 10 行的小例子讲起：一本”编号 → 订单”的账，加上买卖两张按价格排好序的表；考场版和完整版逐行解释，并和 Python 逐行对拍</p>
+</div>
+
+
+
+<div class="quarto-title-meta">
+
+    
+  
+    
+  </div>
+  
+
+
+</header>
+
+
+<section id="题目" class="level2">
+<h2 class="anchored" data-anchor-id="题目">0 题目</h2>
+<blockquote class="blockquote">
+<p>Your task is to write a program which reads an input csv, builds/updates the aggregate order book for each order update, and outputs a new csv. The output csv should contain one row per input row and, at a minimum, have the timestamp of each update, the price and total quantity of the best 5 levels with non-zero quantity on each side of the book, and the price and side of the update. … For empty levels, quantity should be set to 0, and any price may be output. For this part, c++ is preferred.</p>
+</blockquote>
+<p>输入每行一条更新：<code>timestamp</code>（开盘后的微秒数）、<code>side</code>（b 买 / a 卖）、<code>action</code>（a 新增 / d 删除 / m 修改）、<code>id</code>（同一天同一边唯一）、<code>price</code>、<code>quantity</code>。输出列名必须是 <code>timestamp, price, side, bp0, bq0, …, bp4, bq4, ap0, aq0, …, ap4, aq4</code>：<code>bp0</code> 是最高买价，<code>bq0</code> 是这个价位上所有买单的总量，<code>ap0</code> 是最低卖价。每天从空的订单簿开始。<strong>修改</strong>的意思是”这张单的价格或数量变了”。题目文档的例子：</p>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th>更新</th>
+<th>之后的订单簿</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td>新增 1 号买单，15 元 3 手</td>
+<td>买：15 元 3 手</td>
+</tr>
+<tr class="even">
+<td>新增 2 号买单，15 元 5 手</td>
+<td>买：15 元 8 手</td>
+</tr>
+<tr class="odd">
+<td>修改 1 号买单为 20 元 3 手</td>
+<td>买：20 元 3 手；15 元 5 手</td>
+</tr>
+<tr class="even">
+<td>新增 3 号卖单，30 元 1 手</td>
+<td>买同上；卖：30 元 1 手</td>
+</tr>
+<tr class="odd">
+<td>删除 2 号买单</td>
+<td>买：20 元 3 手；卖：30 元 1 手</td>
+</tr>
+</tbody>
+</table>
+</section>
+<section id="先看直觉" class="level2">
+<h2 class="anchored" data-anchor-id="先看直觉">1 先看直觉</h2>
+<div class="callout callout-style-default callout-tip callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">提示</span>不用任何术语，先把这道题想清楚
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<ul>
+<li><strong>订单簿就是两排柜台。</strong> 买方的柜台按价格从高到低排，卖方的从低到高排；每个价格上排着一队单子。“最优 5 档”就是每排柜台最前面的 5 个价格，以及每个价格上一共有多少手。</li>
+<li><strong>每一行只动一张单。</strong> 新增：在某个价格上多了一张单。删除：某张单没了。修改：某张单的数量（或价格）变了。</li>
+<li><strong>删除和修改只给编号，所以要一本账：编号 → 这张单挂在哪个价格、多少手。</strong> 有了这本账，看到”删 2 号”，就知道去 15 元那一档减掉 5 手。</li>
+<li><strong>每个价格只记一个总数。</strong> 每读一行就把对应价格的总数加加减减；减到 0，这一档就从柜台上撤掉，否则它会以”0 手”的样子占住前 5 档的位置。</li>
+<li><strong>修改 = 先整张撤下，再按新价格、新数量挂上。</strong> 对”每个价格一共多少手”来说，这两件事完全等价。</li>
+<li><strong>想在 Part 2 推断成交，还要知道每张单排在队伍第几。</strong> 那就在每个价格上再存一条按先来后到排的队伍。前者是考场最简洁版（第 4 节），后者是完整版（第 5 节）。</li>
+</ul>
+</div>
+</div>
+</section>
+<section id="背景从零讲起" class="level2">
+<h2 class="anchored" data-anchor-id="背景从零讲起">2 背景，从零讲起</h2>
+<section id="限价单档位买一卖一" class="level3">
+<h3 class="anchored" data-anchor-id="限价单档位买一卖一">2.1 限价单、档位、买一卖一</h3>
+<p><strong>限价单</strong>：说好”最多花多少钱买”或”最少卖多少钱”的单子，没人接就挂在那里等。所有还挂着的买单和卖单合在一起就是<strong>订单簿</strong>。同一边、同一价格的所有挂单合成一个<strong>档位</strong>（price level），这个档位的<strong>总量</strong>是这些单子的数量之和。买方出价最高的档叫<strong>买一</strong>（<code>bp0</code>、<code>bq0</code>），卖方要价最低的档叫<strong>卖一</strong>（<code>ap0</code>、<code>aq0</code>），两者之差是<strong>价差</strong>。</p>
+</section>
+<section id="三种消息长什么样" class="level3">
+<h3 class="anchored" data-anchor-id="三种消息长什么样">2.2 三种消息长什么样</h3>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb1"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a>raw0 <span class="op">=</span> data.raw(DAYS[<span class="dv">0</span>])</span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a>ex_rows <span class="op">=</span> pd.concat([raw0[raw0.action <span class="op">==</span> a].iloc[[<span class="dv">100</span>]] <span class="cf">for</span> a <span class="kw">in</span> <span class="st">"adm"</span>])</span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"timestamp"</span>, <span class="st">"side"</span>, <span class="st">"action"</span>, <span class="st">"id"</span>, <span class="st">"price"</span>, <span class="st">"quantity"</span>, <span class="st">"意思"</span>],</span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a>         [[<span class="op">*</span>r[:<span class="dv">6</span>], m] <span class="cf">for</span> r, m <span class="kw">in</span> <span class="bu">zip</span>(ex_rows.itertuples(index<span class="op">=</span><span class="va">False</span>),</span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a>          [<span class="st">"新增：一张新单挂上来"</span>, <span class="st">"删除：这张单整张没了（价格和数量是它原来的）"</span>, <span class="st">"修改：这张单的数量变成新值"</span>])])</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 14%">
+<col style="width: 14%">
+<col style="width: 14%">
+<col style="width: 14%">
+<col style="width: 14%">
+<col style="width: 14%">
+<col style="width: 14%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">timestamp</th>
+<th style="text-align: right;">side</th>
+<th style="text-align: right;">action</th>
+<th style="text-align: right;">id</th>
+<th style="text-align: right;">price</th>
+<th style="text-align: right;">quantity</th>
+<th style="text-align: right;">意思</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">116</td>
+<td style="text-align: right;">a</td>
+<td style="text-align: right;">a</td>
+<td style="text-align: right;">100</td>
+<td style="text-align: right;">10035</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">新增：一张新单挂上来</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">818631</td>
+<td style="text-align: right;">b</td>
+<td style="text-align: right;">d</td>
+<td style="text-align: right;">613</td>
+<td style="text-align: right;">10000</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">删除：这张单整张没了（价格和数量是它原来的）</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">1904677490</td>
+<td style="text-align: right;">b</td>
+<td style="text-align: right;">m</td>
+<td style="text-align: right;">2583</td>
+<td style="text-align: right;">10015</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: right;">修改：这张单的数量变成新值</td>
+</tr>
+</tbody>
+</table>
+<p>把 5 天的修改全部数一遍（看每张单修改前后的价格和数量）：</p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb2"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a>rows <span class="op">=</span> []</span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> d <span class="kw">in</span> DAYS:</span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a>    df <span class="op">=</span> data.raw(d)<span class="op">;</span> last <span class="op">=</span> {}<span class="op">;</span> c <span class="op">=</span> {<span class="st">"改价"</span>: <span class="dv">0</span>, <span class="st">"加量"</span>: <span class="dv">0</span>, <span class="st">"减量"</span>: <span class="dv">0</span>}</span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> s, a, i, p, q <span class="kw">in</span> <span class="bu">zip</span>(df.side, df.action, df.<span class="bu">id</span>, df.price, df.quantity):</span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> a <span class="op">==</span> <span class="st">"m"</span>:</span>
+<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a>            op, oq <span class="op">=</span> last[(s, i)]</span>
+<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a>            c[<span class="st">"改价"</span> <span class="cf">if</span> p <span class="op">!=</span> op <span class="cf">else</span> (<span class="st">"加量"</span> <span class="cf">if</span> q <span class="op">&gt;</span> oq <span class="cf">else</span> <span class="st">"减量"</span>)] <span class="op">+=</span> <span class="dv">1</span></span>
+<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> a <span class="op">==</span> <span class="st">"d"</span>: last.pop((s, i))</span>
+<span id="cb2-9"><a href="#cb2-9" aria-hidden="true" tabindex="-1"></a>        <span class="cf">else</span>: last[(s, i)] <span class="op">=</span> (p, q)</span>
+<span id="cb2-10"><a href="#cb2-10" aria-hidden="true" tabindex="-1"></a>    vc <span class="op">=</span> df.action.value_counts()</span>
+<span id="cb2-11"><a href="#cb2-11" aria-hidden="true" tabindex="-1"></a>    rows.append([<span class="ss">f"6/</span><span class="sc">{</span>d[<span class="op">-</span><span class="dv">2</span>:]<span class="sc">}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span><span class="bu">len</span>(df)<span class="sc">:,}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>vc[<span class="st">'a'</span>]<span class="sc">:,}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>vc[<span class="st">'d'</span>]<span class="sc">:,}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>vc[<span class="st">'m'</span>]<span class="sc">:,}</span><span class="ss">"</span>, c[<span class="st">"改价"</span>], <span class="ss">f"</span><span class="sc">{</span>c[<span class="st">'加量'</span>]<span class="sc">:,}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>c[<span class="st">'减量'</span>]<span class="sc">:,}</span><span class="ss">"</span>])</span>
+<span id="cb2-12"><a href="#cb2-12" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"日期"</span>, <span class="st">"行数"</span>, <span class="st">"新增"</span>, <span class="st">"删除"</span>, <span class="st">"修改"</span>, <span class="st">"其中改价"</span>, <span class="st">"其中加量"</span>, <span class="st">"其中减量"</span>], rows)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: left;">日期</th>
+<th style="text-align: right;">行数</th>
+<th style="text-align: right;">新增</th>
+<th style="text-align: right;">删除</th>
+<th style="text-align: right;">修改</th>
+<th style="text-align: right;">其中改价</th>
+<th style="text-align: right;">其中加量</th>
+<th style="text-align: right;">其中减量</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">6/10</td>
+<td style="text-align: right;">138,813</td>
+<td style="text-align: right;">68,987</td>
+<td style="text-align: right;">67,656</td>
+<td style="text-align: right;">2,170</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">356</td>
+<td style="text-align: right;">1,814</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">6/11</td>
+<td style="text-align: right;">225,670</td>
+<td style="text-align: right;">111,575</td>
+<td style="text-align: right;">110,145</td>
+<td style="text-align: right;">3,950</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">660</td>
+<td style="text-align: right;">3,290</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">6/12</td>
+<td style="text-align: right;">273,808</td>
+<td style="text-align: right;">135,186</td>
+<td style="text-align: right;">133,518</td>
+<td style="text-align: right;">5,104</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">805</td>
+<td style="text-align: right;">4,299</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">6/13</td>
+<td style="text-align: right;">264,467</td>
+<td style="text-align: right;">130,464</td>
+<td style="text-align: right;">129,137</td>
+<td style="text-align: right;">4,866</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">899</td>
+<td style="text-align: right;">3,967</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">6/14</td>
+<td style="text-align: right;">277,307</td>
+<td style="text-align: right;">136,841</td>
+<td style="text-align: right;">135,240</td>
+<td style="text-align: right;">5,226</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">1,027</td>
+<td style="text-align: right;">4,199</td>
+</tr>
+</tbody>
+</table>
+<p>修改从来不改价，大多是减量。删除行里的价格和数量，就是那张单原来的价格和数量（5 天逐行核对过）。</p>
+</section>
+<section id="排队规则以及修改的两条假设" class="level3">
+<h3 class="anchored" data-anchor-id="排队规则以及修改的两条假设">2.3 排队规则，以及”修改”的两条假设</h3>
+<p>交易所撮合的规则是<strong>价格优先、时间优先</strong>：先比价格，价格一样的先到先得。所以每个档位上的单子排成一队，<strong>队首</strong>是最早到的那张，有人来成交时先吃它（先进先出，FIFO）。</p>
+<p>题目没说修改之后排队位置怎么变。按常见交易所的规则做两条假设：</p>
+<ul>
+<li><strong>同价减量：保留排队位置。</strong> 少要一点，不影响别人，不该被罚。</li>
+<li><strong>改价或加量：失去优先权，排到新价位的队尾。</strong> 否则大家都会先挂 1 手占位置，再加到 1000 手。</li>
+</ul>
+<p>这两条只影响”排第几”，不影响”每个价位一共多少手”，所以题目要求的 5 档输出和假设无关。</p>
+</section>
+<section id="要用到的三种-c-容器" class="level3">
+<h3 class="anchored" data-anchor-id="要用到的三种-c-容器">2.4 要用到的三种 C++ 容器</h3>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>容器</th>
+<th>是什么</th>
+<th>在这里存什么</th>
+<th>为什么用它</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>std::map&lt;K, V, Cmp&gt;</code></td>
+<td>按键<strong>排好序</strong>的表（内部是红黑树）。插入、查找、删除都是 <span class="math inline">O(\log P)</span>，<span class="math inline">P</span> 是元素个数；从 <code>begin()</code> 开始按顺序遍历</td>
+<td>价格 → 档位</td>
+<td>要”最优 5 档”，必须有序；<code>Cmp</code> 用 <code>std::greater</code> 时从大到小排，<code>begin()</code> 就是买一</td>
+</tr>
+<tr class="even">
+<td><code>std::unordered_map&lt;K, V&gt;</code></td>
+<td><strong>哈希表</strong>：按键查找、插入、删除平均 <span class="math inline">O(1)</span>，但没有顺序</td>
+<td>编号 → 订单</td>
+<td>删除和修改只给编号，要最快地找到这张单</td>
+</tr>
+<tr class="odd">
+<td><code>std::list&lt;T&gt;</code></td>
+<td><strong>双向链表</strong>：每个元素知道前一个和后一个。拿着某个元素的位置（迭代器），<span class="math inline">O(1)</span> 就能把它摘下；别的元素插入删除时，它的位置<strong>不会失效</strong></td>
+<td>每个档位上的订单编号，按先后排</td>
+<td>撤单可能发生在队伍中间：<code>vector</code> 删中间要把后面的全部往前挪 <span class="math inline">O(L)</span>，而且挪完以后存下来的位置全错了</td>
+</tr>
+</tbody>
+</table>
+</section>
+</section>
+<section id="一步一步10-行的小例子" class="level2">
+<h2 class="anchored" data-anchor-id="一步一步10-行的小例子">3 一步一步：10 行的小例子</h2>
+<p>下面这 10 行覆盖了所有情况：新增、同价减量、加量、删空最优档、删除队首、改价。</p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb3"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a>toy <span class="op">=</span> pd.DataFrame([(<span class="dv">0</span>, <span class="st">"b"</span>, <span class="st">"a"</span>, <span class="dv">1</span>, <span class="dv">15</span>, <span class="dv">3</span>), (<span class="dv">1</span>, <span class="st">"b"</span>, <span class="st">"a"</span>, <span class="dv">2</span>, <span class="dv">15</span>, <span class="dv">5</span>), (<span class="dv">2</span>, <span class="st">"a"</span>, <span class="st">"a"</span>, <span class="dv">3</span>, <span class="dv">30</span>, <span class="dv">1</span>), (<span class="dv">3</span>, <span class="st">"a"</span>, <span class="st">"a"</span>, <span class="dv">5</span>, <span class="dv">30</span>, <span class="dv">2</span>),</span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a>                    (<span class="dv">4</span>, <span class="st">"b"</span>, <span class="st">"a"</span>, <span class="dv">4</span>, <span class="dv">20</span>, <span class="dv">2</span>), (<span class="dv">5</span>, <span class="st">"b"</span>, <span class="st">"m"</span>, <span class="dv">2</span>, <span class="dv">15</span>, <span class="dv">4</span>), (<span class="dv">6</span>, <span class="st">"b"</span>, <span class="st">"m"</span>, <span class="dv">1</span>, <span class="dv">15</span>, <span class="dv">6</span>), (<span class="dv">7</span>, <span class="st">"b"</span>, <span class="st">"d"</span>, <span class="dv">4</span>, <span class="dv">20</span>, <span class="dv">2</span>),</span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a>                    (<span class="dv">8</span>, <span class="st">"b"</span>, <span class="st">"d"</span>, <span class="dv">2</span>, <span class="dv">15</span>, <span class="dv">4</span>), (<span class="dv">9</span>, <span class="st">"a"</span>, <span class="st">"m"</span>, <span class="dv">3</span>, <span class="dv">25</span>, <span class="dv">1</span>)],</span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a>                   columns<span class="op">=</span>[<span class="st">"timestamp"</span>, <span class="st">"side"</span>, <span class="st">"action"</span>, <span class="st">"id"</span>, <span class="st">"price"</span>, <span class="st">"quantity"</span>])</span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> trace(df):</span>
+<span id="cb3-7"><a href="#cb3-7" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""和 book.cpp 同样的规则，每行之后记下两边的档位和队伍（队首在左）。"""</span></span>
+<span id="cb3-8"><a href="#cb3-8" aria-hidden="true" tabindex="-1"></a>    lv <span class="op">=</span> {<span class="st">"b"</span>: {}, <span class="st">"a"</span>: {}}<span class="op">;</span> where <span class="op">=</span> {<span class="st">"b"</span>: {}, <span class="st">"a"</span>: {}}<span class="op">;</span> snaps <span class="op">=</span> []</span>
+<span id="cb3-9"><a href="#cb3-9" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> r <span class="kw">in</span> df.itertuples(index<span class="op">=</span><span class="va">False</span>):</span>
+<span id="cb3-10"><a href="#cb3-10" aria-hidden="true" tabindex="-1"></a>        s, a, i, p, q <span class="op">=</span> r.side, r.action, r.<span class="bu">id</span>, r.price, r.quantity</span>
+<span id="cb3-11"><a href="#cb3-11" aria-hidden="true" tabindex="-1"></a>        L <span class="op">=</span> lv[s]</span>
+<span id="cb3-12"><a href="#cb3-12" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> a <span class="op">==</span> <span class="st">"a"</span>:</span>
+<span id="cb3-13"><a href="#cb3-13" aria-hidden="true" tabindex="-1"></a>            L.setdefault(p, OrderedDict())[i] <span class="op">=</span> q<span class="op">;</span> where[s][i] <span class="op">=</span> p</span>
+<span id="cb3-14"><a href="#cb3-14" aria-hidden="true" tabindex="-1"></a>        <span class="cf">else</span>:</span>
+<span id="cb3-15"><a href="#cb3-15" aria-hidden="true" tabindex="-1"></a>            op <span class="op">=</span> where[s][i]<span class="op">;</span> oq <span class="op">=</span> L[op][i]</span>
+<span id="cb3-16"><a href="#cb3-16" aria-hidden="true" tabindex="-1"></a>            <span class="cf">if</span> a <span class="op">==</span> <span class="st">"m"</span> <span class="kw">and</span> p <span class="op">==</span> op <span class="kw">and</span> q <span class="op">&lt;</span> oq:</span>
+<span id="cb3-17"><a href="#cb3-17" aria-hidden="true" tabindex="-1"></a>                L[op][i] <span class="op">=</span> q                                   <span class="co"># 同价减量：原地改，位置不变</span></span>
+<span id="cb3-18"><a href="#cb3-18" aria-hidden="true" tabindex="-1"></a>            <span class="cf">else</span>:</span>
+<span id="cb3-19"><a href="#cb3-19" aria-hidden="true" tabindex="-1"></a>                <span class="kw">del</span> L[op][i]<span class="op">;</span> <span class="kw">del</span> where[s][i]                  <span class="co"># 删除，或改价/加量：先整张撤下</span></span>
+<span id="cb3-20"><a href="#cb3-20" aria-hidden="true" tabindex="-1"></a>                <span class="cf">if</span> <span class="kw">not</span> L[op]: <span class="kw">del</span> L[op]</span>
+<span id="cb3-21"><a href="#cb3-21" aria-hidden="true" tabindex="-1"></a>                <span class="cf">if</span> a <span class="op">==</span> <span class="st">"m"</span>: L.setdefault(p, OrderedDict())[i] <span class="op">=</span> q<span class="op">;</span> where[s][i] <span class="op">=</span> p   <span class="co"># 再排到队尾</span></span>
+<span id="cb3-22"><a href="#cb3-22" aria-hidden="true" tabindex="-1"></a>        snaps.append({sd: [(pp, <span class="bu">list</span>(lv[sd][pp].items())) <span class="cf">for</span> pp <span class="kw">in</span> <span class="bu">sorted</span>(lv[sd], reverse<span class="op">=</span>(sd <span class="op">==</span> <span class="st">"b"</span>))] <span class="cf">for</span> sd <span class="kw">in</span> <span class="st">"ba"</span>})</span>
+<span id="cb3-23"><a href="#cb3-23" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> snaps</span>
+<span id="cb3-24"><a href="#cb3-24" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb3-25"><a href="#cb3-25" aria-hidden="true" tabindex="-1"></a>snaps <span class="op">=</span> trace(toy)</span>
+<span id="cb3-26"><a href="#cb3-26" aria-hidden="true" tabindex="-1"></a>fmt <span class="op">=</span> <span class="kw">lambda</span> side: <span class="st">"；"</span>.join(<span class="ss">f"</span><span class="sc">{</span>p<span class="sc">}</span><span class="ss">："</span> <span class="op">+</span> <span class="st">" "</span>.join(<span class="ss">f"#</span><span class="sc">{</span>i<span class="sc">}</span><span class="ss">×</span><span class="sc">{</span>q<span class="sc">}</span><span class="ss">"</span> <span class="cf">for</span> i, q <span class="kw">in</span> qs) <span class="cf">for</span> p, qs <span class="kw">in</span> side) <span class="kw">or</span> <span class="st">"（空）"</span></span>
+<span id="cb3-27"><a href="#cb3-27" aria-hidden="true" tabindex="-1"></a>notes <span class="op">=</span> [<span class="st">"新增，15 元这一档建立"</span>, <span class="st">"同价新增，排在 1 号后面"</span>, <span class="st">"卖方第一张单"</span>, <span class="st">"同价新增，排在 3 号后面"</span>,</span>
+<span id="cb3-28"><a href="#cb3-28" aria-hidden="true" tabindex="-1"></a>         <span class="st">"20 元比 15 元高，成为新的买一"</span>, <span class="st">"**同价减量**：2 号还排在 1 号后面"</span>, <span class="st">"**加量**：1 号失去优先权，排到队尾"</span>,</span>
+<span id="cb3-29"><a href="#cb3-29" aria-hidden="true" tabindex="-1"></a>         <span class="st">"**删空最优档**：20 元没了，15 元变成买一"</span>, <span class="st">"**删除最优档的队首**（Part 2 会把它当成一笔成交）"</span>, <span class="st">"**改价**：3 号离开 30 元，在 25 元新建一档"</span>]</span>
+<span id="cb3-30"><a href="#cb3-30" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"行"</span>, <span class="st">"消息"</span>, <span class="st">"之后的买方（价格：队伍，队首在左，#编号×手数）"</span>, <span class="st">"之后的卖方"</span>, <span class="st">"说明"</span>],</span>
+<span id="cb3-31"><a href="#cb3-31" aria-hidden="true" tabindex="-1"></a>         [[k, <span class="ss">f"</span><span class="sc">{</span>r<span class="sc">.</span>action<span class="sc">}</span><span class="ss"> </span><span class="sc">{</span>r<span class="sc">.</span>side<span class="sc">}</span><span class="ss"> #</span><span class="sc">{</span>r<span class="sc">.</span><span class="bu">id</span><span class="sc">}</span><span class="ss"> </span><span class="sc">{</span>r<span class="sc">.</span>price<span class="sc">}</span><span class="ss">×</span><span class="sc">{</span>r<span class="sc">.</span>quantity<span class="sc">}</span><span class="ss">"</span>, fmt(sn[<span class="st">"b"</span>]), fmt(sn[<span class="st">"a"</span>]), n]</span>
+<span id="cb3-32"><a href="#cb3-32" aria-hidden="true" tabindex="-1"></a>          <span class="cf">for</span> k, (r, sn, n) <span class="kw">in</span> <span class="bu">enumerate</span>(<span class="bu">zip</span>(toy.itertuples(index<span class="op">=</span><span class="va">False</span>), snaps, notes))], [<span class="st">"r"</span>, <span class="st">"l"</span>, <span class="st">"l"</span>, <span class="st">"l"</span>, <span class="st">"l"</span>])</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: right;">行</th>
+<th style="text-align: left;">消息</th>
+<th style="text-align: left;">之后的买方（价格：队伍，队首在左，#编号×手数）</th>
+<th style="text-align: left;">之后的卖方</th>
+<th style="text-align: left;">说明</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: right;">0</td>
+<td style="text-align: left;">a b #1 15×3</td>
+<td style="text-align: left;">15：#1×3</td>
+<td style="text-align: left;">（空）</td>
+<td style="text-align: left;">新增，15 元这一档建立</td>
+</tr>
+<tr class="even">
+<td style="text-align: right;">1</td>
+<td style="text-align: left;">a b #2 15×5</td>
+<td style="text-align: left;">15：#1×3 #2×5</td>
+<td style="text-align: left;">（空）</td>
+<td style="text-align: left;">同价新增，排在 1 号后面</td>
+</tr>
+<tr class="odd">
+<td style="text-align: right;">2</td>
+<td style="text-align: left;">a a #3 30×1</td>
+<td style="text-align: left;">15：#1×3 #2×5</td>
+<td style="text-align: left;">30：#3×1</td>
+<td style="text-align: left;">卖方第一张单</td>
+</tr>
+<tr class="even">
+<td style="text-align: right;">3</td>
+<td style="text-align: left;">a a #5 30×2</td>
+<td style="text-align: left;">15：#1×3 #2×5</td>
+<td style="text-align: left;">30：#3×1 #5×2</td>
+<td style="text-align: left;">同价新增，排在 3 号后面</td>
+</tr>
+<tr class="odd">
+<td style="text-align: right;">4</td>
+<td style="text-align: left;">a b #4 20×2</td>
+<td style="text-align: left;">20：#4×2；15：#1×3 #2×5</td>
+<td style="text-align: left;">30：#3×1 #5×2</td>
+<td style="text-align: left;">20 元比 15 元高，成为新的买一</td>
+</tr>
+<tr class="even">
+<td style="text-align: right;">5</td>
+<td style="text-align: left;">m b #2 15×4</td>
+<td style="text-align: left;">20：#4×2；15：#1×3 #2×4</td>
+<td style="text-align: left;">30：#3×1 #5×2</td>
+<td style="text-align: left;"><strong>同价减量</strong>：2 号还排在 1 号后面</td>
+</tr>
+<tr class="odd">
+<td style="text-align: right;">6</td>
+<td style="text-align: left;">m b #1 15×6</td>
+<td style="text-align: left;">20：#4×2；15：#2×4 #1×6</td>
+<td style="text-align: left;">30：#3×1 #5×2</td>
+<td style="text-align: left;"><strong>加量</strong>：1 号失去优先权，排到队尾</td>
+</tr>
+<tr class="even">
+<td style="text-align: right;">7</td>
+<td style="text-align: left;">d b #4 20×2</td>
+<td style="text-align: left;">15：#2×4 #1×6</td>
+<td style="text-align: left;">30：#3×1 #5×2</td>
+<td style="text-align: left;"><strong>删空最优档</strong>：20 元没了，15 元变成买一</td>
+</tr>
+<tr class="odd">
+<td style="text-align: right;">8</td>
+<td style="text-align: left;">d b #2 15×4</td>
+<td style="text-align: left;">15：#1×6</td>
+<td style="text-align: left;">30：#3×1 #5×2</td>
+<td style="text-align: left;"><strong>删除最优档的队首</strong>（Part 2 会把它当成一笔成交）</td>
+</tr>
+<tr class="even">
+<td style="text-align: right;">9</td>
+<td style="text-align: left;">m a #3 25×1</td>
+<td style="text-align: left;">15：#1×6</td>
+<td style="text-align: left;">25：#3×1；30：#5×2</td>
+<td style="text-align: left;"><strong>改价</strong>：3 号离开 30 元，在 25 元新建一档</td>
+</tr>
+</tbody>
+</table>
+<p>同样的 10 行喂给完整版 C++ 程序（第 5 节），它输出的部分列：</p>
+<div id="3a6e99f6" class="cell" data-execution_count="5">
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb4"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a>out_toy <span class="op">=</span> run_cpp(<span class="st">"book"</span>, toy)</span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(out_toy[[<span class="st">"timestamp"</span>, <span class="st">"price"</span>, <span class="st">"side"</span>, <span class="st">"action"</span>, <span class="st">"bp0"</span>, <span class="st">"bq0"</span>, <span class="st">"bp1"</span>, <span class="st">"bq1"</span>, <span class="st">"ap0"</span>, <span class="st">"aq0"</span>, <span class="st">"ap1"</span>, <span class="st">"aq1"</span>, <span class="st">"nb0"</span>, <span class="st">"na0"</span>, <span class="st">"pos"</span>, <span class="st">"rm_qty"</span>, <span class="st">"cleared"</span>]].to_string(index<span class="op">=</span><span class="va">False</span>))</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="cell-output cell-output-stdout">
+<pre><code> timestamp  price side action  bp0  bq0  bp1  bq1  ap0  aq0  ap1  aq1  nb0  na0  pos  rm_qty  cleared
+         0     15    b      a   15    3    0    0    0    0    0    0    1    0   -1       0        0
+         1     15    b      a   15    8    0    0    0    0    0    0    2    0   -1       0        0
+         2     30    a      a   15    8    0    0   30    1    0    0    2    1   -1       0        0
+         3     30    a      a   15    8    0    0   30    3    0    0    2    2   -1       0        0
+         4     20    b      a   20    2   15    8   30    3    0    0    1    2   -1       0        0
+         5     15    b      m   20    2   15    7   30    3    0    0    1    2   -1       1        0
+         6     15    b      m   20    2   15   10   30    3    0    0    1    2   -1       0        0
+         7     20    b      d   15   10    0    0   30    3    0    0    2    2    0       2        1
+         8     15    b      d   15    6    0    0   30    3    0    0    1    2    0       4        0
+         9     25    a      m   15    6    0    0   25    1   30    2    1    1   -1       0        0</code></pre>
+</div>
+</div>
+<p>逐行对照上一张表：<code>bq0</code> 就是买一那一档所有单子的手数之和，<code>nb0</code> 是买一那一档排着几张单；第 7 行删掉 20 元的唯一一张单，<code>pos</code> = 0（它在队首）、<code>cleared</code> = 1（最优档被删空）；第 8 行删掉 15 元的队首 2 号，<code>pos</code> = 0、<code>rm_qty</code> = 4；第 9 行改价不算删除，所以 <code>pos</code> = −1。空档的价格和数量都输出 0。</p>
+<div id="cell-fig-queues" class="cell" data-execution_count="6">
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb6"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> draw_book(ax, snap, title):</span>
+<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a>    prices <span class="op">=</span> [(<span class="st">"a"</span>, p, qs) <span class="cf">for</span> p, qs <span class="kw">in</span> <span class="bu">reversed</span>(snap[<span class="st">"a"</span>])] <span class="op">+</span> [(<span class="st">"b"</span>, p, qs) <span class="cf">for</span> p, qs <span class="kw">in</span> snap[<span class="st">"b"</span>]]</span>
+<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> y, (sd, p, qs) <span class="kw">in</span> <span class="bu">enumerate</span>(<span class="bu">reversed</span>(prices)):</span>
+<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a>        x <span class="op">=</span> <span class="dv">0</span></span>
+<span id="cb6-5"><a href="#cb6-5" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> i, q <span class="kw">in</span> qs:</span>
+<span id="cb6-6"><a href="#cb6-6" aria-hidden="true" tabindex="-1"></a>            col <span class="op">=</span> ps.ORANGE <span class="cf">if</span> sd <span class="op">==</span> <span class="st">"a"</span> <span class="cf">else</span> ps.BLUE</span>
+<span id="cb6-7"><a href="#cb6-7" aria-hidden="true" tabindex="-1"></a>            ax.barh(y, q, left<span class="op">=</span>x, height<span class="op">=</span><span class="fl">0.62</span>, color<span class="op">=</span>col, edgecolor<span class="op">=</span>ps.BG, linewidth<span class="op">=</span><span class="dv">2</span>)</span>
+<span id="cb6-8"><a href="#cb6-8" aria-hidden="true" tabindex="-1"></a>            ax.text(x <span class="op">+</span> q <span class="op">/</span> <span class="dv">2</span>, y, <span class="ss">f"#</span><span class="sc">{</span>i<span class="sc">}</span><span class="ss">"</span>, ha<span class="op">=</span><span class="st">"center"</span>, va<span class="op">=</span><span class="st">"center"</span>, fontsize<span class="op">=</span><span class="dv">9</span>, color<span class="op">=</span>ps.on(col))</span>
+<span id="cb6-9"><a href="#cb6-9" aria-hidden="true" tabindex="-1"></a>            x <span class="op">+=</span> q</span>
+<span id="cb6-10"><a href="#cb6-10" aria-hidden="true" tabindex="-1"></a>    labels <span class="op">=</span> [(<span class="st">"卖 "</span> <span class="cf">if</span> sd <span class="op">==</span> <span class="st">"a"</span> <span class="cf">else</span> <span class="st">"买 "</span>) <span class="op">+</span> <span class="bu">str</span>(p) <span class="cf">for</span> sd, p, _ <span class="kw">in</span> <span class="bu">reversed</span>(prices)]</span>
+<span id="cb6-11"><a href="#cb6-11" aria-hidden="true" tabindex="-1"></a>    ax.set_yticks(<span class="bu">range</span>(<span class="bu">len</span>(prices)))<span class="op">;</span> ax.set_yticklabels(labels, fontsize<span class="op">=</span><span class="dv">9</span>)</span>
+<span id="cb6-12"><a href="#cb6-12" aria-hidden="true" tabindex="-1"></a>    ax.set_xlim(<span class="dv">0</span>, <span class="dv">11</span>)<span class="op">;</span> ax.set_title(title, fontsize<span class="op">=</span><span class="dv">10</span>)<span class="op">;</span> ax.grid(axis<span class="op">=</span><span class="st">"y"</span>, visible<span class="op">=</span><span class="va">False</span>)</span>
+<span id="cb6-13"><a href="#cb6-13" aria-hidden="true" tabindex="-1"></a>    ax.set_xlabel(<span class="st">"手数（队首在左）"</span>, fontsize<span class="op">=</span><span class="dv">9</span>)</span>
+<span id="cb6-14"><a href="#cb6-14" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb6-15"><a href="#cb6-15" aria-hidden="true" tabindex="-1"></a>fig, axs <span class="op">=</span> plt.subplots(<span class="dv">1</span>, <span class="dv">3</span>, figsize<span class="op">=</span>(<span class="dv">10</span>, <span class="fl">3.0</span>), layout<span class="op">=</span><span class="st">"constrained"</span>)</span>
+<span id="cb6-16"><a href="#cb6-16" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> ax, k, t <span class="kw">in</span> <span class="bu">zip</span>(axs, [<span class="dv">4</span>, <span class="dv">6</span>, <span class="dv">9</span>], [<span class="st">"第 4 行之后"</span>, <span class="st">"第 6 行之后：1 号加量排到队尾"</span>, <span class="st">"第 9 行之后"</span>]):</span>
+<span id="cb6-17"><a href="#cb6-17" aria-hidden="true" tabindex="-1"></a>    draw_book(ax, snaps[k], t)</span>
+<span id="cb6-18"><a href="#cb6-18" aria-hidden="true" tabindex="-1"></a>plt.show()</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="cell-output cell-output-display">
+<div id="fig-queues" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-queues-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<img src="part1_files/figure-html/fig-queues-output-1.png" width="1112" height="342" class="figure-img">
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-queues-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+图&nbsp;1: 小例子里三个时刻的订单簿。每一横条是一个价位（上面卖、下面买），条里的每一段是一张单，按到达先后从左往右排，最左边是队首，长度是手数。
+</figcaption>
+</figure>
+</div>
+</div>
+</div>
+</section>
+<section id="考场最简洁版只要题目要求的输出" class="level2">
+<h2 class="anchored" data-anchor-id="考场最简洁版只要题目要求的输出">4 考场最简洁版（只要题目要求的输出）</h2>
+<p>只要求”每个价位一共多少手”时，不需要队伍：一本编号账，加两张”价格 → 总量”的有序表。修改直接写成”先整张撤下、再挂上”。</p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb7"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a>nb.show_code(<span class="st">"code/book_min.cpp"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="code-with-filename">
+<div class="code-with-filename-file">
+<pre><strong>book_min.cpp</strong></pre>
+</div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb8" data-filename="book_min.cpp"><pre class="sourceCode cpp code-with-copy"><code class="sourceCode cpp"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Part 1（考场最简洁版）：只维护"每个价位的总量"，输出题目要求的最少字段。</span></span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a><span class="co">// 编译：g++ -std=c++17 -O2 book_min.cpp -o book_min      运行：./book_min &lt; in.csv &gt; out.csv</span></span>
+<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;bits/stdc++.h&gt;</span></span>
+<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a><span class="kw">using</span> <span class="kw">namespace</span> std<span class="op">;</span></span>
+<span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a><span class="kw">using</span> ll <span class="op">=</span> <span class="dt">long</span> <span class="dt">long</span><span class="op">;</span></span>
+<span id="cb8-6"><a href="#cb8-6" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-7"><a href="#cb8-7" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> main<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb8-8"><a href="#cb8-8" aria-hidden="true" tabindex="-1"></a>    map<span class="op">&lt;</span>ll<span class="op">,</span> ll<span class="op">,</span> greater<span class="op">&lt;</span>ll<span class="op">&gt;&gt;</span> bid<span class="op">;</span>                <span class="co">// 买方：价格 -&gt; 总量，高价在前</span></span>
+<span id="cb8-9"><a href="#cb8-9" aria-hidden="true" tabindex="-1"></a>    map<span class="op">&lt;</span>ll<span class="op">,</span> ll<span class="op">&gt;</span> ask<span class="op">;</span>                             <span class="co">// 卖方：价格 -&gt; 总量，低价在前</span></span>
+<span id="cb8-10"><a href="#cb8-10" aria-hidden="true" tabindex="-1"></a>    unordered_map<span class="op">&lt;</span>ll<span class="op">,</span> pair<span class="op">&lt;</span>ll<span class="op">,</span> ll<span class="op">&gt;&gt;</span> ord<span class="op">[</span><span class="dv">2</span><span class="op">];</span>      <span class="co">// ord[0] 买、ord[1] 卖：编号 -&gt; (价格, 数量)</span></span>
+<span id="cb8-11"><a href="#cb8-11" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-12"><a href="#cb8-12" aria-hidden="true" tabindex="-1"></a>    <span class="dt">char</span> hdr<span class="op">[</span><span class="dv">128</span><span class="op">];</span></span>
+<span id="cb8-13"><a href="#cb8-13" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>scanf<span class="op">(</span><span class="st">"</span><span class="sc">%127s</span><span class="st">"</span><span class="op">,</span> hdr<span class="op">)</span> <span class="op">!=</span> <span class="dv">1</span><span class="op">)</span> <span class="cf">return</span> <span class="dv">0</span><span class="op">;</span>      <span class="co">// 跳过表头</span></span>
+<span id="cb8-14"><a href="#cb8-14" aria-hidden="true" tabindex="-1"></a>    printf<span class="op">(</span><span class="st">"timestamp,price,side"</span><span class="op">);</span></span>
+<span id="cb8-15"><a href="#cb8-15" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> k <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> k <span class="op">&lt;</span> <span class="dv">5</span><span class="op">;</span> <span class="op">++</span>k<span class="op">)</span> printf<span class="op">(</span><span class="st">",bp</span><span class="sc">%d</span><span class="st">,bq</span><span class="sc">%d</span><span class="st">"</span><span class="op">,</span> k<span class="op">,</span> k<span class="op">);</span></span>
+<span id="cb8-16"><a href="#cb8-16" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> k <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> k <span class="op">&lt;</span> <span class="dv">5</span><span class="op">;</span> <span class="op">++</span>k<span class="op">)</span> printf<span class="op">(</span><span class="st">",ap</span><span class="sc">%d</span><span class="st">,aq</span><span class="sc">%d</span><span class="st">"</span><span class="op">,</span> k<span class="op">,</span> k<span class="op">);</span></span>
+<span id="cb8-17"><a href="#cb8-17" aria-hidden="true" tabindex="-1"></a>    printf<span class="op">(</span><span class="st">"</span><span class="sc">\n</span><span class="st">"</span><span class="op">);</span></span>
+<span id="cb8-18"><a href="#cb8-18" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-19"><a href="#cb8-19" aria-hidden="true" tabindex="-1"></a>    ll t<span class="op">,</span> id<span class="op">,</span> p<span class="op">,</span> q<span class="op">;</span></span>
+<span id="cb8-20"><a href="#cb8-20" aria-hidden="true" tabindex="-1"></a>    <span class="dt">char</span> s<span class="op">,</span> a<span class="op">;</span></span>
+<span id="cb8-21"><a href="#cb8-21" aria-hidden="true" tabindex="-1"></a>    <span class="cf">while</span> <span class="op">(</span>scanf<span class="op">(</span><span class="st">"</span><span class="sc">%lld</span><span class="st">,</span><span class="sc">%c</span><span class="st">,</span><span class="sc">%c</span><span class="st">,</span><span class="sc">%lld</span><span class="st">,</span><span class="sc">%lld</span><span class="st">,</span><span class="sc">%lld</span><span class="st">"</span><span class="op">,</span> <span class="op">&amp;</span>t<span class="op">,</span> <span class="op">&amp;</span>s<span class="op">,</span> <span class="op">&amp;</span>a<span class="op">,</span> <span class="op">&amp;</span>id<span class="op">,</span> <span class="op">&amp;</span>p<span class="op">,</span> <span class="op">&amp;</span>q<span class="op">)</span> <span class="op">==</span> <span class="dv">6</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb8-22"><a href="#cb8-22" aria-hidden="true" tabindex="-1"></a>        <span class="dt">int</span> k <span class="op">=</span> <span class="op">(</span>s <span class="op">==</span> <span class="ch">'a'</span><span class="op">);</span></span>
+<span id="cb8-23"><a href="#cb8-23" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> bump <span class="op">=</span> <span class="op">[&amp;](</span>ll px<span class="op">,</span> ll dq<span class="op">)</span> <span class="op">{</span>          <span class="co">// 价位 px 的总量加 dq；减到 0 就删掉这一档</span></span>
+<span id="cb8-24"><a href="#cb8-24" aria-hidden="true" tabindex="-1"></a>            <span class="cf">if</span> <span class="op">(</span>k<span class="op">)</span> <span class="op">{</span> <span class="cf">if</span> <span class="op">((</span>ask<span class="op">[</span>px<span class="op">]</span> <span class="op">+=</span> dq<span class="op">)</span> <span class="op">==</span> <span class="dv">0</span><span class="op">)</span> ask<span class="op">.</span>erase<span class="op">(</span>px<span class="op">);</span> <span class="op">}</span></span>
+<span id="cb8-25"><a href="#cb8-25" aria-hidden="true" tabindex="-1"></a>            <span class="cf">else</span>   <span class="op">{</span> <span class="cf">if</span> <span class="op">((</span>bid<span class="op">[</span>px<span class="op">]</span> <span class="op">+=</span> dq<span class="op">)</span> <span class="op">==</span> <span class="dv">0</span><span class="op">)</span> bid<span class="op">.</span>erase<span class="op">(</span>px<span class="op">);</span> <span class="op">}</span></span>
+<span id="cb8-26"><a href="#cb8-26" aria-hidden="true" tabindex="-1"></a>        <span class="op">};</span></span>
+<span id="cb8-27"><a href="#cb8-27" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>a <span class="op">!=</span> <span class="ch">'a'</span><span class="op">)</span> <span class="op">{</span>                          <span class="co">// 删除或修改：先把这张单原来的数量整张撤掉</span></span>
+<span id="cb8-28"><a href="#cb8-28" aria-hidden="true" tabindex="-1"></a>            <span class="kw">auto</span> <span class="op">[</span>op<span class="op">,</span> oq<span class="op">]</span> <span class="op">=</span> ord<span class="op">[</span>k<span class="op">][</span>id<span class="op">];</span></span>
+<span id="cb8-29"><a href="#cb8-29" aria-hidden="true" tabindex="-1"></a>            bump<span class="op">(</span>op<span class="op">,</span> <span class="op">-</span>oq<span class="op">);</span></span>
+<span id="cb8-30"><a href="#cb8-30" aria-hidden="true" tabindex="-1"></a>            ord<span class="op">[</span>k<span class="op">].</span>erase<span class="op">(</span>id<span class="op">);</span></span>
+<span id="cb8-31"><a href="#cb8-31" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb8-32"><a href="#cb8-32" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>a <span class="op">!=</span> <span class="ch">'d'</span><span class="op">)</span> <span class="op">{</span>                          <span class="co">// 新增或修改：按新价格、新数量挂上</span></span>
+<span id="cb8-33"><a href="#cb8-33" aria-hidden="true" tabindex="-1"></a>            ord<span class="op">[</span>k<span class="op">][</span>id<span class="op">]</span> <span class="op">=</span> <span class="op">{</span>p<span class="op">,</span> q<span class="op">};</span></span>
+<span id="cb8-34"><a href="#cb8-34" aria-hidden="true" tabindex="-1"></a>            bump<span class="op">(</span>p<span class="op">,</span> q<span class="op">);</span></span>
+<span id="cb8-35"><a href="#cb8-35" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb8-36"><a href="#cb8-36" aria-hidden="true" tabindex="-1"></a>        printf<span class="op">(</span><span class="st">"</span><span class="sc">%lld</span><span class="st">,</span><span class="sc">%lld</span><span class="st">,</span><span class="sc">%c</span><span class="st">"</span><span class="op">,</span> t<span class="op">,</span> p<span class="op">,</span> s<span class="op">);</span></span>
+<span id="cb8-37"><a href="#cb8-37" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> dump <span class="op">=</span> <span class="op">[](</span><span class="kw">auto</span><span class="op">&amp;</span> m<span class="op">)</span> <span class="op">{</span>                <span class="co">// 前 5 档；不够的补 ",0,0"</span></span>
+<span id="cb8-38"><a href="#cb8-38" aria-hidden="true" tabindex="-1"></a>            <span class="dt">int</span> n <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb8-39"><a href="#cb8-39" aria-hidden="true" tabindex="-1"></a>            <span class="cf">for</span> <span class="op">(</span><span class="kw">auto</span> it <span class="op">=</span> m<span class="op">.</span>begin<span class="op">();</span> it <span class="op">!=</span> m<span class="op">.</span>end<span class="op">()</span> <span class="op">&amp;&amp;</span> n <span class="op">&lt;</span> <span class="dv">5</span><span class="op">;</span> <span class="op">++</span>it<span class="op">,</span> <span class="op">++</span>n<span class="op">)</span> printf<span class="op">(</span><span class="st">",</span><span class="sc">%lld</span><span class="st">,</span><span class="sc">%lld</span><span class="st">"</span><span class="op">,</span> it<span class="op">-&gt;</span>first<span class="op">,</span> it<span class="op">-&gt;</span>second<span class="op">);</span></span>
+<span id="cb8-40"><a href="#cb8-40" aria-hidden="true" tabindex="-1"></a>            <span class="cf">for</span> <span class="op">(;</span> n <span class="op">&lt;</span> <span class="dv">5</span><span class="op">;</span> <span class="op">++</span>n<span class="op">)</span> printf<span class="op">(</span><span class="st">",0,0"</span><span class="op">);</span></span>
+<span id="cb8-41"><a href="#cb8-41" aria-hidden="true" tabindex="-1"></a>        <span class="op">};</span></span>
+<span id="cb8-42"><a href="#cb8-42" aria-hidden="true" tabindex="-1"></a>        dump<span class="op">(</span>bid<span class="op">);</span></span>
+<span id="cb8-43"><a href="#cb8-43" aria-hidden="true" tabindex="-1"></a>        dump<span class="op">(</span>ask<span class="op">);</span></span>
+<span id="cb8-44"><a href="#cb8-44" aria-hidden="true" tabindex="-1"></a>        printf<span class="op">(</span><span class="st">"</span><span class="sc">\n</span><span class="st">"</span><span class="op">);</span></span>
+<span id="cb8-45"><a href="#cb8-45" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb8-46"><a href="#cb8-46" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</div>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>代码</th>
+<th>意思</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>#include &lt;bits/stdc++.h&gt;</code></td>
+<td>g++ 特有的”一次包含全部标准库”的头文件，考场上省事；正式代码要逐个包含用到的头文件（第 5 节就是）</td>
+</tr>
+<tr class="even">
+<td><code>using namespace std;</code></td>
+<td>之后写 <code>map</code> 就不用写成 <code>std::map</code></td>
+</tr>
+<tr class="odd">
+<td><code>using ll = long long;</code></td>
+<td>给 64 位整数起个短名字。时间戳最大是 <span class="math inline">3.6\times10^{10}</span> 微秒（10 小时），超过 32 位 <code>int</code> 的上限约 <span class="math inline">2.1\times10^9</span>，所以必须用 64 位</td>
+</tr>
+<tr class="even">
+<td><code>map&lt;ll, ll, greater&lt;ll&gt;&gt; bid;</code></td>
+<td>有序表：键是价格，值是这个价位的总量。第三个模板参数 <code>greater&lt;ll&gt;</code> 让它按价格<strong>从大到小</strong>排，<code>bid.begin()</code> 就是买一</td>
+</tr>
+<tr class="odd">
+<td><code>map&lt;ll, ll&gt; ask;</code></td>
+<td>不写第三个参数时默认 <code>less</code>，从小到大，<code>ask.begin()</code> 就是卖一</td>
+</tr>
+<tr class="even">
+<td><code>unordered_map&lt;ll, pair&lt;ll, ll&gt;&gt; ord[2];</code></td>
+<td>两本账，<code>ord[0]</code> 记买单、<code>ord[1]</code> 记卖单：编号 → (价格, 数量)。编号只在同一边唯一，所以要分开记</td>
+</tr>
+<tr class="odd">
+<td><code>char hdr[128]; if (scanf("%127s", hdr) != 1) return 0;</code></td>
+<td>读掉第一行表头。<code>%s</code> 读到空白为止，表头里没有空格，正好读完一整行；<code>127</code> 保证不会写出数组的边界（留一个位置给结尾的 <code>\0</code>）；文件是空的就直接结束</td>
+</tr>
+<tr class="even">
+<td><code>printf("timestamp,price,side");</code> 和两个 <code>for</code></td>
+<td>按题目规定的列名输出表头：<code>bp0,bq0,bp1,bq1,…</code>，再 <code>ap0,aq0,…</code></td>
+</tr>
+<tr class="odd">
+<td><code>while (scanf("%lld,%c,%c,%lld,%lld,%lld", &amp;t, &amp;s, &amp;a, &amp;id, &amp;p, &amp;q) == 6)</code></td>
+<td>按”数,字符,字符,数,数,数”的格式读一行。格式里的逗号要求输入在这里正好是逗号；<code>%lld</code> 读 64 位整数，并且会先跳过空白（包括上一行末尾的换行）；<code>&amp;t</code> 是把读到的值存进 <code>t</code>。返回值是成功读到的个数，读到文件尾就不再是 6，循环结束</td>
+</tr>
+<tr class="even">
+<td><code>int k = (s == 'a');</code></td>
+<td>卖方是 1、买方是 0，用来选 <code>ord[k]</code></td>
+</tr>
+<tr class="odd">
+<td><code>auto bump = [&amp;](ll px, ll dq) {...};</code></td>
+<td><strong>lambda</strong>：就地定义的小函数。<code>[&amp;]</code> 表示它可以直接使用外面的变量（<code>k</code>、<code>bid</code>、<code>ask</code>）。作用：把价位 <code>px</code> 的总量加上 <code>dq</code>（<code>dq</code> 可以是负数）</td>
+</tr>
+<tr class="even">
+<td><code>if ((ask[px] += dq) == 0) ask.erase(px);</code></td>
+<td><code>ask[px]</code>：价位不存在时自动插入一项、值为 0；加上 <code>dq</code> 以后如果是 0，说明这一档没单了，删掉，不然它会以”0 手”占住前 5 档</td>
+</tr>
+<tr class="odd">
+<td><code>if (a != 'a') { auto [op, oq] = ord[k][id]; bump(op, -oq); ord[k].erase(id); }</code></td>
+<td>删除或修改：按编号查出这张单原来的价格 <code>op</code> 和数量 <code>oq</code>（<code>auto [op, oq]</code> 是<strong>结构化绑定</strong>，把 pair 拆成两个变量），从原价位减掉，再从账里删掉</td>
+</tr>
+<tr class="even">
+<td><code>if (a != 'd') { ord[k][id] = {p, q}; bump(p, q); }</code></td>
+<td>新增或修改：按这一行的价格、数量记账，加到对应价位上。修改正好两句都执行：先撤下、再挂上</td>
+</tr>
+<tr class="odd">
+<td><code>printf("%lld,%lld,%c", t, p, s);</code></td>
+<td>输出这一行的时间、价格、方向</td>
+</tr>
+<tr class="even">
+<td><code>auto dump = [](auto&amp; m) {...};</code></td>
+<td><strong>泛型 lambda</strong>：参数类型写成 <code>auto</code>，同一段代码可以分别用在 <code>bid</code> 和 <code>ask</code> 上（它们的类型不同，因为排序方式不同）</td>
+</tr>
+<tr class="odd">
+<td><code>for (auto it = m.begin(); it != m.end() &amp;&amp; n &lt; 5; ++it, ++n) printf(",%lld,%lld", it-&gt;first, it-&gt;second);</code></td>
+<td>从最优价开始，最多走 5 步；<code>it-&gt;first</code> 是价格，<code>it-&gt;second</code> 是总量</td>
+</tr>
+<tr class="even">
+<td><code>for (; n &lt; 5; ++n) printf(",0,0");</code></td>
+<td>不够 5 档的补 0（题目：空档数量记 0，价格随意）</td>
+</tr>
+<tr class="odd">
+<td><code>main</code> 末尾没有 <code>return</code></td>
+<td>C++ 规定 <code>main</code> 执行到结尾时自动返回 0</td>
+</tr>
+</tbody>
+</table>
+</section>
+<section id="完整版保留排队顺序给-part-2-用" class="level2">
+<h2 class="anchored" data-anchor-id="完整版保留排队顺序给-part-2-用">5 完整版：保留排队顺序，给 Part 2 用</h2>
+<p>Part 2 要用订单编号推断成交（“最优档队首的那张单消失了，多半是被成交了”），所以要知道每张被删的单<strong>排在队伍第几</strong>。在每个价位上存一条按先后排的队伍（<code>std::list</code>），每张单记住自己在队伍里的位置（迭代器）。题目允许加列，所以多输出 5 列：</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>列</th>
+<th>意思</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>nb0</code>、<code>na0</code></td>
+<td>买一、卖一那一档上排着几张单</td>
+</tr>
+<tr class="even">
+<td><code>pos</code></td>
+<td>删除或减量时，这张单在<strong>最优档</strong>队伍里排第几（0 = 队首）；不在最优档，或这一行不是删除/减量，记 −1</td>
+</tr>
+<tr class="odd">
+<td><code>rm_qty</code></td>
+<td>删除或减量删掉了多少手</td>
+</tr>
+<tr class="even">
+<td><code>cleared</code></td>
+<td>这次删除是否把最优档删空了</td>
+</tr>
+</tbody>
+</table>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb9"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a>nb.show_code(<span class="st">"code/book.cpp"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="code-with-filename">
+<div class="code-with-filename-file">
+<pre><strong>book.cpp</strong></pre>
+</div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb10" data-filename="book.cpp"><pre class="sourceCode cpp code-with-copy"><code class="sourceCode cpp"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="co">// Part 1（完整版）：读一天的逐单更新，逐行维护订单簿，每读一行输出一行：</span></span>
+<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a><span class="co">//   题目要求的 timestamp, price, side 和买卖各 5 档的价格、总量，</span></span>
+<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a><span class="co">//   外加 Part 2 要用的排队信息：最优档挂单笔数 nb0/na0、被删单的排队位置 pos、删掉的数量 rm_qty、是否删空最优档 cleared。</span></span>
+<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a><span class="co">// 编译：g++ -std=c++17 -O2 book.cpp -o book</span></span>
+<span id="cb10-5"><a href="#cb10-5" aria-hidden="true" tabindex="-1"></a><span class="co">// 运行：./book &lt; res_20190610.csv &gt; book_20190610.csv</span></span>
+<span id="cb10-6"><a href="#cb10-6" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;cstdio&gt;</span></span>
+<span id="cb10-7"><a href="#cb10-7" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;functional&gt;</span></span>
+<span id="cb10-8"><a href="#cb10-8" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;iterator&gt;</span></span>
+<span id="cb10-9"><a href="#cb10-9" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;list&gt;</span></span>
+<span id="cb10-10"><a href="#cb10-10" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;map&gt;</span></span>
+<span id="cb10-11"><a href="#cb10-11" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;unordered_map&gt;</span></span>
+<span id="cb10-12"><a href="#cb10-12" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-13"><a href="#cb10-13" aria-hidden="true" tabindex="-1"></a><span class="kw">using</span> i64 <span class="op">=</span> <span class="dt">long</span> <span class="dt">long</span><span class="op">;</span>          <span class="co">// 价格、数量、编号都用 64 位整数（%lld 对应 long long）</span></span>
+<span id="cb10-14"><a href="#cb10-14" aria-hidden="true" tabindex="-1"></a><span class="kw">constexpr</span> <span class="dt">int</span> LEVELS <span class="op">=</span> <span class="dv">5</span><span class="op">;</span>       <span class="co">// 输出几档</span></span>
+<span id="cb10-15"><a href="#cb10-15" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-16"><a href="#cb10-16" aria-hidden="true" tabindex="-1"></a><span class="kw">struct</span> Level <span class="op">{</span></span>
+<span id="cb10-17"><a href="#cb10-17" aria-hidden="true" tabindex="-1"></a>    i64 qty <span class="op">=</span> <span class="dv">0</span><span class="op">;</span>                <span class="co">// 这个价位上所有挂单的数量之和</span></span>
+<span id="cb10-18"><a href="#cb10-18" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>list<span class="op">&lt;</span>i64<span class="op">&gt;</span> fifo<span class="op">;</span>        <span class="co">// 这个价位上的挂单编号，按到达先后排，队首在前</span></span>
+<span id="cb10-19"><a href="#cb10-19" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span>
+<span id="cb10-20"><a href="#cb10-20" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-21"><a href="#cb10-21" aria-hidden="true" tabindex="-1"></a><span class="kw">struct</span> Order <span class="op">{</span></span>
+<span id="cb10-22"><a href="#cb10-22" aria-hidden="true" tabindex="-1"></a>    i64 price<span class="op">,</span> qty<span class="op">;</span></span>
+<span id="cb10-23"><a href="#cb10-23" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>list<span class="op">&lt;</span>i64<span class="op">&gt;::</span>iterator where<span class="op">;</span>   <span class="co">// 它在所属价位队伍里的位置，删除时不用从头找</span></span>
+<span id="cb10-24"><a href="#cb10-24" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span>
+<span id="cb10-25"><a href="#cb10-25" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-26"><a href="#cb10-26" aria-hidden="true" tabindex="-1"></a><span class="kw">struct</span> Removal <span class="op">{</span>                <span class="co">// 一次删除或减量留下的排队信息（Part 2 推断成交用）</span></span>
+<span id="cb10-27"><a href="#cb10-27" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int</span> pos <span class="op">=</span> <span class="op">-</span><span class="dv">1</span><span class="op">;</span>               <span class="co">// 被删的单在最优档队伍里排第几（0 = 队首）；不在最优档、或不是删除/减量时为 -1</span></span>
+<span id="cb10-28"><a href="#cb10-28" aria-hidden="true" tabindex="-1"></a>    i64 qty <span class="op">=</span> <span class="dv">0</span><span class="op">;</span>                <span class="co">// 删掉了多少</span></span>
+<span id="cb10-29"><a href="#cb10-29" aria-hidden="true" tabindex="-1"></a>    <span class="dt">bool</span> cleared <span class="op">=</span> <span class="kw">false</span><span class="op">;</span>       <span class="co">// 是否把最优档删空了</span></span>
+<span id="cb10-30"><a href="#cb10-30" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span>
+<span id="cb10-31"><a href="#cb10-31" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-32"><a href="#cb10-32" aria-hidden="true" tabindex="-1"></a><span class="co">// 一边的订单簿。Better 决定哪个价格更好：买方用 std::greater（高价在前），卖方用 std::less（低价在前）。</span></span>
+<span id="cb10-33"><a href="#cb10-33" aria-hidden="true" tabindex="-1"></a><span class="kw">template</span> <span class="op">&lt;</span><span class="kw">class</span> Better<span class="op">&gt;</span></span>
+<span id="cb10-34"><a href="#cb10-34" aria-hidden="true" tabindex="-1"></a><span class="kw">struct</span> Side <span class="op">{</span></span>
+<span id="cb10-35"><a href="#cb10-35" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>map<span class="op">&lt;</span>i64<span class="op">,</span> Level<span class="op">,</span> Better<span class="op">&gt;</span> levels<span class="op">;</span>     <span class="co">// 价格 -&gt; 价位，按 Better 排好序：begin() 就是最优价</span></span>
+<span id="cb10-36"><a href="#cb10-36" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>unordered_map<span class="op">&lt;</span>i64<span class="op">,</span> Order<span class="op">&gt;</span> orders<span class="op">;</span>   <span class="co">// 编号 -&gt; 订单（题目保证编号在同一天同一边唯一）</span></span>
+<span id="cb10-37"><a href="#cb10-37" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-38"><a href="#cb10-38" aria-hidden="true" tabindex="-1"></a>    <span class="dt">void</span> add<span class="op">(</span>i64 id<span class="op">,</span> i64 price<span class="op">,</span> i64 qty<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-39"><a href="#cb10-39" aria-hidden="true" tabindex="-1"></a>        Level<span class="op">&amp;</span> L <span class="op">=</span> levels<span class="op">[</span>price<span class="op">];</span>            <span class="co">// 价位不存在时，operator[] 自动建一个空的</span></span>
+<span id="cb10-40"><a href="#cb10-40" aria-hidden="true" tabindex="-1"></a>        L<span class="op">.</span>qty <span class="op">+=</span> qty<span class="op">;</span></span>
+<span id="cb10-41"><a href="#cb10-41" aria-hidden="true" tabindex="-1"></a>        L<span class="op">.</span>fifo<span class="op">.</span>push_back<span class="op">(</span>id<span class="op">);</span>                <span class="co">// 新单排到队尾</span></span>
+<span id="cb10-42"><a href="#cb10-42" aria-hidden="true" tabindex="-1"></a>        orders<span class="op">[</span>id<span class="op">]</span> <span class="op">=</span> <span class="op">{</span>price<span class="op">,</span> qty<span class="op">,</span> <span class="bu">std::</span>prev<span class="op">(</span>L<span class="op">.</span>fifo<span class="op">.</span>end<span class="op">())};</span></span>
+<span id="cb10-43"><a href="#cb10-43" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb10-44"><a href="#cb10-44" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-45"><a href="#cb10-45" aria-hidden="true" tabindex="-1"></a>    <span class="co">// 订单 id 的数量减少 dq；减到 0 就整张删掉。返回排队信息。</span></span>
+<span id="cb10-46"><a href="#cb10-46" aria-hidden="true" tabindex="-1"></a>    Removal reduce<span class="op">(</span>i64 id<span class="op">,</span> i64 dq<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-47"><a href="#cb10-47" aria-hidden="true" tabindex="-1"></a>        Removal r<span class="op">;</span></span>
+<span id="cb10-48"><a href="#cb10-48" aria-hidden="true" tabindex="-1"></a>        Order<span class="op">&amp;</span> o <span class="op">=</span> orders<span class="op">.</span>at<span class="op">(</span>id<span class="op">);</span></span>
+<span id="cb10-49"><a href="#cb10-49" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> it <span class="op">=</span> levels<span class="op">.</span>find<span class="op">(</span>o<span class="op">.</span>price<span class="op">);</span></span>
+<span id="cb10-50"><a href="#cb10-50" aria-hidden="true" tabindex="-1"></a>        Level<span class="op">&amp;</span> L <span class="op">=</span> it<span class="op">-&gt;</span>second<span class="op">;</span></span>
+<span id="cb10-51"><a href="#cb10-51" aria-hidden="true" tabindex="-1"></a>        <span class="dt">bool</span> at_best <span class="op">=</span> <span class="op">(</span>it <span class="op">==</span> levels<span class="op">.</span>begin<span class="op">());</span></span>
+<span id="cb10-52"><a href="#cb10-52" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>at_best<span class="op">)</span> r<span class="op">.</span>pos <span class="op">=</span> <span class="op">(</span><span class="dt">int</span><span class="op">)</span><span class="bu">std::</span>distance<span class="op">(</span>L<span class="op">.</span>fifo<span class="op">.</span>begin<span class="op">(),</span> o<span class="op">.</span>where<span class="op">);</span></span>
+<span id="cb10-53"><a href="#cb10-53" aria-hidden="true" tabindex="-1"></a>        r<span class="op">.</span>qty <span class="op">=</span> dq<span class="op">;</span></span>
+<span id="cb10-54"><a href="#cb10-54" aria-hidden="true" tabindex="-1"></a>        L<span class="op">.</span>qty <span class="op">-=</span> dq<span class="op">;</span></span>
+<span id="cb10-55"><a href="#cb10-55" aria-hidden="true" tabindex="-1"></a>        o<span class="op">.</span>qty <span class="op">-=</span> dq<span class="op">;</span></span>
+<span id="cb10-56"><a href="#cb10-56" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>o<span class="op">.</span>qty <span class="op">==</span> <span class="dv">0</span><span class="op">)</span> <span class="op">{</span>                    <span class="co">// 整张删掉：从队伍里摘下，再从字典里删</span></span>
+<span id="cb10-57"><a href="#cb10-57" aria-hidden="true" tabindex="-1"></a>            L<span class="op">.</span>fifo<span class="op">.</span>erase<span class="op">(</span>o<span class="op">.</span>where<span class="op">);</span></span>
+<span id="cb10-58"><a href="#cb10-58" aria-hidden="true" tabindex="-1"></a>            orders<span class="op">.</span>erase<span class="op">(</span>id<span class="op">);</span>                <span class="co">// 从这里起 o 失效，后面不再用它</span></span>
+<span id="cb10-59"><a href="#cb10-59" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb10-60"><a href="#cb10-60" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>L<span class="op">.</span>qty <span class="op">==</span> <span class="dv">0</span><span class="op">)</span> <span class="op">{</span>                    <span class="co">// 这一档空了：整档删掉</span></span>
+<span id="cb10-61"><a href="#cb10-61" aria-hidden="true" tabindex="-1"></a>            levels<span class="op">.</span>erase<span class="op">(</span>it<span class="op">);</span></span>
+<span id="cb10-62"><a href="#cb10-62" aria-hidden="true" tabindex="-1"></a>            r<span class="op">.</span>cleared <span class="op">=</span> at_best<span class="op">;</span></span>
+<span id="cb10-63"><a href="#cb10-63" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb10-64"><a href="#cb10-64" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> r<span class="op">;</span></span>
+<span id="cb10-65"><a href="#cb10-65" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb10-66"><a href="#cb10-66" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-67"><a href="#cb10-67" aria-hidden="true" tabindex="-1"></a>    Removal apply<span class="op">(</span><span class="dt">char</span> action<span class="op">,</span> i64 id<span class="op">,</span> i64 price<span class="op">,</span> i64 qty<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-68"><a href="#cb10-68" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>action <span class="op">==</span> <span class="ch">'a'</span><span class="op">)</span> <span class="op">{</span> add<span class="op">(</span>id<span class="op">,</span> price<span class="op">,</span> qty<span class="op">);</span> <span class="cf">return</span> <span class="op">{};</span> <span class="op">}</span></span>
+<span id="cb10-69"><a href="#cb10-69" aria-hidden="true" tabindex="-1"></a>        Order<span class="op">&amp;</span> o <span class="op">=</span> orders<span class="op">.</span>at<span class="op">(</span>id<span class="op">);</span></span>
+<span id="cb10-70"><a href="#cb10-70" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>action <span class="op">==</span> <span class="ch">'d'</span><span class="op">)</span> <span class="cf">return</span> reduce<span class="op">(</span>id<span class="op">,</span> o<span class="op">.</span>qty<span class="op">);</span></span>
+<span id="cb10-71"><a href="#cb10-71" aria-hidden="true" tabindex="-1"></a>        <span class="co">// 修改（假设，题目没规定，按常见交易所的规则）：</span></span>
+<span id="cb10-72"><a href="#cb10-72" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>price <span class="op">==</span> o<span class="op">.</span>price <span class="op">&amp;&amp;</span> qty <span class="op">==</span> o<span class="op">.</span>qty<span class="op">)</span> <span class="cf">return</span> <span class="op">{};</span>                      <span class="co">// 没有变化</span></span>
+<span id="cb10-73"><a href="#cb10-73" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>price <span class="op">==</span> o<span class="op">.</span>price <span class="op">&amp;&amp;</span> qty <span class="op">&lt;</span> o<span class="op">.</span>qty<span class="op">)</span> <span class="cf">return</span> reduce<span class="op">(</span>id<span class="op">,</span> o<span class="op">.</span>qty <span class="op">-</span> qty<span class="op">);</span>  <span class="co">// 同价减量：保留排队位置</span></span>
+<span id="cb10-74"><a href="#cb10-74" aria-hidden="true" tabindex="-1"></a>        reduce<span class="op">(</span>id<span class="op">,</span> o<span class="op">.</span>qty<span class="op">);</span>                   <span class="co">// 改价或加量：失去优先权，先整张撤下……</span></span>
+<span id="cb10-75"><a href="#cb10-75" aria-hidden="true" tabindex="-1"></a>        add<span class="op">(</span>id<span class="op">,</span> price<span class="op">,</span> qty<span class="op">);</span>                 <span class="co">// ……再按新价格、新数量排到队尾</span></span>
+<span id="cb10-76"><a href="#cb10-76" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> <span class="op">{};</span></span>
+<span id="cb10-77"><a href="#cb10-77" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb10-78"><a href="#cb10-78" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-79"><a href="#cb10-79" aria-hidden="true" tabindex="-1"></a>    <span class="co">// 输出最优 LEVELS 档，每档 ",价格,数量"；不够的档输出 ",0,0"（题目：空档数量记 0，价格随意）</span></span>
+<span id="cb10-80"><a href="#cb10-80" aria-hidden="true" tabindex="-1"></a>    <span class="dt">void</span> print_top<span class="op">()</span> <span class="at">const</span> <span class="op">{</span></span>
+<span id="cb10-81"><a href="#cb10-81" aria-hidden="true" tabindex="-1"></a>        <span class="dt">int</span> n <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb10-82"><a href="#cb10-82" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="kw">auto</span> it <span class="op">=</span> levels<span class="op">.</span>begin<span class="op">();</span> it <span class="op">!=</span> levels<span class="op">.</span>end<span class="op">()</span> <span class="op">&amp;&amp;</span> n <span class="op">&lt;</span> LEVELS<span class="op">;</span> <span class="op">++</span>it<span class="op">,</span> <span class="op">++</span>n<span class="op">)</span></span>
+<span id="cb10-83"><a href="#cb10-83" aria-hidden="true" tabindex="-1"></a>            <span class="bu">std::</span>printf<span class="op">(</span><span class="st">",</span><span class="sc">%lld</span><span class="st">,</span><span class="sc">%lld</span><span class="st">"</span><span class="op">,</span> it<span class="op">-&gt;</span>first<span class="op">,</span> it<span class="op">-&gt;</span>second<span class="op">.</span>qty<span class="op">);</span></span>
+<span id="cb10-84"><a href="#cb10-84" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(;</span> n <span class="op">&lt;</span> LEVELS<span class="op">;</span> <span class="op">++</span>n<span class="op">)</span> <span class="bu">std::</span>printf<span class="op">(</span><span class="st">",0,0"</span><span class="op">);</span></span>
+<span id="cb10-85"><a href="#cb10-85" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb10-86"><a href="#cb10-86" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-87"><a href="#cb10-87" aria-hidden="true" tabindex="-1"></a>    i64 best_count<span class="op">()</span> <span class="at">const</span> <span class="op">{</span>                 <span class="co">// 最优档上有几张单</span></span>
+<span id="cb10-88"><a href="#cb10-88" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> levels<span class="op">.</span>empty<span class="op">()</span> <span class="op">?</span> <span class="dv">0</span> <span class="op">:</span> <span class="op">(</span>i64<span class="op">)</span>levels<span class="op">.</span>begin<span class="op">()-&gt;</span>second<span class="op">.</span>fifo<span class="op">.</span>size<span class="op">();</span></span>
+<span id="cb10-89"><a href="#cb10-89" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb10-90"><a href="#cb10-90" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span>
+<span id="cb10-91"><a href="#cb10-91" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-92"><a href="#cb10-92" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> main<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb10-93"><a href="#cb10-93" aria-hidden="true" tabindex="-1"></a>    Side<span class="op">&lt;</span><span class="bu">std::</span>greater<span class="op">&lt;</span>i64<span class="op">&gt;&gt;</span> bids<span class="op">;</span>            <span class="co">// 买方：价格从高到低</span></span>
+<span id="cb10-94"><a href="#cb10-94" aria-hidden="true" tabindex="-1"></a>    Side<span class="op">&lt;</span><span class="bu">std::</span>less<span class="op">&lt;</span>i64<span class="op">&gt;&gt;</span> asks<span class="op">;</span>               <span class="co">// 卖方：价格从低到高</span></span>
+<span id="cb10-95"><a href="#cb10-95" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-96"><a href="#cb10-96" aria-hidden="true" tabindex="-1"></a>    <span class="dt">char</span> header<span class="op">[</span><span class="dv">128</span><span class="op">];</span></span>
+<span id="cb10-97"><a href="#cb10-97" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span><span class="bu">std::</span>scanf<span class="op">(</span><span class="st">"</span><span class="sc">%127s</span><span class="st">"</span><span class="op">,</span> header<span class="op">)</span> <span class="op">!=</span> <span class="dv">1</span><span class="op">)</span> <span class="cf">return</span> <span class="dv">0</span><span class="op">;</span>   <span class="co">// 跳过表头（表头里没有空格，一个 %s 读完）</span></span>
+<span id="cb10-98"><a href="#cb10-98" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>printf<span class="op">(</span><span class="st">"timestamp,price,side,action"</span><span class="op">);</span></span>
+<span id="cb10-99"><a href="#cb10-99" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> k <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> k <span class="op">&lt;</span> LEVELS<span class="op">;</span> <span class="op">++</span>k<span class="op">)</span> <span class="bu">std::</span>printf<span class="op">(</span><span class="st">",bp</span><span class="sc">%d</span><span class="st">,bq</span><span class="sc">%d</span><span class="st">"</span><span class="op">,</span> k<span class="op">,</span> k<span class="op">);</span></span>
+<span id="cb10-100"><a href="#cb10-100" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> k <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> k <span class="op">&lt;</span> LEVELS<span class="op">;</span> <span class="op">++</span>k<span class="op">)</span> <span class="bu">std::</span>printf<span class="op">(</span><span class="st">",ap</span><span class="sc">%d</span><span class="st">,aq</span><span class="sc">%d</span><span class="st">"</span><span class="op">,</span> k<span class="op">,</span> k<span class="op">);</span></span>
+<span id="cb10-101"><a href="#cb10-101" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>printf<span class="op">(</span><span class="st">",nb0,na0,pos,rm_qty,cleared</span><span class="sc">\n</span><span class="st">"</span><span class="op">);</span></span>
+<span id="cb10-102"><a href="#cb10-102" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-103"><a href="#cb10-103" aria-hidden="true" tabindex="-1"></a>    i64 ts<span class="op">,</span> id<span class="op">,</span> price<span class="op">,</span> qty<span class="op">;</span></span>
+<span id="cb10-104"><a href="#cb10-104" aria-hidden="true" tabindex="-1"></a>    <span class="dt">char</span> side<span class="op">,</span> action<span class="op">;</span></span>
+<span id="cb10-105"><a href="#cb10-105" aria-hidden="true" tabindex="-1"></a>    <span class="cf">while</span> <span class="op">(</span><span class="bu">std::</span>scanf<span class="op">(</span><span class="st">"</span><span class="sc">%lld</span><span class="st">,</span><span class="sc">%c</span><span class="st">,</span><span class="sc">%c</span><span class="st">,</span><span class="sc">%lld</span><span class="st">,</span><span class="sc">%lld</span><span class="st">,</span><span class="sc">%lld</span><span class="st">"</span><span class="op">,</span> <span class="op">&amp;</span>ts<span class="op">,</span> <span class="op">&amp;</span>side<span class="op">,</span> <span class="op">&amp;</span>action<span class="op">,</span> <span class="op">&amp;</span>id<span class="op">,</span> <span class="op">&amp;</span>price<span class="op">,</span> <span class="op">&amp;</span>qty<span class="op">)</span> <span class="op">==</span> <span class="dv">6</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-106"><a href="#cb10-106" aria-hidden="true" tabindex="-1"></a>        Removal r <span class="op">=</span> <span class="op">(</span>side <span class="op">==</span> <span class="ch">'b'</span><span class="op">)</span> <span class="op">?</span> bids<span class="op">.</span>apply<span class="op">(</span>action<span class="op">,</span> id<span class="op">,</span> price<span class="op">,</span> qty<span class="op">)</span></span>
+<span id="cb10-107"><a href="#cb10-107" aria-hidden="true" tabindex="-1"></a>                                  <span class="op">:</span> asks<span class="op">.</span>apply<span class="op">(</span>action<span class="op">,</span> id<span class="op">,</span> price<span class="op">,</span> qty<span class="op">);</span></span>
+<span id="cb10-108"><a href="#cb10-108" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>printf<span class="op">(</span><span class="st">"</span><span class="sc">%lld</span><span class="st">,</span><span class="sc">%lld</span><span class="st">,</span><span class="sc">%c</span><span class="st">,</span><span class="sc">%c</span><span class="st">"</span><span class="op">,</span> ts<span class="op">,</span> price<span class="op">,</span> side<span class="op">,</span> action<span class="op">);</span></span>
+<span id="cb10-109"><a href="#cb10-109" aria-hidden="true" tabindex="-1"></a>        bids<span class="op">.</span>print_top<span class="op">();</span></span>
+<span id="cb10-110"><a href="#cb10-110" aria-hidden="true" tabindex="-1"></a>        asks<span class="op">.</span>print_top<span class="op">();</span></span>
+<span id="cb10-111"><a href="#cb10-111" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>printf<span class="op">(</span><span class="st">",</span><span class="sc">%lld</span><span class="st">,</span><span class="sc">%lld</span><span class="st">,</span><span class="sc">%d</span><span class="st">,</span><span class="sc">%lld</span><span class="st">,</span><span class="sc">%d\n</span><span class="st">"</span><span class="op">,</span> bids<span class="op">.</span>best_count<span class="op">(),</span> asks<span class="op">.</span>best_count<span class="op">(),</span> r<span class="op">.</span>pos<span class="op">,</span> r<span class="op">.</span>qty<span class="op">,</span> <span class="op">(</span><span class="dt">int</span><span class="op">)</span>r<span class="op">.</span>cleared<span class="op">);</span></span>
+<span id="cb10-112"><a href="#cb10-112" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb10-113"><a href="#cb10-113" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb10-114"><a href="#cb10-114" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</div>
+<p><strong>数据结构部分：</strong></p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>代码</th>
+<th>意思</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>using i64 = long long;</code></td>
+<td>64 位整数的短名字（原因同上：时间戳超过 32 位）</td>
+</tr>
+<tr class="even">
+<td><code>constexpr int LEVELS = 5;</code></td>
+<td>编译期常量，输出几档；要 10 档只改这一处</td>
+</tr>
+<tr class="odd">
+<td><code>struct Level { i64 qty = 0; std::list&lt;i64&gt; fifo; };</code></td>
+<td>一个档位：总量，和按先后排的订单编号队伍。<code>= 0</code> 是默认值，新建的档位总量从 0 开始</td>
+</tr>
+<tr class="even">
+<td><code>struct Order { i64 price, qty; std::list&lt;i64&gt;::iterator where; };</code></td>
+<td>一张订单：价格、数量，以及它在所属档位队伍里的<strong>位置</strong>。有了这个位置，删除时不用从头找</td>
+</tr>
+<tr class="odd">
+<td><code>struct Removal { int pos = -1; i64 qty = 0; bool cleared = false; };</code></td>
+<td>一次删除或减量留下的信息。默认值就是”什么都没删”，所以 <code>return {};</code> 返回的就是 pos = −1、qty = 0、cleared = false</td>
+</tr>
+<tr class="even">
+<td><code>template &lt;class Better&gt; struct Side {...};</code></td>
+<td><strong>模板</strong>：同一段代码，买方和卖方各生成一份，唯一的差别是 <code>Better</code>（哪个价格更好）</td>
+</tr>
+<tr class="odd">
+<td><code>std::map&lt;i64, Level, Better&gt; levels;</code></td>
+<td>价格 → 档位，按 <code>Better</code> 排序，<code>levels.begin()</code> 永远是这一边的最优价</td>
+</tr>
+<tr class="even">
+<td><code>std::unordered_map&lt;i64, Order&gt; orders;</code></td>
+<td>编号 → 订单</td>
+</tr>
+</tbody>
+</table>
+<p><strong><code>add</code>：新增一张单</strong></p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>代码</th>
+<th>意思</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>Level&amp; L = levels[price];</code></td>
+<td><code>operator[]</code>：价位存在就返回它，不存在就新建一个空的再返回。<code>&amp;</code> 表示 <code>L</code> 是<strong>引用</strong>，改 <code>L</code> 就是改表里的那一项，不是改一份副本</td>
+</tr>
+<tr class="even">
+<td><code>L.qty += qty; L.fifo.push_back(id);</code></td>
+<td>总量加上；编号排到队尾</td>
+</tr>
+<tr class="odd">
+<td><code>orders[id] = {price, qty, std::prev(L.fifo.end())};</code></td>
+<td>记账。<code>L.fifo.end()</code> 指向”最后一个元素的后面”，<code>std::prev</code> 往前退一步，就是刚刚放进去的那个元素的位置</td>
+</tr>
+</tbody>
+</table>
+<p><strong><code>reduce</code>：把一张单减少 <code>dq</code> 手（减到 0 就删掉）</strong></p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>代码</th>
+<th>意思</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>Order&amp; o = orders.at(id);</code></td>
+<td>按编号找到订单。<code>at</code> 找不到时会报错，不会像 <code>[]</code> 那样悄悄新建一张空订单</td>
+</tr>
+<tr class="even">
+<td><code>auto it = levels.find(o.price); Level&amp; L = it-&gt;second;</code></td>
+<td>找到它所在的档位。<code>it</code> 是指向这一项的迭代器，<code>it-&gt;second</code> 是档位本身</td>
+</tr>
+<tr class="odd">
+<td><code>bool at_best = (it == levels.begin());</code></td>
+<td>这一档是不是这一边的最优价</td>
+</tr>
+<tr class="even">
+<td><code>if (at_best) r.pos = (int)std::distance(L.fifo.begin(), o.where);</code></td>
+<td>在最优档时，从队首走到这张单要几步，就是它前面排着几张单。只在最优档算，走的步数就是位置本身，通常很小</td>
+</tr>
+<tr class="odd">
+<td><code>L.qty -= dq; o.qty -= dq;</code></td>
+<td>档位和订单各减掉 <code>dq</code></td>
+</tr>
+<tr class="even">
+<td><code>if (o.qty == 0) { L.fifo.erase(o.where); orders.erase(id); }</code></td>
+<td>整张删掉：凭记下的位置 <span class="math inline">O(1)</span> 从链表里摘下，再从账里删除。删完以后 <code>o</code> 不能再用（它引用的那一项已经没了）</td>
+</tr>
+<tr class="odd">
+<td><code>if (L.qty == 0) { levels.erase(it); r.cleared = at_best; }</code></td>
+<td>档位空了就整档删掉；如果它是最优档，记下”最优档被删空”</td>
+</tr>
+</tbody>
+</table>
+<p><strong><code>apply</code>：按动作分派</strong></p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>代码</th>
+<th>意思</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>if (action == 'a') { add(id, price, qty); return {}; }</code></td>
+<td>新增</td>
+</tr>
+<tr class="even">
+<td><code>if (action == 'd') return reduce(id, o.qty);</code></td>
+<td>删除 = 减掉全部数量</td>
+</tr>
+<tr class="odd">
+<td><code>if (price == o.price &amp;&amp; qty == o.qty) return {};</code></td>
+<td>修改但什么都没变：什么也不做</td>
+</tr>
+<tr class="even">
+<td><code>if (price == o.price &amp;&amp; qty &lt; o.qty) return reduce(id, o.qty - qty);</code></td>
+<td>同价减量：只减数量，链表里的位置不动，所以保留排队位置</td>
+</tr>
+<tr class="odd">
+<td><code>reduce(id, o.qty); add(id, price, qty); return {};</code></td>
+<td>改价或加量：先整张撤下，再按新价格、新数量排到队尾。这种情况不算”删除”，不返回排队信息</td>
+</tr>
+</tbody>
+</table>
+<p><strong>输出和 <code>main</code></strong></p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>代码</th>
+<th>意思</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>void print_top() const {...}</code></td>
+<td>从 <code>begin()</code> 开始输出最多 5 档的 “,价格,数量”，不够的补 “,0,0”。<code>const</code> 表示这个函数不改订单簿</td>
+</tr>
+<tr class="even">
+<td><code>i64 best_count() const</code></td>
+<td>最优档有几张单：队伍的长度。<code>std::list::size()</code> 是 <span class="math inline">O(1)</span></td>
+</tr>
+<tr class="odd">
+<td><code>Side&lt;std::greater&lt;i64&gt;&gt; bids; Side&lt;std::less&lt;i64&gt;&gt; asks;</code></td>
+<td>买方从高到低，卖方从低到高</td>
+</tr>
+<tr class="even">
+<td><code>Removal r = (side == 'b') ? bids.apply(...) : asks.apply(...);</code></td>
+<td>按方向交给对应的一边处理。两边返回同一种类型 <code>Removal</code>，所以能用三目运算符</td>
+</tr>
+<tr class="odd">
+<td><code>std::printf(",%lld,%lld,%d,%lld,%d\n", ...)</code></td>
+<td>最后 5 列：<code>nb0</code>、<code>na0</code>、<code>pos</code>、<code>rm_qty</code>、<code>cleared</code>。<code>(int)r.cleared</code> 把 bool 输出成 0 或 1</td>
+</tr>
+</tbody>
+</table>
+</section>
+<section id="编译运行检查" class="level2">
+<h2 class="anchored" data-anchor-id="编译运行检查">6 编译、运行、检查</h2>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb11"><pre class="sourceCode bash code-with-copy"><code class="sourceCode bash"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="ex">g++</span> <span class="at">-std</span><span class="op">=</span>c++17 <span class="at">-O2</span> <span class="at">-Wall</span> <span class="at">-Wextra</span> book.cpp <span class="at">-o</span> book</span>
+<span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> f <span class="kw">in</span> res_<span class="pp">*</span>.csv<span class="kw">;</span> <span class="cf">do</span> <span class="ex">./book</span> <span class="op">&lt;</span> <span class="st">"</span><span class="va">$f</span><span class="st">"</span> <span class="op">&gt;</span> <span class="st">"book_</span><span class="va">${f</span><span class="op">#</span>res_<span class="va">}</span><span class="st">"</span><span class="kw">;</span> <span class="cf">done</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+<p><code>-std=c++17</code> 打开 C++17（结构化绑定要用）；<code>-O2</code> 打开优化；<code>-Wall -Wextra</code> 打开常见警告。<code>&lt;</code> 把文件当作标准输入，<code>&gt;</code> 把标准输出写进文件。</p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb12"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a>rows <span class="op">=</span> []</span>
+<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> d <span class="kw">in</span> DAYS:</span>
+<span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a>    tt <span class="op">=</span> []</span>
+<span id="cb12-4"><a href="#cb12-4" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> name <span class="kw">in</span> (<span class="st">"book"</span>, <span class="st">"book_min"</span>):</span>
+<span id="cb12-5"><a href="#cb12-5" aria-hidden="true" tabindex="-1"></a>        <span class="cf">with</span> <span class="bu">open</span>(<span class="ss">f"data/res_</span><span class="sc">{</span>d<span class="sc">}</span><span class="ss">.csv"</span>) <span class="im">as</span> fin, <span class="bu">open</span>(BIN <span class="op">/</span> <span class="st">"out.csv"</span>, <span class="st">"w"</span>) <span class="im">as</span> fout:</span>
+<span id="cb12-6"><a href="#cb12-6" aria-hidden="true" tabindex="-1"></a>            t0 <span class="op">=</span> time.perf_counter()<span class="op">;</span> subprocess.run([<span class="bu">str</span>(BIN <span class="op">/</span> name)], stdin<span class="op">=</span>fin, stdout<span class="op">=</span>fout, check<span class="op">=</span><span class="va">True</span>)<span class="op">;</span> tt.append(time.perf_counter() <span class="op">-</span> t0)</span>
+<span id="cb12-7"><a href="#cb12-7" aria-hidden="true" tabindex="-1"></a>    n <span class="op">=</span> <span class="bu">len</span>(data.raw(d))</span>
+<span id="cb12-8"><a href="#cb12-8" aria-hidden="true" tabindex="-1"></a>    rows.append([<span class="ss">f"6/</span><span class="sc">{</span>d[<span class="op">-</span><span class="dv">2</span>:]<span class="sc">}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>n<span class="sc">:,}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>tt[<span class="dv">0</span>]<span class="sc">:.2f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>tt[<span class="dv">1</span>]<span class="sc">:.2f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>tt[<span class="dv">0</span>] <span class="op">/</span> n <span class="op">*</span> <span class="fl">1e9</span><span class="sc">:.0f}</span><span class="ss">"</span>])</span>
+<span id="cb12-9"><a href="#cb12-9" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> book <span class="im">import</span> replay</span>
+<span id="cb12-10"><a href="#cb12-10" aria-hidden="true" tabindex="-1"></a>t0 <span class="op">=</span> time.perf_counter()<span class="op">;</span> replay(data.raw(DAYS[<span class="dv">0</span>]))<span class="op">;</span> tpy <span class="op">=</span> time.perf_counter() <span class="op">-</span> t0</span>
+<span id="cb12-11"><a href="#cb12-11" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"日期"</span>, <span class="st">"行数"</span>, <span class="st">"完整版（秒）"</span>, <span class="st">"考场版（秒）"</span>, <span class="st">"完整版每行（纳秒，含读写文件）"</span>], rows)</span>
+<span id="cb12-12"><a href="#cb12-12" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"作为对比，Python 参考实现 `code/book.py` 跑第一天要 </span><span class="sc">{</span>tpy<span class="sc">:.1f}</span><span class="ss"> 秒。</span><span class="ch">\n</span><span class="ss">"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">日期</th>
+<th style="text-align: right;">行数</th>
+<th style="text-align: right;">完整版（秒）</th>
+<th style="text-align: right;">考场版（秒）</th>
+<th style="text-align: right;">完整版每行（纳秒，含读写文件）</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">6/10</td>
+<td style="text-align: right;">138,813</td>
+<td style="text-align: right;">0.19</td>
+<td style="text-align: right;">0.14</td>
+<td style="text-align: right;">1346</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">6/11</td>
+<td style="text-align: right;">225,670</td>
+<td style="text-align: right;">0.32</td>
+<td style="text-align: right;">0.27</td>
+<td style="text-align: right;">1402</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">6/12</td>
+<td style="text-align: right;">273,808</td>
+<td style="text-align: right;">0.44</td>
+<td style="text-align: right;">0.29</td>
+<td style="text-align: right;">1590</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">6/13</td>
+<td style="text-align: right;">264,467</td>
+<td style="text-align: right;">0.30</td>
+<td style="text-align: right;">0.25</td>
+<td style="text-align: right;">1134</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">6/14</td>
+<td style="text-align: right;">277,307</td>
+<td style="text-align: right;">0.34</td>
+<td style="text-align: right;">0.26</td>
+<td style="text-align: right;">1222</td>
+</tr>
+</tbody>
+</table>
+<p>作为对比，Python 参考实现 <code>code/book.py</code> 跑第一天要 1.1 秒。</p>
+<p>真实数据的输出（第一天，前 3 行，部分列）：</p>
+<div id="9fdb931b" class="cell" data-execution_count="10">
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb13"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a>full0 <span class="op">=</span> pd.read_csv(StringIO(subprocess.run([<span class="bu">str</span>(BIN <span class="op">/</span> <span class="st">"book"</span>)], stdin<span class="op">=</span><span class="bu">open</span>(<span class="ss">f"data/res_</span><span class="sc">{</span>DAYS[<span class="dv">0</span>]<span class="sc">}</span><span class="ss">.csv"</span>), capture_output<span class="op">=</span><span class="va">True</span>, text<span class="op">=</span><span class="va">True</span>, check<span class="op">=</span><span class="va">True</span>).stdout))</span>
+<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(full0.iloc[:<span class="dv">3</span>, :<span class="dv">8</span>].to_string(index<span class="op">=</span><span class="va">False</span>))</span>
+<span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"</span><span class="ch">\n</span><span class="ss">输出 </span><span class="sc">{</span><span class="bu">len</span>(full0)<span class="sc">:,}</span><span class="ss"> 行、</span><span class="sc">{</span>full0<span class="sc">.</span>shape[<span class="dv">1</span>]<span class="sc">}</span><span class="ss"> 列，和输入行数相同。"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="cell-output cell-output-stdout">
+<pre><code> timestamp  price side action  bp0  bq0  bp1  bq1
+         0   9990    b      a 9990   11    0    0
+         0   9990    b      a 9990   27    0    0
+         0   9995    a      a 9990   27    0    0
+
+输出 138,813 行、29 列，和输入行数相同。</code></pre>
+</div>
+</div>
+<p><strong>怎么知道它是对的</strong>（<code>tests/test_book.py</code>，两个版本都测）：</p>
+<ol type="1">
+<li>题目文档的 5 行例子，逐行和文档给的答案比。</li>
+<li>随机生成 150 组合法的更新序列（新增、删除、减量、加量、改价、删空、超过 5 档都有），和”每一行之后，把所有还活着的订单从头按价格加总”的暴力解逐行比。暴力解每行 <span class="math inline">O(\text{订单数})</span>，慢但不可能写错。</li>
+<li>5 天真实数据：5 档的价格和数量与 Python 的 <code>book.replay</code> 逐行完全一致，排队信息的 5 列与 Part 2 用的 <code>pipeline.replay_l3</code> 逐行完全一致。</li>
+</ol>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb15"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a>rows <span class="op">=</span> []</span>
+<span id="cb15-2"><a href="#cb15-2" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> d <span class="kw">in</span> DAYS:</span>
+<span id="cb15-3"><a href="#cb15-3" aria-hidden="true" tabindex="-1"></a>    o <span class="op">=</span> pd.read_csv(StringIO(subprocess.run([<span class="bu">str</span>(BIN <span class="op">/</span> <span class="st">"book"</span>)], stdin<span class="op">=</span><span class="bu">open</span>(<span class="ss">f"data/res_</span><span class="sc">{</span>d<span class="sc">}</span><span class="ss">.csv"</span>), capture_output<span class="op">=</span><span class="va">True</span>, text<span class="op">=</span><span class="va">True</span>, check<span class="op">=</span><span class="va">True</span>).stdout))</span>
+<span id="cb15-4"><a href="#cb15-4" aria-hidden="true" tabindex="-1"></a>    both <span class="op">=</span> (o.bq0 <span class="op">&gt;</span> <span class="dv">0</span>) <span class="op">&amp;</span> (o.aq0 <span class="op">&gt;</span> <span class="dv">0</span>)</span>
+<span id="cb15-5"><a href="#cb15-5" aria-hidden="true" tabindex="-1"></a>    same_ts <span class="op">=</span> (o.timestamp.to_numpy()[<span class="dv">1</span>:] <span class="op">==</span> o.timestamp.to_numpy()[:<span class="op">-</span><span class="dv">1</span>]).mean()</span>
+<span id="cb15-6"><a href="#cb15-6" aria-hidden="true" tabindex="-1"></a>    rows.append([<span class="ss">f"6/</span><span class="sc">{</span>d[<span class="op">-</span><span class="dv">2</span>:]<span class="sc">}</span><span class="ss">"</span>, <span class="bu">int</span>(((o.bp0 <span class="op">&gt;=</span> o.ap0) <span class="op">&amp;</span> both).<span class="bu">sum</span>()), <span class="ss">f"</span><span class="sc">{</span>same_ts<span class="sc">:.0%}</span><span class="ss">"</span>])</span>
+<span id="cb15-7"><a href="#cb15-7" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"日期"</span>, <span class="st">"买一 ≥ 卖一（交叉）的行数"</span>, <span class="st">"和下一行时间戳相同的行"</span>], rows)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: left;">日期</th>
+<th style="text-align: right;">买一 ≥ 卖一（交叉）的行数</th>
+<th style="text-align: right;">和下一行时间戳相同的行</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">6/10</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">12%</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">6/11</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">13%</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">6/12</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">12%</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">6/13</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">12%</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">6/14</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">13%</td>
+</tr>
+</tbody>
+</table>
+<p>两个顺手的检查。<strong>订单簿从不交叉</strong>，说明数据是自洽的（<a href="../../problems/lob-code-test/eda.html">EDA</a> 里解释了它还说明主动成交从不以”新增”出现）。<strong>很多行和下一行的时间戳相同</strong>：同一微秒里的几条消息是同一件事（比如一张主动单连吃几张挂单）的几个部分，处理到一半时的订单簿是”中间状态”。题目要求每行输出一行，照做；但 Part 2 算特征时，要用每个时间戳<strong>最后一行</strong>的状态。</p>
+</section>
+<section id="为什么是对的严格证明" class="level2">
+<h2 class="anchored" data-anchor-id="为什么是对的严格证明">7 为什么是对的：严格证明</h2>
+<p>记某一边在处理完第 <span class="math inline">n</span> 行之后，“还活着的订单”（新增过、还没被删除的）的集合为 <span class="math inline">A_n</span>，每张订单有当前的价格和数量。数据里每张单的数量都是正数。</p>
+<p><strong>不变式。</strong> 处理完每一行之后，对买卖两边都成立：</p>
+<ul>
+<li>(I1) <code>orders</code> 恰好包含 <span class="math inline">A_n</span> 里的每张单，记录的价格和数量是它当前的价格和数量。</li>
+<li>(I2) 对每个价格 <span class="math inline">p</span>：<code>levels</code> 里有 <span class="math inline">p</span> 这一项，当且仅当 <span class="math inline">A_n</span> 里有价格为 <span class="math inline">p</span> 的订单；并且 <code>levels[p].qty</code> <span class="math inline">=\sum_{o\in A_n,\ o.\text{price}=p}o.\text{qty}</span>。</li>
+<li>(I3) <code>levels[p].fifo</code> 恰好是价格为 <span class="math inline">p</span> 的活订单的编号，按”最后一次排队的时间”从早到晚排；每张单的 <code>where</code> 指向自己的编号。</li>
+</ul>
+<p><strong>归纳。</strong> 开始时都是空的，三条都成立。设第 <span class="math inline">n-1</span> 行之后成立，看第 <span class="math inline">n</span> 行：</p>
+<ul>
+<li><strong>新增</strong>：订单加进 <span class="math inline">A</span>；<code>add</code> 把它记进 <code>orders</code>（I1），总量加上它的数量、必要时新建档位（I2），排到队尾、记下位置（I3）。</li>
+<li><strong>删除</strong>：订单离开 <span class="math inline">A</span>；<code>reduce(id, 全部数量)</code> 把总量减掉它的数量，从链表摘下、从 <code>orders</code> 删掉。总量变成 0，当且仅当这个价格上没有别的活订单（因为每张单数量都是正数），这时删掉档位，(I2) 的”当且仅当”仍然成立。</li>
+<li><strong>同价减量</strong>：<span class="math inline">A</span> 不变，只是这张单的数量变小；总量减掉差值，链表不动（位置保留），(I1)–(I3) 成立。</li>
+<li><strong>改价或加量</strong>：等价于”删除这张单，再新增一张同编号、新价格新数量的单”，按上面两种情况各走一遍，它在新价位上的”最后一次排队时间”就是现在，排在队尾，(I3) 成立。</li>
+</ul>
+<p><strong>输出正确。</strong> 由 (I2)，<code>levels</code> 里的价格恰好是总量非零的档位，值就是总量；<code>std::map</code> 按 <code>Better</code> 从 <code>begin()</code> 顺序遍历，所以前 5 项就是题目定义的”最优 5 档”。<strong><code>pos</code> 正确</strong>：由 (I3)，从队首走到这张单的步数，就是排在它前面的订单数。<strong>考场版</strong>只维护 (I1) 和 (I2)，修改写成”删除 + 新增”，同样的归纳成立。</p>
+<p><strong>复杂度。</strong> 设一边有 <span class="math inline">P</span> 个非空档位、全天 <span class="math inline">N</span> 行。每行：哈希表 <span class="math inline">O(1)</span>（平均），<code>map</code> 的查找、插入、删除 <span class="math inline">O(\log P)</span>，链表插入删除 <span class="math inline">O(1)</span>，输出 5 档 <span class="math inline">O(1)</span>；完整版在最优档删除时多走 <code>pos</code> 步。总共 <span class="math inline">O(N\log P)</span> 加上最优档删除位置之和。内存 <span class="math inline">O(\text{活订单数}+P)</span>。</p>
+</section>
+<section id="追问" class="level2">
+<h2 class="anchored" data-anchor-id="追问">8 追问</h2>
+<ul>
+<li><strong>价格为什么用整数？</strong> 这份数据的价格本来就是整数（5 的倍数）。真实行情的价格常带小数，要先换算成整数个最小价位（tick）再当 <code>map</code> 的键：浮点数 <code>0.1 + 0.2 != 0.3</code>，同一个价格可能算出两个略有差别的键，变成两个档位。</li>
+<li><strong>更快的写法？</strong> 价格总在现价附近几百个 tick 里，可以用<strong>数组</strong>按 tick 直接寻址代替 <code>std::map</code>（下标 = 价格 − 基准价），再用一个位图或”当前最优价”变量找买一卖一；链表节点用预先分配的内存池，避免每次 <code>new</code>；输出用自己写的整数转字符串，代替 <code>printf</code>。这个程序每行要解析 6 个字段、格式化 29 个数，文本读写很可能比订单簿操作本身更花时间，所以先测量再优化。</li>
+<li><strong>数据有错怎么办？</strong>（删除一个不存在的编号、编号重复、订单簿交叉）真实系统不能崩溃：用 <code>find</code> 代替 <code>at</code>，记一条错误日志、计数，必要时标记这一边的订单簿”不可信”，等下一个快照重建。</li>
+<li><strong>多个品种？</strong> 外面再套一层”品种代码 → 订单簿”的哈希表。</li>
+<li><strong>为什么不用 <code>std::vector</code> 存队伍？</strong> 撤单常常发生在队伍中间，<code>vector</code> 删除中间元素要把后面的全部往前挪，而且挪完以后之前记下的位置全部失效；<code>std::list</code> 的节点不会移动。</li>
+<li><strong>为什么档位用 <code>std::map</code> 不用 <code>std::unordered_map</code>？</strong> 要按价格顺序取前 5 档，哈希表没有顺序。</li>
+<li><strong>同样的逻辑用 Python 怎么写？</strong> 见下面折叠的 <code>code/book.py</code>：用 <code>OrderedDict</code> 当带顺序的队伍，每行把档位排一次序，同样逐行和 C++ 一致，只是慢几倍。</li>
+</ul>
+<div class="callout callout-style-default callout-note callout-titled">
+<div class="callout-header d-flex align-content-center collapsed" data-bs-toggle="collapse" data-bs-target=".callout-2-contents" aria-controls="callout-2" aria-expanded="false" aria-label="Toggle callout">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">注记</span>Python 参考实现 <code>code/book.py</code>
+</div>
+<div class="callout-btn-toggle d-inline-block border-0 py-1 ps-1 pe-0 float-end"><i class="callout-toggle"></i></div>
+</div>
+<div id="callout-2" class="callout-2-contents callout-collapse collapse">
+<div class="callout-body-container callout-body">
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb16"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb16-1"><a href="#cb16-1" aria-hidden="true" tabindex="-1"></a>nb.show_code(<span class="st">"code/book.py"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="code-with-filename">
+<div class="code-with-filename-file">
+<pre><strong>book.py</strong></pre>
+</div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb17" data-filename="book.py"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb17-1"><a href="#cb17-1" aria-hidden="true" tabindex="-1"></a><span class="co">"""Part 1：逐单重建订单簿（每个价位保留先进先出的排队顺序）。</span></span>
+<span id="cb17-2"><a href="#cb17-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb17-3"><a href="#cb17-3" aria-hidden="true" tabindex="-1"></a><span class="co">replay(df, levels=5, track=False)</span></span>
+<span id="cb17-4"><a href="#cb17-4" aria-hidden="true" tabindex="-1"></a><span class="co">    输入：一天的原始订单更新（timestamp, side, action, id, price, quantity）</span></span>
+<span id="cb17-5"><a href="#cb17-5" aria-hidden="true" tabindex="-1"></a><span class="co">    输出：每一行更新之后的最优 levels 档 bp*/bq*/ap*/aq*，外加原始的 timestamp/price/side/action。</span></span>
+<span id="cb17-6"><a href="#cb17-6" aria-hidden="true" tabindex="-1"></a><span class="co">    track=True 时额外返回 info：每行删除/修改发生在哪个价位、是否最优档、在队伍第几位。</span></span>
+<span id="cb17-7"><a href="#cb17-7" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb17-8"><a href="#cb17-8" aria-hidden="true" tabindex="-1"></a><span class="co">两条规则是按常见交易所做的假设（题目文档没有规定）：</span></span>
+<span id="cb17-9"><a href="#cb17-9" aria-hidden="true" tabindex="-1"></a><span class="co">- 同价减量：保留排队位置；</span></span>
+<span id="cb17-10"><a href="#cb17-10" aria-hidden="true" tabindex="-1"></a><span class="co">- 改价或加量：失去优先权，排到新价位的队尾。</span></span>
+<span id="cb17-11"><a href="#cb17-11" aria-hidden="true" tabindex="-1"></a><span class="co">"""</span></span>
+<span id="cb17-12"><a href="#cb17-12" aria-hidden="true" tabindex="-1"></a><span class="im">import</span> numpy <span class="im">as</span> np</span>
+<span id="cb17-13"><a href="#cb17-13" aria-hidden="true" tabindex="-1"></a><span class="im">import</span> pandas <span class="im">as</span> pd</span>
+<span id="cb17-14"><a href="#cb17-14" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> collections <span class="im">import</span> OrderedDict</span>
+<span id="cb17-15"><a href="#cb17-15" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb17-16"><a href="#cb17-16" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb17-17"><a href="#cb17-17" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> replay(df, levels<span class="op">=</span><span class="dv">5</span>, track<span class="op">=</span><span class="va">False</span>):</span>
+<span id="cb17-18"><a href="#cb17-18" aria-hidden="true" tabindex="-1"></a>    orders <span class="op">=</span> {<span class="st">"b"</span>: {}, <span class="st">"a"</span>: {}}                 <span class="co"># side -&gt; id -&gt; [price, qty]</span></span>
+<span id="cb17-19"><a href="#cb17-19" aria-hidden="true" tabindex="-1"></a>    queues <span class="op">=</span> {<span class="st">"b"</span>: {}, <span class="st">"a"</span>: {}}                 <span class="co"># side -&gt; price -&gt; OrderedDict(id -&gt; qty)，保持先来后到</span></span>
+<span id="cb17-20"><a href="#cb17-20" aria-hidden="true" tabindex="-1"></a>    agg <span class="op">=</span> {<span class="st">"b"</span>: {}, <span class="st">"a"</span>: {}}                    <span class="co"># side -&gt; price -&gt; 该价位总量</span></span>
+<span id="cb17-21"><a href="#cb17-21" aria-hidden="true" tabindex="-1"></a>    out <span class="op">=</span> np.zeros((<span class="bu">len</span>(df), <span class="dv">4</span> <span class="op">*</span> levels), dtype<span class="op">=</span>np.int64)</span>
+<span id="cb17-22"><a href="#cb17-22" aria-hidden="true" tabindex="-1"></a>    info <span class="op">=</span> []                                   <span class="co"># 每行：(动作, 是否在最优档, 在队伍第几位, ...)</span></span>
+<span id="cb17-23"><a href="#cb17-23" aria-hidden="true" tabindex="-1"></a>    ts, sd, ac, ids, px, qt <span class="op">=</span> (df[c].to_numpy() <span class="cf">for</span> c <span class="kw">in</span> [<span class="st">"timestamp"</span>, <span class="st">"side"</span>, <span class="st">"action"</span>, <span class="st">"id"</span>, <span class="st">"price"</span>, <span class="st">"quantity"</span>])</span>
+<span id="cb17-24"><a href="#cb17-24" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> i <span class="kw">in</span> <span class="bu">range</span>(<span class="bu">len</span>(df)):</span>
+<span id="cb17-25"><a href="#cb17-25" aria-hidden="true" tabindex="-1"></a>        s, a, oid, p, q <span class="op">=</span> sd[i], ac[i], ids[i], px[i], qt[i]</span>
+<span id="cb17-26"><a href="#cb17-26" aria-hidden="true" tabindex="-1"></a>        o, Q, A <span class="op">=</span> orders[s], queues[s], agg[s]</span>
+<span id="cb17-27"><a href="#cb17-27" aria-hidden="true" tabindex="-1"></a>        ev <span class="op">=</span> <span class="va">None</span></span>
+<span id="cb17-28"><a href="#cb17-28" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> a <span class="op">==</span> <span class="st">"a"</span>:</span>
+<span id="cb17-29"><a href="#cb17-29" aria-hidden="true" tabindex="-1"></a>            o[oid] <span class="op">=</span> [p, q]<span class="op">;</span> Q.setdefault(p, OrderedDict())[oid] <span class="op">=</span> q<span class="op">;</span> A[p] <span class="op">=</span> A.get(p, <span class="dv">0</span>) <span class="op">+</span> q</span>
+<span id="cb17-30"><a href="#cb17-30" aria-hidden="true" tabindex="-1"></a>        <span class="cf">elif</span> a <span class="op">==</span> <span class="st">"d"</span>:</span>
+<span id="cb17-31"><a href="#cb17-31" aria-hidden="true" tabindex="-1"></a>            op, oq <span class="op">=</span> o.pop(oid)</span>
+<span id="cb17-32"><a href="#cb17-32" aria-hidden="true" tabindex="-1"></a>            <span class="cf">if</span> track:</span>
+<span id="cb17-33"><a href="#cb17-33" aria-hidden="true" tabindex="-1"></a>                best <span class="op">=</span> <span class="bu">max</span>(A) <span class="cf">if</span> s <span class="op">==</span> <span class="st">"b"</span> <span class="cf">else</span> <span class="bu">min</span>(A)</span>
+<span id="cb17-34"><a href="#cb17-34" aria-hidden="true" tabindex="-1"></a>                ev <span class="op">=</span> (<span class="st">"d"</span>, op <span class="op">==</span> best, <span class="bu">list</span>(Q[op].keys()).index(oid), oq, op)</span>
+<span id="cb17-35"><a href="#cb17-35" aria-hidden="true" tabindex="-1"></a>            <span class="kw">del</span> Q[op][oid]</span>
+<span id="cb17-36"><a href="#cb17-36" aria-hidden="true" tabindex="-1"></a>            <span class="cf">if</span> <span class="kw">not</span> Q[op]: <span class="kw">del</span> Q[op]</span>
+<span id="cb17-37"><a href="#cb17-37" aria-hidden="true" tabindex="-1"></a>            A[op] <span class="op">-=</span> oq</span>
+<span id="cb17-38"><a href="#cb17-38" aria-hidden="true" tabindex="-1"></a>            <span class="cf">if</span> A[op] <span class="op">==</span> <span class="dv">0</span>: <span class="kw">del</span> A[op]</span>
+<span id="cb17-39"><a href="#cb17-39" aria-hidden="true" tabindex="-1"></a>        <span class="cf">else</span>:  <span class="co"># modify</span></span>
+<span id="cb17-40"><a href="#cb17-40" aria-hidden="true" tabindex="-1"></a>            op, oq <span class="op">=</span> o[oid]</span>
+<span id="cb17-41"><a href="#cb17-41" aria-hidden="true" tabindex="-1"></a>            <span class="cf">if</span> track:</span>
+<span id="cb17-42"><a href="#cb17-42" aria-hidden="true" tabindex="-1"></a>                best <span class="op">=</span> <span class="bu">max</span>(A) <span class="cf">if</span> s <span class="op">==</span> <span class="st">"b"</span> <span class="cf">else</span> <span class="bu">min</span>(A)</span>
+<span id="cb17-43"><a href="#cb17-43" aria-hidden="true" tabindex="-1"></a>                ev <span class="op">=</span> (<span class="st">"m"</span>, op <span class="op">==</span> best, <span class="bu">list</span>(Q[op].keys()).index(oid), oq, op, p, q)</span>
+<span id="cb17-44"><a href="#cb17-44" aria-hidden="true" tabindex="-1"></a>            <span class="cf">if</span> p <span class="op">==</span> op <span class="kw">and</span> q <span class="op">&lt;=</span> oq:             <span class="co"># 同价减量：保留排队位置（假设）</span></span>
+<span id="cb17-45"><a href="#cb17-45" aria-hidden="true" tabindex="-1"></a>                Q[op][oid] <span class="op">=</span> q<span class="op">;</span> A[op] <span class="op">+=</span> q <span class="op">-</span> oq</span>
+<span id="cb17-46"><a href="#cb17-46" aria-hidden="true" tabindex="-1"></a>            <span class="cf">else</span>:                               <span class="co"># 改价或加量：排到队尾（假设）</span></span>
+<span id="cb17-47"><a href="#cb17-47" aria-hidden="true" tabindex="-1"></a>                <span class="kw">del</span> Q[op][oid]</span>
+<span id="cb17-48"><a href="#cb17-48" aria-hidden="true" tabindex="-1"></a>                <span class="cf">if</span> <span class="kw">not</span> Q[op]: <span class="kw">del</span> Q[op]</span>
+<span id="cb17-49"><a href="#cb17-49" aria-hidden="true" tabindex="-1"></a>                A[op] <span class="op">-=</span> oq</span>
+<span id="cb17-50"><a href="#cb17-50" aria-hidden="true" tabindex="-1"></a>                <span class="cf">if</span> A[op] <span class="op">==</span> <span class="dv">0</span>: <span class="kw">del</span> A[op]</span>
+<span id="cb17-51"><a href="#cb17-51" aria-hidden="true" tabindex="-1"></a>                Q.setdefault(p, OrderedDict())[oid] <span class="op">=</span> q<span class="op">;</span> A[p] <span class="op">=</span> A.get(p, <span class="dv">0</span>) <span class="op">+</span> q</span>
+<span id="cb17-52"><a href="#cb17-52" aria-hidden="true" tabindex="-1"></a>            o[oid] <span class="op">=</span> [p, q]</span>
+<span id="cb17-53"><a href="#cb17-53" aria-hidden="true" tabindex="-1"></a>        bids <span class="op">=</span> <span class="bu">sorted</span>(agg[<span class="st">"b"</span>].items(), reverse<span class="op">=</span><span class="va">True</span>)[:levels]</span>
+<span id="cb17-54"><a href="#cb17-54" aria-hidden="true" tabindex="-1"></a>        asks <span class="op">=</span> <span class="bu">sorted</span>(agg[<span class="st">"a"</span>].items())[:levels]</span>
+<span id="cb17-55"><a href="#cb17-55" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> k, (pp, qq) <span class="kw">in</span> <span class="bu">enumerate</span>(bids): out[i, <span class="dv">2</span><span class="op">*</span>k], out[i, <span class="dv">2</span><span class="op">*</span>k<span class="op">+</span><span class="dv">1</span>] <span class="op">=</span> pp, qq</span>
+<span id="cb17-56"><a href="#cb17-56" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> k, (pp, qq) <span class="kw">in</span> <span class="bu">enumerate</span>(asks): out[i, <span class="dv">2</span><span class="op">*</span>levels<span class="op">+</span><span class="dv">2</span><span class="op">*</span>k], out[i, <span class="dv">2</span><span class="op">*</span>levels<span class="op">+</span><span class="dv">2</span><span class="op">*</span>k<span class="op">+</span><span class="dv">1</span>] <span class="op">=</span> pp, qq</span>
+<span id="cb17-57"><a href="#cb17-57" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> track: info.append(ev)</span>
+<span id="cb17-58"><a href="#cb17-58" aria-hidden="true" tabindex="-1"></a>    cols <span class="op">=</span> [<span class="ss">f"</span><span class="sc">{</span>x<span class="sc">}{</span>k<span class="sc">}</span><span class="ss">"</span> <span class="cf">for</span> k <span class="kw">in</span> <span class="bu">range</span>(levels) <span class="cf">for</span> x <span class="kw">in</span> (<span class="st">"bp"</span>, <span class="st">"bq"</span>)] <span class="op">+</span> [<span class="ss">f"</span><span class="sc">{</span>x<span class="sc">}{</span>k<span class="sc">}</span><span class="ss">"</span> <span class="cf">for</span> k <span class="kw">in</span> <span class="bu">range</span>(levels) <span class="cf">for</span> x <span class="kw">in</span> (<span class="st">"ap"</span>, <span class="st">"aq"</span>)]</span>
+<span id="cb17-59"><a href="#cb17-59" aria-hidden="true" tabindex="-1"></a>    book <span class="op">=</span> pd.DataFrame(out, columns<span class="op">=</span>cols)</span>
+<span id="cb17-60"><a href="#cb17-60" aria-hidden="true" tabindex="-1"></a>    book.insert(<span class="dv">0</span>, <span class="st">"timestamp"</span>, ts)<span class="op">;</span> book.insert(<span class="dv">1</span>, <span class="st">"price"</span>, px)<span class="op">;</span> book.insert(<span class="dv">2</span>, <span class="st">"side"</span>, sd)<span class="op">;</span> book.insert(<span class="dv">3</span>, <span class="st">"action"</span>, ac)</span>
+<span id="cb17-61"><a href="#cb17-61" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> (book, info) <span class="cf">if</span> track <span class="cf">else</span> book</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</div>
+</div>
+</div>
+</div>
+</section>
+<section id="面试时一分钟" class="level2">
+<h2 class="anchored" data-anchor-id="面试时一分钟">9 面试时一分钟</h2>
+<div class="oneliner">
+<p>两张按价格排序的表加一本编号账：买方用 <code>std::map&lt;price, Level, greater&gt;</code>，卖方用 <code>std::map&lt;price, Level&gt;</code>，<code>begin()</code> 就是最优价；<code>unordered_map&lt;id, Order&gt;</code> 记每张单的价格和数量，因为删除和修改只给编号。新增就是总量加上；删除就是按编号查到价位、总量减掉，减到 0 就删档；修改等于先整张撤下、再按新价格新数量挂上。每行从 <code>begin()</code> 往后数 5 档输出，不够的补 0。要给后面推断成交用，就在每个档位上再放一条 <code>std::list</code> 队伍，订单记住自己的迭代器，删除 <span class="math inline">O(1)</span>，最优档删除时用 <code>distance</code> 算出它排第几；同价减量保留位置，改价或加量排到队尾。每行 <span class="math inline">O(\log P)</span>，一天 28 万行不到半秒；两个版本都和暴力解、Python 版逐行对拍过。</p>
+</div>
+<p><strong>English version:</strong> “Two price-sorted maps plus an id lookup: bids in a <code>std::map</code> with <code>std::greater</code>, asks with <code>std::less</code>, so <code>begin()</code> is the touch; an <code>unordered_map</code> from id to price and quantity, because deletes and modifies only carry the id. An add increases the level total; a delete looks up the order and decreases its level, erasing the level at zero; a modify is a remove followed by an add. Each row prints the first five levels from <code>begin()</code>, padding with zeros. For queue-position fields I keep a <code>std::list</code> of ids per level with each order storing its iterator, so removal is O(1) and <code>std::distance</code> gives its position at the best level; a same-price size-down keeps priority, a price change or size-up goes to the back. It’s O(log P) per row, under half a second for 280k rows, and both versions match a brute-force rebuild and the Python reference row by row.”</p>
+
+
+</section>
+
+</main> <!-- /main -->
+<script>
+/* 访问提醒：有人打开本站页面时，通过 Bark 推送到手机。
+   - 只在 bj1307.github.io 上运行（本地预览不推送）。
+   - 自己的设备打开一次任意页面并在网址后加 ?notrack ，这台设备以后不再推送；加 ?track 恢复。
+   - 同一次浏览里刷新同一页不重复推送；爬虫和自动化浏览器不推送。
+   - 大致位置和网络来自公开的 IP 查询服务（ipapi.co，失败时用 ipwho.is）。 */
+(function () {
+  try {
+    var host = location.hostname;
+    if (!/\.github\.io$/.test(host)) return;
+    var ls = window.localStorage, ss = window.sessionStorage;
+    var q = location.search;
+    if (/[?&]notrack\b/.test(q)) { ls.setItem("nt_off", "1"); return; }
+    if (/[?&]track\b/.test(q)) { ls.removeItem("nt_off"); }
+    if (ls.getItem("nt_off") === "1") return;
+    var ua = navigator.userAgent || "";
+    if (navigator.webdriver || /bot|crawl|spider|slurp|headless|lighthouse|preview|facebookexternalhit|inspectiontool|python|curl|wget/i.test(ua)) return;
+    var seenKey = "nt_seen:" + location.pathname;
+    if (ss.getItem(seenKey)) return;
+    ss.setItem(seenKey, "1");
+
+    var K = ["aAEyh9RT", "KBCptRz", "is2gDf3"].join("");          // Bark 设备 key
+
+    // 访客编号、第几次来、这次看到第几页
+    var vid = ls.getItem("nt_vid");
+    if (!vid) { vid = Math.random().toString(16).slice(2, 6); ls.setItem("nt_vid", vid); }
+    if (!ss.getItem("nt_session")) {
+      ss.setItem("nt_session", "1");
+      ls.setItem("nt_visits", String(Number(ls.getItem("nt_visits") || 0) + 1));
+    }
+    var visits = ls.getItem("nt_visits") || "1";
+    var pages = Number(ss.getItem("nt_pages") || 0) + 1;
+    ss.setItem("nt_pages", String(pages));
+
+    // 设备、系统、浏览器
+    var os = /iPhone/.test(ua) ? "iPhone" : /iPad/.test(ua) ? "iPad" : /Android/.test(ua) ? "Android" :
+             /Mac OS X/.test(ua) ? "Mac" : /Windows/.test(ua) ? "Windows" : /CrOS/.test(ua) ? "ChromeOS" : /Linux/.test(ua) ? "Linux" : "其他系统";
+    var br = /MicroMessenger/.test(ua) ? "微信" : /LinkedInApp/.test(ua) ? "LinkedIn App" : /Edg\//.test(ua) ? "Edge" :
+             /OPR\//.test(ua) ? "Opera" : /CriOS|Chrome\//.test(ua) ? "Chrome" : /FxiOS|Firefox\//.test(ua) ? "Firefox" :
+             /Safari\//.test(ua) ? "Safari" : "其他浏览器";
+    var tz = "", lang = navigator.language || "";
+    try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (e) {}
+
+    // 从哪来
+    var ref = document.referrer || "";
+    var from = "直接打开（书签、输入网址或聊天软件里点开）";
+    if (ref) {
+      try {
+        var r = new URL(ref);
+        from = r.hostname === host ? "站内：" + decodeURIComponent(r.pathname) : r.hostname + decodeURIComponent(r.pathname === "/" ? "" : r.pathname);
+      } catch (e) { from = ref; }
+    }
+
+    var page = (document.title || "").replace(/\s*[–-]\s*面试题笔记\s*$/, "") || location.pathname;
+
+    function timeout(ms) {
+      return new Promise(function (_, rej) { setTimeout(function () { rej(new Error("timeout")); }, ms); });
+    }
+    function getJSON(url) {
+      return Promise.race([fetch(url, { cache: "no-store" }).then(function (r) { return r.json(); }), timeout(3000)]);
+    }
+    function lookup() {
+      var cached = ss.getItem("nt_geo");
+      if (cached) return Promise.resolve(JSON.parse(cached));
+      return getJSON("https://ipapi.co/json/").then(function (j) {
+        if (!j || j.error || !j.ip) throw new Error("ipapi");
+        return { ip: j.ip, city: j.city, region: j.region, country: j.country_name, org: j.org };
+      }).catch(function () {
+        return getJSON("https://ipwho.is/").then(function (j) {
+          if (!j || j.success === false) throw new Error("ipwho");
+          var c = j.connection || {};
+          return { ip: j.ip, city: j.city, region: j.region, country: j.country, org: c.org || c.isp };
+        });
+      }).then(function (g) { ss.setItem("nt_geo", JSON.stringify(g)); return g; })
+        .catch(function () { return null; });
+    }
+
+    lookup().then(function (g) {
+      var where = g ? [g.city, g.region, g.country].filter(Boolean).join(", ") : "（IP 查询失败）";
+      var lines = [
+        "访客 #" + vid + "（第 " + visits + " 次来，这次第 " + pages + " 页）",
+        "位置：" + where,
+        "网络：" + (g && g.org ? g.org : "未知"),
+        "IP：" + (g && g.ip ? g.ip : "未知"),
+        "来源：" + from,
+        "设备：" + os + " · " + br + "；语言 " + lang + "；时区 " + tz + "；屏幕 " + screen.width + "×" + screen.height
+      ];
+      var url = "https://api.day.app/" + K + "/" + encodeURIComponent("笔记网站：" + page) + "/" +
+                encodeURIComponent(lines.join("\n")) +
+                "?group=" + encodeURIComponent("笔记网站") + "&isArchive=1&url=" + encodeURIComponent(location.href);
+      try { fetch(url, { mode: "no-cors", keepalive: true }); }
+      catch (e) { new Image().src = url; }
+    });
+  } catch (e) {}
+})();
+</script>
+<script id="quarto-html-after-body" type="application/javascript">
+  window.document.addEventListener("DOMContentLoaded", function (event) {
+    const icon = "";
+    const anchorJS = new window.AnchorJS();
+    anchorJS.options = {
+      placement: 'right',
+      icon: icon
+    };
+    anchorJS.add('.anchored');
+    const isCodeAnnotation = (el) => {
+      for (const clz of el.classList) {
+        if (clz.startsWith('code-annotation-')) {                     
+          return true;
+        }
+      }
+      return false;
+    }
+    const onCopySuccess = function(e) {
+      // button target
+      const button = e.trigger;
+      // don't keep focus
+      button.blur();
+      // flash "checked"
+      button.classList.add('code-copy-button-checked');
+      var currentTitle = button.getAttribute("title");
+      button.setAttribute("title", "已复制");
+      let tooltip;
+      if (window.bootstrap) {
+        button.setAttribute("data-bs-toggle", "tooltip");
+        button.setAttribute("data-bs-placement", "left");
+        button.setAttribute("data-bs-title", "已复制");
+        tooltip = new bootstrap.Tooltip(button, 
+          { trigger: "manual", 
+            customClass: "code-copy-button-tooltip",
+            offset: [0, -8]});
+        tooltip.show();    
+      }
+      setTimeout(function() {
+        if (tooltip) {
+          tooltip.hide();
+          button.removeAttribute("data-bs-title");
+          button.removeAttribute("data-bs-toggle");
+          button.removeAttribute("data-bs-placement");
+        }
+        button.setAttribute("title", currentTitle);
+        button.classList.remove('code-copy-button-checked');
+      }, 1000);
+      // clear code selection
+      e.clearSelection();
+    }
+    const getTextToCopy = function(trigger) {
+      const outerScaffold = trigger.parentElement.cloneNode(true);
+      const codeEl = outerScaffold.querySelector('code');
+      for (const childEl of codeEl.children) {
+        if (isCodeAnnotation(childEl)) {
+          childEl.remove();
+        }
+      }
+      return codeEl.innerText;
+    }
+    const clipboard = new window.ClipboardJS('.code-copy-button:not([data-in-quarto-modal])', {
+      text: getTextToCopy
+    });
+    clipboard.on('success', onCopySuccess);
+    if (window.document.getElementById('quarto-embedded-source-code-modal')) {
+      const clipboardModal = new window.ClipboardJS('.code-copy-button[data-in-quarto-modal]', {
+        text: getTextToCopy,
+        container: window.document.getElementById('quarto-embedded-source-code-modal')
+      });
+      clipboardModal.on('success', onCopySuccess);
+    }
+      var localhostRegex = new RegExp(/^(?:http|https):\/\/localhost\:?[0-9]*\//);
+      var mailtoRegex = new RegExp(/^mailto:/);
+        var filterRegex = new RegExp('/' + window.location.host + '/');
+      var isInternal = (href) => {
+          return filterRegex.test(href) || localhostRegex.test(href) || mailtoRegex.test(href);
+      }
+      // Inspect non-navigation links and adorn them if external
+      window.quartoDecorateExternalLinks = function (root) {
+     var links = (root || window.document).querySelectorAll('a[href]:not(.nav-link):not(.navbar-brand):not(.toc-action):not(.sidebar-link):not(.sidebar-item-toggle):not(.pagination-link):not(.no-external):not([aria-hidden]):not(.dropdown-item):not(.quarto-navigation-tool):not(.about-link)');
+      for (var i=0; i<links.length; i++) {
+        const link = links[i];
+        if (!isInternal(link.href)) {
+          // undo the damage that might have been done by quarto-nav.js in the case of
+          // links that we want to consider external
+          if (link.dataset.originalHref !== undefined) {
+            link.href = link.dataset.originalHref;
+          }
+          if (!link.classList.contains('no-external-icon')) {
+          }
+        }
+      }
+      };
+      window.quartoDecorateExternalLinks(window.document);
+    // Esc closes the popup (WCAG 1.4.13) and focus leaving both trigger and
+    // popup closes it (WCAG 2.4.11); tippy handles neither for interactive popups.
+    const hideOnEscAndFocusOut = {
+      name: 'hideOnEscAndFocusOut',
+      defaultValue: true,
+      fn(instance) {
+        const dismiss = () => {
+          // A show scheduled by the trigger delay would otherwise reopen it
+          instance.clearDelayTimeouts();
+          instance.hide();
+        };
+        const onKeyDown = (event) => {
+          if (event.key !== 'Escape') {
+            return;
+          }
+          // Keep Esc from also reaching page handlers (e.g. reveal.js overview),
+          // except an open reveal.js slide menu, which Esc should close too.
+          // The menu handles keys only when its keyboard option is on.
+          const menuHandlesEsc = window.Reveal?.getPlugin?.('menu')?.isOpen() &&
+            window.Reveal.getConfig().menu?.keyboard !== false;
+          if (!menuHandlesEsc) {
+            event.stopPropagation();
+          }
+          if (instance.popper.contains(window.document.activeElement)) {
+            // Disabled while refocusing so the focus trigger does not reopen it
+            instance.disable();
+            instance.reference.focus();
+            instance.enable();
+          }
+          dismiss();
+        };
+        const onFocusOut = (event) => {
+          const target = event.relatedTarget;
+          if (target && !instance.reference.contains(target) &&
+              !instance.popper.contains(target)) {
+            dismiss();
+          }
+        };
+        // On the trigger too: a click trigger (code-annotations: select) has no
+        // blur handling. Attached for the instance's lifetime so leaving the
+        // trigger also cancels a show still pending on the trigger delay.
+        instance.reference.addEventListener('focusout', onFocusOut);
+        return {
+          onShow() {
+            window.document.addEventListener('keydown', onKeyDown, true);
+            instance.popper.addEventListener('focusout', onFocusOut);
+          },
+          onHide() {
+            window.document.removeEventListener('keydown', onKeyDown, true);
+            instance.popper.removeEventListener('focusout', onFocusOut);
+          },
+          onDestroy() {
+            instance.reference.removeEventListener('focusout', onFocusOut);
+          },
+        };
+      },
+    };
+    function tippyHover(el, contentFn, onTriggerFn, onUntriggerFn) {
+      const config = {
+        allowHTML: true,
+        maxWidth: 500,
+        delay: 100,
+        arrow: false,
+        appendTo: function(el) {
+            return el.parentElement;
+        },
+        interactive: true,
+        interactiveBorder: 10,
+        theme: 'quarto',
+        placement: 'bottom-start',
+        plugins: [hideOnEscAndFocusOut],
+      };
+      if (contentFn) {
+        config.content = contentFn;
+      }
+      if (onTriggerFn) {
+        config.onTrigger = onTriggerFn;
+      }
+      if (onUntriggerFn) {
+        config.onUntrigger = onUntriggerFn;
+      }
+      window.tippy(el, config); 
+    }
+    const noterefs = window.document.querySelectorAll('a[role="doc-noteref"]');
+    for (var i=0; i<noterefs.length; i++) {
+      const ref = noterefs[i];
+      tippyHover(ref, function() {
+        // use id or data attribute instead here
+        let href = ref.getAttribute('data-footnote-href') || ref.getAttribute('href');
+        try { href = new URL(href).hash; } catch {}
+        const id = href.replace(/^#\/?/, "");
+        const note = window.document.getElementById(id);
+        if (note) {
+          return note.innerHTML;
+        } else {
+          return "";
+        }
+      });
+    }
+    const xrefs = window.document.querySelectorAll('a.quarto-xref');
+    const processXRef = (id, note) => {
+      // Strip column container classes
+      const stripColumnClz = (el) => {
+        el.classList.remove("page-full", "page-columns");
+        if (el.children) {
+          for (const child of el.children) {
+            stripColumnClz(child);
+          }
+        }
+      }
+      stripColumnClz(note)
+      if (id === null || id.startsWith('sec-')) {
+        // Special case sections, only their first couple elements
+        const container = document.createElement("div");
+        if (note.children && note.children.length > 2) {
+          container.appendChild(note.children[0].cloneNode(true));
+          for (let i = 1; i < note.children.length; i++) {
+            const child = note.children[i];
+            if (child.tagName === "P" && child.innerText === "") {
+              continue;
+            } else {
+              container.appendChild(child.cloneNode(true));
+              break;
+            }
+          }
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(container);
+          }
+          return container.innerHTML
+        } else {
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(note);
+          }
+          return note.innerHTML;
+        }
+      } else {
+        // Remove any anchor links if they are present
+        const anchorLink = note.querySelector('a.anchorjs-link');
+        if (anchorLink) {
+          anchorLink.remove();
+        }
+        if (window.Quarto?.typesetMath) {
+          window.Quarto.typesetMath(note);
+        }
+        if (note.classList.contains("callout")) {
+          return note.outerHTML;
+        } else {
+          return note.innerHTML;
+        }
+      }
+    }
+    for (var i=0; i<xrefs.length; i++) {
+      const xref = xrefs[i];
+      tippyHover(xref, undefined, function(instance) {
+        instance.disable();
+        let url = xref.getAttribute('href');
+        let hash = undefined; 
+        if (url.startsWith('#')) {
+          hash = url;
+        } else {
+          try { hash = new URL(url).hash; } catch {}
+        }
+        if (hash) {
+          const id = hash.replace(/^#\/?/, "");
+          const note = window.document.getElementById(id);
+          if (note !== null) {
+            try {
+              const html = processXRef(id, note.cloneNode(true));
+              instance.setContent(html);
+            } finally {
+              instance.enable();
+              instance.show();
+            }
+          } else {
+            // See if we can fetch this
+            fetch(url.split('#')[0])
+            .then(res => res.text())
+            .then(html => {
+              const parser = new DOMParser();
+              const htmlDoc = parser.parseFromString(html, "text/html");
+              const note = htmlDoc.getElementById(id);
+              if (note !== null) {
+                const html = processXRef(id, note);
+                instance.setContent(html);
+              } 
+            }).finally(() => {
+              instance.enable();
+              instance.show();
+            });
+          }
+        } else {
+          // See if we can fetch a full url (with no hash to target)
+          // This is a special case and we should probably do some content thinning / targeting
+          fetch(url)
+          .then(res => res.text())
+          .then(html => {
+            const parser = new DOMParser();
+            const htmlDoc = parser.parseFromString(html, "text/html");
+            const note = htmlDoc.querySelector('main.content');
+            if (note !== null) {
+              // This should only happen for chapter cross references
+              // (since there is no id in the URL)
+              // remove the first header
+              if (note.children.length > 0 && note.children[0].tagName === "HEADER") {
+                note.children[0].remove();
+              }
+              const html = processXRef(null, note);
+              instance.setContent(html);
+            } 
+          }).finally(() => {
+            instance.enable();
+            instance.show();
+          });
+        }
+      }, function(instance) {
+      });
+    }
+        let selectedAnnoteEl;
+        const selectorForAnnotation = ( cell, annotation) => {
+          let cellAttr = 'data-code-cell="' + cell + '"';
+          let lineAttr = 'data-code-annotation="' +  annotation + '"';
+          const selector = 'span[' + cellAttr + '][' + lineAttr + ']';
+          return selector;
+        }
+        const selectCodeLines = (annoteEl) => {
+          const doc = window.document;
+          const targetCell = annoteEl.getAttribute("data-target-cell");
+          const targetAnnotation = annoteEl.getAttribute("data-target-annotation");
+          const annoteSpan = window.document.querySelector(selectorForAnnotation(targetCell, targetAnnotation));
+          const lines = annoteSpan.getAttribute("data-code-lines").split(",");
+          const lineIds = lines.map((line) => {
+            return targetCell + "-" + line;
+          })
+          // Each band is positioned against its own containing block, which is
+          // not the offsetParent of the lines, so place it from client rects.
+          const placeBand = (band, firstEl, lastEl, codeBlock) => {
+            const container = band.offsetParent;
+            if (container === null) {
+              return;
+            }
+            const containerRect = container.getBoundingClientRect();
+            // Reveal.js scales slides with a transform, so convert client
+            // pixels back to the CSS pixels of the container.
+            const scale = containerRect.height / container.offsetHeight || 1;
+            const firstRect = firstEl.getBoundingClientRect();
+            const lastRect = lastEl.getBoundingClientRect();
+            const top = (firstRect.top - containerRect.top) / scale - container.clientTop + container.scrollTop;
+            const height = (lastRect.bottom - firstRect.top) / scale;
+            band.style.top = top - 2 + "px";
+            band.style.height = height + 4 + "px";
+            if (codeBlock) {
+              // Without the copy button wrapper, the containing block is wider
+              // than the code block, so span the code block explicitly.
+              const blockRect = codeBlock.getBoundingClientRect();
+              band.style.left = (blockRect.left - containerRect.left) / scale - container.clientLeft + container.scrollLeft + "px";
+              band.style.width = blockRect.width / scale + "px";
+            }
+          };
+          if (lineIds.length > 0) {
+            const el = window.document.getElementById(lineIds[0]);
+            const lastEl = window.document.getElementById(lineIds[lineIds.length - 1]);
+            const parent = el.parentElement.parentElement;
+            // cook up a div (if necessary) and position it
+            let div = window.document.getElementById("code-annotation-line-highlight");
+            if (div === null) {
+              div = window.document.createElement("div");
+              div.setAttribute("id", "code-annotation-line-highlight");
+              div.style.position = 'absolute';
+              parent.appendChild(div);
+            }
+            placeBand(div, el, lastEl, parent.closest("div.sourceCode") || parent);
+            let gutterDiv = window.document.getElementById("code-annotation-line-highlight-gutter");
+            if (gutterDiv === null) {
+              gutterDiv = window.document.createElement("div");
+              gutterDiv.setAttribute("id", "code-annotation-line-highlight-gutter");
+              gutterDiv.style.position = 'absolute';
+              const codeCell = window.document.getElementById(targetCell);
+              const gutter = codeCell.querySelector('.code-annotation-gutter');
+              gutter.appendChild(gutterDiv);
+            }
+            placeBand(gutterDiv, el, lastEl);
+            selectedAnnoteEl = annoteEl;
+          }
+        };
+        const unselectCodeLines = () => {
+          const elementsIds = ["code-annotation-line-highlight", "code-annotation-line-highlight-gutter"];
+          elementsIds.forEach((elId) => {
+            const div = window.document.getElementById(elId);
+            if (div) {
+              div.remove();
+            }
+          });
+          selectedAnnoteEl = undefined;
+        };
+          // Handle positioning of the toggle
+      window.addEventListener(
+        "resize",
+        throttle(() => {
+          elRect = undefined;
+          if (selectedAnnoteEl) {
+            selectCodeLines(selectedAnnoteEl);
+          }
+        }, 10)
+      );
+      function throttle(fn, ms) {
+      let throttle = false;
+      let timer;
+        return (...args) => {
+          if(!throttle) { // first call gets through
+              fn.apply(this, args);
+              throttle = true;
+          } else { // all the others get throttled
+              if(timer) clearTimeout(timer); // cancel #2
+              timer = setTimeout(() => {
+                fn.apply(this, args);
+                timer = throttle = false;
+              }, ms);
+          }
+        };
+      }
+        // Attach click handler to the DT
+        const annoteDls = window.document.querySelectorAll('dt[data-target-cell]');
+        for (const annoteDlNode of annoteDls) {
+          annoteDlNode.addEventListener('click', (event) => {
+            const clickedEl = event.target;
+            if (clickedEl !== selectedAnnoteEl) {
+              unselectCodeLines();
+              const activeEl = window.document.querySelector('dt[data-target-cell].code-annotation-active');
+              if (activeEl) {
+                activeEl.classList.remove('code-annotation-active');
+              }
+              selectCodeLines(clickedEl);
+              clickedEl.classList.add('code-annotation-active');
+            } else {
+              // Unselect the line
+              unselectCodeLines();
+              clickedEl.classList.remove('code-annotation-active');
+            }
+          });
+        }
+    const findCites = (el) => {
+      const parentEl = el.parentElement;
+      if (parentEl) {
+        const cites = parentEl.dataset.cites;
+        if (cites) {
+          return {
+            el,
+            cites: cites.split(' ')
+          };
+        } else {
+          return findCites(el.parentElement)
+        }
+      } else {
+        return undefined;
+      }
+    };
+    var bibliorefs = window.document.querySelectorAll('a[role="doc-biblioref"]');
+    for (var i=0; i<bibliorefs.length; i++) {
+      const ref = bibliorefs[i];
+      const citeInfo = findCites(ref);
+      if (citeInfo) {
+        tippyHover(citeInfo.el, function() {
+          var popup = window.document.createElement('div');
+          citeInfo.cites.forEach(function(cite) {
+            var citeDiv = window.document.createElement('div');
+            citeDiv.classList.add('hanging-indent');
+            citeDiv.classList.add('csl-entry');
+            var biblioDiv = window.document.getElementById('ref-' + cite);
+            if (biblioDiv) {
+              citeDiv.innerHTML = biblioDiv.innerHTML;
+            }
+            popup.appendChild(citeDiv);
+          });
+          return popup.innerHTML;
+        });
+      }
+    }
+  });
+  </script>
+  <script type="application/javascript">
+  window.quartoScrollableRegionsLabels = {"code":"可滚动的代码","output":"可滚动的输出"};
+  </script>
+<nav class="page-navigation" aria-label="页面">
+  <div class="nav-page nav-page-previous">
+      <a href="../../problems/lob-code-test/eda.html" class="pagination-link" aria-label="数据全貌（EDA）">
+        <i class="bi bi-arrow-left-short"></i> <span class="nav-page-text">数据全貌（EDA）</span>
+      </a>          
+  </div>
+  <div class="nav-page nav-page-next">
+      <a href="../../problems/lob-code-test/part2.html" class="pagination-link" aria-label="Part 2：面试官想要的做法">
+        <span class="nav-page-text">Part 2：面试官想要的做法</span> <i class="bi bi-arrow-right-short"></i>
+      </a>
+  </div>
+</nav>
+</div> <!-- /content -->
+
+
+
+
+<script src="../../site_libs/quarto-html/zenscroll-min.js"></script>
+</body></html>

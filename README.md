@@ -22,7 +22,7 @@ problems/
     results/             测速结果（和机器有关，不在生成网站时重跑）
   topo-sort/           第 2 题：依赖排序（index / followups / engineering，code/ tests/ results/）
   random-subspace/     第 3 题：随机子空间投影（index / followups / engineering，code/ tests/）
-  lob-code-test/       第 4 题：订单簿 code test
+  lob-code-test/       第 4 题：订单簿 code test（index / eda / part1 C++ 重建 / part2 建模，code/ tests/）
   twap/                第 5 题：从匿名成交里识别 TWAP 母单（index / followups / engineering，code/ tests/ results/）
   portfolio-cash/      第 6 题：风险资产与现金（index，code/ tests/）
   two-assets/          第 7 题：两项风险资产（index，code/ tests/）
