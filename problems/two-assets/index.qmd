@@ -13,6 +13,8 @@ import matplotlib.pyplot as plt
 import plotstyle as ps
 import nb
 import twoasset as t
+import mv_linalg as L
+import cpprun
 pct = lambda x, d=1: f"{100 * x:.{d}f}%"
 ```
 
@@ -253,10 +255,156 @@ print(f"验证：ρ = 0.5、w = 2/3 时，两项贡献分别是 {rc[0]:.5f} 和 
 - **$\rho=-1$**：$c=-\sigma_A\sigma_B$，组合标准差变成 $|w\sigma_A-(1-w)\sigma_B|$（方差是完全平方）。取 $w=\frac{\sigma_B}{\sigma_A+\sigma_B}=\frac23$ 时为 0：组合完全无风险，收益 $8\%-2\%\times\frac23\approx6.67\%$。无风险的组合却比 $r_f=2\%$ 多赚 4.67%，这是套利机会，现实中不会长期存在。
 - **$\rho=1$ 且禁止做空**：组合标准差 $=w\sigma_A+(1-w)\sigma_B$，是 $w$ 的一次函数，完全没有分散化效果，最小值在 $w=1$（全买 A），波动率 10%。
 
-## 7 面试时一分钟的回答
+## 7 换个角度：用线性代数把五问一次做完
+
+::: {.callout-tip}
+## 一句话版本
+把两个资产的权重写成一个向量 $w$，期望收益写成向量 $\mu$，风险写成一张 2×2 的表 $\Sigma$（协方差矩阵）。那么组合期望是 $w^\top\mu$，组合方差是 $w^\top\Sigma w$。三种"最优"都是解一个线性方程组：最小方差 $w\propto\Sigma^{-1}\mathbf 1$，最大 Sharpe $w\propto\Sigma^{-1}(\mu-r_f)$，等风险贡献是让 $w_i(\Sigma w)_i$ 相等。资产再多，公式也不变。
+:::
+
+### 7.1 工具箱：向量和矩阵，从零讲起
+
+**向量**就是一列数。权重 $w=\begin{pmatrix}w_A\\w_B\end{pmatrix}$，期望收益 $\mu=\begin{pmatrix}6\%\\8\%\end{pmatrix}$，全是 1 的向量 $\mathbf 1=\begin{pmatrix}1\\1\end{pmatrix}$。$\top$（转置）把一列变成一行。
+
+**内积** $w^\top\mu=w_A\mu_A+w_B\mu_B$：对应位置相乘再相加。所以组合期望就是 $w^\top\mu$，权重之和是 $\mathbf 1^\top w$。
+
+**协方差矩阵** $\Sigma=\begin{pmatrix}\sigma_A^2&c\\c&\sigma_B^2\end{pmatrix}$：对角线是各自的方差，另外两格是协方差 $c=\rho\sigma_A\sigma_B$。本题（$\rho=0$）是 $\begin{pmatrix}0.01&0\\0&0.04\end{pmatrix}$。
+
+**矩阵乘向量** $\Sigma w$：每一行和 $w$ 做内积，得到一个新向量。$(\Sigma w)_A=\sigma_A^2w_A+c\,w_B$ 的意思是"A 这个持仓和整个组合的协方差"，也就是**A 的边际风险**：A 多买一点点，组合方差增加多快（再乘 2）。
+
+**二次型** $w^\top\Sigma w$：先算 $\Sigma w$，再和 $w$ 做内积，
+
+$$
+w^\top\Sigma w=w_A(\sigma_A^2w_A+c\,w_B)+w_B(c\,w_A+\sigma_B^2w_B)=w_A^2\sigma_A^2+w_B^2\sigma_B^2+2w_Aw_Bc,
+$$
+
+正好是第 1 问的方差公式。
+
+**2×2 矩阵求逆**：$\begin{pmatrix}p&q\\r&t\end{pmatrix}^{-1}=\dfrac{1}{pt-qr}\begin{pmatrix}t&-q\\-r&p\end{pmatrix}$（主对角线对调，副对角线变号，除以行列式）。不相关时 $\Sigma$ 是对角阵，逆矩阵就是对角线各取倒数：$\Sigma^{-1}=\begin{pmatrix}100&0\\0&25\end{pmatrix}$。
+
+**两个求导规则**（对向量 $w$ 求导，就是对每个分量分别求偏导，排成一列）：
+
+1. $\dfrac{\partial}{\partial w}(w^\top a)=a$。因为 $w^\top a=w_Aa_A+w_Ba_B$，对 $w_A$ 求导是 $a_A$。
+2. $\dfrac{\partial}{\partial w}(w^\top\Sigma w)=2\Sigma w$。对上面展开式的 $w_A$ 求导：$2\sigma_A^2w_A+2c\,w_B=2(\Sigma w)_A$。
+
+```{python}
+#| output: asis
+Sig0 = L.cov_matrix([t.S_A, t.S_B], [[1, 0], [0, 1]])
+w0 = np.array([0.5, 0.5])
+Sw0 = Sig0 @ w0
+nb.table(["量", "数值（w = (0.5, 0.5)，ρ = 0）"], [
+    ["Σ", f"[[{Sig0[0, 0]:.2f}, {Sig0[0, 1]:.2f}], [{Sig0[1, 0]:.2f}, {Sig0[1, 1]:.2f}]]"],
+    ["wᵀμ（组合期望）", pct(w0 @ np.array([t.MU_A, t.MU_B]), 2)],
+    ["Σw（每个持仓的边际风险）", f"({Sw0[0]:.4f}, {Sw0[1]:.4f})"],
+    ["wᵀΣw（组合方差）", f"{w0 @ Sw0:.4f}，和第 1 节逐项展开的 {float(t.port(0.5)['var']):.4f} 相同"],
+    ["Σ⁻¹（对角线取倒数）", f"[[{L.inv2(Sig0)[0, 0]:.0f}, {L.inv2(Sig0)[0, 1] + 0.0:.0f}], [{L.inv2(Sig0)[1, 0] + 0.0:.0f}, {L.inv2(Sig0)[1, 1]:.0f}]]"]], ["l", "l"])
+```
+
+### 7.2 最小方差：每个资产的边际风险相等
+
+**问题**：在 $\mathbf 1^\top w=1$（全额投资）的条件下，让 $w^\top\Sigma w$ 最小。
+
+**直觉**：如果 A 的边际风险比 B 大，那就把一点点钱从 A 挪到 B，总权重不变、方差下降。所以在最优点，**所有资产的边际风险必须相等**：$\Sigma w=k\,\mathbf 1$（$k$ 是某个常数）。
+
+**解**：$\Sigma w=k\mathbf 1\Rightarrow w=k\,\Sigma^{-1}\mathbf 1$，再用"权重之和为 1"定出 $k$：
+
+$$
+w=\frac{\Sigma^{-1}\mathbf 1}{\mathbf 1^\top\Sigma^{-1}\mathbf 1},\qquad \text{最小方差}=w^\top\Sigma w=\frac{1}{\mathbf 1^\top\Sigma^{-1}\mathbf 1}.
+$$
+
+（严格地说这是拉格朗日乘数法：$\nabla(w^\top\Sigma w)=2\Sigma w$ 必须和约束的梯度 $\mathbf 1$ 平行。）
+
+**代数字**（$\rho=0$）：$\Sigma^{-1}\mathbf 1=(100,\,25)$，加起来 125，所以 $w=(0.8,\,0.2)$，最小方差 $1/125=0.008$，波动率 8.94%，和第 2 节一样。
+
+**$\rho=0.8$ 时**：$c=0.016$，行列式 $0.01\times0.04-0.016^2=0.000144$，
+
+```{python}
+#| output: asis
+rows = []
+for rho in [0.0, 0.8]:
+    Sg = L.cov_matrix([t.S_A, t.S_B], [[1, rho], [rho, 1]])
+    Si = L.inv2(Sg); z = Si @ np.ones(2); wm, vm = L.min_variance(Sg)
+    rows.append([rho, f"[[{Si[0, 0]:.1f}, {Si[0, 1] + 0.0:.1f}], [{Si[1, 0] + 0.0:.1f}, {Si[1, 1]:.1f}]]", f"({z[0]:.1f}, {z[1]:.1f})", f"{z.sum():.1f}",
+                 f"({wm[0]:.4f}, {wm[1]:.4f})", pct(np.sqrt(vm), 2), f"{t.minvar_weight(rho=rho):.4f}"])
+nb.table(["ρ", "Σ⁻¹", "Σ⁻¹1", "1ᵀΣ⁻¹1", "w = Σ⁻¹1 / 1ᵀΣ⁻¹1", "最小波动率", "第 2 节公式给的 w_A"], rows)
+```
+
+（两种情况的最小方差恰好都是 0.008，只是巧合：两者的 $\mathbf 1^\top\Sigma^{-1}\mathbf 1$ 都等于 125。）$\rho=0.8$ 时 $\Sigma^{-1}$ 的副对角线是负数，$\Sigma^{-1}\mathbf 1$ 的第二个分量变成负的：这就是第 6.1 节"要做空 B"的来源。
+
+### 7.3 等风险贡献
+
+每个持仓的风险贡献 $\mathrm{RC}_i=w_i(\Sigma w)_i$ = 仓位 × 边际风险。所有 $\mathrm{RC}_i$ 加起来正好是 $w^\top\Sigma w$（就是二次型的定义）。等风险贡献要求 $\mathrm{RC}_A=\mathrm{RC}_B$：
+
+```{python}
+#| output: asis
+rows = []
+for rho in [0.0, 0.5]:
+    Sg = L.cov_matrix([t.S_A, t.S_B], [[1, rho], [rho, 1]])
+    w = np.array([2 / 3, 1 / 3]); rc = L.risk_contributions(w, Sg)
+    rows.append([rho, f"({(Sg @ w)[0]:.5f}, {(Sg @ w)[1]:.5f})", f"({rc[0]:.5f}, {rc[1]:.5f})", f"{rc.sum():.5f}", f"{w @ Sg @ w:.5f}"])
+nb.table(["ρ", "Σw（边际风险）", "w ∘ Σw（风险贡献）", "贡献之和", "wᵀΣw"], rows)
+```
+
+两项资产时结果和 $\rho$ 无关（第 6.2 节的理由）；三项以上没有闭式解，要用数值方法解 $w_i(\Sigma w)_i=$ 常数。
+
+### 7.4 最大 Sharpe：$w\propto\Sigma^{-1}(\mu-r_f)$
+
+记超额收益向量 $m=\mu-r_f\mathbf 1=(4\%,\,6\%)$。Sharpe $=\dfrac{w^\top m}{\sqrt{w^\top\Sigma w}}$。
+
+**直觉**：最优点上，每个资产"多买一点带来的超额收益"和"多买一点带来的边际风险"之比必须一样，否则就把钱挪到比值高的那个。写出来就是 $m=k\,\Sigma w$，所以 $w\propto\Sigma^{-1}m$。
+
+**为什么是最大值，以及最大是多少**：由柯西-施瓦茨不等式（证明见[第 30 题](../max-sharpe-two/index.qmd)的 4.2 节），任何组合的 Sharpe 都不超过 $\sqrt{m^\top\Sigma^{-1}m}$，取等号当且仅当 $w\propto\Sigma^{-1}m$。
+
+**代数字**：$\Sigma^{-1}m=(100\times4\%,\ 25\times6\%)=(4,\ 1.5)$，归一化得 $w=(8/11,\ 3/11)$；最大 Sharpe $=\sqrt{4\%\times4+6\%\times1.5}=\sqrt{0.25}=0.5$。
+
+**直觉解释 $\Sigma^{-1}$**：不相关时 $\Sigma^{-1}m$ 就是"超额收益 ÷ 方差"，每单位方差能换多少收益；相关时，$\Sigma^{-1}$ 的负的副对角线还会把两个资产"重复"的部分扣掉，避免同一个风险被买两次。
+
+### 7.5 第 5 问：方差相同时
+
+$\Sigma=\sigma^2\begin{pmatrix}1&\rho\\\rho&1\end{pmatrix}$，$\Sigma^{-1}=\dfrac{1}{\sigma^2(1-\rho^2)}\begin{pmatrix}1&-\rho\\-\rho&1\end{pmatrix}$。
+
+- 最小方差：$\Sigma^{-1}\mathbf 1\propto(1-\rho,\ 1-\rho)$，两个分量相等，所以**等权**。
+- 最大 Sharpe：$\Sigma^{-1}m\propto(a-\rho b,\ b-\rho a)$，只有 $a=b$ 时才等权。和第 5 节结论一样，但一行就写完了。
+
+### 7.6 代码：Python 和 C++
+
+```{python}
+#| output: asis
+nb.show_code("code/mv_linalg.py")
+```
+
+```{python}
+#| output: asis
+nb.show_code("code/mv_linalg.cpp")
+```
+
+把本题的数字（$\rho=0$ 和 $\rho=0.8$，$\lambda=3$）喂给 C++，每组输出四行：最小方差权重和方差；最大 Sharpe 权重和最大 Sharpe；均值-方差权重和现金；最大 Sharpe 组合的风险贡献。
+
+```{python}
+exe = cpprun.compile_cpp("code/mv_linalg.cpp")
+for rho in [0.0, 0.8]:
+    Sg = L.cov_matrix([t.S_A, t.S_B], [[1, rho], [rho, 1]])
+    inp = f"2\n{t.MU_A} {t.MU_B}\n" + "\n".join(" ".join(f"{v:.17g}" for v in row) for row in Sg) + f"\n{t.RF} 3\n"
+    print(f"ρ = {rho}:\n" + cpprun.run(exe, inp))
+```
+
+$\rho=0$ 时：最小方差 $(0.8,0.2)$、方差 0.008；最大 Sharpe $(8/11,3/11)$、Sharpe 0.5；$\lambda=3$ 时 A 占 133%、B 占 50%、借 83% 的现金（第 6 题 6.4 节的数字）。测试（`tests/test_mv_linalg.py`）还在 3、5 个资产的随机例子上把公式和数值优化器的结果逐一对照。
+
+**考场上最简洁的写法：**
+
+```python
+import numpy as np
+z = np.linalg.solve(S, np.ones(len(S))); w_minvar = z / z.sum()     # 最小方差
+z = np.linalg.solve(S, mu - rf);         w_tan = z / z.sum()        # 最大 Sharpe
+max_sharpe = np.sqrt((mu - rf) @ z)
+```
+
+## 8 面试时一分钟的回答
 
 ::: {.oneliner}
 组合期望 $w\mu_A+(1-w)\mu_B=8\%-2\%w$，方差 $w^2\sigma_A^2+(1-w)^2\sigma_B^2+2w(1-w)\rho\sigma_A\sigma_B$，不相关时是 $0.01w^2+0.04(1-w)^2$。最小方差：求导得 $w=\frac{\sigma_B^2-c}{\sigma_A^2+\sigma_B^2-2c}=0.8$，波动率 8.94%，比 A 单独还低，这是分散化。等风险贡献：每个持仓的贡献是 $w_i(\Sigma w)_i$，两项资产时交叉项对称约掉，得到 $w\sigma_A=(1-w)\sigma_B$，$w=2/3$，和相关性无关。最大 Sharpe：权重正比于 $\Sigma^{-1}(\mu-r_f)=(4,1.5)$，$w=8/11$，Sharpe 0.5。最小方差只看风险，所以不需要期望收益；Sharpe 是收益比风险，所以需要 $\mu$ 和 $r_f$。方差相同时最小方差一定等权，最大 Sharpe 只有超额收益也相同时才等权。高相关时（$\rho>\sigma_A/\sigma_B$）无约束最小方差要做空 B，禁止做空就落在边界。
 :::
+
+**矩阵写法一句话：** 期望 $w^\top\mu$、方差 $w^\top\Sigma w$；最小方差 $w\propto\Sigma^{-1}\mathbf 1$（边际风险相等），最大 Sharpe $w\propto\Sigma^{-1}(\mu-r_f)$（每单位边际风险的收益相等），最大 Sharpe 值 $\sqrt{m^\top\Sigma^{-1}m}$。
 
 **English version:** "Mean is $8\%-2\%w$ and variance $w^2\sigma_A^2+(1-w)^2\sigma_B^2+2w(1-w)c$. Minimum variance sets the derivative to zero: $w=(\sigma_B^2-c)/(\sigma_A^2+\sigma_B^2-2c)=0.8$, volatility 8.9%, below either asset. Equal risk contribution gives $w\sigma_A=(1-w)\sigma_B$, so $w=2/3$, regardless of correlation for two assets. Max Sharpe is proportional to $\Sigma^{-1}(\mu-r_f)=(4,1.5)$, so $w=8/11$ with Sharpe 0.5 — it needs expected returns and the risk-free rate, minimum variance doesn't."

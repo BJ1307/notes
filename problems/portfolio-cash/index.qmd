@@ -14,6 +14,8 @@ import plotstyle as ps
 import nb
 import alloc as a
 import twoasset as ta
+import mv_linalg as L
+import cpprun
 pct = lambda x, d=1: f"{100 * x:.{d}f}%"
 ```
 
@@ -321,10 +323,93 @@ nb.table(["λ", "买 M 的比例", "A 占总财富", "B 占总财富", "现金�
 
 **一个直接的检验。** 均值-方差下，A、B 的最终持仓也可以一步算出：$\frac1\lambda\Sigma^{-1}(\mu-r_f)$。不相关时 $\Sigma^{-1}$ 就是对角线取倒数，$\Sigma^{-1}(\mu-r_f)=\big(\frac{4\%}{1\%},\ \frac{6\%}{4\%}\big)=(4,\ 1.5)$。$\lambda=3$ 时 A 占 $4/3\approx133\%$、B 占 $1.5/3=50\%$，和上表"两步走"一致。这就是**两基金分离定理**：所有均值-方差投资者都持有同一个风险组合 $M$，只是买多少 $M$、留多少现金因人而异。
 
-## 7 面试时一分钟的回答
+## 7 换个角度：用线性代数做一遍
+
+::: {.callout-tip}
+## 一句话版本
+把"投多少"写成向量 $w$（每个风险资产一个数），剩下的 $1-\mathbf 1^\top w$ 放现金。组合超额收益是 $w^\top m$，方差是 $w^\top\Sigma w$。最大化 $w^\top m-\frac\lambda2w^\top\Sigma w$，求导令为 0 得 $m=\lambda\Sigma w$，所以 $w^*=\frac1\lambda\Sigma^{-1}m$。本题只有一个风险资产，$\Sigma$ 就是一个数 $\sigma^2$，公式退化成 $w^*=\frac{\mu-r_f}{\lambda\sigma^2}$。
+:::
+
+用到的向量、矩阵、二次型、矩阵求逆和两个求导规则，在[第 7 题的 7.1 节工具箱](../two-assets/index.qmd)里从零讲过，这里直接用。
+
+### 7.1 第 1 问：收益、期望、方差
+
+$n$ 个风险资产，收益向量 $R$，期望 $\mu$，协方差矩阵 $\Sigma$。组合收益
+
+$$
+R_p=r_f+w^\top(R-r_f\mathbf 1),\qquad \mathbb E[R_p]-r_f=w^\top m,\qquad \operatorname{Var}(R_p)=w^\top\Sigma w,
+$$
+
+$m=\mu-r_f\mathbf 1$ 是超额收益向量。本题 $n=1$：$m=6\%$，$\Sigma=0.04$，于是 $\mathbb E[R_p]-r_f=6\%\,w$，$\operatorname{Var}=0.04\,w^2$，和第 1 节一样。
+
+### 7.2 第 2 问：为什么 Sharpe 定不了仓位（一行证明）
+
+$$
+\mathrm{SR}(w)=\frac{w^\top m}{\sqrt{w^\top\Sigma w}},\qquad \mathrm{SR}(c\,w)=\frac{c\,w^\top m}{\sqrt{c^2\,w^\top\Sigma w}}=\mathrm{SR}(w)\quad(c>0).
+$$
+
+把整个风险仓位放大 $c$ 倍，分子乘 $c$，分母也乘 $c$，Sharpe 不变。Sharpe 只决定**方向**（买哪些风险资产、按什么比例），决定不了**大小**（总共买多少）。一个资产时，方向只有"买"一种，所以所有 $w>0$ 的 Sharpe 都是 0.3。
+
+### 7.3 第 3 问：均值-方差效用
+
+$$
+U(w)=r_f+w^\top m-\frac\lambda2\,w^\top\Sigma w .
+$$
+
+用两个求导规则：$\nabla U=m-\lambda\Sigma w$。令它为 0：
+
+$$
+\boxed{w^*=\frac1\lambda\,\Sigma^{-1}m}
+$$
+
+它是最大值而不是最小值：二阶导数（海森矩阵）是 $-\lambda\Sigma$，$\Sigma$ 正定，所以 $U$ 是开口向下的"碗"，驻点就是最高点。
+
+**直觉**：$\Sigma^{-1}m$ 是"每单位风险能换多少收益"（一个资产时就是 $m/\sigma^2=1.5$），$\frac1\lambda$ 是"你愿意承担多少风险"。前者由市场决定，后者由你自己决定，两者相乘就是仓位。
+
+### 7.4 第 4、5 问：期限
+
+$T$ 年各年独立、损益相加：总超额收益 $T\,w^\top m$，总方差 $T\,w^\top\Sigma w$。相当于把 $m$ 换成 $Tm$、$\Sigma$ 换成 $T\Sigma$：
+
+$$
+w^*_T=\frac1\lambda(T\Sigma)^{-1}(Tm)=\frac1\lambda\Sigma^{-1}m=w^* .
+$$
+
+$T$ 在逆矩阵里变成 $\frac1T$，和外面的 $T$ 抵消，仓位不变。Sharpe 是 $\frac{T\,w^\top m}{\sqrt{T\,w^\top\Sigma w}}=\sqrt T\cdot\mathrm{SR}$，随 $\sqrt T$ 增长。
+
+### 7.5 第 6.4 节：A、B 加现金，一步算完
+
+$m=(4\%,\,6\%)$，$\Sigma=\begin{pmatrix}0.01&0\\0&0.04\end{pmatrix}$，$\Sigma^{-1}m=(4,\,1.5)$：
+
+```{python}
+#| output: asis
+mu2 = np.array([ta.MU_A, ta.MU_B]); Sg = L.cov_matrix([ta.S_A, ta.S_B], np.eye(2))
+rows = []
+for lam in [3, 6]:
+    w, cash = L.mean_variance(mu2, Sg, a.RF, lam)
+    wt, z, best = L.tangency(mu2, Sg, a.RF)
+    rows.append([lam, f"({w[0]:.4f}, {w[1]:.4f})", pct(cash), f"{w.sum():.4f} × ({wt[0]:.4f}, {wt[1]:.4f})"])
+nb.table(["λ", "w* = Σ⁻¹m / λ（A, B）", "现金 1 − 1ᵀw*", "= 买 M 的总量 × M 内部的比例"], rows)
+```
+
+最后一列就是**两基金分离**：$w^*=\frac1\lambda\Sigma^{-1}m=\underbrace{\tfrac{\mathbf 1^\top\Sigma^{-1}m}{\lambda}}_{\text{买多少 }M}\times\underbrace{\tfrac{\Sigma^{-1}m}{\mathbf 1^\top\Sigma^{-1}m}}_{M\text{ 内部的比例}}$。每个人持有的风险组合 $M$ 都一样（方向由市场决定），只是买多少因 $\lambda$ 而异。
+
+### 7.6 代码
+
+线性代数的 Python 和 C++ 代码在第 7 题（`../two-assets/code/mv_linalg.py` 和 `mv_linalg.cpp`，那一页有完整的逐行注释）。拿本题一个资产的情形跑一遍 C++（输入 $n=1$，$\mu=8\%$，$\Sigma=0.04$，$r_f=2\%$，$\lambda=3$）：
+
+```{python}
+exe = cpprun.compile_cpp("../two-assets/code/mv_linalg.cpp")
+print(cpprun.run(exe, "1\n0.08\n0.04\n0.02 3\n"))
+```
+
+第三行就是 $w^*=0.5$、现金 0.5（第 3 问 $\lambda=3$ 的答案）。前两行只有一个资产时没有意义（全额投资只能是 100%），第四行是这个组合的方差 0.04。
+
+## 8 面试时一分钟的回答
 
 ::: {.oneliner}
 组合收益 $R_p=r_f+w(R_M-r_f)$，所以期望是 $2\%+6\%w$，方差 $w^2\sigma^2$，标准差 $20\%w$，全都和 $w$ 成正比。Sharpe 等于 $6\%w/20\%w=0.3$，$w$ 约掉了，所以甲和乙 Sharpe 相同，只看 Sharpe 定不出仓位，它只决定买哪个风险组合。仓位要靠风险偏好：最大化 $\mathbb E-\frac\lambda2\operatorname{Var}$，求导得 $w^*=(\mu-r_f)/(\lambda\sigma^2)=1.5/\lambda$，$\lambda=3$ 投一半，$\lambda=6$ 投四分之一；$\lambda$ 是每单位方差要求的收益补偿。期限变成 $T$ 年、各年损益相加时，期望和方差都乘 $T$，标准差乘 $\sqrt T$，Sharpe 乘 $\sqrt T$；但目标函数整体乘 $T$，最优仓位不变。长期 Sharpe 变大只是加总口径的结果，仓位只有在风险偏好本身变了的时候才会变。
 :::
+
+**矩阵写法一句话：** 超额收益 $w^\top m$、方差 $w^\top\Sigma w$；Sharpe 对 $w$ 是零次齐次的（放大仓位不变），所以定不了大小；最大化 $w^\top m-\frac\lambda2w^\top\Sigma w$ 得 $w^*=\frac1\lambda\Sigma^{-1}m$，一个资产时就是 $\frac{\mu-r_f}{\lambda\sigma^2}$；$T$ 年时 $m,\Sigma$ 同乘 $T$，仓位不变。
 
 **English version:** "Portfolio return is $r_f+w(R_M-r_f)$, so mean, excess mean and volatility are all linear in $w$ and the Sharpe ratio is $0.06/0.20=0.3$ for any $w>0$ — Sharpe picks the risky portfolio, not the position size. Maximizing mean minus $\frac{\lambda}{2}$ variance gives $w^*=(\mu-r_f)/(\lambda\sigma^2)=1.5/\lambda$, i.e. 50% for $\lambda=3$ and 25% for $\lambda=6$. Over $T$ independent years the mean and variance both scale with $T$, so Sharpe grows like $\sqrt T$ but the optimal weight is unchanged."

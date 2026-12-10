@@ -25,7 +25,7 @@ problems/
   lob-code-test/       第 4 题：订单簿 code test（index / eda / part1 C++ 重建 / part2 建模，code/ tests/）
   twap/                第 5 题：从匿名成交里识别 TWAP 母单（index / followups / engineering，code/ tests/ results/）
   portfolio-cash/      第 6 题：风险资产与现金（index，code/ tests/）
-  two-assets/          第 7 题：两项风险资产（index，code/ tests/）
+  two-assets/          第 7 题：两项风险资产（index，code/ tests/；mv_linalg 是第 6、7 题的线性代数写法）
   autocorr-regression/ 第 8 题：自相关下的样本方差（index）与反向回归（reverse），code/ tests/
   interaction-attenuation/ 第 9 题：交互项、显著性、检验与衰减偏差（index，code/ tests/）
   islands/             第 10 题：岛屿与飞地（index；code/ 里 Python 金标准和 C++，tests/ results/）
@@ -43,6 +43,7 @@ problems/
   twitter-signal/      第 22 题：把推特帖子变成收益信号（index，code/ tests/）
   market-industry-beta/ 第 23 题：估计市场 beta 和行业 beta（index，code/ tests/）
   r2-vs-profit/        第 24 题：为什么 R² 更高的模型赚得更少（index，code/ tests/）
+  max-sharpe-two/      第 30 题：两个已知 Sharpe 的资产，组合的最大 Sharpe（index，code/ tests/）
 docs/                  生成好的网站（不要手改）
 _freeze/               代码块的运行结果缓存（不要手改）
 ```
@@ -54,7 +55,7 @@ _freeze/               代码块的运行结果缓存（不要手改）
 | Headlands · on-site | 1 均匀重采样，2 依赖排序，14 主观题，15 改参数后回测变好，16 15 分钟 alpha 交易多少，17 主观题（交易 vs AI；改 Python），18 数逆序对，19 最近 k 个数的方差，20 丢了登机牌的乘客，21 用成交量构造 alpha，22 推特帖子变成收益信号，23 市场 beta 和行业 beta，24 R² 更高为什么赚得更少 |
 | Headlands · 第一轮 | 3 随机子空间投影 |
 | Three Red Partners | 4 订单簿 code test，5 TWAP 母单识别 |
-| Arrowstreet · on-site | 6 风险资产与现金，7 两项风险资产，8 自相关与反向回归，9 交互项与衰减偏差 |
+| Arrowstreet · on-site | 6 风险资产与现金，7 两项风险资产，8 自相关与反向回归，9 交互项与衰减偏差，30 两个 Sharpe 组合的最大 Sharpe |
 | HRT · 第一轮 | 10 岛屿与飞地，11 骰子游戏，12 判断正方形，13 交换恢复 a² = b |
 
 第 10–13 题的 Python 以练习 notebook 里的代码为金标准（原样保留函数体），C++ 一一对应；测试会编译 C++，在随机输入上和 Python、以及独立的暴力解逐项比较。
