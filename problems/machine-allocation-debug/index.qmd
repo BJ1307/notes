@@ -1,0 +1,954 @@
+---
+title: "C++ 调试题：把任务分配给最少的机器（重构的原题代码库）"
+subtitle: "Headlands 现场第一轮：给一个写好但有错误的单文件 C++ 程序，修好它并自己加测试。按朋友的口述把整个代码库重构出来，逐句讲解；然后一处一处地修，每修一处都真的编译、运行，看到的现象和他在面试里遇到的一样（包括那个\".a 能读、.b 报 buffer overflow\"）。C++ 为主，Python 对照，工具从零讲起"
+categories: [Headlands, on-site]
+---
+
+```{python}
+#| include: false
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+from matplotlib.patches import Rectangle
+import plotstyle as ps
+import nb
+import cpprun
+import machines as M
+import stages as S
+
+FIXED = cpprun.compile_cpp("code/fixed.cpp")
+VAR = cpprun.compile_cpp("code/variants.cpp")
+
+
+def block(text, lang=""):
+    """把一段文字原样打印成代码块。"""
+    print(f"```{lang}\n{text.rstrip()}\n```\n")
+
+
+def snip(start, end, path="code/original.cpp", extra=0):
+    """打印文件里从包含 start 的那一行到包含 end 的那一行（含，再多 extra 行），标上行号范围。"""
+    lines = Path(path).read_text(encoding="utf-8").splitlines()
+    i = next(k for k, ln in enumerate(lines) if start in ln)
+    j = next(k for k in range(i, len(lines)) if end in lines[k]) + extra
+    print(f'```{{.cpp filename="{Path(path).name}，第 {i + 1}–{j + 1} 行"}}\n' + "\n".join(lines[i:j + 1]) + "\n```\n")
+
+
+def run_cpp(code, flags=("-std=c++17", "-O0", "-g"), stdin=""):
+    """编译并运行一小段演示用的 C++，返回编译错误或者程序输出。"""
+    d = Path(tempfile.mkdtemp())
+    (d / "demo.cpp").write_text(code, encoding="utf-8")
+    c = subprocess.run(["g++", *flags, str(d / "demo.cpp"), "-o", str(d / "demo")], capture_output=True, text=True)
+    if c.returncode:
+        return "编译失败：\n" + c.stderr
+    r = subprocess.run([str(d / "demo")], input=stdin, capture_output=True, text=True,
+                       env=dict(os.environ, ASAN_OPTIONS="detect_leaks=0"))
+    return r.stdout + r.stderr
+
+
+def feed(mode, jobs):
+    return f"{mode}\n{len(jobs)}\n" + "".join(f"{j.id} {j.start} {j.duration}\n" for j in jobs)
+
+
+def show_fix(k):
+    """第 k 个修复（从 1 数）：改之前、改之后。"""
+    for old, new in S.FIXES[k - 1][2]:
+        print("改之前：\n"); block(old, "cpp")
+        print("改之后：\n"); block(new, "cpp")
+
+
+def line_of(src, needle):
+    return 1 + next(i for i, ln in enumerate(src.splitlines()) if needle in ln)
+
+
+EXAMPLE = [(0, 0, 5), (1, 2, 5), (2, 5, 3)]
+TESTS = {
+    "题面例子": EXAMPLE,
+    "首尾相接再重叠": [(0, 0, 3), (1, 3, 5), (2, 4, 1)],
+    "两台机器同时空闲": [(0, 0, 5), (1, 1, 4), (2, 5, 1), (3, 5, 1)],
+    "输入没排序": [(0, 10, 1), (1, 0, 1)],
+}
+STAGE = {k: S.build_and_run(S.stage_source(k)) for k in range(7)}
+GRID = {}
+for k in range(2, 7):
+    for name, tr in TESTS.items():
+        GRID[(k, name)] = S.parse_output(S.build_and_run(S.with_jobs(S.stage_source(k), tr), sanitize=False)["stdout"])
+
+
+def verdict(name, k):
+    jobs = M.jobs_from(TESTS[name])
+    pairs, tot = GRID[(k, name)]
+    used = len({m for _, m in pairs})
+    ok = M.validate(jobs, dict(pairs))
+    opt = M.max_overlap(jobs)
+    if ok and used == opt and tot == opt:
+        return "对"
+    bits = []
+    if not ok:
+        bits.append("有机器同时跑两个任务")
+    elif used != opt:
+        bits.append(f"实际用了 {used} 台（最少 {opt}）")
+    if tot != used:
+        bits.append(f"打印 {tot} 台")
+    return "错：" + "，".join(bits)
+```
+
+## 0 题目
+
+这是朋友在 Headlands 现场面试第一轮遇到的题。下面的题面是按他的口述重构的，他没有拿到题目原文。
+
+> **题面（重构）**：面试官给你一个已经写好的单文件 C++ 程序，里面有几个类和几个函数。程序要做的事是：输入一组任务 `std::vector<Job>`，每个任务有编号、开始时间、持续时间；开始时间是固定的，任务必须在这个时刻开始、连续跑完。一台机器同一时刻只能跑一个任务。把每个任务分配给一台机器，**用的机器尽量少**；打印每个任务分到了哪台机器，以及一共用了几台。
+>
+> 例子：三个任务 (开始, 持续) = (0, 5)、(2, 5)、(5, 3)。前两个重叠，要两台；第三个在时刻 5 开始，正好是第一个结束的时刻，可以接着用第一台。一共 2 台。
+>
+> 这个程序有编译错误、运行时错误和逻辑错误。把它修好，并且自己加测试用例来验证。面试官说不要求一定做完，主要看你能推进到哪里。
+>
+> **English:** You are given an existing single-file C++ program with several classes and functions. It takes a `std::vector<Job>`; each job has an ID, a fixed start time and a duration. A machine can run only one job at a time. Assign every job to a machine using as few machines as possible, and print each job's machine and the total number of machines. Example: jobs (0, 5), (2, 5), (5, 3) need two machines — the third job can reuse the first machine at time 5. The program has compile-time, run-time and logic errors. Fix it and add your own test cases.
+
+**答案的核心**：按开始时间处理任务；用一个有序集合 `std::set` 存"每台机器下一次空闲的时刻"，集合最前面就是最早空闲的机器。它来得及（空闲时刻 ≤ 任务开始）就复用它，否则新开一台。这样用的机器数等于"同一时刻最多有几个任务在跑"，不可能更少。修程序时要修的是：比较规则、空集合、机器计数、旧状态没删、比较规则漏了机器编号，可能还有输入顺序。
+
+### 0.1 能重构出多少
+
+我把那段对话从头到尾读了一遍（朋友的口述转录、后来补问的回答、之前对这道题的整理），每一条信息都标了来源。结论是：**题意、算法、程序结构和朋友修过的四个错误可以完整重构；第五个错误根据他的补充回答高度可信；源代码的逐行原文重构不了。**
+
+| 内容 | 依据 | 把握 |
+|:---|:---|:---|
+| 题目要做什么：任务有编号、开始、持续时间，机器最少，打印分配和总数 | 朋友原话 | 完整 |
+| 题面例子 (0,5)、(2,5)、(5,3) → 2 台，第三个复用第一台 | 朋友原话 | 完整 |
+| 端点规则：结束时刻 = 下一个开始时刻可以接上，任务占用 $[s, s+d)$ | 由例子推出 | 确定 |
+| 程序形式：单个 .cpp 文件，有 Job 类、机器类、机器状态类，几个函数 | 朋友原话 | 结构确定；类名、函数怎么拆是我补的 |
+| 输入 `vector<Job>`，输出每个任务的机器和总数 | 朋友原话 | 确定 |
+| 机器状态放在 `std::set` 里，按下次空闲时间排序，最前面就是最早空闲的机器；空闲的机器也留在集合里 | 朋友原话 + 补问 | 确定 |
+| 核心判断：最早空闲机器的空闲时间 > 任务开始 → 新开；否则复用（一个 if/else） | 朋友原话 | 确定 |
+| 错误 1：机器状态没有比较规则，编译不过 | 朋友原话 | 确定 |
+| 错误 2：集合为空时还去读第一个元素；运行时报"buffer overflow"之类，`if` 里读 `.a` 没事，`else` 后第一行读 `.b` 出错 | 朋友原话 | 确定；**本页在 GCC + AddressSanitizer 下完全复现了这个现象**（第 5.2 节） |
+| 错误 3：打印的机器总数是错的（好像是 0），改成打印 `set.size()` | 朋友原话 + 补问 | 确定 |
+| 错误 4：复用机器时只插入新状态，没删旧状态，要加 `erase` | 朋友原话 | 确定 |
+| 错误 5：他写的比较规则只比下次空闲时间 → 两台机器同时空闲时 set 只留一台 | "只比时间"是补问确认的；后果是推出来的 | 高度可信，能解释他"改完后自己加的测试还是不过" |
+| 错误 6：输入的任务没按开始时间排序 | 没问到 | 不确定，按"可能有"处理 |
+| 原代码逐行的样子、变量名、一共几处错误、他最后失败的那组测试 | 没有材料 | 重构不了 |
+
+第 2 行到第 11 行加起来，就是这道题"考什么、程序长什么样、错在哪"的全部骨架，这部分我估计还原了九成以上；逐行代码只能写一个**和描述完全一致的模拟版**，不能说是原文。
+
+有一条线索帮我们多还原了一点：朋友记得的现象"`.a` 能读、`.b` 报 buffer overflow"，在 GCC 的标准库加 AddressSanitizer 下，只有当**下次空闲时间这个字段排在前面、机器字段排在后面**时才会出现（第 5.2 节解释原因）。所以重构文件里 `MachineState` 的两个字段就按这个顺序写。
+
+### 0.2 这一页怎么用
+
+1. 先看第 2 节的工具箱，把 C++ 的 `struct/class`、引用、`std::set`、比较器、迭代器、未定义行为、查错工具补齐。
+2. 第 4 节是重构出来的"面试原文件"，逐段讲解。**练习时建议先只看第 4.1 节的完整文件，自己找错、自己修，再往下看。**
+3. 第 5 节按朋友修的顺序一处一处地修，每一步都在页面里真的编译、运行，看到的输出就是面试时屏幕上会出现的东西。
+4. 第 6 节证明算法为什么对，第 7、8 节是自己加测试的方法和所有变体，后面是完整代码、考场版和追问。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 每来一个任务，只看"最早空闲的那台机器"
+- 把任务按开始时间排好，一个一个处理。
+- 手里有若干台机器，每台记一个数：它下一次什么时候空出来。
+- 新任务在时刻 $s$ 开始。看所有机器里**最早空出来的那台**：如果它在 $s$ 之前（或正好在 $s$）空出来，就让它接这个任务；如果连它都要到 $s$ 之后才空，那别的机器更不行，只能新开一台。
+- 要快速找到"最早空闲的机器"，就把机器按空闲时刻排好放进一个有序集合，第一个元素就是它。接完任务后，这台机器的空闲时刻变了，要把**旧记录删掉、新记录放进去**。
+- 为什么这样最少：每次被迫新开第 $k$ 台机器，都说明此刻已经有 $k-1$ 个任务正在跑、再加上这个就是 $k$ 个同时在跑，任何方案都至少要 $k$ 台。
+:::
+
+## 2 工具箱：C++ 和 Python 里用到的东西，从零讲起
+
+这道题考的不是算法难度（算法是经典的"区间划分"），而是**能不能看懂一段陌生的 C++、知道每个容器的规则、出错时知道往哪里查**。下面把题目里出现的每一样东西都从头讲一遍。
+
+### 2.1 编译、运行，和三种错误
+
+C++ 程序要先**编译**（compile）：编译器 `g++` 把源代码翻译成机器能执行的文件。命令长这样：
+
+```bash
+g++ -std=c++17 -Wall -Wextra -g job_allocator.cpp -o job_allocator   # 编译
+./job_allocator                                                      # 运行
+```
+
+- `-std=c++17`：按 C++17 标准编译（结构化绑定、`std::int64_t` 等都要求 C++11/17）。
+- `-Wall -Wextra`：打开大部分警告。警告不会让编译失败，但常常指向真正的错误。
+- `-g`：保留调试信息，出错时能报出是源代码第几行。
+- `-o 名字`：输出的可执行文件叫什么。
+
+面试时会遇到三种错误，处理方法完全不同：
+
+| 错误 | 什么时候出现 | 例子 | 怎么查 |
+|:---|:---|:---|:---|
+| 编译错误 | 编译时，程序根本生成不了 | 容器需要比较两个元素，但类型没定义 `<` | 读编译器的报错，找"required from here"指向的自己文件的那一行 |
+| 运行时错误 | 运行到某一行时崩溃或被检查工具拦下 | 读了一个不存在的元素 | 用 AddressSanitizer / 调试模式定位到行，再顺着逻辑往前推"这里本该有什么" |
+| 逻辑错误 | 程序正常结束，但答案不对 | 忘了删旧状态，机器数多算 | 自己构造小测试，手算预期结果，逐步打印程序的状态对照 |
+
+### 2.2 变量、类型、引用、`const`、`auto`
+
+```cpp
+int a = 3;                 // int：整数，一般 32 位，最大约 21 亿
+std::int64_t t = 5;        // 64 位整数，最大约 9.2e18；时间相加时不容易溢出（要 #include <cstdint>）
+using Time = std::int64_t; // 起个别名，之后写 Time 就等于写 std::int64_t
+
+int& r = a;                // 引用：r 是 a 的另一个名字，改 r 就是改 a，不复制
+const int& cr = a;         // const 引用：只能读不能改；函数参数常这样写，既不复制又保证不被改
+auto x = a;                // auto：让编译器推断类型。这里 x 是 int 的一份复制
+auto& y = a;               // y 是 a 的引用
+```
+
+**引用不拥有它指向的东西。**如果原来那个东西被删掉了，引用还在，但再用它就是错的（"悬空引用"，第 2.7 节）。题目里的 `const MachineState& next_free_machine = *it;` 就是一个引用，它的问题在第 5.2 节和第 5.4 节都会出现。
+
+### 2.3 `struct`、`class`、构造函数、成员函数
+
+```cpp
+struct Machine {           // struct：把几个字段打包成一个新类型；成员默认 public（外面能直接访问）
+    int id;
+};
+Machine m{3};              // 用大括号按顺序给字段赋值（"聚合初始化"），m.id == 3
+
+class Job {                // class 和 struct 几乎一样，只是成员默认 private（外面不能直接访问）
+public:                    // 下面这些外面能用
+    Job(int id, Time start, Time duration)              // 构造函数：创建对象时调用，名字和类名相同
+        : id_(id), start_(start), duration_(duration) {} // 冒号后面是"初始化列表"，把参数存进成员
+    Time start() const { return start_; }               // 成员函数；末尾的 const 表示它不改对象
+private:                   // 下面这些只有类自己的函数能用
+    int id_;
+    Time start_;
+    Time duration_;
+};
+Job j(0, 2, 5);            // 调用构造函数
+j.start();                 // 用 . 调用成员函数，得到 2
+```
+
+指针或迭代器指向一个对象时，用 `->` 访问成员：`it->machine` 等于 `(*it).machine`。
+
+### 2.4 `std::vector`：可变长数组
+
+```cpp
+#include <vector>
+std::vector<Job> jobs;                 // 空数组，元素类型是 Job
+jobs.push_back(Job(0, 0, 5));          // 末尾加一个（先构造，再放进去）
+jobs.emplace_back(1, 2, 5);            // 末尾直接构造一个 Job(1, 2, 5)，少一次复制
+jobs.size();                           // 元素个数（类型是 std::size_t，无符号整数）
+jobs[0].start();                       // 下标访问，不检查越界
+for (const Job& job : jobs) { ... }    // 范围 for：依次取出每个元素；const& 表示只读、不复制
+std::vector<Job> copy = jobs;          // 复制整个数组
+```
+
+### 2.5 `std::set`：有序、不重复的集合（这道题的核心）
+
+朋友说他原来不知道"set 还能排序"，因为 Python 的 `set` 是无序的。C++ 的 `std::set` 完全不同：
+
+- **永远按顺序存放**：底层是一棵红黑树（一种自动保持平衡的二叉搜索树），插入、删除、查找都是 $O(\log n)$，从 `begin()` 遍历到 `end()` 就是从小到大。
+- **"小"是什么意思由比较规则决定**：默认用元素类型的 `<`。自己定义的类型（比如 `MachineState`）没有 `<`，就必须自己写，否则编译不过（错误 1）。
+- **不存重复元素，而"重复"也由比较规则决定**：两个元素 `a`、`b`，如果 `a < b` 不成立、`b < a` 也不成立，set 就认为它们"等价"，只留一个。**它不会去检查其他字段是否相同。**（错误 5 就出在这里。）
+- **元素不能原地修改**：集合里的元素是只读的（改了会破坏顺序）。要"更新"一个元素，只能先删掉旧的、再插入新的（错误 4）。
+
+常用操作：
+
+| 写法 | 作用 | 注意 |
+|:---|:---|:---|
+| `s.insert(x)` | 插入 | 返回 `pair<迭代器, bool>`；`.second` 为 `false` 表示已有等价元素，**什么也没做，也不报错** |
+| `s.begin()` | 指向最小元素的迭代器 | 集合为空时 `begin() == end()`，**不能解引用** |
+| `s.end()` | "最后一个元素的后面"，不指向任何元素 | 永远不能解引用 |
+| `*it`、`it->字段` | 取迭代器指向的元素 | 只读 |
+| `s.erase(it)` | 删掉迭代器指向的那个元素 | 只有 `it` 本身失效，其他迭代器、引用不受影响 |
+| `s.erase(x)` | 删掉所有和 `x` 等价的元素，返回删了几个 | 对 set 最多删 1 个；对 multiset 可能删很多 |
+| `s.find(x)` | 找一个和 `x` 等价的元素，找不到返回 `end()` | |
+| `s.size()`、`s.empty()` | 元素个数、是否为空 | |
+
+下面这段程序把这些规则都跑一遍。`std::pair` 自带"先比第一项、再比第二项"的 `<`，所以 `set<pair<...>>` 不用自己写比较规则：
+
+```{python}
+demo = r'''
+#include <cstdio>
+#include <set>
+#include <utility>
+int main() {
+    std::set<std::pair<long long, int>> s;              // (空闲时刻, 机器编号)
+    auto r1 = s.insert({5, 0});
+    auto r2 = s.insert({7, 1});
+    auto r3 = s.insert({5, 0});                         // 和第一个完全一样
+    auto r4 = s.insert({5, 2});                         // 时刻一样、编号不同
+    std::printf("insert 返回的 bool: %d %d %d %d\n", r1.second, r2.second, r3.second, r4.second);
+    std::printf("size = %zu, 从 begin 到 end 依次是:", s.size());
+    for (const auto& p : s) std::printf(" (%lld,%d)", p.first, p.second);
+    std::printf("\nbegin 是 (%lld,%d)\n", s.begin()->first, s.begin()->second);
+    s.erase(s.begin());                                 // 删掉最小的
+    std::printf("erase(begin()) 以后 begin 是 (%lld,%d), size = %zu\n", s.begin()->first, s.begin()->second, s.size());
+    std::printf("empty: %d; find((7,1)) 找到了吗: %d\n", s.empty(), s.find({7, 1}) != s.end());
+}
+'''
+print(run_cpp(demo))
+```
+
+### 2.6 比较规则（比较器）和"严格弱序"
+
+给自己的类型写比较规则有三种常见写法，效果一样：
+
+```cpp
+// (a) 在类外面写一个 operator<（本题重构文件用这种）
+bool operator<(const MachineState& a, const MachineState& b) {
+    if (a.next_free_time != b.next_free_time) return a.next_free_time < b.next_free_time;
+    return a.machine.id < b.machine.id;
+}
+// (b) 写成成员函数
+struct MachineState { ...; bool operator<(const MachineState& o) const { ... } };
+// (c) 单独写一个"函数对象"，作为 set 的第二个模板参数
+struct ByTime { bool operator()(const State& a, const State& b) const { return a.t < b.t; } };
+std::set<State, ByTime> s;
+```
+
+技巧：`std::tie(a.next_free_time, a.machine.id) < std::tie(b.next_free_time, b.machine.id)` 一行就能写出"先比时间、再比编号"（`std::tie` 在 `<tuple>` 里，把几个变量临时打包成一个可以逐项比较的元组）。
+
+比较规则必须满足**严格弱序**（strict weak ordering），否则 set 的行为没有定义：
+
+1. 自己不小于自己：`a < a` 永远是 `false`（所以**绝不能用 `<=`**，`a <= a` 是 `true`）；
+2. `a < b` 成立时，`b < a` 不成立；
+3. 能传递：`a < b`、`b < c` 就有 `a < c`；
+4. "等价"也能传递。
+
+满足这些条件时，标准库按 `!(a < b) && !(b < a)` 判断等价——注意它**不看 `==`，也不看比较规则没提到的字段**。只比时间的比较规则本身是合法的严格弱序，问题在于它把"两台不同的机器、同一时刻空闲"判成了等价：
+
+```{python}
+print(cpprun.run(VAR, "erase_demo"))
+```
+
+前两行是 `multiset` 的两种删除，第 2.9 节再讲。第三行就是错误 5 的全部机制：第二台机器的状态插不进去，`insert` 安静地返回 `false`。
+
+### 2.7 迭代器、`end()`、失效和悬空引用
+
+**迭代器**（iterator）是"指向容器里某个位置"的对象，用法像指针：`*it` 取元素，`it->x` 取元素的字段，`++it` 走到下一个。`s.begin()` 指向第一个元素；`s.end()` 指向"最后一个元素的后面"，那里**没有元素**，所以集合为空时 `begin()` 就等于 `end()`。
+
+对一个不指向元素的迭代器做 `*it`，C++ 标准说这是**未定义行为**：标准对结果不作任何规定，可能崩溃，可能读到一个看起来正常的数，下次编译换个选项结果又不一样。
+
+**失效**：`set::erase(it)` 以后，`it` 和所有指向那个被删元素的引用都失效了（那块内存已经还给系统）；其他元素的迭代器、引用都不受影响。`insert` 不会让任何已有的迭代器失效。所以下面两种写法，一个对、一个错：
+
+```cpp
+const MachineState& m = *states.begin();
+Machine machine = m.machine;      // 先复制出来
+states.erase(states.begin());     // 再删：之后不再用 m，没问题
+
+states.erase(states.begin());     // 先删
+Machine machine = m.machine;      // 再读 m：m 指向的节点已经释放，未定义行为（第 5.4 节演示）
+```
+
+### 2.8 未定义行为和查错工具
+
+未定义行为最麻烦的地方是"**看起来能用**"。朋友卡住的正是这一点：同一个对象 `.a` 读出来没报错，他就以为对象是有效的，一直在想为什么 `.b` 不行。其实两次读都是错的，只是第一次碰巧读到了一块合法的内存。
+
+三个工具能把未定义行为变成清楚的报错：
+
+| 工具 | 怎么打开 | 能抓到什么 |
+|:---|:---|:---|
+| AddressSanitizer（ASan） | 编译加 `-fsanitize=address -fno-omit-frame-pointer -g` | 越界读写（堆、栈、全局）、释放后再用、重复释放；报出源代码行号 |
+| UndefinedBehaviorSanitizer（UBSan） | 加 `-fsanitize=undefined` | 有符号整数溢出、除以零、空指针成员访问等 |
+| libstdc++ 调试模式 | 加 `-D_GLIBCXX_DEBUG`（只适用于 GCC 的标准库） | 解引用 `end()`、用失效的迭代器、给算法传没排好序的区间等标准库用法错误 |
+
+ASan 只能看到"读的地址是不是落在合法的内存里"，看不到"你读的是不是一个真实的元素"。所以如果越界读恰好读到了别的合法内存，ASan 不会报：GCC 的缺陷报告 91878 就是"解引用空 set 的 `begin()`，ASan 没报错，程序打印 0"，维护者的回复是这种情况应该用 `-D_GLIBCXX_DEBUG`。这正是朋友遇到的"`.a` 没事"的原因（第 5.2 节）。
+
+此外，调试器 `gdb` 也常用：`gdb ./prog`，`run` 运行，崩溃后 `bt` 打印调用栈，`print 变量` 看值。
+
+### 2.9 另外三样：`std::multiset`、`std::priority_queue`、`std::sort` 加 lambda
+
+- **`std::multiset`**：和 set 一样有序，但**允许等价元素并存**。所以只比时间的比较规则放在 multiset 里不会丢机器。代价是 `erase(x)` 会删掉所有和 `x` 等价的元素（上面输出的第二行），要删一个就用 `erase(迭代器)`。
+- **`std::priority_queue`（堆）**：只支持三件事——看最大的 `top()`、弹出最大的 `pop()`、放进去 `push()`，每次 $O(\log n)$。默认是**最大堆**；要最小堆，写成 `std::priority_queue<T, std::vector<T>, std::greater<T>>`（第三个参数是比较规则，`std::greater` 在 `<functional>` 里）。这道题只需要"最早空闲的机器"，堆正好够用。
+- **`std::sort(v.begin(), v.end(), 比较规则)`**：排序，$O(n\log n)$，在 `<algorithm>` 里。比较规则常用 **lambda**（就地写的匿名函数）：
+
+```cpp
+std::sort(jobs.begin(), jobs.end(),
+          [](const Job& a, const Job& b) { return a.start() < b.start(); });
+//         ^^ 方括号里写要用的外部变量（[&] 表示按引用用所有外部变量），圆括号是参数，大括号是函数体
+```
+
+### 2.10 Python 里对应的工具
+
+| 用途 | C++ | Python |
+|:---|:---|:---|
+| 一个任务 | `class Job` | `@dataclass(frozen=True) class Job`（`dataclasses` 模块；`frozen=True` 表示创建后不能改） |
+| 有序容器 | `std::set` | 标准库没有。用排好序的列表 + `bisect.insort`（二分插入，$O(n)$ 移动元素）；或第三方 `sortedcontainers.SortedList`（$O(\log n)$） |
+| 最小堆 | `priority_queue` + `greater` | `heapq`：`heappush(h, x)`、`heappop(h)`、`h[0]` 看最小；Python 的 heapq 默认就是**最小堆** |
+| 比较规则 | `operator<` | 元组自动逐项比较：`(5, 0) < (5, 1)` 是 `True`；排序用 `sorted(jobs, key=lambda j: j.start)` |
+| 无序集合 | `std::unordered_set` | `set`（朋友说的"Python 的 set 是无序的"指的是这个） |
+
+Python 里不会遇到"读到空容器的第一个元素却不报错"：`heap[0]` 在空列表上会立刻抛出 `IndexError`。这也是为什么用 Python 的人第一次碰到 C++ 的未定义行为会特别困惑。
+
+### 2.11 数学背景：半开区间和"深度"
+
+任务占用**左闭右开**区间 $[s, s+d)$：开始时刻算占用，结束时刻不算。所以 $[0,5)$ 和 $[5,8)$ 不重叠，可以用同一台机器——这和题面例子一致。
+
+**深度**（depth）：在某个时刻 $t$ 正在运行的任务个数，所有时刻里的最大值记为 $D$。$D$ 个任务同时在跑，就至少要 $D$ 台机器。第 6 节证明贪心恰好用 $D$ 台。
+
+## 3 一步一步：手算题面例子
+
+先不看代码，用修好的程序打印每处理完一个任务后集合里的内容（每个元素写成"空闲时刻:机器编号"）：
+
+```{python}
+#| output: asis
+jobs = M.jobs_from(EXAMPLE)
+rows = []
+for line in cpprun.run(FIXED, feed("trace", jobs)).strip().splitlines():
+    left, right = line.split("|")
+    jid, s, e, action, m = left.split()
+    begin_before = rows[-1][-1].split()[0] if rows else "（空）"
+    rows.append([jid, f"[{s}, {e})", begin_before, {"new": "新开", "reuse": "复用"}[action] + f" 机器 {m}", right.strip()])
+nb.table(["任务", "占用区间", "处理前 begin()", "决定", "处理后集合（从 begin 到 end）"], rows, ["c", "c", "c", "l", "l"])
+```
+
+- 任务 0：集合是空的，没有机器可看，新开机器 0，它在 5 空闲。
+- 任务 1 在 2 开始：最早空闲的是机器 0，要到 5 才空，$5 > 2$，来不及，新开机器 1。
+- 任务 2 在 5 开始：最早空闲的还是机器 0，$5 \le 5$，来得及，复用。**删掉旧的 `5:0`，插入新的 `8:0`**，集合里仍然是每台机器一条。
+- 最后集合大小 2，就是机器数。
+
+换一组 20 个随机任务，画出每台机器上的任务（左图），以及每个时刻同时在跑的任务数（右图）。机器数正好等于右图的最高点：
+
+```{python}
+#| fig-cap: "左：贪心分配的结果，每一行是一台机器，每个条是一个任务（标着任务编号）。右：每个时刻正在运行的任务数，最高点就是最少需要的机器数。"
+jobs20 = M.random_jobs(20, 11, horizon=40, max_dur=12)
+mo, cnt = M.allocate_set_like(jobs20)
+fig, (ax, ax2) = plt.subplots(1, 2, figsize=(9.6, 3.6), layout="constrained", gridspec_kw={"width_ratios": [3, 2]})
+for j in jobs20:
+    m = mo[j.id]
+    ax.add_patch(Rectangle((j.start, m - 0.35), j.duration, 0.7, facecolor=ps.FILL, edgecolor=ps.BG, lw=2))
+    ax.text(j.start + j.duration / 2, m, str(j.id), ha="center", va="center", fontsize=8, color=ps.TEXT)
+ax.set_xlim(0, max(j.end for j in jobs20) + 1); ax.set_ylim(-0.7, cnt - 0.3)
+ax.set_yticks(range(cnt)); ax.set_yticklabels([f"机器 {m}" for m in range(cnt)])
+ax.set_xlabel("时间"); ax.grid(axis="y", visible=False)
+ts = np.arange(0, max(j.end for j in jobs20) + 1)
+load = [sum(j.start <= t < j.end for j in jobs20) for t in ts]
+ax2.step(ts, load, where="post", color=ps.BLUE)
+ax2.axhline(cnt, color=ps.EDGE, lw=1, ls="--")
+ax2.text(ts[-1], cnt + 0.15, f"机器数 = {cnt}", ha="right", va="bottom", color=ps.TEXT2, fontsize=9)
+ax2.set_xlabel("时间"); ax2.set_ylabel("同时在跑的任务数"); ax2.set_ylim(0, cnt + 1)
+plt.show()
+```
+
+## 4 重构的面试文件，逐句讲解
+
+### 4.1 完整文件
+
+下面是按朋友的描述写出来的"面试原文件"。结构（单文件、Job 类、机器类、机器状态类、`std::set`、"最早空闲机器" + if/else、逐个打印、最后打印总数）都来自他的原话；类名、函数怎么拆、变量名是我补的。**它故意保留了朋友修过的四个错误和推断出的第五个错误，现在是编译不过的。**练习时先自己读一遍、找错，再看后面的讲解。
+
+```{python}
+#| output: asis
+nb.show_code("code/original.cpp", title="job_allocator.cpp（重构的面试原文件，带错误）")
+```
+
+### 4.2 逐段讲解
+
+**开头的注释、头文件和类型别名**
+
+```{python}
+#| output: asis
+snip("#include <cstdint>", "using Time")
+```
+
+- `#include <...>`：把标准库的一部分"引进来"。`<cstdint>` 提供 `std::int64_t`，`<iostream>` 提供 `std::cout`（打印），`<set>` 提供 `std::set`，`<vector>` 提供 `std::vector`。
+- `using Time = std::int64_t;`：时间统一用 64 位整数。如果用 `int`，时刻接近 21 亿时 `start + duration` 会溢出（第 8 节）。
+- 文件开头的注释写明了端点规则：机器在 $t$ 空闲就可以接 $t$ 开始的任务。
+
+**`Job` 类**
+
+```{python}
+#| output: asis
+snip("class Job {", "};")
+```
+
+- 三个私有成员 `id_`、`start_`、`duration_`（名字末尾的下划线是常见的"这是成员变量"的写法）。
+- 构造函数 `Job(int id, Time start, Time duration)` 用初始化列表把参数存进去。
+- 四个只读函数：`id()`、`start()`、`duration()`，以及 `end()` 返回 `start_ + duration_`，也就是这个任务结束、机器空出来的时刻。
+- 这个类没有错误。
+
+**机器和机器状态**
+
+```{python}
+#| output: asis
+snip("struct Machine {", "    Machine machine;", extra=1)
+```
+
+- `Machine` 只有一个编号。朋友说"机器也有单独的类"。
+- `MachineState`（朋友口述里转录成了 "machine stage"）记一台机器的"当前状态"：它下一次空闲的时刻 + 它是哪台机器。集合里存的就是这个类型。
+- **错误 1 就在这里**：`MachineState` 要放进 `std::set`，set 需要比较两个 `MachineState` 谁小，但这里没有定义 `<`。
+- 两个字段的顺序是有意义的：`next_free_time` 在前、`machine` 在后。第 5.2 节会看到，正是这个顺序让"`.a` 能读、`.b` 报错"的现象出现。
+
+**结果的结构和发机器编号的类**
+
+```{python}
+#| output: asis
+snip("struct Assignment {", "int next_id_ = 0;", extra=1)
+```
+
+- `Assignment`：一条分配记录，哪个任务 → 哪台机器。
+- `AllocationResult`：全部分配记录 + 机器总数。
+- `MachinePool::create_machine()`：每次调用返回一台新机器，编号依次是 0、1、2……。`next_id_++` 的意思是"先用 `next_id_` 当前的值，再把它加 1"。
+
+**核心函数 `allocate`**
+
+```{python}
+#| output: asis
+snip("AllocationResult allocate(", "    return result;", extra=1)
+```
+
+逐行看：
+
+1. `MachinePool pool;`、`std::set<MachineState> states;`、`AllocationResult result;`：三个局部变量。`states` 是这道题的核心，按设计它应该满足一个**不变式**：每台已经创建的机器在里面恰好有一条最新状态。
+2. `result.machine_count = 0;`：机器总数先设成 0。**错误 3**：后面再也没有更新它，最后打印出来就是 0。
+3. `for (const Job& job : jobs)`：按输入顺序处理每个任务。**可能的错误 6**：贪心要求按开始时间从早到晚处理，这里直接用了输入顺序。
+4. `auto it = states.begin();`、`const MachineState& next_free_machine = *it;`：取最早空闲的机器。**错误 2**：第一个任务来的时候集合是空的，`begin()` 就是 `end()`，`*it` 是未定义行为。
+5. `if (next_free_machine.next_free_time > job.start())`：最早空闲的机器来不及，新开一台；`else` 复用它。这就是朋友说的"next free machine 的 next free time 是否大于当前 job 的 start time"。
+6. `states.insert(MachineState{job.end(), machine});`：这台机器的新状态，它在 `job.end()` 再次空闲。**错误 4**：复用时，这台机器的旧状态还在集合里，没有删。
+7. `result.assignments.push_back(...)`：记下这次分配。
+
+**打印和 `main`**
+
+```{python}
+#| output: asis
+snip("void print_result(", "    return 0;", extra=1)
+```
+
+`main` 里给的测试只有题面那三个任务。朋友说一开始给的测试"看起来是对的"，要自己往 `jobs` 里多加任务才会发现程序还是错的——所以面试官考的一部分就是**会不会自己写测试**。
+
+### 4.3 这个文件里的错误清单
+
+| 编号 | 在哪 | 是什么 | 来源 |
+|:---:|:---|:---|:---|
+| 1 | `MachineState` 后面 | 没有比较规则，`std::set<MachineState>` 编译不过 | 朋友原话 |
+| 2 | `*it` 那一行 | 集合为空时解引用 `begin()` | 朋友原话 |
+| 3 | `result.machine_count = 0;` | 机器总数从不更新，打印 0 | 朋友原话 |
+| 4 | `else` 分支 | 复用机器时没删旧状态 | 朋友原话 |
+| 5 | 比较规则 | 朋友补上的比较规则只比时间，两台机器同时空闲时 set 只留一台 | 推断（"只比时间"是他确认的） |
+| 6 | `for` 循环 | 没按开始时间排序 | 不确定原题有没有 |
+
+## 5 一处一处地修：每一步都真的编译、运行
+
+下面按朋友修的顺序打补丁。每一步都用 `g++ -std=c++17 -g -O0 -fsanitize=address,undefined`（AddressSanitizer + UBSan）编译、运行，输出就是那一刻屏幕上会看到的东西。
+
+### 5.1 第一处：编译不过
+
+```{python}
+#| output: asis
+r0 = STAGE[0]
+n_lines = len(r0["compile_errors"].splitlines())
+print(f"直接编译原文件，编译器输出了 **{n_lines} 行**。其中有用的只有这三行（路径缩短了）：\n")
+block("\n".join(S.first_compile_error(r0["compile_errors"])))
+src0 = S.stage_source(0)
+print(f"第 {line_of(src0, 'states.insert(MachineState{job.end()')} 行是：\n")
+block(src0.splitlines()[line_of(src0, 'states.insert(MachineState{job.end()') - 1].strip(), "cpp")
+```
+
+**怎么读 C++ 的模板错误**（朋友说他读报错读了半天）：
+
+1. 先找带 `error:` 的那一行：`no match for 'operator<' (operand types are 'const MachineState' and 'const MachineState')`——"找不到能比较两个 `MachineState` 的 `<`"。
+2. 错误发生在标准库的文件里（`stl_function.h`），那不是我们能改的地方。往上找 `required from here`：它指向**我们自己文件**的那一行，也就是 `states.insert(...)`。意思是："因为你在这一行往 set 里插入，标准库需要比较两个元素，于是去调用 `std::less<MachineState>`，它又去找 `<`，没找到。"
+3. 剩下几十行 `note: candidate ...` 是编译器把它知道的所有 `<` 都列出来，说明为什么都不匹配，一般可以跳过。
+
+修法：给 `MachineState` 定义 `<`。朋友当时的写法只比下次空闲时间（这一点是后来补问确认的）：
+
+```{python}
+#| output: asis
+show_fix(1)
+```
+
+### 5.2 第二处：运行时 "buffer overflow"，`.a` 能读、`.b` 报错
+
+现在能编译了，运行：
+
+```{python}
+#| output: asis
+r1 = STAGE[1]
+src1 = S.stage_source(1)
+print(f"程序退出码 {r1['returncode']}（非 0 表示异常退出），标准输出是空的。ASan 报告里的关键行：\n")
+block("\n".join(S.asan_summary(r1["stderr"])))
+L_if, L_else, L_deref = line_of(src1, "if (next_free_machine.next_free_time"), line_of(src1, "machine = next_free_machine.machine;"), line_of(src1, "= *it;")
+print(f"报错的是第 **{L_else}** 行，也就是 `else` 后面的第一行：\n")
+block(f"{L_deref}: " + src1.splitlines()[L_deref - 1].strip() + "\n...\n"
+      + f"{L_if}: " + src1.splitlines()[L_if - 1].strip() + "\n...\n"
+      + f"{L_else}: " + src1.splitlines()[L_else - 1].strip(), "cpp")
+```
+
+倒数第二行说明越界的变量就是局部变量 `states`：它占栈上 [240, 288) 这 48 字节，读的位置 288 正好紧挨在它后面。
+
+这和朋友的描述一模一样：报的是 **buffer overflow**（这里是 `stack-buffer-overflow`，栈上的缓冲区越界读），`if` 那一行读 `next_free_machine.next_free_time`（他说的 `.a`）没出事，`else` 后的第一行读 `next_free_machine.machine`（他说的 `.b`）出事了。
+
+**为什么 `.a` 能读、`.b` 不能？**要看 GCC 标准库里 `std::set` 对象在内存里长什么样。下面这段演示程序打印出各个部分的位置（用到了标准库的内部成员 `_M_node`，只是为了演示，正式代码里不要这样写）：
+
+```{python}
+layout = r'''
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <set>
+using Time = std::int64_t;
+struct Machine { int id; };
+struct MachineState { Time next_free_time; Machine machine; };
+bool operator<(const MachineState& a, const MachineState& b) { return a.next_free_time < b.next_free_time; }
+int main() {
+    std::set<MachineState> states;
+    const char* base = reinterpret_cast<const char*>(&states);
+    const char* endnode = reinterpret_cast<const char*>(states.end()._M_node);
+    std::printf("sizeof(std::set<MachineState>) = %zu 字节\n", sizeof(states));
+    std::printf("MachineState: next_free_time 在第 %zu 字节, machine 在第 %zu 字节\n",
+                offsetof(MachineState, next_free_time), offsetof(MachineState, machine));
+    std::printf("end() 指向的头结点在 set 对象的第 %td 字节\n", endnode - base);
+    std::printf("把头结点当成普通节点, 它的\"元素\"会从第 %td 字节开始\n", endnode + 32 - base);
+    std::printf("空集合时从那里读出的 next_free_time = %lld (就是 size() = %zu)\n",
+                (long long)*reinterpret_cast<const std::int64_t*>(endnode + 32), states.size());
+}
+'''
+print(run_cpp(layout))
+```
+
+```{python}
+#| fig-cap: "GCC 的 std::set 对象一共 48 字节。end() 指向的是对象里面的\"头结点\"，它没有元素。把它当成普通节点去读元素，next_free_time 落在第 40–48 字节，正好是记录元素个数的字段（值是 0），内存合法；machine 落在第 48 字节以后，已经出了 set 对象，ASan 在那里放了\"红区\"，于是报 stack-buffer-overflow。"
+fig, ax = plt.subplots(figsize=(9.4, 2.9), layout="constrained")
+parts = [(0, 8, "比较器\nstd::less\n(空, 占位)", ps.NODE), (8, 40, "头结点 header：颜色、父、左、右指针\n（end() 指向这里）", ps.FILL_SOFT),
+         (40, 48, "元素个数\nnode_count", ps.FILL_SOFT), (48, 64, "set 对象之外\nASan 红区", "#3a1a0c")]
+for a, b, label, col in parts:
+    ax.add_patch(Rectangle((a, 1.1), b - a, 0.9, facecolor=col, edgecolor=ps.EDGE, lw=1))
+    ax.text((a + b) / 2, 1.55, label, ha="center", va="center", fontsize=8.5, color=ps.TEXT)
+for a, b, label, col in [(40, 48, ".next_free_time\n（.a）读到 0", ps.BLUE), (48, 52, ".machine\n（.b）越界", ps.ORANGE)]:
+    ax.add_patch(Rectangle((a, 0.1), b - a, 0.8, facecolor=col, edgecolor=ps.BG, lw=1))
+    ax.text(b + 0.6 if b == 52 else (a + b) / 2, 0.5, label, ha="left" if b == 52 else "center", va="center", fontsize=8.5,
+            color=ps.on(col) if b != 52 else ps.TEXT)
+ax.annotate("", xy=(40, 0.95), xytext=(8, 1.05), arrowprops=dict(arrowstyle="->", color=ps.EDGE, lw=1))
+ax.text(0, 0.5, "把 end() 当成节点\n读出来的\"元素\"", ha="left", va="center", fontsize=8.5, color=ps.TEXT2)
+ax.set_xlim(0, 64); ax.set_ylim(0, 2.1)
+ax.set_xticks([0, 8, 40, 48, 56, 64]); ax.set_yticks([]); ax.grid(False)
+ax.set_xlabel("相对于 states 对象起点的字节位置")
+plt.show()
+```
+
+一步一步来：
+
+1. 集合为空，`begin()` 返回的就是 `end()`。在 GCC 的实现里，`end()` 指向 set 对象**内部**的一个"头结点"，它只有四个字段（颜色、父、左、右），没有元素。
+2. `*it` 把头结点当成普通节点，认为元素就在它后面第 32 字节处——那是 set 对象的第 40 字节。
+3. `if` 里读 `.next_free_time`：第 40–48 字节，恰好是 set 记录"元素个数"的字段，值是 0。这块内存属于 set 对象，是合法的，ASan 不报。读出 0，`0 > job.start()` 不成立（第一个任务在 0 开始），走 `else`。
+4. `else` 里读 `.machine`：第 48 字节开始，已经在 set 对象（48 字节）之外。ASan 在每个栈变量周围放了"红区"，一读就报 `stack-buffer-overflow`。
+
+所以朋友的直觉"`.a` 也不应该能用，只是恰好能用"完全正确。这里还能反推出两件事：原文件里**空闲时间字段排在机器字段前面**；面试环境**很可能是 GCC 的标准库加 AddressSanitizer**（别的标准库实现，比如 clang 的 libc++，set 对象内部的布局不同，越界会出现在别的位置，现象不一定是这样；我只在 GCC 13 上验证过）。两点都是推断，但和他描述的现象严丝合缝。
+
+如果用 libstdc++ 的调试模式（`-D_GLIBCXX_DEBUG`）编译，错误会在**解引用的那一刻**就被拦下，信息直接说明了原因：
+
+```{python}
+#| output: asis
+rdbg = S.build_and_run(S.stage_source(1), flags=["-std=c++17", "-g", "-O0", "-D_GLIBCXX_DEBUG"])
+msg = [ln.strip() for ln in rdbg["stderr"].splitlines() if "Error:" in ln or "state =" in ln]
+block("\n".join(msg))
+```
+
+**面试官的提示"从逻辑入手，不要只盯着报错"**说的就是这里：不要去想"为什么这一行报错、上一行没报错"，而是顺着程序走一遍——第一个任务来的时候，集合里有什么？什么也没有。那 `next_free_machine` 指向的是谁？谁也不是。问题在 `*it` 那一行，比 `.a`、`.b` 都早。
+
+修法：朋友的说法是"如果 set 是空的，要加一个 machine state"，也就是先放一台机器进去：
+
+```{python}
+#| output: asis
+show_fix(2)
+```
+
+（更干净的写法是 `if (states.empty() || states.begin()->next_free_time > job.start())` 直接新开机器，第 10 节的修好版用的就是这种。两种写法在后面的修复都完成以后结果一样。）
+
+### 5.3 第三处：机器总数打印 0
+
+```{python}
+#| output: asis
+print("加了判空以后，程序能跑完了。题面例子的输出：\n")
+block(STAGE[2]["stdout"])
+print(f"机器总数打印 0，因为 `result.machine_count` 从来没被更新。另外三个任务都分给了机器 0——任务 0 和任务 1 是重叠的，这也不对，原因在 5.4 节。按朋友的修法，总数改成打印集合的大小：\n")
+show_fix(3)
+print("再跑一次：\n")
+block(STAGE[3]["stdout"])
+```
+
+总数变成了 4，还是不对。打印每一步的集合就能看出原因：判空时放进去的那条初始状态、以及每次复用后机器 0 的旧状态，全都还留在集合里，一台机器有好几条记录。
+
+### 5.4 第四处：复用机器时没删旧状态
+
+朋友的例子：机器 0 在时刻 0 接了任务 0，任务 0 在时刻 3 结束；时刻 3 来了任务 1，应该交给机器 0。原程序插入机器 0 的新状态（任务 1 结束时空闲）以后，"机器 0 在 3 空闲"这条旧记录还在。**旧记录的时间更早，永远排在 `begin()`**，后面的任务都会以为机器 0 在 3 就空了，把它分给一台其实正忙着的机器。
+
+在题面例子里就是这样：判空时放进去的 `0:0` 一直排在最前面，任务 1、任务 2 都"复用"了机器 0。修法：复用时删掉它的旧状态：
+
+```{python}
+#| output: asis
+show_fix(4)
+print("再跑：\n")
+block(STAGE[4]["stdout"])
+```
+
+题面例子对了。**注意删除和读取的先后**：`machine = next_free_machine.machine;` 必须在 `states.erase(it);` 之前，因为 `next_free_machine` 是指向那个节点的引用，节点删掉以后它就悬空了。把两行顺序写反，ASan 会这样报：
+
+```{python}
+#| output: asis
+ruaf = S.build_and_run(S.apply(S.stage_source(3), [S.USE_AFTER_ERASE]))
+block("\n".join(S.asan_summary(ruaf["stderr"])))
+```
+
+`heap-use-after-free`：读了一块已经释放的堆内存。报告还给出了这块内存在哪一行被释放（`erase`）、在哪一行被分配（当初的 `insert`）。
+
+### 5.5 第五处（推断）：两台机器同时空闲时，set 只留了一台
+
+到这里，题面例子已经对了，这大概就是朋友说"原来给的测试都过了"的时刻。他接着自己加测试，发现还是不对，时间就到了。他补问时确认：**他写的比较规则只比下次空闲时间**。用一组"两台机器同时空闲"的测试试一下：
+
+```{python}
+#| output: asis
+tr = TESTS["两台机器同时空闲"]
+print("测试：" + "，".join(f"任务 {i} = [{s}, {s + d})" for i, s, d in tr) + "。最少需要 2 台。第 4 阶段（朋友最后的状态）输出：\n")
+block(S.build_and_run(S.with_jobs(S.stage_source(4), tr), sanitize=False)["stdout"])
+```
+
+过程：任务 0 在机器 0 上跑到 5；任务 1 在 1 开始，机器 0 来不及，新开机器 1，也跑到 5。插入 `{5, 机器 1}` 时，集合里已经有 `{5, 机器 0}`，**只比时间的话两者等价，插入失败**（`insert` 返回 `false`，不报错）。机器 1 从此从集合里消失了。时刻 5 任务 2 复用机器 0；任务 3 也在 5 开始，集合里只剩机器 0（现在要到 6 才空），只好新开机器 2——而插入 `{6, 机器 2}` 时又和 `{6, 机器 0}` 等价，也失败了。结果：实际用了 3 台（最少 2 台），集合里只剩 1 条，打印的总数是 1。
+
+修法：时间相同再比机器编号。
+
+```{python}
+#| output: asis
+show_fix(5)
+print("同一组测试再跑：\n")
+block(S.build_and_run(S.with_jobs(S.stage_source(5), tr), sanitize=False)["stdout"])
+```
+
+另一种修法是把 `std::set` 换成 `std::multiset`（允许等价元素并存），但要保证删除时用 `erase(迭代器)` 而不是 `erase(值)`，否则一次会把同一时刻空闲的机器全删掉（第 2.6 节的输出第二行）。
+
+### 5.6 第六处（不确定）：输入没按开始时间排序
+
+```{python}
+#| output: asis
+tr = TESTS["输入没排序"]
+print("测试：任务 0 = [10, 11)，任务 1 = [0, 1)，两个不重叠，1 台就够。第 5 阶段输出：\n")
+block(S.build_and_run(S.with_jobs(S.stage_source(5), tr), sanitize=False)["stdout"])
+```
+
+先处理任务 0，机器 0 要到 11 才空；再处理任务 1（在 0 开始），$11 > 0$，又开了一台。问题是集合只帮我们给**机器**排序，不会给**输入的任务**排序。贪心要求按开始时间从早到晚处理（第 6 节的证明用到了这一点）。朋友没说原题是否保证输入有序，所以这一处按"可能有"处理。要改两处：加 `<algorithm>` 头文件，循环之前先排序：
+
+```{python}
+#| output: asis
+show_fix(6)
+```
+
+### 5.7 汇总：每个阶段在四组测试上的表现
+
+```{python}
+#| output: asis
+names = list(TESTS)
+stage_names = {0: "原文件", 1: "+比较规则", 2: "+判空", 3: "+打印 size()", 4: "+删旧状态", 5: "+比较编号", 6: "+排序"}
+rows = [[stage_names[0]] + ["编译失败"] * len(names), [stage_names[1]] + ["运行时 ASan 报错"] * len(names)]
+for k in range(2, 7):
+    rows.append([stage_names[k]] + [verdict(n, k) for n in names])
+nb.table(["阶段"] + names, rows, ["l"] + ["l"] * len(names))
+```
+
+"+删旧状态"这一行就是朋友在面试结束时的状态：题面例子和"首尾相接再重叠"都对了，但"两台机器同时空闲"会错。这和他说的"改完以后自己加的测试还是不过"吻合。
+
+## 6 为什么对：严格证明
+
+设任务按开始时间排好为 $J_1, \dots, J_n$，$J_i$ 占用 $[s_i, e_i)$，$e_i = s_i + d_i$，$d_i \ge 1$。记 $D$ 为深度：$D = \max_t \#\{i : s_i \le t < e_i\}$。
+
+**引理 1（下界）**：任何合法分配至少用 $D$ 台机器。
+
+证明：取一个时刻 $t$，此刻有 $D$ 个任务都满足 $s_i \le t < e_i$，它们两两重叠（都包含 $t$），不能放在同一台机器上，所以至少 $D$ 台。∎
+
+**引理 2（集合的不变式）**：修好的程序在处理完前 $i$ 个任务后，`states` 里每台已创建的机器恰好一条记录，记录的时间是这台机器上最后一个任务的结束时刻。
+
+证明：对 $i$ 归纳。开始时没有机器，集合为空，成立。处理 $J_{i+1}$：新开机器时插入一条它自己的记录；复用 `begin()` 那台机器时，先删掉它唯一的旧记录、再插入新记录。比较规则先比时间、再比编号，不同机器的记录永远不等价，所以插入一定成功。两种情况下每台机器仍恰好一条、时间是最后一个任务的结束时刻。∎
+
+**引理 3（分配合法）**：同一台机器上的任务不重叠。
+
+证明：复用机器 $m$ 时，条件是它的记录时间 $\le s_{i+1}$。由引理 2，这是 $m$ 上最后一个任务的结束时刻；因为任务按开始时间处理，$m$ 上之前的任务都在这之前结束。所以 $J_{i+1}$ 和 $m$ 上的任务都不重叠。∎
+
+**引理 4（只看最早空闲的机器就够）**：如果 `begin()` 那台机器来不及（时间 $> s_{i+1}$），那么所有机器都来不及。
+
+证明：集合按时间从小到大排，`begin()` 的时间最小。它都 $> s_{i+1}$，其他的更大。∎
+
+**定理**：修好的程序用的机器数等于 $D$，是最少的。
+
+证明：设程序最后用了 $k$ 台，机器 $k-1$ 是在处理某个 $J_j$ 时新开的。由引理 4，那一刻已有的 $k-1$ 台机器的空闲时刻都 $> s_j$。由引理 2，每台机器上最后一个任务 $J_r$ 满足 $e_r > s_j$；又因为按开始时间处理，$s_r \le s_j$。所以这 $k-1$ 个任务都包含时刻 $s_j$，再加上 $J_j$ 自己，时刻 $s_j$ 有 $k$ 个任务同时在跑，$D \ge k$。结合引理 1 的 $k \ge D$，得 $k = D$。∎
+
+**复杂度**：排序 $O(n \log n)$；每个任务做一次 `begin()`、至多一次 `erase`、一次 `insert`，都是 $O(\log k)$，$k$ 是机器数。总共 $O(n \log n)$，额外空间 $O(n)$。
+
+**证明里用到了哪些前提**：引理 3 和定理都用到了"按开始时间处理"（错误 6）；引理 2 用到了"复用时删旧记录"（错误 4）和"不同机器的记录不等价"（错误 5）。这三个错误恰好对应证明的三个前提，修程序时可以拿这张清单逐条核对。
+
+## 7 自己加测试：哪些测试能抓到哪个错误
+
+面试官要看的一大部分是"你能不能主动找出能击穿错误实现的测试"。好测试的来源是**算法成立的每一个前提**，加上**每一种边界**：
+
+| 测试 | 例子 | 抓哪种错误 |
+|:---|:---|:---|
+| 空输入、单个任务 | `{}`、`{(0,3,4)}` | 空集合、计数初始化 |
+| 全部串行 | `[0,1), [1,2), [2,3)` | 不删旧状态、端点用错 `>` / `>=` |
+| 全部同时重叠 | `[0,10), [1,11), [2,12)` | 新开机器的逻辑、计数 |
+| 首尾相接 | `[0,5), [5,8)` | 端点规则 |
+| **两台机器同时空闲** | `[0,5), [1,5), [5,6), [5,6)` | 比较规则漏了编号（set 合并等价元素） |
+| 同一台机器反复复用 | `[0,3), [3,8), [4,5)` | 删旧状态、引用失效 |
+| 两个任务之间有长空档 | `[0,1), [10,11)` | 结束时间写成"旧空闲时间 + 时长"而不是"开始 + 时长" |
+| 输入乱序 | `[10,11), [0,1)` | 没排序 |
+| 很大的时间 | 开始在 40 亿 | 用 `int` 存时间会溢出 |
+| 随机输入 + 暴力对照 | 几百组随机小数据 | 以上全部，以及想不到的 |
+
+最后一行最有用：写一个**一定对的慢方法**（这里是"扫描线求深度"，或者对很小的输入回溯枚举），再写一个**检查函数**（每台机器上的任务两两不重叠、每个任务都分配了、机器数等于深度），随机生成几百组小输入，两边对照。修好的 C++ 里 `verify()` 就是这样的检查函数。用它跑修好的程序里自己加的那批测试（每行：机器数、扫描线下界、检查结果）：
+
+```{python}
+print(cpprun.run(FIXED, "demo"))
+```
+
+本页的测试文件还用 Python 随机生成了 150 组输入，逐个比对 C++ 和 Python 的分配结果，并对 300 组小输入用回溯暴力验证"最少机器数 = 深度"。
+
+## 8 换容器、换条件：所有变体
+
+同一个算法可以用不同的容器实现，题目条件稍微一变，比较符号、事件顺序、需要记的东西也会跟着变。`variants.cpp` 把这些都写了一遍，在"两台机器同时空闲"那组测试上的输出（每行：写法、机器数、按输入顺序每个任务的机器）：
+
+```{python}
+#| output: asis
+tr = M.jobs_from(TESTS["两台机器同时空闲"])
+out = cpprun.run(VAR, feed("all", tr)).strip().splitlines()
+desc = {"scan": "逐台扫描，O(n·k)", "set_pair": "set<pair<时间, 编号>>", "multiset_time_only": "multiset + 只比时间",
+        "priority_queue": "最小堆", "running_only_max_size": "只存正在运行的任务，记最大大小", "sweep_count": "扫描线，只求数量",
+        "strict_endpoint": "端点严格：结束 < 开始才能复用", "lowest_id": "总是用编号最小的空闲机器"}
+rows = []
+for ln in out:
+    name, cnt, *ms = ln.split()
+    rows.append([f"`{name}`", desc[name], cnt, " ".join(ms) if ms else "（只求数量）"])
+nb.table(["函数", "做法", "机器数", "每个任务的机器"], rows, ["l", "l", "r", "l"])
+```
+
+逐个说明：
+
+- **逐台扫描**：用一个数组 `free_at[m]` 记每台机器的空闲时刻，每个任务从头找第一台空闲的。不需要有序容器，最容易写对，$O(nk)$。面试时如果对容器没把握，可以先写这个保底，再优化。
+- **`set<pair<时间, 编号>>`**：`pair` 自带"先比第一项、再比第二项"，比较规则天然包含编号，错误 1 和错误 5 都不会出现。
+- **`multiset` + 只比时间**：允许等价元素，也不会丢机器；但删除必须用 `erase(迭代器)`。
+- **最小堆**：只需要"看最小、弹出最小、放进去"，堆最合适，常数也最小。CSES 的 Room Allocation 和 LeetCode 的 Meeting Rooms II 的标准解法就是这个。
+- **只存正在运行的任务**：集合里只放"还没结束的任务"，每来一个任务先把已经结束的删掉。这时集合会变小，**机器数必须记录过程中的最大大小**，而不是最后的大小。朋友说过"改成 set 的 size 最大值"，可能就是在这两种状态含义之间犹豫过：如果集合存的是"每台机器一条"（本题），最后的 `size()` 就对；如果存的是"正在运行的任务"，就要记最大值。
+- **扫描线**：只要数量、不要分配时，把开始记 +1、结束记 −1，按时间排序（同一时刻先处理结束），累加的最大值就是答案。
+- **端点严格**：如果规定前一个结束必须**严格早于**下一个开始（比如按"天"订房，离开当天不能入住），复用条件从 `<=` 变成 `<`，扫描线里同一时刻要**先处理开始**。上表里这一行用了 4 台：时刻 5 结束的两台机器都不能接时刻 5 开始的任务。CSES Room Allocation 就是这个规则。
+- **编号最小的空闲机器**：追问可能要求"有多台空闲时用编号最小的"。这时要两个容器：忙的机器按结束时刻放进最小堆，空闲的机器编号放进一个 `set<int>`；每来一个任务，先把所有已经结束的从堆里挪到空闲集合，再取编号最小的。机器数仍然是最少的（任何空闲机器都可以，定理的证明不依赖选哪台）。
+
+还有几个条件要先和面试官约定：
+
+- **时长为 0 的任务**：$[s, s)$ 是空区间，理论上不和任何任务重叠。程序会给它分一台机器（可能还新开一台），扫描线的深度却不算它，两者会不一致。合理的约定是"时长至少为 1"，或者明确"0 时长的任务也要一台当时空闲的机器"。
+- **时间溢出**：`start + duration` 用 `int` 存，超过约 21 亿就溢出（有符号整数溢出本身是未定义行为，UBSan 能抓到）。用 `std::int64_t`。
+- **输出顺序**：贪心按开始时间处理，分配记录也是这个顺序。如果要求按输入顺序输出，要记下每个任务原来的位置。
+- **任务在线到达**：如果任务按开始时间依次到来，必须马上分配、不能改，贪心仍然最优（证明只用到"按开始时间处理"）。如果到达顺序任意且不能改派，贪心就没有保证了：第 5.6 节"输入没排序"的例子就是反例。
+
+## 9 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/machines.py")
+```
+
+Python 版的标准解法用 `heapq`；`allocate_set_like` 用"排好序的列表 + `insort`"模仿 C++ 的 set，第 3 节的表也可以用它打出来：
+
+```{python}
+_, _, steps = M.allocate_set_like(M.jobs_from(EXAMPLE), trace=True)
+for job, action, m, states in steps:
+    print(f"任务 {job.id} [{job.start}, {job.end}) {action} 机器 {m}  集合: {states}")
+print("heapq 版:", M.allocate_heap(M.jobs_from(EXAMPLE)))
+print("模拟只比时间的 C++ set:", end=" ")
+s = M.OrderedSetSim("time"); print(s.insert((5, 0)), s.insert((5, 1)), len(s))
+```
+
+`reconstructed_model` 把第 4 节的面试文件用 Python 复刻了一遍，可以打开任意几个修复；测试里用它和 C++ 各阶段的输出逐条对照（第 5.7 节表格里的每一格都对上了）。
+
+## 10 C++ 代码（逐行注释）
+
+**修好的完整版**：保留原题的类结构，六处都修了，另外加了检查函数 `verify` 和扫描线 `max_overlap`，以及 `trace` 模式（打印每一步的集合）：
+
+```{python}
+#| output: asis
+nb.show_code("code/fixed.cpp")
+```
+
+**各种写法**（第 8 节的表就是它的输出）：
+
+```{python}
+#| output: asis
+nb.show_code("code/variants.cpp")
+```
+
+**逐步修复的脚本**：第 5 节每一步的补丁、编译、运行都是这个文件做的。
+
+```{python}
+#| output: asis
+nb.show_code("code/stages.py")
+```
+
+## 11 考场上最简洁的写法
+
+**如果面试是"从零写"**，最短的正确写法用 `set<pair<时间, 编号>>`，不用自己写比较规则：
+
+```cpp
+#include <bits/stdc++.h>
+using namespace std;
+using ll = long long;
+
+int main() {
+    int n; cin >> n;
+    vector<array<ll, 3>> jobs(n);                       // {start, end, 原下标}
+    for (int i = 0; i < n; ++i) { ll s, d; cin >> s >> d; jobs[i] = {s, s + d, i}; }
+    sort(jobs.begin(), jobs.end());                     // 按开始时间
+    set<pair<ll, int>> st;                              // (空闲时刻, 机器)
+    vector<int> machine(n);
+    for (auto [s, e, i] : jobs) {
+        int m;
+        if (!st.empty() && st.begin()->first <= s) { m = st.begin()->second; st.erase(st.begin()); }
+        else m = st.size();                             // 每台机器恰好一条，size 就是下一个编号
+        st.insert({e, m});
+        machine[i] = m;
+    }
+    cout << st.size() << '\n';
+    for (int m : machine) cout << m << ' ';
+    cout << '\n';
+}
+```
+
+Python：
+
+```python
+import heapq
+def allocate(jobs):                      # jobs: [(start, duration), ...]
+    heap, machine = [], [0] * len(jobs)  # heap: (空闲时刻, 机器)
+    for s, d, i in sorted((s, d, i) for i, (s, d) in enumerate(jobs)):
+        if heap and heap[0][0] <= s:
+            _, m = heapq.heappop(heap)
+        else:
+            m = len(heap)
+        heapq.heappush(heap, (s + d, m))
+        machine[i] = m
+    return len(heap), machine
+```
+
+**如果面试是"修已有代码"（这道题）**，考场上的固定流程：
+
+1. **先通读，找主循环和状态**：输入是什么、输出是什么、哪个容器存状态、这个容器里一个元素代表什么。写下不变式："集合里每台机器恰好一条最新状态，`begin()` 是最早空闲的。"
+2. **编译错误**：只看 `error:` 那行和 `required from here` 指向自己文件的那行。
+3. **运行时错误**：如果能改编译选项，加 `-fsanitize=address,undefined -g` 或 `-D_GLIBCXX_DEBUG`。报错的那行不一定是根源，**往前找第一个不满足前提的地方**（"这里集合可能是空的吗？这个引用指向的东西还在吗？"）。
+4. **逻辑错误**：手算一个小例子，在循环里打印每一步的集合内容，和手算对照。哪一步开始不一样，错误就在那一步之前。
+5. **加测试**：按第 7 节的表，尤其是"两台机器同时空闲""同一台机器反复复用""输入乱序"。
+6. **每修一处说一句为什么**：面试官说不要求做完，看的是推进的方式。
+
+## 12 追问
+
+- **为什么比较规则不能写 `<=`？** `a <= a` 为真，违反"自己不小于自己"，set 的行为没有定义。比如插入一个已有的元素时，set 判断"它不等价于任何元素"，可能插进去一个重复的，或者查找时找不到。
+- **为什么不用 `std::map<机器编号, 空闲时刻>`？** 按编号找机器很快，但"找最早空闲的"要遍历全部，$O(k)$。题目需要的是按空闲时刻排序，所以 key 必须是时刻。
+- **能不能直接修改 set 里的元素？** 不能，元素是 `const` 的（改了会破坏顺序）。只能删掉再插入。C++17 有 `extract` 可以把节点取出来、改完再放回去，省一次内存分配。
+- **为什么只看最早空闲的机器就够，而且复用它（而不是别的空闲机器）也是最优的？** 第 6 节引理 4 和定理：证明里只用到"新开机器时所有机器都忙"，没用到复用的是哪一台。所以复用任意一台空闲机器都最优；选最早空闲的只是因为它最容易找。
+- **如果要求总是用编号最小的空闲机器呢？** 第 8 节的 `lowest_id`：忙的放堆、空闲的编号放 set。
+- **如果任务可以推迟开始呢？** 问题就变了：比如"给定 k 台机器，最小化完成时间"或"最小化总等待"，属于排程问题，一般要别的方法（有的是 NP 难的）。
+- **如果机器数是固定的，问最多能完成几个任务？** 单台机器时是经典的"按结束时间贪心"（区间调度）；k 台机器时也有贪心解法：按结束时间处理，分给"空闲时刻 ≤ 开始且空闲时刻最大"的那台。
+- **多线程同时分配怎么办？** 集合是共享状态，要加锁；或者先按时间把任务分批，每批内串行。
+- **这道题在量化公司里对应什么？** 把回测、模拟这类批量任务分给有限的计算节点，交易系统里把订单流分给处理线程，都是"区间划分"。但面试真正考的是读代码和调试：量化研究员的日常是读、改别人写的研究代码，能不能快速定位"状态在哪一步开始不对"比会不会背算法重要。
+
+## 13 面试时一分钟
+
+::: {.oneliner}
+这是区间划分问题：按开始时间处理任务，用一个按空闲时刻排序的集合存每台机器的最新状态，`begin()` 就是最早空闲的机器；它的空闲时刻不晚于任务开始就复用（先复制出机器、再删掉旧状态、插入新状态），否则新开一台。机器数等于同一时刻最多同时运行的任务数，所以最优，复杂度 $O(n\log n)$。给的程序有几处错：`MachineState` 没有比较规则编译不过；第一个任务来时集合为空却解引用 `begin()`，是未定义行为，所以 `if` 里读第一个字段碰巧没事、`else` 里读第二个字段才被 AddressSanitizer 报越界；机器数从不更新；复用时没删旧状态；比较规则只比时间，两台机器同时空闲时 set 会把它们当成同一个元素，第二台插不进去，要再比机器编号；如果输入没排序还要先排序。验证时我会写一个检查函数和扫描线下界，用同时空闲、反复复用、乱序、大时间这些测试，以及随机小数据对照暴力。
+:::
+
+**English version:** "This is interval partitioning. Process jobs in order of start time and keep, in a set ordered by next-free time, exactly one up-to-date state per machine; `begin()` is the machine that frees up first. If it is free by the job's start, reuse it — copy the machine out, erase its old state, insert the new one — otherwise open a new machine. The count equals the maximum number of jobs running at the same moment, so it is optimal, in O(n log n). The given program had several bugs: no comparator for `MachineState`, so it didn't compile; dereferencing `begin()` of an empty set on the first job — undefined behaviour, which is why reading the first field happened to work and AddressSanitizer only flagged the second field in the else branch; a machine count that was never updated; stale states left in the set when a machine was reused; and a comparator that compared only times, so two machines free at the same moment were treated as one key and the second insert silently failed — the fix is to break ties by machine ID. If the input isn't guaranteed sorted, sort it first. To verify, I'd write a checker plus a sweep-line lower bound, add tests with simultaneous free times, repeated reuse, unsorted input and large times, and compare against brute force on random small inputs."
+
+## 参考资料
+
+- Kleinberg, J. and Tardos, É., *Algorithm Design*, 第 4 章 "Interval Partitioning"；Kevin Wayne 的课件（深度是下界、按开始时间的贪心最优、用优先队列实现）. <https://www.cs.princeton.edu/~wayne/kleinberg-tardos/pdf/04GreedyAlgorithmsI.pdf>
+- CSES Problem Set, *Room Allocation*（求最少房间数并输出每位客人的房间；端点规则是"严格早于"）. <https://cses.fi/problemset/task/1164>；USACO Guide 的题解（最小堆按离开时间）. <https://usaco.guide/solutions/cses-1164>
+- cppreference, *C++ named requirements: Compare*（严格弱序、等价的定义）. <https://en.cppreference.com/w/cpp/named_req/Compare>；*std::set*. <https://en.cppreference.com/w/cpp/container/set>
+- C++ 标准草案 [associative.reqmts]（关联容器用比较规则判断键的等价）. <https://eel.is/c++draft/associative.reqmts>
+- Clang 文档，*AddressSanitizer*（能检测的错误类型、报告格式、编译选项）. <https://clang.llvm.org/docs/AddressSanitizer.html>
+- GCC 文档，*libstdc++ Debug Mode*（`-D_GLIBCXX_DEBUG`，安全迭代器）. <https://gcc.gnu.org/onlinedocs/libstdc++/manual/debug_mode.html>
+- GCC Bugzilla 91878, *No sanitizer report for past-end access of std::set*（解引用空 set 的 begin()，ASan 不报、程序打印 0；维护者建议用调试模式）. <https://gcc.gnu.org/bugzilla/show_bug.cgi?id=91878>
+- Python 文档，`heapq`、`bisect`、`dataclasses`. <https://docs.python.org/3/library/heapq.html>
