@@ -1,0 +1,332 @@
+---
+title: "主观题：夏普和收益都相同的 HFT 与 MFT，PM 怎么分配资源、只能选一个选哪个"
+subtitle: "两个策略每天赚的一样多、波动一样大，区别只在笔数：HFT 每天 2000 笔，MFT 每天 200 笔。从\"把一天的盈亏拆成一笔一笔\"出发推出：HFT 每笔的边际只有 MFT 的十分之一，对成本和延迟敏感十倍，在平方根冲击下容量小得多；而\"交易多所以统计上更可靠\"在夏普相同时并不成立。再讨论夏普没有反映的东西（自相关、尾部风险）、两个都要时怎么组合，以及只能选一个时怎么决定。Python 和 C++"
+categories: [Headlands, on-site]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+from math import sqrt
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import hft as H
+
+EXE = cpprun.compile_cpp("code/hft.cpp")
+R, D = 1.0, sqrt(252) / 2          # 日均盈亏 1，日波动 D：年化夏普 2
+C = 1e-4                           # 现在每笔付的冲击成本（以日均盈亏为单位）
+```
+
+## 0 题目和回答框架
+
+> Two strategies have the same Sharpe and the same return. One is HFT, with a daily trade volume of 2k; the other is MFT, with a daily trade volume of 200. If you are the PM, how would you allocate your resources? If you can only choose one, which do you prefer?
+
+中文：两个策略夏普相同、收益相同。一个是高频（HFT），每天交易 2000 笔；另一个是中频（MFT），每天 200 笔。你是 PM，资源怎么分配？只能选一个的话选哪个？
+
+这里把"daily trade volume"理解为每天的交易笔数（如果指成交股数，下面"每笔"换成"每股"，结论一样）。
+
+**第一步：先问清楚。**夏普和收益是扣成本以后的吗？是回测还是实盘、多长时间？在多大的资金规模下？两个策略相关性多大？HFT 的基础设施成本算进去了吗？
+
+**第二步：从"一天的盈亏 = 一笔一笔加起来"推出关键差别**（第 3–6 节）：
+
+| | HFT（2000 笔/天） | MFT（200 笔/天） |
+|:---|:---|:---|
+| 每笔平均赚多少 | MFT 的 **1/10** | |
+| 每笔的"夏普" | MFT 的 $1/\sqrt{10}\approx 0.32$ | |
+| 每笔多付一点成本 | 损失是 MFT 的 **10 倍** | |
+| 平方根冲击下的容量 | 小得多（例子里最多做到现在的 6 倍） | 大得多（例子里约 390 倍） |
+| 同样天数的统计显著性 | **一样**（$t = $ 年化夏普 $\times\sqrt{\text{年数}}$） | 一样 |
+| 夏普数字本身的可信度 | 较高：每天平仓，日收益接近独立、正态 | 较低：隔夜持仓，可能有自相关和跳跃风险，夏普会被高估 |
+
+**第三步：两个都能要时**，两个都要。不相关的话组合夏普是 $\sqrt2$ 倍（2 → 2.83）。资金上 HFT 做到容量上限、其余给 MFT；人力上 HFT 需要工程和基础设施，MFT 需要研究员和数据。
+
+**第四步：只能选一个时**，我默认选 **MFT**：同样的结果只用十分之一的交易做到，每笔交易的信息量更大，对成本和延迟更稳健，容量大得多，固定成本低。前提是核实它的夏普没有被自相关和隐藏的尾部风险美化。如果资金本来就小（容量用不上）、公司已经有低延迟系统、或者 MFT 和现有持仓高度相关，就选 HFT。这道题没有标准答案，面试官看的是推理。
+
+这道题在那段 GPT 对话里没有出现，这一页按题目本身来写。相关的几道：[第 16 题](../optimal-trade-size/index.qmd)（考虑冲击以后该交易多少）、[第 30 题](../max-sharpe-two/index.qmd)（两个策略组合的最大夏普）、[第 43 题](../backtest-vs-live/index.qmd)（回测好、实盘不赚钱）。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一天赚得一样多、波动一样大：HFT 是靠两千个更薄的小边际攒出来的
+- 两个策略每天的盈亏分布一模一样。区别是 HFT 把它拆成 2000 笔，MFT 拆成 200 笔。
+- 均值按笔数相加：HFT 每笔只赚 MFT 的十分之一。波动按笔数的平方根相加：HFT 每笔的波动是 MFT 的 $1/\sqrt{10}$。所以 HFT 每笔的边际又小又薄。
+- 边际薄，就怕成本：每笔多付一点点，HFT 被扣 2000 次，MFT 只被扣 200 次。冲击成本随规模上升，HFT 也最先撑不住。
+- "交易多，大数定律帮你，所以更可靠"在这里不成立：两个策略**每天**的盈亏分布相同，看同样多天，证据一样多。现实里 HFT 更可靠，是因为它的夏普通常高得多，而不是因为笔数多。
+:::
+
+## 2 工具箱：从零讲起
+
+### 2.1 把一天拆成一笔一笔
+
+设每笔交易的盈亏独立、均值 $\mu$、标准差 $s$，每天 $N$ 笔。一天的盈亏是 $N$ 个独立随机变量之和：
+
+$$\text{日均值} = N\mu,\qquad \text{日标准差} = \sqrt{N}\,s,\qquad \text{日夏普} = \frac{N\mu}{\sqrt N s} = \sqrt N\cdot\frac{\mu}{s}.$$
+
+方差相加（独立时 $\mathrm{Var}(\sum X_i) = \sum\mathrm{Var}(X_i) = Ns^2$），标准差是它的平方根。这就是**主动管理基本定律** $\text{IR} = \text{IC}\times\sqrt{\text{独立下注次数}}$ 的来源（Grinold）：总的夏普 = 单笔的质量 × 下注次数的平方根。
+
+### 2.2 夏普的统计检验
+
+检验"日均值大于 0"的 $t$ 统计量是 $\bar x/(\hat\sigma/\sqrt T) = \text{日夏普}\times\sqrt T$，$T$ 是天数。换成年化：$t = \text{年化夏普}\times\sqrt{\text{年数}}$。**它只取决于夏普和天数。**
+
+### 2.3 平方根冲击律和容量
+
+单位成交额的冲击成本 $\propto\sqrt{\text{成交量}/\text{日成交量}}$（Tóth 等, 2011）。每笔规模放大 $k$ 倍：毛收益 $\propto k$，冲击成本 $\propto k\cdot\sqrt k = k^{1.5}$。净收益 $ek - ck^{1.5}$ 先升后降，有一个最优规模。
+
+### 2.4 两个策略组合
+
+两个策略，夏普 $S_1, S_2$，相关系数 $\rho$。按均值–方差最优的比例组合，组合夏普是
+
+$$S_{\text{组合}} = \sqrt{\frac{S_1^2 + S_2^2 - 2\rho S_1S_2}{1-\rho^2}}.$$
+
+推导：最优组合的夏普平方是 $\mu^\top\Sigma^{-1}\mu$（柯西–施瓦茨不等式），把 $\mu = (S_1\sigma_1, S_2\sigma_2)$ 和 $2\times2$ 协方差矩阵的逆代进去，$\sigma_1, \sigma_2$ 正好约掉。完整的三种推导见[第 30 题](../max-sharpe-two/index.qmd)。$S_1 = S_2 = S$ 时化简为 $S\sqrt{2/(1+\rho)}$。
+
+### 2.5 夏普没有反映的东西
+
+- **自相关**：日收益正相关时，年收益的方差比"日方差 × 252"大，用 $\sqrt{252}$ 年化会**高估**夏普（Lo, 2002）。隔夜持仓、持有几天的策略容易有这个问题。
+- **尾部**：夏普只用均值和标准差。两个策略夏普相同，一个每天小波动，另一个平时很稳、偶尔一天大亏（比如拥挤交易集体平仓），后者的偏度为负、最差一天和最大回撤都更难看。
+
+### 2.6 Python 和 C++ 里用到的东西
+
+- 随机数：两种语言都用 splitmix64 + Box–Muller，数字逐位一致（和第 43 题相同的写法）。
+- `scipy.signal.lfilter([a], [1, -φ], z)`：算递推 $y_t = \varphi y_{t-1} + a z_t$，比 Python 循环快几十倍。C++ 里直接写循环。
+- `np.maximum.accumulate`：累计最大值，用来算回撤（从历史最高点跌下来的幅度）。C++ 里一边累加一边记最高点。
+- `np.quantile(x, 0.01)`：1% 分位数，默认在相邻两个排序值之间线性插值；C++ 版本照这个规则手写。
+
+## 3 单笔交易的账
+
+设两个策略每天平均都赚 1 个单位，日波动 $D = \sqrt{252}/2 \approx 7.94$ 个单位（年化夏普 $= 252/(D\sqrt{252}) = 2$）：
+
+```{python}
+#| output: asis
+rows = []
+for name, N in [("HFT", 2000), ("MFT", 200)]:
+    mu, s, ir = H.per_trade(R, D, N)
+    rows.append([name, N, f"{R:g}", f"{D:.2f}", f"{mu:.4f}", f"{s:.4f}", f"{ir:.4f}"])
+nb.table(["策略", "每天笔数", "日均盈亏", "日波动", "单笔均值 μ", "单笔标准差 s", "单笔夏普 μ/s"], rows)
+```
+
+HFT 单笔均值是 MFT 的 $1/10$，单笔标准差是 $1/\sqrt{10}$，单笔夏普是 $1/\sqrt{10}\approx 0.32$。换成"预测质量"的说法：两个策略的总夏普一样，HFT 是靠更多、但每次更不准的判断凑出来的。
+
+## 4 成本和延迟的敏感性
+
+每笔多付 $\delta$（更高的手续费、更差的成交、更慢的速度让成交价变差）。日均盈亏变成 $R - N\delta$，波动不变，所以
+
+$$\text{夏普}(\delta) = 2\times\Big(1 - \frac{N\delta}{R}\Big).$$
+
+```{python}
+#| output: asis
+mu_h = R / 2000
+rows = []
+for f in [0, 0.1, 0.2, 0.5, 1.0, 2.0]:
+    d = f * mu_h
+    rows.append([f"{f:g} × HFT 单笔边际", f"{H.sharpe_after_extra_cost(2, 2000, d, R):+.2f}", f"{H.sharpe_after_extra_cost(2, 200, d, R):+.2f}"])
+nb.table(["每笔多付的成本", "HFT 夏普", "MFT 夏普"], rows)
+```
+
+```{python}
+#| fig-cap: "每笔多付的成本（横轴，以 HFT 现在的单笔边际为 1）对夏普的影响。HFT 的斜率是 MFT 的 10 倍：多付一个 HFT 单笔边际，HFT 归零，MFT 只从 2 降到 1.8。"
+f = np.linspace(0, 2, 100)
+fig, ax = ps.small((6.4, 3.2))
+ax.plot(f, [H.sharpe_after_extra_cost(2, 2000, v * mu_h, R) for v in f], color=ps.ORANGE, label="HFT（2000 笔/天）")
+ax.plot(f, [H.sharpe_after_extra_cost(2, 200, v * mu_h, R) for v in f], color=ps.BLUE, label="MFT（200 笔/天）")
+ax.axhline(0, color=ps.EDGE, lw=1)
+ax.set_xlabel("每笔多付的成本（HFT 单笔边际的倍数）"); ax.set_ylabel("年化夏普"); ax.legend(loc="lower left")
+plt.show()
+```
+
+现实中，这个"每笔多付一点"来得很容易：交易所调整费率档位、一个更快的竞争对手抢走了好的成交、延迟增加几微秒。HFT 的利润建立在很薄的边际上，任何一点摩擦都会被放大 2000 倍。
+
+## 5 统计上谁更可靠
+
+### 5.1 常见说法："交易多，所以更显著"
+
+在夏普相同时，这个说法**不成立**。由第 2.2 节，$t = \text{年化夏普}\times\sqrt{\text{年数}}$，和笔数无关：
+
+```{python}
+#| output: asis
+nb.table(["观察时间", "HFT 的 t 统计量", "MFT 的 t 统计量"], [[f"{y:g} 年", f"{H.t_stat(2, y):.2f}", f"{H.t_stat(2, y):.2f}"] for y in [0.25, 0.5, 1, 2]])
+```
+
+直观地说：两个策略**每天**的盈亏分布完全相同，看同样多天，得到的证据就一样多。HFT 的 2000 笔虽然多，但每笔的信息少（第 3 节），乘起来正好抵消。
+
+现实中 HFT 确实"反馈快"，原因是它的夏普通常**高得多**：高夏普的策略几个月亏钱就足以说明出了问题，低夏普的策略亏一年也可能只是正常波动（Winton 的 Judes 举过这个例子）。在题目给定"夏普相同"的前提下，这个优势不存在。
+
+### 5.2 但 HFT 的夏普数字更可信
+
+两个夏普虽然相同，"是不是真的这么高"却不一样可信。
+
+**自相关。**HFT 每天收盘前基本平仓，今天的盈亏和明天的几乎无关。MFT 持仓几天，今天赚钱的持仓明天可能接着赚（或者接着亏），日收益正相关。这时用 $\sqrt{252}$ 年化会高估夏普。模拟 100 年日收益（日夏普固定，名义年化 2），比较"日夏普 × $\sqrt{252}$"和"直接用年收益算的夏普"：
+
+```{python}
+#| output: asis
+rows = []
+for phi in [0.0, 0.1, 0.2, 0.3]:
+    naive, annual, lo = H.autocorr_sim(phi)
+    rows.append([f"{phi:.1f}", f"{naive:.2f}", f"{annual:.2f}", f"{lo:.2f}", f"{naive / lo - 1:+.0%}"])
+nb.table(["日收益自相关 φ", "日夏普 × √252", "用年收益算", "Lo 公式（真实值）", "高估了"], rows)
+```
+
+日收益的一阶自相关只有 0.2，报出来的夏普 2 实际上只有 1.63。
+
+**尾部。**再构造两个日收益序列：A 是正态；B 平时也是正态，但每天有 1% 的概率遭遇一次 6 倍标准差的亏损（比如拥挤交易集体平仓、隔夜跳空），整体的均值和标准差调成和 A 完全一样，所以**夏普完全相同**。10 年、200 次模拟的平均：
+
+```{python}
+#| output: asis
+t = H.tail_sim()
+names = {"A": "A：正态", "B": "B：带跳跃"}
+nb.table(["", "偏度", "最差一天（日标准差的倍数）", "1% 分位", "最大回撤（日标准差的倍数）"],
+         [[names[k], f"{round(v[0], 2) + 0.0:+.2f}", f"{v[1]:+.2f}", f"{v[2]:+.2f}", f"{v[3]:.1f}"] for k, v in t.items()])
+```
+
+夏普一样，B 的偏度是 −2，最差一天是 A 的两倍多。持有隔夜仓位、暴露在因子和拥挤交易里的策略更可能是 B；当然 HFT 也有自己的尾部风险（系统故障、闪崩时的流动性消失），要分别问清楚。**夏普相同只说明前两阶矩相同，PM 还要看偏度、最差一天、最大回撤。**
+
+## 6 容量
+
+假设现在每笔已经付了冲击成本 $c$（以日均盈亏为单位，取 $c = 10^{-4}$，约是 HFT 单笔净边际的 20%、MFT 的 2%）。每笔规模放大 $k$ 倍，每天的净收益（以现在为 1）：
+
+$$\text{net}(k) = N\,(e\,k - c\,k^{1.5}),\qquad e = R/N + c\ (\text{毛边际}).$$
+
+令导数为 0：$e = 1.5\,c\sqrt k$，最优 $k^* = (2e/3c)^2$；收益降到 0 在 $k_0 = (e/c)^2$。两者之比恒为 $k^*/k_0 = 4/9$。
+
+```{python}
+#| output: asis
+rows = []
+for name, N in [("HFT", 2000), ("MFT", 200)]:
+    ks, best, k0 = H.capacity_peak(N, R, C)
+    rows.append([name, f"{(R / N + C) / C:.0f}", f"{ks:,.0f}", f"{best:,.1f}", f"{k0:,.0f}"])
+nb.table(["策略", "毛边际 / 现在的冲击", "最优规模 k*（现在的倍数）", "最优时日收益（现在 = 1）", "收益归零的规模 k₀"], rows)
+```
+
+```{python}
+#| fig-cap: "规模放大 k 倍（横轴）以后的日收益（纵轴，以现在为 1；两个轴都是对数刻度，只画收益为正的部分）。圆点是最优规模，虚线是收益降到 0 的规模：HFT 在 16 倍时到顶（日收益 6.4）、36 倍时归零；MFT 到 1156 倍才到顶（约 393）、2601 倍归零。"
+fig, ax = ps.small((6.8, 3.4))
+for name, N, col in [("HFT", 2000, ps.ORANGE), ("MFT", 200, ps.BLUE)]:
+    kst, best, k0 = H.capacity_peak(N, R, C)
+    ks = np.logspace(0, np.log10(k0) - 0.002, 300)
+    vals = np.array([v for _, v in H.capacity_curve(N, R, C, ks)])
+    ax.plot(ks, vals, color=col, label=name)
+    ax.plot([kst], [best], "o", color=col, ms=5)
+    ax.axvline(k0, color=col, lw=1, ls="--")
+ax.set_xscale("log"); ax.set_yscale("log"); ax.set_ylim(0.3, 1000)
+ax.set_xlabel("每笔规模放大的倍数 k"); ax.set_ylabel("日收益（现在 = 1）"); ax.legend(loc="upper left")
+plt.show()
+```
+
+一般地，最优时的最大日收益 $\propto N e^3/c^2$。在"现在的收益相同"的约束下 $e \approx R/N$，于是最大收益 $\propto R^3/(N^2c^2)$：**笔数多 10 倍，容量小约 100 倍**（例子里两边的冲击都已计入，比值约 60）。需要说明，平方根律是对"一大单拆成很多小单执行"测出来的；做市类的 HFT 主要靠挂单赚价差，它的容量上限更多来自盘口深度和排队位置，而不是这个公式，但"边际越薄、越先被规模压垮"的结论不变。
+
+## 7 两个都能要：怎么分配
+
+**资金和风险预算。**按第 2.4 节，两个夏普都是 2 的策略组合起来：
+
+```{python}
+#| output: asis
+nb.table(["两者相关系数 ρ", "组合夏普"], [[f"{r:+.1f}", f"{H.combined_sharpe(2, 2, r):.2f}"] for r in [-0.3, 0.0, 0.2, 0.5, 0.9]])
+```
+
+HFT 和 MFT 的收益来源、持有期不同，相关性通常很低，组合夏普接近 $2\sqrt2 \approx 2.83$。做法是：
+
+- 按风险等分（各占一半的波动预算）起步，再按实际相关性和夏普微调；
+- HFT 做到它的容量上限就停，多出来的资金给 MFT；
+- 定期重估：HFT 的边际衰减快，要盯着单笔边际和成交质量。
+
+**人和系统。**HFT 的竞争在速度和执行上：要工程师、低延迟系统、交易所托管、行情费用，这是一大笔固定成本，而且要持续投入（别人在变快）。MFT 的竞争在信号上：要研究员、数据、算力，固定成本低一些，但研究周期长。资源应该投向"每多投一块钱，夏普或容量提高最多"的那一边。
+
+## 8 只能选一个
+
+| 考虑 | 倾向 HFT | 倾向 MFT |
+|:---|:---|:---|
+| 单笔边际、对成本和延迟的稳健性 | | ✓（单笔边际大 10 倍） |
+| 容量（要投的钱多） | | ✓（大约大 100 倍量级） |
+| 固定成本、军备竞赛 | | ✓ |
+| 夏普数字的可信度（自相关、尾部） | ✓（每天平仓，日收益近似独立） | |
+| 隔夜和因子、拥挤风险 | ✓ | |
+| 资金本来就小、用不到容量 | ✓ | |
+| 公司已有低延迟系统（沉没成本） | ✓ | |
+| 和现有持仓的相关性 | 看具体情况 | 看具体情况 |
+
+我的默认选择是 **MFT**：同样的日收益和波动，它只用 200 笔就做到了，说明每一笔判断的质量更高（单笔夏普是 HFT 的 $\sqrt{10}$ 倍）；它对成本、费率、延迟的变化不敏感；规模可以做得大得多，对 PM 来说"同样的夏普能放多少钱"往往比夏普本身更重要。但在选之前我会核实三件事：它的夏普是不是被日收益的自相关抬高了（用 Lo 的方法或直接看周、月收益）；有没有隐藏的尾部风险（看偏度、最差的几天、2007 年 8 月这类拥挤事件里的表现）；实盘记录够不够长。
+
+如果资金规模小到两者的容量都不是问题、公司已经有成熟的低延迟系统、或者 MFT 和现有的大头持仓高度相关，我会选 HFT。
+
+## 9 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/hft.py")
+```
+
+```{python}
+for N in (2000, 200):
+    print(N, "笔/天：单笔 (μ, s, μ/s) =", tuple(round(v, 5) for v in H.per_trade(R, D, N)),
+          " 容量 (k*, 最优日收益, k0) =", tuple(round(v, 1) for v in H.capacity_peak(N, R, C)))
+```
+
+## 10 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/hft.cpp")
+```
+
+五个模式依次运行（数字和 Python 一致）：
+
+```{python}
+for mode in ["pertrade", "capacity", "combine", "autocorr", "tail"]:
+    print(f"== {mode}")
+    print(cpprun.run(EXE, mode + "\n"))
+```
+
+## 11 考场上最简洁的写法
+
+口头的骨架：
+
+1. 先问：净还是毛、回测还是实盘、多长、多大规模、相关性、固定成本。
+2. 拆成单笔：日均 $= N\mu$、日波动 $= \sqrt N s$。收益和夏普相同 ⇒ HFT 单笔边际是 MFT 的 1/10，单笔夏普是 $1/\sqrt{10}$。
+3. 推论：成本敏感 10 倍；容量（平方根冲击下）小很多；统计显著性一样（$t = \text{SR}\sqrt{\text{年}}$），但 MFT 的夏普可能被自相关和尾部美化。
+4. 两个都要：不相关时组合夏普 $\times\sqrt2$；HFT 做到容量上限，其余给 MFT；工程给 HFT，研究给 MFT。
+5. 只选一个：默认 MFT（稳健、容量），先核实它的夏普；资金小或已有低延迟系统时选 HFT。
+
+三行公式的代码（Python / C++）：
+
+```python
+mu_ratio = 2000 / 200                       # 单笔边际 MFT : HFT = 10
+trade_sr_ratio = (2000 / 200) ** 0.5        # 单笔夏普 MFT : HFT = √10
+combined = lambda s, rho: s * (2 / (1 + rho)) ** 0.5     # 两个夏普 s 的策略组合
+```
+
+```cpp
+double sharpe_after_cost(double sr, int N, double delta, double R) { return sr * (1 - N * delta / R); }
+double k_star(double e, double c) { return std::pow(2 * e / (3 * c), 2); }        // 平方根冲击下的最优规模
+double combined(double s, double rho) { return s * std::sqrt(2 / (1 + rho)); }
+```
+
+## 12 追问
+
+- **如果两者夏普不同，比如 HFT 夏普 6、MFT 夏普 2？**HFT 的单笔边际仍然薄，但统计证据强得多（$t$ 是 3 倍），反馈快；这时 HFT 的问题主要是容量和持续投入。按"夏普 × 可投资金"比较每年能赚多少钱。
+- **HFT 的容量怎么估？**看盘口深度、自己占成交量的比例、排队位置；逐步加量，观察单笔边际和成交率是否下降。
+- **怎么知道 HFT 的边际在衰减？**单笔的 markout（成交后 1 秒、10 秒、1 分钟的价格走势）、成交率、被"抢单"的比例，这些按天就能看到趋势。
+- **组合以后的风险预算怎么定？**按波动等分是起点；更好的是按 $\Sigma^{-1}\mu$ 的最优比例，再按容量和估计误差收缩。Bailey 和 López de Prado 提出过"夏普无差异曲线"：一个新策略即使夏普低一些，只要和已有组合相关性足够低，也值得加进来。
+- **为什么不全选夏普高的？**组合的夏普取决于相关性，不只是单个夏普；而且夏普本身有估计误差。
+- **"2k 和 200"如果指的是成交股数而不是笔数？**把"每笔"换成"每股"，单位成交的边际同样是 1/10，结论不变。
+
+## 13 面试时一分钟
+
+::: {.oneliner}
+我会先问清楚：夏普和收益是扣成本后的吗、回测还是实盘、多长、在多大规模下、两者相关性多大。然后把一天拆成一笔一笔：日均盈亏是笔数乘单笔均值，日波动是笔数的平方根乘单笔波动。两个策略日均和波动都相同，所以 HFT 每笔只赚 MFT 的十分之一，单笔夏普只有 $1/\sqrt{10}$。这带来三个推论：HFT 对成本和延迟敏感十倍，每笔多付一个它的单笔边际就归零，MFT 只掉 10%；在平方根冲击下 HFT 的容量小得多；而"交易多所以更显著"在夏普相同时不成立，$t$ 统计量只取决于夏普和天数。反过来，HFT 每天平仓，它的夏普更可信，MFT 隔夜持仓，夏普可能被自相关抬高、还可能藏着尾部风险。能两个都要就都要，低相关时组合夏普乘根号二，HFT 做到容量上限，其余资金给 MFT，工程资源给 HFT、研究资源给 MFT。只能选一个，我默认选 MFT，因为它更稳健、能放更多钱，但会先核实它的夏普和尾部；如果资金小或者公司已有低延迟系统，就选 HFT。
+:::
+
+**English version:** "First I'd clarify: are the Sharpe and return net of costs, backtest or live, over how long, at what capital, and how correlated are the two? Then I'd break a day into trades. Daily PnL is the number of trades times the per-trade mean, and daily volatility is the square root of the number of trades times the per-trade volatility. Since both have the same daily mean and volatility, each HFT trade earns a tenth of an MFT trade, and its per-trade Sharpe is 1/√10 as large. Three consequences: the HFT is ten times more sensitive to costs and latency — an extra cost equal to its per-trade edge wipes it out, while the MFT loses only 10%; under square-root impact its capacity is far smaller; and 'more trades means more significance' is wrong at equal Sharpe, because the t-statistic depends only on Sharpe and the number of days. On the other hand, the HFT is flat every night, so its Sharpe is more trustworthy, while the MFT holds overnight, so its Sharpe may be inflated by autocorrelation or hide tail risk. If I can have both, I would: with low correlation the combined Sharpe goes up by about √2. I'd run the HFT up to its capacity and put the remaining capital in the MFT, with engineering resources going to the HFT and research resources to the MFT. If I could choose only one, my default would be the MFT because it's more robust and scales, after checking its Sharpe and tails. If capital is small or the firm already has low-latency infrastructure, I'd pick the HFT."
+
+## 参考资料
+
+- Grinold & Kahn 的主动管理基本定律 $\text{IR} = \text{IC}\times\sqrt{\text{Breadth}}$（CFI 的介绍，含轮盘赌的例子：边际不变、下注次数多 100 万倍，IR 大 1000 倍）. <https://corporatefinanceinstitute.com/resources/capital-markets/fundamental-law-of-active-management/>
+- Judes, S. (Winton), *Experiment and Observation in Quantitative Investment*（快策略夏普高、能很快判断是否失效，但因交易成本容量有限；慢策略容量大、夏普低、要很久才能判断）. <https://www.winton.com/news/experiment-and-observation-in-quantitative-investment>
+- Lo, A. W., *The Statistics of Sharpe Ratios*, Financial Analysts Journal 2002（收益有自相关时不能简单乘 $\sqrt{q}$ 年化；正自相关会让夏普被高估）. <https://rpc.cfainstitute.org/research/financial-analysts-journal/2002/the-statistics-of-sharpe-ratios>
+- Tóth, B. et al., *Anomalous price impact and the critical nature of liquidity in financial markets*（平方根冲击律）. <https://arxiv.org/abs/1105.1694>
+- Bailey, D. H. & López de Prado, M., *The Strategy Approval Decision: A Sharpe Ratio Indifference Curve Approach*（只按夏普挑策略不是最优，要考虑和已有组合的相关性）. <https://crd-legacy.lbl.gov/~dhbailey/dhbpapers/bailey_lopezdeprado.pdf>
+- Kinlay, J., *High Frequency Trading Strategies*（HFT 策略常见两位数的夏普，但容量受限）. <https://jonathankinlay.com/?p=1472>
+- Man Group, *Looking Under the Bonnet: Short-Term Strategies*（高频与短期策略的持有期区别，以及执行质量对高换手策略的重要性）. <https://www.man.com/maninstitute/looking-under-the-bonnet>

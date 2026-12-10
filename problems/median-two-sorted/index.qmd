@@ -1,0 +1,483 @@
+---
+title: "两个有序数组合并后的中位数：二分查找"
+subtitle: "不用真的合并：在较短的数组上二分\"切口\"位置 i，另一个数组的切口 j 由\"左半边要有一半元素\"决定，直到左边每个数都不大于右边每个数。时间 O(log min(m, n))，额外空间 O(1)。从中位数和二分查找讲起，一步一步画出每一轮的切口，严格证明为什么一定找得到、为什么必须在短数组上二分；再讲\"第 k 小\"和\"在数值上二分\"两种做法，统计四种常见写错的后果。Python 和 C++"
+categories: [Headlands, on-site]
+---
+
+```{python}
+#| include: false
+import os
+import subprocess
+import sys
+import tempfile
+from math import inf
+from pathlib import Path
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import median as M
+
+EXE = cpprun.compile_cpp("code/median.cpp")
+A = [2, 5, 9, 12, 14, 20, 23, 27]
+B = [1, 4, 6, 7, 8, 10, 11, 13, 16]
+
+
+def fmt(v):
+    return "−∞" if v == -inf else ("+∞" if v == inf else str(v))
+
+
+def run_cpp(code, flags=("-std=c++17", "-O2")):
+    d = Path(tempfile.mkdtemp())
+    (d / "demo.cpp").write_text(code, encoding="utf-8")
+    subprocess.run(["g++", *flags, str(d / "demo.cpp"), "-o", str(d / "demo")], check=True)
+    return subprocess.run([str(d / "demo")], capture_output=True, text=True).stdout
+
+
+def draw_row(ax, vals, y, cut, label, x0=0.0, highlight=None):
+    """画一行方块：切口左边蓝色、右边灰色；cut=None 时全部灰色。"""
+    ax.text(x0 - 0.4, y + 0.4, label, ha="right", va="center", color=ps.TEXT, fontsize=10)
+    for k, v in enumerate(vals):
+        left = cut is not None and k < cut
+        fc = ps.FILL if left else ps.NODE
+        if highlight and k in highlight:
+            fc = highlight[k]
+        ax.add_patch(plt.Rectangle((x0 + k, y), 0.92, 0.8, facecolor=fc, edgecolor=ps.EDGE, lw=0.8))
+        ax.text(x0 + k + 0.46, y + 0.4, str(v), ha="center", va="center", color=ps.TEXT, fontsize=9)
+    if cut is not None:
+        ax.plot([x0 + cut - 0.04] * 2, [y - 0.15, y + 0.95], color=ps.ORANGE, lw=2)
+```
+
+## 0 题目
+
+> Given two sorted arrays, find the median of the combined array using binary search.
+
+中文：给两个已经排好序的数组，用二分查找求它们合在一起以后的中位数。
+
+**答案**：设两个数组长度为 $m \le n$（不满足就交换），总数 $N = m + n$，左半边要有 $\text{half} = \lfloor (N+1)/2 \rfloor$ 个元素。
+
+1. 在**较短**的数组 $A$ 上二分一个切口 $i \in [0, m]$：$A$ 的前 $i$ 个放进左半边；$B$ 的前 $j = \text{half} - i$ 个也放进左半边。
+2. 切口合法的条件是"左边每个数 $\le$ 右边每个数"，因为两个数组各自有序，只要检查交叉的两对：$A[i-1] \le B[j]$ 且 $B[j-1] \le A[i]$（越界的位置当作 $-\infty$ 或 $+\infty$）。
+3. 若 $A[i-1] > B[j]$，$A$ 取多了，切口左移；若 $B[j-1] > A[i]$，$A$ 取少了，切口右移；否则找到了。
+4. 找到以后：$N$ 为奇数，中位数是左半边最大值 $\max(A[i-1], B[j-1])$；$N$ 为偶数，再和右半边最小值 $\min(A[i], B[j])$ 取平均。
+
+时间 $O(\log\min(m, n))$，额外空间 $O(1)$。必须在短数组上二分，否则 $j$ 可能越界（第 6.4 节）。
+
+这道题在那段 GPT 对话里没有出现，这一页按题目本身来写。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 中位数就是"把所有数切成左右两半"的那一刀
+- 中位数把合并后的数组切成个数相等的两半，左边的都不比右边的大。我们不需要真的合并，只需要知道：**左半边里，有几个来自 $A$？**
+- 设左半边从 $A$ 取了前 $i$ 个，那么从 $B$ 取的个数就被定死了：$j = \text{half} - i$。所以只有一个未知数 $i$，范围 $0$ 到 $m$。
+- 一个 $i$ 对不对，看切口两边：$A$ 切口左边的数不能比 $B$ 切口右边的数大（否则 $A$ 取多了），$B$ 切口左边的数不能比 $A$ 切口右边的数大（否则 $A$ 取少了）。
+- "取多了"和"取少了"随着 $i$ 单调变化，所以可以二分：每次看中间的 $i$，排除一半。
+:::
+
+```{python}
+#| fig-cap: "A（8 个数）和 B（9 个数）合起来 17 个，中位数是第 9 小的数。正确的切口是 A 取前 3 个、B 取前 6 个（蓝色），左半边 9 个数都不大于右半边。最下面一行是合并后的数组，左半边的最大值 10 就是中位数。"
+fig, ax = plt.subplots(figsize=(9.2, 2.9), layout="constrained")
+draw_row(ax, A, 2.4, 3, "A")
+draw_row(ax, B, 1.2, 6, "B")
+merged = sorted(A + B)
+draw_row(ax, merged, -0.3, 9, "合并", highlight={8: ps.BLUE})
+ax.annotate("中位数", (8.46, -0.35), (8.46, -0.95), ha="center", color=ps.TEXT, fontsize=9,
+            arrowprops=dict(arrowstyle="-", color=ps.EDGE))
+ax.text(9.6, 2.8, "A[i−1] = 9 ≤ B[j] = 11", color=ps.TEXT2, fontsize=9)
+ax.text(9.6, 1.6, "B[j−1] = 10 ≤ A[i] = 12", color=ps.TEXT2, fontsize=9)
+ax.set_xlim(-1.2, 17.3); ax.set_ylim(-1.2, 3.4); ax.axis("off")
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 中位数
+
+把 $N$ 个数从小到大排好：
+
+- $N$ 为奇数，中位数是正中间那个，即第 $(N+1)/2$ 小；
+- $N$ 为偶数，中位数是中间两个（第 $N/2$ 小和第 $N/2+1$ 小）的平均。
+
+两种情况可以统一：让左半边有 $\text{half} = \lfloor (N+1)/2\rfloor$ 个元素（奇数时左边多一个）。奇数时中位数是左半边的最大值；偶数时是"左半边最大值"和"右半边最小值"的平均。
+
+### 2.2 二分查找：找单调条件的分界点
+
+二分查找不只是"在有序数组里找一个数"。更一般的形式是：有一个关于整数 $i$ 的条件 $P(i)$，它在某个位置之前全为真、之后全为假（**单调**）。要找分界点，每次检查区间中点：
+
+- 中点为真，分界点在右边（含中点）；
+- 中点为假，分界点在左边。
+
+每次区间缩小一半，长度为 $L$ 的区间最多 $\lfloor\log_2 L\rfloor + 1$ 步。这道题的 $P(i)$ 是"$A$ 没取多"。
+
+### 2.3 哨兵：$-\infty$ 和 $+\infty$
+
+切口可能在数组最左端（$i = 0$，$A$ 一个都不取）或最右端（$i = m$，全取）。这时 $A[i-1]$ 或 $A[i]$ 不存在。约定：不存在的"左边最后一个"当作 $-\infty$，不存在的"右边第一个"当作 $+\infty$。这样两个条件自动成立，不用写一堆特殊情况。
+
+### 2.4 Python 里用到的东西
+
+- `math.inf`：正无穷，`-inf < 任何数 < inf`，可以和整数比较。
+- **负下标**：`b[-1]` 是最后一个元素，`b[-2]` 是倒数第二个。这在别处很方便，在这道题里却是陷阱：下标算错成负数时**不会报错**，会悄悄取到错误的数（第 9 节）。
+- `bisect.bisect_right(a, v)`：在有序列表 `a` 里，返回第一个大于 `v` 的位置，也就是"$\le v$ 的元素个数"。$O(\log n)$。
+- `//` 是向下取整的整数除法：`7 // 2 == 3`，`-7 // 2 == -4`。
+
+### 2.5 C++ 里用到的东西
+
+- `std::vector<long long>`：动态数组。函数参数写 `std::vector<ll> a`（按值）会拷贝一份，可以放心交换；写 `const std::vector<ll>& a` 是只读引用，不拷贝。
+- `std::swap(a, b)`：交换两个 vector，只交换内部指针，$O(1)$。
+- `std::numeric_limits<long long>::min()` / `max()`（头文件 `<limits>`）：`long long` 的最小、最大值，当 $\pm\infty$ 用。
+- `std::merge(a.begin(), a.end(), b.begin(), b.end(), c.begin())`（`<algorithm>`）：把两个有序区间线性时间合并进 `c`。
+- `std::upper_bound(a.begin(), a.end(), v)`：第一个大于 `v` 的位置（迭代器），减去 `a.begin()` 得到"$\le v$ 的个数"。
+- **整数除法和溢出**：`(l + r) / 2` 有两个问题：`int` 的除法向零截断（`(3+4)/2 == 3`，不是 3.5）；`l + r` 可能超过 `int` 上限（约 $2.1\times10^9$），有符号整数溢出在 C++ 里是未定义行为。求平均要先转成 `double`：`(static_cast<double>(l) + r) / 2`。求中点写 `lo + (hi - lo) / 2`。
+
+## 3 从笨办法开始
+
+**办法 1：合并后排序**，$O(N\log N)$。没有用到"已经有序"。
+
+**办法 2：双指针合并**。两个指针分别指向 $A$、$B$ 的开头，每次取较小的那个，取到第 half 个就停。$O(N)$。
+
+```{python}
+#| output: asis
+ia = ib = 0; rows = []
+half = (len(A) + len(B) + 1) // 2
+for step in range(1, half + 1):
+    if ib == len(B) or (ia < len(A) and A[ia] <= B[ib]):
+        rows.append([step, f"A[{ia}] = {A[ia]}", ia + 1, ib]); ia += 1
+    else:
+        rows.append([step, f"B[{ib}] = {B[ib]}", ia, ib + 1]); ib += 1
+nb.table(["第几小", "取出", "A 已取个数", "B 已取个数"], rows)
+```
+
+第 9 小是 10，就是中位数。注意最后一行：**左半边从 $A$ 取了 3 个、从 $B$ 取了 6 个**。整道题要找的就是这个"3"。双指针是一个一个地试，二分是跳着试。
+
+## 4 核心想法：切一刀
+
+记 $L(i) = \{A[0..i-1]\} \cup \{B[0..j-1]\}$，$j = \text{half} - i$，它总是 half 个元素。我们要找的 $i$ 满足"$L(i)$ 里每个数 $\le$ 剩下每个数"。
+
+两个数组各自有序，所以只需要检查**交叉**的两对（同一个数组内部的左右关系自动成立）：
+
+$$P(i):\ A[i-1] \le B[j]\quad(A \text{ 没取多}),\qquad Q(i):\ B[j-1] \le A[i]\quad(A \text{ 没取少}).$$
+
+把每个 $i$ 都列出来看：
+
+```{python}
+#| output: asis
+rows = []
+for i, j, p, q in M.predicates(A, B):
+    al = A[i - 1] if i > 0 else -inf; ar = A[i] if i < len(A) else inf
+    bl = B[j - 1] if j > 0 else -inf; br = B[j] if j < len(B) else inf
+    rows.append([i, j, f"{fmt(al)} ≤ {fmt(br)}", "真" if p else "**假**", f"{fmt(bl)} ≤ {fmt(ar)}", "真" if q else "**假**", "✓" if p and q else ""])
+nb.table(["i", "j = 9 − i", "P：A[i−1] ≤ B[j]", "P", "Q：B[j−1] ≤ A[i]", "Q", "合法"], rows)
+```
+
+$P$ 从上往下是"真真真真假假…"，$Q$ 是"假假假真真…"：**$P$ 先真后假，$Q$ 先假后真**。原因是 $i$ 增大时，$A[i-1]$ 变大、$B[j]$（$j$ 减小）变小，$P$ 越来越难成立；$Q$ 反过来。两者都为真的位置只有 $i = 3$。
+
+## 5 一步一步：二分切口
+
+在 $i \in [0, 8]$ 上二分。每一步取中点 $i$，检查 $P$、$Q$：$P$ 假就往左，$Q$ 假就往右，都真就停。
+
+```{python}
+#| output: asis
+tr = []
+med = M.median_partition(A, B, tr)
+rows = [[k + 1, f"[{t['lo']}, {t['hi']}]", t["i"], t["j"], fmt(t["a_left"]), fmt(t["b_right"]), fmt(t["b_left"]), fmt(t["a_right"]), t["action"]] for k, t in enumerate(tr)]
+nb.table(["步", "区间 [lo, hi]", "i", "j", "A[i−1]", "B[j]", "B[j−1]", "A[i]", "判断"], rows)
+print(f"找到 $i = 3$、$j = 6$。总数 17 是奇数，中位数 = $\\max(A[2], B[5]) = \\max(9, 10) = {med:g}$。\n")
+```
+
+```{python}
+#| fig-cap: "二分的四步。每一行上面是 A、下面是 B，橙色竖线是切口，蓝色是被放进左半边的数。橙色虚线框标出违反条件的那一对：第 1 步 A 左边的 12 比 B 右边的 10 大（A 取多了）；第 2、3 步 B 左边的数比 A 右边的大（A 取少了）；第 4 步两对都满足。"
+fig, axes = plt.subplots(len(tr), 1, figsize=(8.4, 1.55 * len(tr)), layout="constrained")
+for ax, (k, t) in zip(axes, enumerate(tr)):
+    i, j = t["i"], t["j"]
+    draw_row(ax, A, 1.1, i, "A")
+    draw_row(ax, B, 0.0, j, "B")
+    if t["action"].startswith("a 取多了"):
+        bad = [(i - 1, 1.1), (j, 0.0)]
+    elif t["action"].startswith("a 取少了"):
+        bad = [(j - 1, 0.0), (i, 1.1)]
+    else:
+        bad = []
+    for x, y in bad:
+        ax.add_patch(plt.Rectangle((x - 0.04, y - 0.06), 1.0, 0.92, fill=False, edgecolor=ps.ORANGE, lw=2.2, ls="--"))
+    ax.text(9.8, 0.95, f"第 {k + 1} 步：i = {i}，j = {j}\n{t['action'].replace('a ', 'A ')}", color=ps.TEXT, fontsize=9, va="center")
+    ax.set_xlim(-1.0, 14.5); ax.set_ylim(-0.3, 2.1); ax.axis("off")
+plt.show()
+```
+
+**偶数的例子**：$A = [3, 6, 9, 12, 15, 18, 21, 24]$，$B = [1, 2, 4, 5, 7, 8, 10, 11, 13, 14]$，共 18 个，half = 9。
+
+```{python}
+#| output: asis
+A2 = [3, 6, 9, 12, 15, 18, 21, 24]; B2 = [1, 2, 4, 5, 7, 8, 10, 11, 13, 14]
+tr2 = []
+med2 = M.median_partition(A2, B2, tr2)
+rows = [[k + 1, t["i"], t["j"], fmt(t["a_left"]), fmt(t["b_right"]), fmt(t["b_left"]), fmt(t["a_right"]), t["action"]] for k, t in enumerate(tr2)]
+nb.table(["步", "i", "j", "A[i−1]", "B[j]", "B[j−1]", "A[i]", "判断"], rows)
+t = tr2[-1]
+print(f"左半边最大值 $\\max({fmt(t['a_left'])}, {fmt(t['b_left'])}) = {max(t['a_left'], t['b_left'])}$，"
+      f"右半边最小值 $\\min({fmt(t['a_right'])}, {fmt(t['b_right'])}) = {min(t['a_right'], t['b_right'])}$，中位数 $= {med2:g}$。"
+      f"核对：合并后第 9、10 小是 {sorted(A2 + B2)[8]} 和 {sorted(A2 + B2)[9]}。\n")
+```
+
+## 6 严格证明
+
+设 $m \le n$，$N = m+n \ge 1$，$\text{half} = \lfloor (N+1)/2 \rfloor$，$j(i) = \text{half} - i$，越界位置按第 2.3 节取 $\pm\infty$。
+
+### 6.1 合法切口给出中位数
+
+**引理 1.** 若 $P(i)$ 和 $Q(i)$ 都成立，则 $L = A[0..i-1]\cup B[0..j-1]$ 中每个元素 $\le$ $R = A[i..m-1]\cup B[j..n-1]$ 中每个元素。
+
+**证明.** 任取 $u \in L$、$v \in R$，分四种情况：
+
+- $u, v$ 都在 $A$：$u$ 的下标 $< i \le$ $v$ 的下标，$A$ 有序，$u \le v$。都在 $B$ 同理。
+- $u = A[s]$（$s < i$），$v = B[t]$（$t \ge j$）：$u \le A[i-1] \le B[j] \le v$，中间一步是 $P(i)$。
+- $u = B[t]$（$t < j$），$v = A[s]$（$s \ge i$）：$u \le B[j-1] \le A[i] \le v$，中间一步是 $Q(i)$。$\square$
+
+于是合并以后的数组，前 half 个（作为多重集）就是 $L$，第 half 小是 $\max L = \max(A[i-1], B[j-1])$，第 half+1 小是 $\min R = \min(A[i], B[j])$。由第 2.1 节，这正是中位数。（$\max L$ 不会是 $-\infty$：$L$ 有 half $\ge 1$ 个真实元素；$N$ 为偶数时 $R$ 也有 $N/2 \ge 1$ 个真实元素。）
+
+### 6.2 合法切口一定存在
+
+**引理 2.** $P$ 在 $[0, m]$ 上先真后假，$Q$ 先假后真。
+
+**证明.** $i$ 增加 1 时，$A[i-1]$ 换成下一个，不减；$j$ 减少 1，$B[j]$ 换成前一个，不增。所以 $A[i-1] \le B[j]$ 一旦不成立，之后也不成立。$Q$ 同理：$B[j-1]$ 不增，$A[i]$ 不减。$\square$
+
+**引理 3.** 令 $i^* = \max\{i \in [0, m] : P(i)\}$，则 $Q(i^*)$ 成立。所以合法切口存在。
+
+**证明.** $P(0)$ 成立（$A[-1] = -\infty$），所以 $i^*$ 有定义。若 $i^* = m$，$A[m] = +\infty$，$Q$ 成立。否则 $P(i^*+1)$ 不成立：$A[i^*] > B[j(i^*+1)] = B[j(i^*) - 1]$，这正是 $Q(i^*)$（而且是严格的）。$\square$
+
+### 6.3 二分一定找到它
+
+**引理 4.** $P(i)$ 和 $Q(i)$ 不会同时不成立。
+
+**证明.** 若都不成立：$A[i-1] > B[j] \ge B[j-1] > A[i] \ge A[i-1]$，矛盾。$\square$
+
+**定理.** 第 5 节的循环在至多 $\lfloor\log_2(m+1)\rfloor + 1$ 步内停在一个合法切口。
+
+**证明.** 不变量："至少一个合法切口在 $[lo, hi]$ 里"。初始 $[0, m]$，由引理 3 成立。某一步中点为 $i$：
+
+- 若 $P(i)$ 假：由引理 2，所有 $i' \ge i$ 都有 $P(i')$ 假，都不合法。令 $hi = i - 1$，不变量保持。
+- 若 $Q(i)$ 假：所有 $i' \le i$ 都有 $Q(i')$ 假。令 $lo = i + 1$，不变量保持。
+- 否则 $i$ 合法，返回。
+
+由引理 4，前两种不会同时发生。区间长度每步至少减半，而区间非空（不变量），所以必在区间耗尽之前返回。$\blacksquare$
+
+### 6.4 为什么必须在短数组上二分
+
+$i \in [0, m]$ 时 $j = \text{half} - i \in [\text{half} - m, \text{half}]$。要保证 $0 \le j \le n$：
+
+- $\text{half} - m \ge 0 \iff \lceil N/2 \rceil \ge m$，在 $n \ge m$ 时成立（$\lceil (m+n)/2\rceil \ge \lceil 2m/2\rceil = m$）；
+- $\text{half} \le n \iff \lceil N/2\rceil \le n$，在 $m \le n$ 时成立。
+
+所以 $m \le n$ 时每个 $j$ 都在范围内。反过来，若在长数组上二分（$m > n$），$i$ 很小时 $j = \text{half}$ 可能大于 $n$，$i$ 很大时 $j$ 可能为负。**交换不只是为了快，更是为了对。**另一种写法是不交换，而把 $i$ 的范围限制在 $[\max(0, \text{half}-n),\ \min(m, \text{half})]$。
+
+### 6.5 复杂度
+
+循环至多 $\lfloor\log_2(m+1)\rfloor + 1$ 次，每次 $O(1)$。时间 $O(\log\min(m,n))$，只用几个变量，额外空间 $O(1)$（C++ 里如果按值传参会拷贝数组，那是 $O(m+n)$；考场上用引用加下标交换即可）。C++ 程序实测：
+
+```{python}
+#| output: asis
+rows = []
+for mn in ["1000000 1000000", "1000 1000000", "1 1000000", "1023 1023"]:
+    out = cpprun.run(EXE, f"steps {mn}\n").split()
+    m, n, steps = int(out[1]), int(out[3]), int(out[-1])
+    rows.append([f"{m:,}", f"{n:,}", steps, f"{__import__('math').floor(__import__('math').log2(min(m, n) + 1)) + 1}"])
+nb.table(["m", "n", "实际步数", "上界 ⌊log₂(min+1)⌋+1"], rows)
+```
+
+（这组测试里 $A$ 的每个数都比 $B$ 的大，切口在最左端，二分要走满。）
+
+## 7 第二种方法：第 k 小
+
+中位数是第 $k$ 小（或两个第 $k$ 小的平均）。求两个有序数组合起来的第 $k$ 小：
+
+- 比较 $A$ 的第 $\lfloor k/2\rfloor$ 个和 $B$ 的第 $\lfloor k/2\rfloor$ 个（某个数组不够长就看它的最后一个）；
+- 较小的那一边，它以及它前面的数都**不可能是第 $k$ 小**，整段扔掉，$k$ 减去扔掉的个数；
+- $k = 1$ 时取两边开头较小者；一边扔光了，直接在另一边取。
+
+**为什么能扔。**设比较的是 $A[p-1]$ 和 $B[q-1]$（$p, q \le \lfloor k/2\rfloor$），且 $A[p-1] \le B[q-1]$。合并后排在 $A[p-1]$ 前面的，最多是 $A$ 的前 $p-1$ 个和 $B$ 的前 $q-1$ 个（$B[q-1]$ 及以后都 $\ge A[p-1]$）。所以 $A[p-1]$ 至多是第 $p + q - 1 \le k - 1$ 小，它和它前面的数都排在第 $k$ 之前。
+
+```{python}
+#| output: asis
+def kth_trace(a, b, k):
+    ia = ib = 0; rows = []
+    while True:
+        if ia == len(a): rows.append([k, "—", "—", f"A 扔光了，答案 B[{ib + k - 1}] = {b[ib + k - 1]}"]); return rows
+        if ib == len(b): rows.append([k, "—", "—", f"B 扔光了，答案 A[{ia + k - 1}] = {a[ia + k - 1]}"]); return rows
+        if k == 1: rows.append([k, a[ia], b[ib], f"k = 1，答案 {min(a[ia], b[ib])}"]); return rows
+        s = k // 2; na = min(ia + s, len(a)) - 1; nb_ = min(ib + s, len(b)) - 1
+        if a[na] <= b[nb_]:
+            rows.append([k, f"A[{na}] = {a[na]}", f"B[{nb_}] = {b[nb_]}", f"扔掉 A[{ia}..{na}]（{na - ia + 1} 个）"]); k -= na - ia + 1; ia = na + 1
+        else:
+            rows.append([k, f"A[{na}] = {a[na]}", f"B[{nb_}] = {b[nb_]}", f"扔掉 B[{ib}..{nb_}]（{nb_ - ib + 1} 个）"]); k -= nb_ - ib + 1; ib = nb_ + 1
+nb.table(["k", "A 这边", "B 这边", "动作"], kth_trace(A, B, 9))
+```
+
+$k$ 每步大约减半，$O(\log k) = O(\log(m+n))$ 步。比切口法稍慢一点（$\log(m+n)$ 对 $\log\min(m,n)$），但更容易推广到"第 $k$ 小"的任意 $k$。
+
+## 8 第三种方法：在数值上二分（整数数组）
+
+如果数组里是整数，可以不在下标上二分，而在**数值**上二分：令 $c(v)$ = 两个数组里 $\le v$ 的元素个数（各用一次 `bisect_right`/`upper_bound`）。$c(v)$ 随 $v$ 单调不减，第 $k$ 小就是满足 $c(v) \ge k$ 的最小 $v$。
+
+```{python}
+#| output: asis
+from bisect import bisect_right
+lo, hi = min(A[0], B[0]), max(A[-1], B[-1]); rows = []
+while lo < hi:
+    mid = (lo + hi) // 2
+    c = bisect_right(A, mid) + bisect_right(B, mid)
+    rows.append([f"[{lo}, {hi}]", mid, c, "c ≥ 9 → hi = mid" if c >= 9 else "c < 9 → lo = mid + 1"])
+    if c >= 9: hi = mid
+    else: lo = mid + 1
+nb.table(["数值区间", "mid", "≤ mid 的个数 c", "动作"], rows)
+print(f"第 9 小 = {lo}。\n")
+```
+
+复杂度 $O(\log(\text{值域})\cdot(\log m + \log n))$。它不依赖"两个数组"的结构，可以直接推广到 $k$ 个有序数组、或者行列都有序的矩阵；缺点是只适用于整数（浮点数要设精度）。
+
+## 9 常见写错
+
+把正确程序的一处细节改掉，在两万组随机小数组（长度 0–8，数值 −5 到 5，大量重复）上和暴力对拍：
+
+```{python}
+#| output: asis
+from collections import Counter
+import random
+rng = random.Random(0); data = []
+while len(data) < 20000:
+    m_, n_ = rng.randint(0, 8), rng.randint(0, 8)
+    if m_ + n_ == 0: continue
+    data.append((sorted(rng.randint(-5, 5) for _ in range(m_)), sorted(rng.randint(-5, 5) for _ in range(n_))))
+cfgs = [("正确写法", {}, "—"),
+        ("不交换，在可能更长的数组上二分", dict(swap=False), "j 越界：Python 负下标悄悄取错，或 IndexError"),
+        ("hi 初值写成 m − 1", dict(hi_m=False), "漏掉 A 全取（i = m）的切口"),
+        ("half 写成 (m+n)//2", dict(half_plus1=False), "奇数时左边少一个，max(左) 不是中位数"),
+        ("偶数时用整数除法求平均", dict(int_avg=True), "2.5 变成 2"),]
+rows = []
+for name, cfg, why in cfgs:
+    cnt = Counter()
+    for a, b in data:
+        r = M.median_variant(a, b, **cfg)
+        cnt["对" if r == M.brute(a, b) else (r if isinstance(r, str) else "答案错")] += 1
+    rows.append([name, cnt["对"], cnt["答案错"], cnt["下标越界"], cnt["没找到切口"], why])
+nb.table(["写法", "对", "答案错", "下标越界", "没找到切口", "原因"], rows, ["l", "r", "r", "r", "r", "l"])
+print(f"一个具体的例子：$A = [-3, -2, -2, -2, 4]$、$B = [3]$，正确中位数 $-2$；不交换的写法返回 "
+      f"{M.median_variant([-3, -2, -2, -2, 4], [3], swap=False)}。"
+      f"$A = [1, 2]$、$B = [3, 4, 5]$，hi 初值写成 $m-1$ 时返回“{M.median_variant([1, 2], [3, 4, 5], hi_m=False)}”（正确切口是 $i = 2$）。\n")
+```
+
+"不交换"最危险：九成多的数据都对，只有长数组在前、而且切口偏到一边时才出错，小样例很容易测不出来。
+
+**C++ 里求平均的溢出。**下面两个数都在 `int` 范围内，但 `l + r` 超过了 $2^{31}-1$。为了让结果可复现，这里用 `-fwrapv` 编译（让有符号溢出按补码回绕；不加这个选项时溢出是未定义行为，结果不可预测）：
+
+```{python}
+code = r'''
+#include <cstdio>
+int main() {
+    int l = 2000000000, r = 2100000000;
+    std::printf("(l + r) / 2           = %d\n", (l + r) / 2);
+    std::printf("double 平均           = %.1f\n", (static_cast<double>(l) + r) / 2);
+    std::printf("(3 + 4) / 2（整数除法） = %d\n", (3 + 4) / 2);
+}
+'''
+print(run_cpp(code, ("-std=c++17", "-O2", "-fwrapv")))
+```
+
+## 10 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/median.py")
+```
+
+```{python}
+tr = []
+print("切口法:", M.median_partition(A, B, tr), " 步数:", len(tr))
+print("第 k 小:", M.median_kth(A, B), " 数值二分:", M.median_by_value(A, B), " 暴力:", M.brute(A, B))
+print("[] 和 [5]:", M.median_partition([], [5]), "  [1,2] 和 [3,4]:", M.median_partition([1, 2], [3, 4]))
+```
+
+## 11 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/median.cpp")
+```
+
+`trace` 模式，用第 5 节的例子：
+
+```{python}
+print(cpprun.run(EXE, "trace\n8 2 5 9 12 14 20 23 27\n9 1 4 6 7 8 10 11 13 16\n"))
+```
+
+`test` 模式：20 万组随机数据，三种方法都和 `std::merge` 对拍；最后一行是两个接近 `long long` 上限的数求平均，没有溢出成负数（`double` 只有 53 位精度，打印出来的末几位是舍入后的值）：
+
+```{python}
+print(cpprun.run(EXE, "test 200000 7\n"))
+```
+
+## 12 考场上最简洁的写法
+
+Python：
+
+```python
+def findMedianSortedArrays(a, b):
+    if len(a) > len(b): a, b = b, a                    # 在短的上二分
+    m, n = len(a), len(b); half = (m + n + 1) // 2
+    lo, hi = 0, m
+    while True:
+        i = (lo + hi) // 2; j = half - i
+        al = a[i-1] if i else float('-inf'); ar = a[i] if i < m else float('inf')
+        bl = b[j-1] if j else float('-inf'); br = b[j] if j < n else float('inf')
+        if al > br: hi = i - 1                         # a 取多了
+        elif bl > ar: lo = i + 1                       # a 取少了
+        else:
+            return max(al, bl) if (m + n) % 2 else (max(al, bl) + min(ar, br)) / 2
+```
+
+C++：
+
+```cpp
+double findMedianSortedArrays(std::vector<int>& a, std::vector<int>& b) {
+    if (a.size() > b.size()) return findMedianSortedArrays(b, a);
+    int m = a.size(), n = b.size(), half = (m + n + 1) / 2, lo = 0, hi = m;
+    while (true) {
+        int i = (lo + hi) / 2, j = half - i;
+        long long al = i ? a[i-1] : LLONG_MIN, ar = i < m ? a[i] : LLONG_MAX;   // <climits>
+        long long bl = j ? b[j-1] : LLONG_MIN, br = j < n ? b[j] : LLONG_MAX;
+        if (al > br) hi = i - 1;
+        else if (bl > ar) lo = i + 1;
+        else return (m + n) % 2 ? std::max(al, bl)
+                                : (std::max(al, bl) + (double)std::min(ar, br)) / 2;
+    }
+}
+```
+
+（`int` 存进 `long long` 再用 `LLONG_MIN/MAX` 当哨兵，不会和真实数据冲突；平均时先转 `double`。）
+
+## 13 追问
+
+- **两个数组都为空？**中位数没有定义，要和面试官约定（抛异常或返回 NaN）。
+- **为什么复杂度是 $\log\min(m,n)$ 而不是 $\log(m+n)$？**只在短数组的 $m+1$ 个切口上二分。
+- **求第 $k$ 小？**第 7 节的方法，或者把切口法的 half 换成 $k$（$i$ 的范围变成 $[\max(0, k-n), \min(m, k)]$）。
+- **$k$ 个有序数组的中位数？**在数值上二分（第 8 节），每次对 $k$ 个数组各做一次 `upper_bound`，$O(k\log n\log(\text{值域}))$；或者用堆做 $k$ 路归并到中间，$O(N\log k)$。
+- **数据是一个一个流进来的，随时要中位数？**两个堆：大根堆存较小的一半，小根堆存较大的一半，保持大小差 $\le 1$。插入 $O(\log N)$，查询 $O(1)$。
+- **数组没有排序？**快速选择（quickselect）期望 $O(N)$；中位数的中位数（median of medians）最坏 $O(N)$。
+- **为什么不能取两个数组中位数的平均？**例如 $[1, 2, 3]$ 和 $[4, 5, 6, 7, 8, 9, 10]$：各自中位数 2 和 7，平均 4.5，真正的中位数是 5.5。长度不同时权重不同；即使长度相同，"中位数的平均"一般也不等于合并后的中位数（$[1,2,3]$ 与 $[2,10,11]$：$2$ 和 $10$ 平均 6，合并后是 $[1,2,2,3,10,11]$，中位数 2.5）。
+
+## 14 面试时一分钟
+
+::: {.oneliner}
+中位数就是把合并后的数组切成左右两半，左边的都不大于右边的。我不真的合并，而是问：左半边里有几个来自数组 A？设 A 是较短的那个，长度 $m$，左半边一共要 $\lfloor(m+n+1)/2\rfloor$ 个，A 出 $i$ 个，B 就出 $j = \text{half} - i$ 个。切口合法当且仅当 $A[i-1] \le B[j]$ 且 $B[j-1] \le A[i]$，越界的当正负无穷。第一个不等式随 $i$ 增大由真变假，第二个由假变真，所以可以在 $[0, m]$ 上二分：前者不成立说明 A 取多了，往左；后者不成立说明 A 取少了，往右。找到后，奇数取左边最大值，偶数取左边最大和右边最小的平均。时间 $O(\log\min(m,n))$，空间 $O(1)$。要在短数组上二分，否则 $j$ 会越界；C++ 里求平均先转 double 防溢出。
+:::
+
+**English version:** "The median splits the merged array into two halves where everything on the left is no larger than everything on the right. Instead of merging, I ask how many of the left-half elements come from array A. Let A be the shorter array, of length m. The left half needs ⌊(m+n+1)/2⌋ elements, so if A contributes i, B contributes j = half − i. The cut is valid iff A[i−1] ≤ B[j] and B[j−1] ≤ A[i], treating out-of-range entries as minus or plus infinity. The first condition goes from true to false as i grows and the second from false to true, so I binary search i over [0, m]: if the first fails, A gave too many, so I move left; if the second fails, A gave too few, so I move right. Once valid, the median is the max of the left side for an odd total, or the average of the left max and right min for an even total. That's O(log min(m, n)) time and O(1) space. Searching the shorter array keeps j in range, and in C++ I average in double to avoid overflow."
+
+## 参考资料
+
+- LeetCode 4, *Median of Two Sorted Arrays*（原题，要求 $O(\log(m+n))$）. <https://leetcode.com/problems/median-of-two-sorted-arrays/>
+- 上海交通大学算法课作业讲义 *Median*（给出 $O(\log\min(m,n))$ 的做法：找最大的 $i$ 使 $A[i] \le B[\cdot]$，并证明合法切口的两个条件等价于这个"最大的 $i$"，和第 6.2 节的引理 3 是同一个论证）. <https://basics.sjtu.edu.cn/~yangqizhe/pdf/algo2024w/homework/Median.pdf>
+- NeetCode, *Median of Two Sorted Arrays - Explanation*（暴力、双指针、二分三种解法的对比）. <https://neetcode.io/solutions/median-of-two-sorted-arrays>
+- AlgoMaster, *Median of Two Sorted Arrays*（切口法与"在数值上二分"的对比，后者可推广到 $k$ 个数组）. <https://algomaster.io/learn/dsa/median-of-two-sorted-arrays>
+- Wikipedia, *Binary search algorithm*（二分查找的各种变体，包括找单调条件的分界点）. <https://en.wikipedia.org/wiki/Binary_search_algorithm>

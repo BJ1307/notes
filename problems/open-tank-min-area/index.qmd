@@ -1,0 +1,477 @@
+---
+title: "体积为 1 的无盖鱼缸，表面积最小的尺寸"
+subtitle: "答案：底面是边长 $\\sqrt[3]{2}\\approx1.26$ 的正方形，高是边长的一半 $\\approx0.63$，最小面积 $3\\cdot2^{2/3}\\approx4.76$。一步一步从列式子讲起：消去一个变量、先说明底面必须是正方形、一元求导、均值不等式一步到位、拉格朗日乘数、把鱼缸镜像成正方体的巧解；再做数值验证、偏离最优比例要多付多少，以及圆柱、半球、靠墙、底面更贵等变形。Python 和 C++"
+categories: [Headlands, on-site]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+from math import cos, sin, radians
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import tank as T
+
+EXE = cpprun.compile_cpp("code/tank.cpp")
+XS, _, HS, SS = T.optimum()
+```
+
+## 0 题目
+
+> You want to design an open-top fish tank with volume equal to 1. What dimensions minimize the total surface area?
+
+中文：要做一个无盖的鱼缸，体积等于 1。什么尺寸能让总表面积最小？
+
+**答案**（按通常的理解，鱼缸是长方体）：
+
+- **底面是正方形**，边长 $x = y = \sqrt[3]{2} \approx 1.260$；
+- **高是底面边长的一半**，$h = \sqrt[3]{2}/2 = 2^{-2/3} \approx 0.630$；
+- 最小表面积 $S = 3\cdot 2^{2/3} \approx 4.762$。
+
+最快的证明是三个数的均值不等式（第 3.5 节）：表面积 $= xy + 2xh + 2yh$，三项的乘积 $= 4(xyh)^2 = 4$ 是常数，所以和至少是 $3\sqrt[3]{4} = 3\cdot2^{2/3}$，三项相等时取到，即 $x = y = 2h$。
+
+最好记的说法是**镜像**（第 3.7 节）：把无盖鱼缸沿着敞开的顶面再翻一份，拼成一个体积为 2 的有盖长方体，面积正好翻倍；体积固定时有盖长方体以正方体面积最小，所以最优鱼缸就是"切掉上半截的正方体"。
+
+如果不限定长方体：无盖圆柱最优时 $h = r$，面积约 4.394；所有形状里最小的是半球形的碗，面积约 3.838（第 6 节）。
+
+这道题在那段 GPT 对话里没有出现，这一页按题目本身来写。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 高了侧面大，矮了底面大，最优点在两者平衡的地方
+- 体积固定为 1。鱼缸做得又高又细，底面小，但四个侧面很大；做得又矮又宽，侧面小，但底面很大。中间某个比例最省。
+- 有盖的盒子，六个面地位相同，答案是正方体。无盖的鱼缸少了一个顶面，底面"没有搭档"，所以要把鱼缸压矮一点：高变成边长的一半。
+- 镜像一下就看得很清楚：把鱼缸沿顶面翻一份拼起来，就成了有盖的盒子，体积 2，面积是原来的两倍。最好的有盖盒子是正方体，所以最好的鱼缸是半个正方体。
+- 最优时，底面、前后两面、左右两面这三部分面积**相等**，各占总面积的三分之一（都等于 $2^{2/3}\approx1.587$）。
+:::
+
+```{python}
+#| fig-cap: "左：最优的无盖鱼缸，底面 1.26 × 1.26，高 0.63（敞开的顶面没有填色）。右：沿顶面镜像一份（虚线），拼成边长 1.26 的正方体，体积 2。"
+C, S_ = 0.45 * cos(radians(35)), 0.45 * sin(radians(35))
+def P(X, Y, Z):                      # 斜二测投影：深度方向 Y 画成斜向右上
+    return X + C * Y, Z + S_ * Y
+
+def box(ax, x, y, h, z0=0.0, color=ps.BLUE, solid=True):
+    V = {(i, j, k): P(i * x, j * y, z0 + k * h) for i in (0, 1) for j in (0, 1) for k in (0, 1)}
+    if solid:                        # 前面、右面、里面的后墙，半透明填色
+        for face, a in [([(0,0,0),(1,0,0),(1,0,1),(0,0,1)], 0.35), ([(1,0,0),(1,1,0),(1,1,1),(1,0,1)], 0.25),
+                        ([(0,1,0),(1,1,0),(1,1,1),(0,1,1)], 0.12)]:
+            ax.fill(*zip(*[V[f] for f in face]), color=color, alpha=a, lw=0)
+    edges = [((0,0,0),(1,0,0)),((0,0,0),(0,1,0)),((0,0,0),(0,0,1)),((1,0,0),(1,1,0)),((1,0,0),(1,0,1)),
+             ((0,1,0),(1,1,0)),((0,1,0),(0,1,1)),((1,1,0),(1,1,1)),((0,0,1),(1,0,1)),((0,0,1),(0,1,1)),
+             ((1,0,1),(1,1,1)),((0,1,1),(1,1,1))]
+    for a, b in edges:
+        hidden = (0, 1, 0) in (a, b) and solid
+        ax.plot(*zip(V[a], V[b]), color=color if solid else ps.EDGE, lw=1.6 if solid else 1.2,
+                ls=":" if hidden else ("-" if solid else "--"))
+
+fig, axes = plt.subplots(1, 2, figsize=(8.6, 3.6), layout="constrained")
+for ax in axes:
+    ax.set_aspect("equal"); ax.axis("off")
+box(axes[0], XS, XS, HS)
+axes[0].text(XS / 2, -0.12, f"x = {XS:.2f}", ha="center", va="top", color=ps.TEXT)
+axes[0].text(*P(XS + 0.08, XS / 2, -0.05), f"y = {XS:.2f}", ha="left", va="top", color=ps.TEXT)
+axes[0].text(-0.06, HS / 2, f"h = {HS:.2f}", ha="right", va="center", color=ps.TEXT)
+axes[0].text(P(XS / 2, XS, HS)[0], P(XS / 2, XS, HS)[1] + 0.12, "顶面敞开（不算面积）", ha="center", color=ps.TEXT2, fontsize=9)
+box(axes[1], XS, XS, HS)
+box(axes[1], XS, XS, HS, z0=HS, solid=False)
+RX = P(XS, XS, 0)[0] + 0.08
+axes[1].text(RX, P(XS, XS, 1.5 * HS)[1], "镜像的一半", ha="left", va="center", color=ps.TEXT2, fontsize=9)
+axes[1].text(RX, P(XS, XS, 0.5 * HS)[1], "鱼缸", ha="left", va="center", color=ps.TEXT, fontsize=9)
+axes[1].text(XS / 2, -0.12, "合起来：边长 1.26 的正方体，体积 2", ha="center", va="top", color=ps.TEXT, fontsize=9)
+for ax in axes:
+    ax.set_xlim(-0.55, 2.6); ax.set_ylim(-0.4, 2.0)
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 表面积和体积
+
+长方体的鱼缸有底面长 $x$、宽 $y$、高 $h$，全部大于 0。它有 5 个面（顶面敞开）：
+
+| 面 | 个数 | 每个的面积 | 合计 |
+|:---|---:|---:|---:|
+| 底面 | 1 | $xy$ | $xy$ |
+| 前、后两面 | 2 | $xh$ | $2xh$ |
+| 左、右两面 | 2 | $yh$ | $2yh$ |
+
+所以表面积 $S = xy + 2xh + 2yh$，体积 $V = xyh = 1$。题目要在"体积等于 1"这个**约束**下，让 $S$ 最小。
+
+### 2.2 均值不等式（三个数）
+
+对任意三个非负数 $a, b, c$：
+
+$$\frac{a+b+c}{3} \ \ge\ \sqrt[3]{abc},\qquad \text{等号当且仅当 } a = b = c.$$
+
+意思是：三个数的乘积固定时，它们的和在三个数相等时最小。
+
+**证明**（只用配方）：设 $p = \sqrt[3]a$、$q = \sqrt[3]b$、$r = \sqrt[3]c$，要证 $p^3+q^3+r^3 \ge 3pqr$。有一个恒等式：
+
+$$p^3+q^3+r^3-3pqr = (p+q+r)\cdot\tfrac12\big[(p-q)^2+(q-r)^2+(r-p)^2\big].$$
+
+右边第一个因子 $\ge 0$，第二个是平方和 $\ge 0$，所以左边 $\ge 0$。等号要求平方和为 0，即 $p = q = r$。（恒等式可以直接把右边展开验证。）
+
+两个数的版本 $\frac{a+b}{2}\ge\sqrt{ab}$ 更简单：$a + b - 2\sqrt{ab} = (\sqrt a - \sqrt b)^2 \ge 0$。
+
+### 2.3 一元函数的最小值
+
+函数 $f(x)$ 在 $x > 0$ 上的最小值，标准步骤是：
+
+1. **求导，令导数为 0**：最小值点处切线是水平的，$f'(x) = 0$。这样的点叫**临界点**。
+2. **看两端**：$x \to 0^+$ 和 $x \to \infty$ 时 $f$ 是否趋于无穷。如果两端都趋于无穷，又只有一个临界点，那这个临界点就是全局最小。
+3. **二阶导数检验**：$f''(x) > 0$ 说明曲线在这里向上弯，是局部最小。
+
+第 2 步常被省略，但它是"临界点就是全局最小"的依据。
+
+### 2.4 多元函数：偏导数、梯度、二阶导数矩阵
+
+两个变量的函数 $S(x, y)$：
+
+- **偏导数** $\partial S/\partial x$：把 $y$ 当常数、对 $x$ 求导。
+- **梯度** $\nabla S = (\partial S/\partial x,\ \partial S/\partial y)$：函数上升最快的方向。最小值点处梯度为 0。
+- **二阶导数矩阵**（Hessian）$H = \begin{pmatrix} S_{xx} & S_{xy}\\ S_{xy} & S_{yy}\end{pmatrix}$。在梯度为 0 的点，如果 $S_{xx} > 0$ 且 $\det H = S_{xx}S_{yy} - S_{xy}^2 > 0$（矩阵**正定**），就是局部最小。
+
+### 2.5 拉格朗日乘数
+
+要在约束 $g(x,y,h) = c$（$c$ 是常数）下让 $S$ 最小。在最优点，沿着约束曲面怎么挪都不能让 $S$ 下降，这等价于 $S$ 的梯度和 $g$ 的梯度**平行**：
+
+$$\nabla S = \lambda\,\nabla g.$$
+
+$\lambda$ 叫拉格朗日乘数。它还有一个含义：约束放宽一点（体积从 $V$ 变成 $V + \mathrm dV$），最小面积增加 $\lambda\,\mathrm dV$。也就是"多要一单位体积，要多花多少面积"。
+
+### 2.6 牛顿法
+
+数值上解 $\nabla S = 0$：在当前点用二阶泰勒展开近似 $S$，跳到近似函数的最低点。每一步解一个线性方程
+
+$$H\,d = -\nabla S,\qquad (x, y) \leftarrow (x, y) + d.$$
+
+离答案近时每一步正确的位数大约翻倍；离得远时可能跳出定义域（第 3.8 节有一个例子）。
+
+### 2.7 Python 和 C++ 里用到的东西
+
+- **立方根**：C++ 用 `std::cbrt(x)`（头文件 `<cmath>`），对负数也正确；`std::pow(x, 1.0/3)` 对负数返回 NaN。Python 写 `x ** (1/3)`，注意要写 `1/3` 而不是 `1//3`（后者是整数除法，等于 0）。
+- **$\pi$**：C++17 标准库没有 `M_PI` 的保证，常用 `std::acos(-1.0)`；Python 用 `math.pi`。
+- **`std::hypot(a, b)`**：$\sqrt{a^2+b^2}$，不会中途溢出。
+- **`std::printf("%.12f", v)`**：打印 12 位小数；`%.3e` 是科学计数法。
+
+## 3 一步一步
+
+### 3.1 先试几个体积为 1 的盒子
+
+```{python}
+#| output: asis
+boxes = [(1, 1, 1), (2, 2, 0.25), (2, 0.5, 1), (0.5, 0.5, 4), (1.5, 1.5, 1 / 2.25), (XS, XS, HS)]
+rows = []
+for x, y, h in boxes:
+    a, b, c = T.three_terms(x, y, h)
+    rows.append([f"{x:.3f} × {y:.3f} × {h:.3f}", f"{x * y * h:.3f}", f"{a:.3f}", f"{b:.3f}", f"{c:.3f}", f"**{T.area(x, y, h):.3f}**"])
+nb.table(["长 × 宽 × 高", "体积", "底面 xy", "前后 2xh", "左右 2yh", "表面积"], rows)
+```
+
+正方体 $1\times1\times1$ 的面积是 5；最后一行是答案，4.762。看"底面""前后""左右"三列：只有最后一行三个数相等。
+
+### 3.2 用体积约束消去一个变量
+
+$h = 1/(xy)$，代入：$2xh = 2/y$，$2yh = 2/x$，所以
+
+$$S(x, y) = xy + \frac{2}{y} + \frac{2}{x},\qquad x, y > 0.$$
+
+现在是两个变量、没有约束的问题。下图是它的等高线：
+
+```{python}
+#| fig-cap: "S(x, y) = xy + 2/x + 2/y 的等高线（越亮越大）。白点是最小值 (1.26, 1.26)，橙色折线是牛顿法从 (0.7, 1.8) 出发的路径，4 步后已经和最优点差不到 0.001。"
+xs = np.linspace(0.4, 2.6, 300)
+Xg, Yg = np.meshgrid(xs, xs)
+Z = Xg * Yg + 2 / Xg + 2 / Yg
+fig, ax = ps.small((5.6, 4.4))
+cs = ax.contourf(Xg, Yg, np.minimum(Z, 9), levels=np.linspace(4.7, 9, 18), cmap=ps.SEQ)
+ax.contour(Xg, Yg, Z, levels=[4.8, 5, 5.5, 6, 7], colors=ps.EDGE, linewidths=0.6)
+tr = T.newton(0.7, 1.8, steps=5)
+ax.plot([t[1] for t in tr], [t[2] for t in tr], "-o", color=ps.ORANGE, ms=4, lw=1.4)
+ax.plot([XS], [XS], "o", color="white", ms=7)
+ax.set_xlabel("x（底面长）"); ax.set_ylabel("y（底面宽）"); ax.grid(False)
+fig.colorbar(cs, ax=ax, label="S")
+plt.show()
+```
+
+### 3.3 第一步：底面一定是正方形
+
+先固定底面积 $A = xy$。高也就固定了：$h = 1/A$。表面积变成
+
+$$S = A + 2h(x + y) = A + \frac{2(x+y)}{A}.$$
+
+底面积固定时，只剩周长 $2(x+y)$ 可以变。两个数的均值不等式：$x + y \ge 2\sqrt{xy} = 2\sqrt A$，$x = y$ 时取等。也就是说：**同样面积的矩形里，正方形周长最短，于是侧面最小**。
+
+```{python}
+#| output: asis
+A = XS * XS
+rows = []
+for ratio in [1, 1.25, 1.5, 2, 3, 4]:
+    x = (A * ratio) ** 0.5; y = A / x; h = 1 / A
+    rows.append([f"{ratio:g}", f"{x:.3f} × {y:.3f}", f"{2 * (x + y):.3f}", f"{T.area(x, y, h):.4f}"])
+nb.table(["长宽比 x/y", "底面", "底面周长", "表面积"], rows)
+```
+
+底面积都是 1.587、高都是 0.630，长宽比越偏离 1，周长越大，面积越大。
+
+### 3.4 第二步：方底以后，一元求导
+
+$x = y$，$h = 1/x^2$：
+
+$$S(x) = \underbrace{x^2}_{\text{底面}} + \underbrace{\frac{4}{x}}_{\text{四个侧面}}.$$
+
+1. **求导**：$S'(x) = 2x - \dfrac{4}{x^2}$。令它为 0：$2x^3 = 4$，$x^3 = 2$，$x = \sqrt[3]2 \approx 1.260$。
+2. **两端**：$x\to0^+$ 时 $4/x\to\infty$；$x\to\infty$ 时 $x^2\to\infty$。只有一个临界点，所以它就是全局最小。
+3. **二阶导数**：$S''(x) = 2 + 8/x^3 > 0$。
+4. **代回**：$h = 1/x^2 = 2^{-2/3} \approx 0.630 = x/2$，$S = 2^{2/3} + 4\cdot2^{-1/3} = 2^{2/3} + 2\cdot2^{2/3} = 3\cdot2^{2/3}$。
+
+```{python}
+#| fig-cap: "方形底面时：底面面积 x²（蓝）随 x 增大，四个侧面 4/x（橙）随 x 减小，总面积（白）在 x = 1.26 最小。最优点处侧面正好是底面的两倍。"
+x = np.linspace(0.6, 2.4, 300)
+base, walls, total = T.square_base(x)
+fig, ax = ps.small((6.6, 3.4))
+ax.plot(x, base, color=ps.BLUE, label="底面 x²")
+ax.plot(x, walls, color=ps.ORANGE, label="四个侧面 4/x")
+ax.plot(x, total, color=ps.TEXT, label="总面积")
+ax.plot([XS], [SS], "o", color=ps.TEXT, ms=6)
+ax.annotate(f"x = {XS:.3f}\nS = {SS:.3f}", (XS, SS), (XS + 0.25, SS + 1.4), color=ps.TEXT, fontsize=9,
+            arrowprops=dict(arrowstyle="-", color=ps.EDGE))
+ax.set_xlabel("底面边长 x"); ax.set_ylabel("面积"); ax.set_ylim(0, 8); ax.legend(loc="upper center", ncol=3)
+plt.show()
+```
+
+注意：最小点**不在**两条曲线的交点（$x = 4^{1/3} \approx 1.59$，那里底面等于侧面），而在两条曲线**斜率**大小相等、方向相反的地方：$x$ 再增加一点，底面多出来的面积 $2x\,\mathrm dx$ 正好等于侧面省下的面积 $\frac{4}{x^2}\mathrm dx$。
+
+```{python}
+#| output: asis
+rows = []
+for x in [1.0, 1.1, 1.2, 1.25, XS, 1.27, 1.3, 1.4, 1.6]:
+    b, w, t = T.square_base(x)
+    rows.append([f"{x:.4f}", f"{1 / x ** 2:.4f}", f"{b:.4f}", f"{w:.4f}", f"{t:.5f}", f"{2 * x - 4 / x ** 2:+.4f}"])
+nb.table(["x", "h = 1/x²", "底面", "侧面", "总面积", "导数 S′(x)"], rows)
+```
+
+导数在 1.26 左边为负（面积还在下降）、右边为正（开始上升），在 1.26 处为 0。
+
+### 3.5 均值不等式：一步到位
+
+不消元，直接看原来的三项 $xy$、$2xh$、$2yh$。它们的乘积
+
+$$xy\cdot 2xh\cdot 2yh = 4x^2y^2h^2 = 4(xyh)^2 = 4$$
+
+是常数。由第 2.2 节：
+
+$$S = xy + 2xh + 2yh \ \ge\ 3\sqrt[3]{4} = 3\cdot2^{2/3} \approx 4.762.$$
+
+等号当且仅当 $xy = 2xh = 2yh$。由 $2xh = 2yh$ 得 $x = y$；由 $xy = 2xh$ 得 $y = 2h$。代回体积：$x\cdot x\cdot x/2 = 1$，$x = \sqrt[3]2$。
+
+这个证明直接给出**全局**最小（对所有正的 $x, y, h$ 都成立），不需要检查两端和二阶导数。窍门在于把 $S$ 拆成"乘积是常数"的几项：$2xh$ 和 $2yh$ 要各自保持成一项，拆成 $xh + xh + yh + yh + xy$ 五项时乘积是 $x^3y^3h^4$，不是常数，就用不上了。
+
+### 3.6 拉格朗日乘数
+
+$\nabla S = \lambda\nabla V$，即
+
+$$\begin{cases} y + 2h = \lambda\, yh \\ x + 2h = \lambda\, xh \\ 2x + 2y = \lambda\, xy \end{cases}$$
+
+1. 第一式除以 $yh$：$\frac1h + \frac2y = \lambda$；第二式除以 $xh$：$\frac1h + \frac2x = \lambda$。相减得 $x = y$。
+2. 第三式：$4x = \lambda x^2$，$\lambda = 4/x$。
+3. 代回第二式：$x + 2h = 4h$，$x = 2h$。
+4. 体积：$x^2\cdot x/2 = 1$，$x = \sqrt[3]2$，$\lambda = 4/\sqrt[3]2 = 2^{5/3} \approx 3.175$。
+
+验证 $\lambda$ 的含义：体积为 $V$ 时最小面积是 $S^*(V) = 3\cdot2^{2/3}V^{2/3}$（尺寸按 $V^{1/3}$ 放大，面积按 $V^{2/3}$），
+
+$$\frac{\mathrm dS^*}{\mathrm dV}\Big|_{V=1} = 2\cdot2^{2/3} = 2^{5/3} = \lambda.$$
+
+```{python}
+#| output: asis
+dV = 1e-6
+num = (T.optimum(1 + dV)[3] - T.optimum(1 - dV)[3]) / (2 * dV)
+print(f"数值差分 $\\mathrm dS^*/\\mathrm dV \\approx {num:.6f}$，$2^{{5/3}} = {2 ** (5 / 3):.6f}$。\n")
+```
+
+### 3.7 镜像：半个正方体
+
+把体积为 1 的无盖鱼缸 $(x, y, h)$，沿着敞开的顶面向上再翻一份，两份粘在一起，得到一个有盖的长方体 $(x, y, 2h)$：
+
+- 体积：$xy\cdot2h = 2$；
+- 面积：有盖盒子 $2(xy + x\cdot2h + y\cdot2h) = 2(xy + 2xh + 2yh)$，正好是鱼缸面积的两倍。
+
+这个对应是一一的：每个体积为 2 的有盖盒子，从中间横切一刀都是一个体积为 1 的鱼缸。所以"鱼缸面积最小"等价于"体积为 2 的有盖盒子面积最小"。后者答案是正方体（$2(ab+bc+ca) \ge 6\sqrt[3]{(abc)^2}$，三数均值不等式），边长 $\sqrt[3]2$，切一半就是答案。
+
+```{python}
+#| output: asis
+print(f"有盖盒子 $({XS:.3f}, {XS:.3f}, {2 * HS:.3f})$ 的面积 {T.closed_area(XS, XS, 2 * HS):.6f}，鱼缸面积的两倍 {2 * SS:.6f}。\n")
+```
+
+镜像的想法在下面的变形题里还会用到：靠墙的鱼缸、半球形的碗，都可以先镜像成一个"完整"的形状，再用已知的结论。
+
+### 3.8 数值验证
+
+C++ 程序（第 8 节）里的牛顿法，从 $(1, 1)$ 出发：
+
+```{python}
+#| output: asis
+out = cpprun.run(EXE, "1 1 1 1\n")
+rows = [ln.split()[1:] for ln in out.splitlines() if ln.startswith("newton")][:6]
+nb.table(["步", "x", "y", "S(x, y)", "梯度大小"], [[r[0], r[1][:12], r[2][:12], r[3][:14], r[4]] for r in rows])
+```
+
+梯度大小 $1.4 \to 0.27 \to 0.012 \to 3\times10^{-5} \to 2\times10^{-10}$，后面每一步正确位数翻倍，这是牛顿法的二次收敛。网格搜索（不用任何导数）：
+
+```{python}
+#| output: asis
+g = [ln.split() for ln in out.splitlines() if ln.startswith("grid")][0]
+print(f"在 $[0.5, 2.5]^2$ 的 401×401 个网格点里，最小的是 $({g[1]}, {g[2]})$，$S = {float(g[3]):.6f}$（网格间距 0.005，最近的网格点是 1.26）。\n")
+x0, y0 = 2.0, 1.0
+gx, gy = T.grad(x0, y0); (a, b), (c, d) = T.hessian(x0, y0); det = a * d - b * c
+print(f"牛顿法也会出问题：从 $(2, 1)$ 出发，梯度 $({gx:g}, {gy:g})$，第一步跳到 $({x0 + (-gx * d + b * gy) / det:g}, {y0 + (-a * gy + c * gx) / det:g})$，$x = 0$ 已经出了定义域，下一步除以 0。"
+      "原因是离最优点远的地方，二阶近似不准。实际用的时候要加步长控制，或者像这道题一样，直接用解析解。\n")
+```
+
+## 4 严格证明
+
+**定理.** 对所有 $x, y, h > 0$ 且 $xyh = 1$，$xy + 2xh + 2yh \ge 3\cdot2^{2/3}$，等号当且仅当 $x = y = \sqrt[3]2$，$h = \sqrt[3]2/2$。
+
+**证明.** 令 $a = xy$，$b = 2xh$，$c = 2yh$，都是正数，$abc = 4(xyh)^2 = 4$。由三数均值不等式（第 2.2 节），$a + b + c \ge 3\sqrt[3]{abc} = 3\sqrt[3]4 = 3\cdot2^{2/3}$。等号当且仅当 $a = b = c$，即 $xy = 2xh = 2yh$：由 $2xh = 2yh$ 且 $h>0$ 得 $x = y$；由 $xy = 2xh$ 且 $x>0$ 得 $y = 2h$。再由 $xyh = 1$：$x\cdot x\cdot\frac x2 = 1$，$x^3 = 2$。反过来，这组值满足 $a = b = c = 2^{2/3}$，确实取到等号。$\blacksquare$
+
+**用微积分时，最小值的存在性要单独说明。**在两变量形式 $S(x, y) = xy + 2/x + 2/y$ 里：
+
+- 若 $x \le 0.2$，则 $2/x \ge 10 > 5 = S(1,1)$；同理 $y \le 0.2$ 时 $S > 5$。
+- 若 $x, y > 0.2$ 且 $x \ge 25$，则 $xy > 5$；同理 $y \ge 25$。
+
+所以 $S \le 5$ 的点都落在闭正方形 $[0.2, 25]^2$ 里，$S$ 在这个有界闭集上连续，有最小值（极值定理），而且这个最小值就是全局最小。最小值点在内部，梯度必须为 0。梯度为 0 只有一个解 $(\sqrt[3]2, \sqrt[3]2)$（由 $y = 2/x^2$、$x = 2/y^2$ 得 $x = x^4/2$，$x^3 = 2$），所以它就是全局最小。在这一点 $S_{xx} = S_{yy} = 4/x^3 = 2$，$S_{xy} = 1$，$\det H = 3 > 0$，与此一致。
+
+## 5 偏离最优比例要多付多少
+
+方形底面，把高与边长之比 $r = h/x$ 从最优的 $1/2$ 换成别的值（体积仍是 1）：
+
+```{python}
+#| output: asis
+rows = []
+for r in [0.25, 0.4, 0.45, 0.5, 0.55, 0.6, 0.75, 1.0, 2.0]:
+    x, h, s = T.shape_ratio(r)
+    rows.append([f"{r:g}", f"{x:.3f}", f"{h:.3f}", f"{s:.4f}", f"{s / SS - 1:+.2%}"])
+nb.table(["h/x", "边长 x", "高 h", "表面积", "比最优多"], rows)
+```
+
+最优点附近很"平"：比例偏 20%（0.4 或 0.6）只多 0.4–0.6% 的面积；做成正方体形状（$r = 1$）多 5%。这是一般规律：在光滑函数的最小值点，一阶导数为 0，偏离量 $\varepsilon$ 带来的损失是 $\varepsilon^2$ 量级。所以工程上不必精确到小数点后很多位，但要知道最优比例大概是"高为边长的一半"。
+
+## 6 变形题
+
+所有变形都是同一个模式：**把总代价拆成乘积为常数的几项，几项相等时最小**；或者用镜像化成已知问题。
+
+```{python}
+#| output: asis
+xw, yw, hw, sw = T.against_wall()
+rc, hc, sc = T.cylinder()
+rh, sh = T.hemisphere()
+x2, _, h2, c2 = T.optimum(1, 2)
+rows = [
+    ["有盖长方体", "正方体，边长 1", "6.000", "六个面对称"],
+    ["无盖长方体（原题）", f"{XS:.3f} × {XS:.3f} × {HS:.3f}", f"{SS:.3f}", "三项 $xy = 2xh = 2yh$"],
+    ["底面单价是侧面 2 倍", f"{x2:.3f} × {x2:.3f} × {h2:.3f}", f"代价 {c2:.3f}", "$kxy = 2xh = 2yh$，$h = kx/2$；$k = 2$ 时是正方体"],
+    ["靠墙放（背面不用做）", f"{xw:.3f} × {yw:.3f} × {hw:.3f}", f"{sw:.3f}", "三项 $xy = xh = 2yh$：沿墙长 $2h$，进深 $h$"],
+    ["无盖圆柱", f"半径 {rc:.3f}，高 {hc:.3f}", f"{sc:.3f}", "$h = r$；镜像成有盖圆柱，最优是 $h' = 2r$"],
+    ["任意形状（半球碗）", f"半径 {rh:.3f}", f"{sh:.3f}", "镜像成体积 2 的封闭体，球面积最小"],
+]
+nb.table(["变形", "最优尺寸", "最小面积", "思路"], rows, ["l", "l", "r", "l"])
+```
+
+几点说明：
+
+- **底面更贵**：代价 $kxy + 2xh + 2yh$，三项乘积 $4k$ 是常数，三项相等时最小：$x = y$，$h = kx/2$。底面越贵，鱼缸越高（底面做小一点）。$k = 2$ 时 $h = x$，正方体——这和"有盖盒子的顶面和底面各算一次"是同一回事。
+- **圆柱**：面积 $\pi r^2 + 2\pi rh$，体积 $\pi r^2h = 1$。$h = 1/(\pi r^2)$，$S(r) = \pi r^2 + 2/r$，$S'(r) = 2\pi r - 2/r^2 = 0$ 给出 $\pi r^3 = 1$，即 $h = r$：高等于半径。镜像以后是高 $2r$ 的有盖圆柱，"高等于直径"正是有盖圆柱的经典答案（易拉罐的理想形状）。
+- **半球**：任意形状的无盖容器，镜像以后是一个关于顶面对称、体积为 2 的封闭体，面积是容器的两倍。体积固定时面积最小的封闭体是球（等周不等式），所以最优容器是半球。体积 $\frac23\pi r^3 = 1$，面积 $2\pi r^2 \approx 3.838$，比最好的长方体少 19%。
+- **体积不是 1**：所有长度乘以 $V^{1/3}$，面积乘以 $V^{2/3}$，比例不变。
+
+## 7 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/tank.py")
+```
+
+```{python}
+x, y, h, s = T.optimum()
+print(f"闭式解: x = y = {x:.6f}, h = {h:.6f}, S = {s:.6f}")
+print("三项:", [round(t, 6) for t in T.three_terms(x, y, h)])
+print("网格搜索:", tuple(round(v, 6) for v in T.grid_search()))
+print("圆柱 (r, h, S):", tuple(round(v, 4) for v in T.cylinder()))
+print("半球 (r, S):", tuple(round(v, 4) for v in T.hemisphere()))
+```
+
+## 8 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/tank.cpp")
+```
+
+输入 `1 1 1 1`（体积 1、底面单价 1、牛顿法从 (1, 1) 出发）：
+
+```{python}
+print(cpprun.run(EXE, "1 1 1 1\n"))
+```
+
+输入 `1 2 1 1`（底面单价是侧面的 2 倍），前两行：
+
+```{python}
+print("\n".join(cpprun.run(EXE, "1 2 1 1\n").splitlines()[:2]))
+```
+
+`closed_form` 一行是 $1, 1, 6$：正方体。`terms` 三项都等于 2。
+
+## 9 考场上最简洁的写法
+
+口头/白板（三行）：
+
+$$S = xy + 2xh + 2yh,\quad xy\cdot2xh\cdot2yh = 4(xyh)^2 = 4$$
+$$\Rightarrow S \ge 3\sqrt[3]4 = 3\cdot2^{2/3}\approx4.76,\ \text{等号}\iff xy = 2xh = 2yh$$
+$$\Rightarrow x = y = 2h = \sqrt[3]2 \approx 1.26,\ h \approx 0.63.$$
+
+再补一句镜像："沿顶面翻一份是体积 2 的有盖盒子，最优是正方体，所以鱼缸是半个正方体。"
+
+如果要求写代码验证：
+
+```python
+x = 2 ** (1 / 3); h = x / 2
+print(x, h, x * x + 4 * x * h)            # 1.2599 0.62996 4.7622
+```
+
+```cpp
+double x = std::cbrt(2.0), h = x / 2;     // <cmath>
+std::printf("%.4f %.4f %.4f\n", x, h, x * x + 4 * x * h);
+```
+
+## 10 追问
+
+- **为什么底面一定是正方形？**底面积固定时，高也固定，侧面积 = 高 × 周长；同面积矩形里正方形周长最短（第 3.3 节）。
+- **怎么知道临界点是最小而不是最大？**两端面积都趋于无穷、只有一个临界点；或者二阶导数 / Hessian 正定；或者直接用均值不等式，天然是全局的。
+- **拉格朗日乘数等于多少，什么意思？**$\lambda = 2^{5/3}\approx3.17$，是体积每多 1 单位、最小面积增加多少（第 3.6 节）。
+- **有盖呢？**正方体，面积 6。
+- **底面玻璃更厚、单价是侧面的 $k$ 倍？**$x = y = (2/k)^{1/3}$，$h = kx/2$；$k=2$ 时恰好是正方体。
+- **可以不是长方体呢？**圆柱 $h = r$，面积 4.39；半球 3.84 是所有形状里最小的（镜像 + 等周不等式）。
+- **实际鱼缸为什么不做成这样？**要考虑观赏面（前面要大）、占地面积、玻璃的耐压（水压随深度增加，矮的缸压力小，这一点反而支持矮缸）、标准板材尺寸等。只按面积最小设计的鱼缸偏矮偏方。
+- **尺寸只能取整数（比如体积是 1000 个单位立方）？**这时是整数问题。连续最优解是 $12.6\times12.6\times6.3$、面积 476；乘积恰好为 1000 的整数组合里，枚举可知最小面积是 500，由 $10\times10\times10$ 和 $10\times20\times5$ 取到（后者的三项是 $200, 100, 200$）。连续解给出搜索的中心和一个下界：整数解不可能低于 476。
+
+## 11 面试时一分钟
+
+::: {.oneliner}
+设底面长 $x$、宽 $y$、高 $h$，体积 $xyh = 1$，无盖所以面积是 $xy + 2xh + 2yh$。这三项的乘积是 $4(xyh)^2 = 4$，是常数，由三个数的均值不等式，和至少是 $3\sqrt[3]4 = 3\cdot2^{2/3}\approx4.76$，三项相等时取到：$xy = 2xh = 2yh$，所以 $x = y$、$x = 2h$，代回体积得 $x = \sqrt[3]2\approx1.26$，$h\approx0.63$。也就是底面是正方形，高是边长的一半。直观的理解是镜像：把鱼缸沿顶面翻一份，拼成体积 2 的有盖盒子，面积翻倍，有盖盒子以正方体最优，所以最优鱼缸是半个正方体。用拉格朗日乘数或者先证方底再一元求导，结果一样。
+:::
+
+**English version:** "Let the base be x by y and the height h, with xyh = 1. With no lid, the area is xy + 2xh + 2yh. The product of these three terms is 4(xyh)² = 4, a constant, so by AM–GM the sum is at least 3·∛4 = 3·2^(2/3) ≈ 4.76, with equality when the three terms are equal: xy = 2xh = 2yh, which gives x = y = 2h. Plugging into the volume, x = ∛2 ≈ 1.26 and h ≈ 0.63 — a square base with height equal to half the side. A nice way to see it: reflect the tank across its open top. You get a closed box of volume 2 with exactly twice the area, and the best closed box is a cube, so the best tank is half a cube. Lagrange multipliers, or proving the base must be square and then doing one-variable calculus, give the same answer."
+
+## 参考资料
+
+- MIT OpenCourseWare 18.01SC, *Max/Min Example 2*（同一道题：无盖、固定体积、表面积最小的盒子，讨论了两端和唯一临界点，结论是底边是高的两倍）. <https://ocw.mit.edu/courses/18-01sc-single-variable-calculus-fall-2010/cfe6429026ae441c61a097904ccda0cb_MIT18_01SCF10_Ses30a.pdf>
+- OpenStax, *Calculus Volume 1*, Example 4.37 *Minimizing Surface Area*（方底无盖盒子、体积 216，答案 $x = 6\sqrt[3]2$，也提到有盖时正方体最优）. <https://content.one.lumenlearning.com/calculus1/chapter/applied-optimization-problems-learn-it-2>
+- Wikipedia, *Inequality of arithmetic and geometric means*（均值不等式及多种证明）. <https://en.wikipedia.org/wiki/Inequality_of_arithmetic_and_geometric_means>
+- Wikipedia, *Lagrange multiplier*（梯度平行条件和乘数作为"影子价格"的解释）. <https://en.wikipedia.org/wiki/Lagrange_multiplier>
+- Wikipedia, *Isoperimetric inequality*（体积固定时球的表面积最小，半球碗的依据）. <https://en.wikipedia.org/wiki/Isoperimetric_inequality>
