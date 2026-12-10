@@ -127,3 +127,39 @@ def test_python_heap_and_theorem_small_brute_force():
         machine_of, count = M.allocate_heap(jobs)
         assert M.validate(jobs, machine_of)
         assert count == M.max_overlap(jobs) == M.brute_force_min(jobs)
+
+
+def test_core_cpp_matches_python():
+    exe = cpprun.compile_cpp(CODE / "core.cpp")
+    for seed in range(80):
+        jobs = M.random_jobs(random.Random(seed).randint(1, 25), seed, horizon=20, max_dur=6)
+        out = list(map(int, cpprun.run(exe, f"{len(jobs)}\n" + "".join(f"{j.start} {j.duration}\n" for j in jobs)).split()))
+        assert out[-1] == M.max_overlap(jobs)
+        assert M.validate(jobs, {j.id: m for j, m in zip(jobs, out[:-1])})
+
+
+def test_lab_and_key_mutants():
+    import mutants as X
+    base = X.run_mutant(None, "plain")
+    assert X.summarize(base) == "全部通过"
+    tie = X.run_mutant("tie_missing", "plain")
+    assert tie["lines"]["equal_free"] == "WRONG" and tie["lines"]["example"] == "ok"
+    assert X.summarize(X.run_mutant("le_comparator", "plain")) == "全部通过"
+    assert X.summarize(X.run_mutant("use_after_erase", "plain")) == "全部通过"
+    assert "heap-use-after-free" in X.run_mutant("use_after_erase", "san")["error"]
+    ewk = X.run_mutant("erase_wrong_key", "plain")["lines"]
+    assert ewk["example"] == "ok" and ewk["back_to_back"] == "ok" and ewk["gap"] == "WRONG"
+    sbe = X.run_mutant("sort_by_end", "plain")["lines"]
+    assert all(v == "ok" for k, v in sbe.items() if k != "random") and not sbe["random"].startswith("0/")
+    assert "signed integer overflow" in X.run_mutant("int_time", "san")["error"]
+
+
+def test_comparator_trace_and_sort_by_end_counterexample():
+    jobs = M.jobs_from([(0, 0, 5), (1, 1, 4), (2, 5, 1), (3, 5, 1)])
+    rows = M.trace_with_comparator(jobs, "time")
+    assert [r[4] for r in rows] == [True, False, True, False]
+    assert [r[4] for r in M.trace_with_comparator(jobs, "time_id")] == [True] * 4
+    js = M.jobs_from([(0, 3, 2), (1, 0, 3), (2, 2, 4), (3, 1, 1)])
+    _, c_end = M.greedy_in_order(js, lambda j: (j.end, j.id))
+    _, c_start = M.greedy_in_order(js, lambda j: (j.start, j.id))
+    assert c_start == M.max_overlap(js) == 2 and c_end == 3

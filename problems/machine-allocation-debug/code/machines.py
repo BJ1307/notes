@@ -192,3 +192,36 @@ def random_jobs(n, seed, horizon=50, max_dur=10, zero_ok=False):
     rng = random.Random(seed)
     lo = 0 if zero_ok else 1
     return [Job(i, rng.randrange(horizon), rng.randint(lo, max_dur)) for i in range(n)]
+
+
+# ---------------------------------------------------------------------------
+# 演示用：换一种比较规则或处理顺序，看会发生什么
+# ---------------------------------------------------------------------------
+def trace_with_comparator(jobs, key="time_id"):
+    """修好的算法，但集合用 OrderedSetSim(key)。逐步记录：任务、处理前的 begin、决定、机器、insert 是否成功、处理后集合。"""
+    states = OrderedSetSim(key)
+    next_id, rows = 0, []
+    for job in sorted(jobs, key=lambda j: (j.start, j.id)):
+        before = states.begin() if len(states) else None
+        if len(states) == 0 or states.begin()[0] > job.start:
+            m, next_id, action = next_id, next_id + 1, "新开"
+        else:
+            m, action = states.begin()[1], "复用"
+            states.erase_begin()
+        ok = states.insert((job.end, m))
+        rows.append((job, before, action, m, ok, list(states.items)))
+    return rows
+
+
+def greedy_in_order(jobs, order_key):
+    """按 order_key 给任务排序后做同样的贪心（集合按 (空闲时刻, 编号)）。返回 ({任务: 机器}, 机器数)。
+    order_key=lambda j: j.start 是正确做法；换成别的顺序用来找反例。"""
+    states, machine_of, next_id = [], {}, 0
+    for job in sorted(jobs, key=order_key):
+        if states and states[0][0] <= job.start:
+            _, m = states.pop(0)
+        else:
+            m, next_id = next_id, next_id + 1
+        insort(states, (job.end, m))
+        machine_of[job.id] = m
+    return machine_of, len(states)
