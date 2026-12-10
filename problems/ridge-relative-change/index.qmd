@@ -1,0 +1,429 @@
+---
+title: "岭回归系数比 OLS 缩小了多少：(ridge − OLS)/OLS 的范围、依赖哪些量、量纲分析"
+subtitle: "Headlands 现场第二轮。单个自变量时，相对变化等于 −λ/(Var(x)+λ)，在 (−1, 0] 之间，只和 x 的方差、λ 有关，和 y 的方差、相关系数无关。从 OLS 的推导讲起，用数据一步一步算，解释量纲分析能证明什么、不能证明什么，列出结论成立的全部前提，以及多个自变量时为什么单个系数可能变大甚至变号。Python 和 C++"
+categories: [Headlands, on-site]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import ridge_ratio as R
+
+EXE = cpprun.compile_cpp("code/ridge_ratio.cpp")
+```
+
+## 0 题目
+
+> Compare an OLS coefficient with its ridge-regression counterpart, and consider the relative change (ridge − OLS)/OLS. What range can this quantity take? Which of the following determine it: the variance of X, the variance of Y, the correlation between X and Y, and the regularization parameter λ? Explain your reasoning, including a dimensional analysis. State the assumptions under which your conclusions hold.
+
+中文：同一份数据分别做普通最小二乘（OLS）和岭回归（ridge），比较同一个系数，看相对变化 $(\beta_{\text{ridge}} - \beta_{\text{OLS}})/\beta_{\text{OLS}}$。它能取哪些值？下面四个量里，哪些决定它：$X$ 的方差、$Y$ 的方差、$X$ 与 $Y$ 的相关系数、正则化参数 $\lambda$？解释理由，包括量纲分析，并说明结论在什么前提下成立。
+
+**面试里发生了什么**（朋友的口述）：第二轮面试官写了岭回归的式子，定义了一个"收缩因子"，问它依赖四个量里的哪两个。朋友选了"$x$ 的方差和 $\lambda$"，面试官没有马上说对错，让他解释。朋友的解释是想象一个二维的图：一个圆形的约束边界往里缩，和误差的等高线相切。面试官接着给了另一种解释：先问 $\lambda$ 有什么单位，$x$ 的方差也有单位，而收缩比例没有单位；既然 $\lambda$ 是函数的一个输入，另一个输入就必须能和 $\lambda$ 凑成没有单位的量。之后还追问了这个因子的取值范围。朋友后来补充确认：因子的定义是"新减旧，再除以旧"；他又回忆说题目"应该是多个特征、一个输出"。所以这一页把单变量和多变量都讲清楚。
+
+**答案（单个自变量、截距不惩罚、目标函数用平均平方误差）**：
+
+$$\frac{\beta_{\text{ridge}} - \beta_{\text{OLS}}}{\beta_{\text{OLS}}} = -\frac{\lambda}{\operatorname{Var}(x) + \lambda} \in (-1,\ 0].$$
+
+- **范围**：$\lambda = 0$ 时为 0（没有收缩）；$\lambda$ 越大越接近 $-1$（系数被压向 0），但到不了 $-1$；永远不会变号，也不会变大。
+- **依赖**：只有 $\operatorname{Var}(x)$ 和 $\lambda$，而且只通过 $\lambda/\operatorname{Var}(x)$ 这一个比值。$\operatorname{Var}(y)$ 和相关系数只影响系数本身的大小，在相除时约掉了。
+- **量纲**：$\lambda$ 的单位和 $\operatorname{Var}(x)$ 一样，都是"$x$ 的单位的平方"，比值没有单位，所以能凑成无量纲比例的就是 $\lambda/\operatorname{Var}(x)$。但量纲分析本身排除不了相关系数（它本来就没有单位），这一步要靠推导。
+- **前提**：只有一个自变量；截距不惩罚（或者数据已经中心化）；目标函数是"平均平方误差 $+ \lambda\beta^2$"（如果是"平方误差之和 $+ \lambda\beta^2$"，公式里的 $\operatorname{Var}(x)$ 要换成 $n\operatorname{Var}(x)$）；OLS 系数不为 0；$\lambda \ge 0$ 是事先给定的，不是根据这份数据调出来的。有多个自变量时，单个系数的相对变化可以是正的、也可以小于 $-1$，只有"系数向量的长度"和"主成分方向上的分量"一定被缩小。
+
+### 0.1 先把题目里没说清楚的地方约定好
+
+面试时先问清楚或者先说明自己的约定，否则答案会差一个因子：
+
+| 问题 | 不同的约定 | 对答案的影响 |
+|:---|:---|:---|
+| 几个自变量？ | 一个 / 多个 | 多个时单个系数没有这么干净的公式（第 9 节） |
+| 目标函数 | $\frac1n\sum(y-\beta x)^2 + \lambda\beta^2$ / $\sum(y-\beta x)^2 + \lambda\beta^2$ / $\frac{1}{2n}\sum + \frac\lambda2\beta^2$ | 第一种和第三种：$\operatorname{Var}(x)$；第二种：$n\operatorname{Var}(x)$ |
+| 截距 | 不惩罚（常见）/ 惩罚 | 惩罚截距时还和均值有关（第 8 节） |
+| "收缩因子"指什么 | 保留比例 $\beta_R/\beta_O$ / 减少比例 $1-\beta_R/\beta_O$ / 相对变化 $(\beta_R-\beta_O)/\beta_O$ | 范围分别是 $(0,1]$、$[0,1)$、$(-1,0]$ |
+| 方差除以 $n$ 还是 $n-1$ | 总体方差 / 样本方差 | 差一个 $\frac{n}{n-1}$，$n$ 大时可以忽略 |
+
+下面除非特别说明，都用第一种目标函数、截距不惩罚、方差除以 $n$。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 岭回归是在"拟合误差"和"系数大小"之间讨价还价
+- OLS 只管让误差最小。岭回归再加一项 $\lambda\beta^2$：系数越大，罚得越多。于是系数被往 0 拉。
+- 拉多少，取决于"把系数往 0 拉一点，误差会涨多少"。误差关于 $\beta$ 是一条抛物线，它有多"陡"由 $x$ 的方差决定：$x$ 变化大，系数稍微偏一点，预测就差很多，误差涨得快，就不太舍得缩；$x$ 几乎不变，系数怎么变预测都差不多，就缩得多。
+- 惩罚的"陡"是 $\lambda$。两条抛物线一比，缩小的比例就是 $\lambda$ 和 $\operatorname{Var}(x)$ 的比。
+- $y$ 的方差和相关系数决定抛物线的**中心**在哪（就是 OLS 系数），不决定它有多陡。中心远一点，缩回来的绝对量也按比例大一点，比例不变。
+:::
+
+## 2 工具箱：从零讲起
+
+### 2.1 单个自变量的 OLS
+
+有 $n$ 个数据点 $(x_i, y_i)$，找一条直线 $y \approx a + \beta x$，让平方误差的平均值最小：
+
+$$\min_{a,\beta}\ \frac1n\sum_{i=1}^n (y_i - a - \beta x_i)^2 .$$
+
+对 $a$ 求导令它为 0，得到 $a = \bar y - \beta \bar x$（$\bar x$、$\bar y$ 是均值）。代回去，问题变成用**中心化**后的数据 $\tilde x_i = x_i - \bar x$、$\tilde y_i = y_i - \bar y$ 拟合一条过原点的直线：
+
+$$\min_\beta\ \frac1n\sum_i(\tilde y_i - \beta\tilde x_i)^2 .$$
+
+展开：$\frac1n\sum \tilde y_i^2 - 2\beta\cdot\frac1n\sum\tilde x_i\tilde y_i + \beta^2\cdot\frac1n\sum\tilde x_i^2$。记
+
+$$v = \frac1n\sum_i\tilde x_i^2 = \operatorname{Var}(x),\qquad c = \frac1n\sum_i\tilde x_i\tilde y_i = \operatorname{Cov}(x,y),$$
+
+目标函数就是 $\operatorname{Var}(y) - 2c\beta + v\beta^2$，一条开口向上的抛物线。对 $\beta$ 求导：$-2c + 2v\beta = 0$，所以
+
+$$\beta_{\text{OLS}} = \frac{c}{v} = \frac{\operatorname{Cov}(x,y)}{\operatorname{Var}(x)} .$$
+
+### 2.2 方差、协方差、相关系数
+
+- $\operatorname{Var}(x) = \frac1n\sum(x_i-\bar x)^2$：$x$ 离均值有多散。
+- $\operatorname{Cov}(x,y) = \frac1n\sum(x_i-\bar x)(y_i-\bar y)$：$x$ 大的时候 $y$ 是不是也大。
+- 相关系数 $\rho = \dfrac{\operatorname{Cov}(x,y)}{\sqrt{\operatorname{Var}(x)\operatorname{Var}(y)}}$，在 $-1$ 和 $1$ 之间。反过来 $\operatorname{Cov}(x,y) = \rho\,\sigma_x\sigma_y$，$\sigma$ 是标准差。
+
+所以 $\beta_{\text{OLS}} = \rho\,\sigma_x\sigma_y/\sigma_x^2 = \rho\,\sigma_y/\sigma_x$：$y$ 的方差和相关系数都通过协方差进入系数。
+
+### 2.3 岭回归
+
+在目标函数上加一个惩罚 $\lambda\beta^2$（$\lambda \ge 0$ 是事先定好的常数）：
+
+$$\min_\beta\ \frac1n\sum_i(\tilde y_i - \beta\tilde x_i)^2 + \lambda\beta^2 = \operatorname{Var}(y) - 2c\beta + (v+\lambda)\beta^2 .$$
+
+还是抛物线，只是二次项系数从 $v$ 变成了 $v+\lambda$。求导：$-2c + 2(v+\lambda)\beta = 0$，
+
+$$\beta_{\text{ridge}} = \frac{c}{v+\lambda} .$$
+
+截距通常不惩罚：截距只是把直线上下平移，罚它没有意义，还会让结果依赖 $y$ 的原点放在哪里。不惩罚截距就等于先把数据中心化。岭回归最早由 Hoerl 和 Kennard 在 1970 年提出，做法就是在 $X^\top X$ 的对角线上加一个小的正数。
+
+### 2.4 量纲（单位）分析
+
+物理里的规则：**只有单位相同的量才能相加，相乘时单位也相乘**。把它用到回归上：设 $x$ 的单位是 $[x]$（比如"美元"），$y$ 的单位是 $[y]$（比如"百分比"）。
+
+- $\beta x$ 要和 $y$ 相减，所以 $[\beta] = [y]/[x]$。
+- 平方误差 $(y-\beta x)^2$ 的单位是 $[y]^2$。
+- 惩罚 $\lambda\beta^2$ 要和平方误差相加，单位也必须是 $[y]^2$。所以 $[\lambda]\cdot[y]^2/[x]^2 = [y]^2$，即 $[\lambda] = [x]^2$。
+- $\operatorname{Var}(x)$ 的单位是 $[x]^2$，$\operatorname{Var}(y)$ 是 $[y]^2$，相关系数没有单位。
+- 相对变化是"系数除以系数"，没有单位。
+
+一个没有单位的量，只能是没有单位的输入的函数（如果它依赖一个有单位的量，换一套单位它就会变，但它本身没有单位，不应该变）。这是量纲分析的基本原理（物理里叫 Buckingham π 定理）。
+
+### 2.5 多个自变量时的矩阵写法
+
+$p$ 个自变量，中心化后的数据矩阵 $X$（$n\times p$），记 $C = X^\top X/n$（自变量的协方差矩阵）。OLS 是 $\beta_O = C^{-1}X^\top y/n$，岭回归是 $\beta_R = (C+\lambda I)^{-1}X^\top y/n$，两者的关系是
+
+$$\beta_R = (C+\lambda I)^{-1}C\,\beta_O .$$
+
+$C$ 是对称矩阵，可以写成 $C = V D V^\top$（特征分解：$V$ 的列是互相垂直的单位向量，叫主成分方向；$D$ 是对角线上的特征值 $d_1,\dots,d_p$，就是数据在各个方向上的方差）。第 27 题用奇异值分解讲过同样的事。
+
+## 3 一步一步：用 8 个数据点算一遍
+
+```{python}
+#| output: asis
+x8 = np.array([1.0, 2.0, 2.0, 3.0, 4.0, 5.0, 6.0, 9.0])
+y8 = np.array([2.1, 2.9, 3.4, 3.8, 5.2, 5.1, 6.9, 8.6])
+xc, yc = x8 - x8.mean(), y8 - y8.mean()
+nb.table(["i"] + list(range(1, 9)), [["x"] + list(x8), ["y"] + list(y8),
+                                     ["x − x̄"] + [f"{t:.3f}" for t in xc], ["y − ȳ"] + [f"{t:.3f}" for t in yc]],
+         ["l"] + ["r"] * 8)
+v8, c8, _ = R.moments(x8, y8)
+print(f"均值 x̄ = {x8.mean():.3f}，ȳ = {y8.mean():.3f}。\n")
+print(f"- $v = \\operatorname{{Var}}(x) = \\frac18\\sum(x_i-\\bar x)^2 = {v8:.4f}$")
+print(f"- $c = \\operatorname{{Cov}}(x,y) = \\frac18\\sum(x_i-\\bar x)(y_i-\\bar y) = {c8:.4f}$")
+print(f"- $\\beta_{{\\text{{OLS}}}} = c/v = {c8 / v8:.4f}$\n")
+rows = []
+for lam in [0.0, 0.5, 1.0, v8, 4 * v8, 50.0]:
+    b_o, b_r = R.ols_ridge_1d(x8, y8, lam)
+    rows.append([f"{lam:.4g}" + ("（= Var(x)）" if lam == v8 else "（= 4 Var(x)）" if lam == 4 * v8 else ""),
+                 f"{c8:.4f} / ({v8:.4f} + {lam:.4g}) = {b_r:.4f}", f"{b_r / b_o:.4f}", f"{(b_r - b_o) / b_o:+.4f}", f"{-lam / (v8 + lam) + 0.0:+.4f}"])
+nb.table(["λ", "β_ridge = c/(v+λ)", "保留比例 β_R/β_O", "相对变化 (β_R−β_O)/β_O", "公式 −λ/(v+λ)"], rows, ["l", "l", "r", "r", "r"])
+```
+
+读这张表：
+
+- $\lambda = 0$ 时岭回归就是 OLS，相对变化 0。
+- $\lambda = \operatorname{Var}(x)$ 时，系数正好缩成一半（相对变化 $-0.5$）。这是一个好记的基准：**$\lambda$ 和 $x$ 的方差一样大时，系数砍半。**
+- $\lambda = 4\operatorname{Var}(x)$ 时保留 $1/5$。
+- $\lambda = 50$ 时接近 $-1$ 但到不了。
+
+## 4 推导和取值范围
+
+把第 2 节的两个结果相除，协方差 $c$ 约掉了（只要 $c \ne 0$，也就是 $\beta_{\text{OLS}} \ne 0$）：
+
+$$\frac{\beta_R}{\beta_O} = \frac{c/(v+\lambda)}{c/v} = \frac{v}{v+\lambda} = \frac{1}{1+\lambda/v},\qquad \frac{\beta_R-\beta_O}{\beta_O} = \frac{v}{v+\lambda} - 1 = -\frac{\lambda}{v+\lambda}.$$
+
+**取值范围的证明**：$v > 0$（否则 $x$ 全相等，OLS 都没法做），$\lambda \ge 0$。
+
+- $\lambda = 0$：相对变化 $= 0$。
+- $\lambda > 0$：分子 $\lambda > 0$，分母 $v+\lambda > \lambda$，所以 $0 < \frac{\lambda}{v+\lambda} < 1$，相对变化在 $(-1, 0)$ 里。
+- $\lambda \to \infty$：$\frac{\lambda}{v+\lambda} \to 1$，相对变化 $\to -1$，但对任何有限的 $\lambda$ 都到不了。
+- 它关于 $\lambda$ 单调递减（$\lambda$ 越大缩得越多），关于 $v$ 单调递增（$x$ 越分散缩得越少）。
+
+所以范围是 $(-1, 0]$，而且**取遍**这个区间：任给 $r \in (-1,0]$，取 $\lambda = -rv/(1+r)$ 就得到相对变化 $r$。
+
+**三种"收缩因子"的定义**（朋友口述时可能混用过）：
+
+| 定义 | 公式 | 范围 | $\lambda = v$ 时 |
+|:---|:---|:---:|:---:|
+| 保留比例 | $\beta_R/\beta_O = v/(v+\lambda)$ | $(0, 1]$ | $0.5$ |
+| 减少比例 | $1 - \beta_R/\beta_O = \lambda/(v+\lambda)$ | $[0, 1)$ | $0.5$ |
+| 相对变化（题目问的） | $(\beta_R-\beta_O)/\beta_O = -\lambda/(v+\lambda)$ | $(-1, 0]$ | $-0.5$ |
+
+比如原系数 10，岭回归后 8：保留 0.8，减少 0.2，相对变化 $-0.2$。如果被问"收缩因子比 1 大还是小"，指的是保留比例；如果问的是题目里的相对变化，更完整的回答是"在 $-1$ 和 $0$ 之间"。
+
+**边界情况**：$\beta_{\text{OLS}} = 0$（$x$ 和 $y$ 不相关）时，两个系数都是 0，相对变化是 $0/0$，没有定义。
+
+## 5 四个选项：哪些量决定它
+
+公式 $-\lambda/(\operatorname{Var}(x)+\lambda)$ 里只有 $\operatorname{Var}(x)$ 和 $\lambda$。$\operatorname{Var}(y)$ 和相关系数 $\rho$ 呢？它们通过协方差 $c = \rho\,\sigma_x\sigma_y$ 同时出现在 $\beta_O$ 和 $\beta_R$ 的分子上：
+
+$$\beta_O = \frac{\rho\,\sigma_x\sigma_y}{\sigma_x^2},\qquad \beta_R = \frac{\rho\,\sigma_x\sigma_y}{\sigma_x^2+\lambda}.$$
+
+$y$ 的方差变成 4 倍，两个系数都变成 2 倍；相关系数从 0.3 变成 0.9，两个系数都变成 3 倍。**它们改变的是系数的大小，不改变比例。**
+
+用数据验证：随机生成 300 组数据，$x$ 的标准差、$y$ 的标准差、相关系数、$\lambda$ 都随机取（$\sigma_x, \sigma_y \in [0.1, 10]$，$\rho \in [-0.95, 0.95]$，$\lambda \in [0.01, 100]$ 取对数均匀），算出每组的保留比例：
+
+```{python}
+#| fig-cap: "左：保留比例对 λ 画，点散成一片，因为同一个 λ 下 Var(x) 不同。右：同样的 300 个点对 λ/Var(x) 画，全部落在同一条曲线 1/(1+u) 上。颜色是相关系数：不管相关系数多少，点都在曲线上。"
+rng = np.random.default_rng(7)
+pts = []
+for _ in range(300):
+    sx, sy = rng.uniform(0.1, 10, 2); rho = rng.uniform(-0.95, 0.95); lam = 10 ** rng.uniform(-2, 2)
+    xx, yy = R.make_xy(60, sx, sy, rho, int(rng.integers(1e9)))
+    vv, cc, _ = R.moments(xx, yy)
+    b_o, b_r = R.ols_ridge_1d(xx, yy, lam)
+    pts.append((lam, vv, cc / np.sqrt(vv * np.var(yy)), b_r / b_o))
+pts = np.array(pts)
+fig, axs = plt.subplots(1, 2, figsize=(9.4, 3.6), layout="constrained", sharey=True)
+for ax, xs, lab in [(axs[0], pts[:, 0], "λ"), (axs[1], pts[:, 0] / pts[:, 1], "λ / Var(x)")]:
+    sc = ax.scatter(xs, pts[:, 3], c=pts[:, 2], cmap="coolwarm", vmin=-1, vmax=1, s=12, edgecolors="none")
+    ax.set_xscale("log"); ax.set_xlabel(lab)
+u = np.logspace(-5, 5, 200)
+axs[1].plot(u, 1 / (1 + u), color=ps.TEXT, lw=1.2, label="1/(1+u)")
+axs[1].legend(loc="lower left")
+axs[0].set_ylabel("保留比例 β_ridge / β_OLS")
+fig.colorbar(sc, ax=axs, label="相关系数 ρ", shrink=0.85)
+plt.show()
+print(f"右图里 300 个点和曲线的最大偏差：{np.max(np.abs(pts[:, 3] - 1 / (1 + pts[:, 0] / pts[:, 1]))):.1e}")
+```
+
+所以四选二的答案是 **$x$ 的方差和 $\lambda$**，朋友选对了。
+
+## 6 量纲分析：它能证明什么、不能证明什么
+
+第 2.4 节算出 $[\lambda] = [x]^2$，和 $\operatorname{Var}(x)$ 的单位一样。四个候选量的单位：
+
+| 量 | 单位 |
+|:---|:---|
+| $\operatorname{Var}(x)$ | $[x]^2$ |
+| $\operatorname{Var}(y)$ | $[y]^2$ |
+| 相关系数 $\rho$ | 无 |
+| $\lambda$ | $[x]^2$ |
+| 相对变化（要求的量） | 无 |
+
+**能推出的**：相对变化没有单位，所以它只能依赖这些量组成的**无量纲组合**。$\lambda$ 肯定有影响（$\lambda=0$ 时没有收缩），要让 $\lambda$ 的单位 $[x]^2$ 消掉，只能除以另一个单位是 $[x]^2$ 的量，四个里只有 $\operatorname{Var}(x)$。$\operatorname{Var}(y)$ 的单位 $[y]^2$ 在别的候选量里没有东西能抵消，所以它不能出现。这就是面试官的论证：如果已经知道"恰好两个有关"，答案就是 $\lambda$ 和 $\operatorname{Var}(x)$，而且只通过比值 $\lambda/\operatorname{Var}(x)$。
+
+**推不出的**：
+
+1. **相关系数排除不了。**它本来就没有单位，量纲分析允许答案是 $F(\lambda/\operatorname{Var}(x),\ \rho)$ 这种形式。要证明 $\rho$ 不出现，必须靠第 4 节的推导（协方差约掉了）。
+2. **函数的具体形式推不出。**量纲只告诉我们是 $\lambda/\operatorname{Var}(x)$ 的某个函数，不告诉我们是 $1/(1+u)$。
+3. **前提是候选量列全了。**如果还有别的量（比如样本量 $n$、$x$ 的均值），无量纲组合就更多。第二种目标函数（平方误差之和）下答案是 $nv/(nv+\lambda)$，那时 $\lambda$ 的单位变成 $[x]^2$ 乘以"个数"，$n$ 也会出现。
+
+**用数据验证"换单位不改变答案"**：把 $y$ 乘以 7（换一种单位），相对变化不变；把 $x$ 乘以 10，如果 $\lambda$ 不动，相对变化会变；$\lambda$ 同时乘以 100（$[\lambda] = [x]^2$），又恢复原值：
+
+```{python}
+#| output: asis
+xs_, ys_ = R.make_xy(80, 2.0, 1.0, 0.5, 3)
+base = R.relative_change(xs_, ys_, 1.0)
+rows = [["原数据，λ = 1", f"{base:+.6f}"],
+        ["y × 7，λ = 1", f"{R.relative_change(xs_, 7 * ys_, 1.0):+.6f}"],
+        ["x × 10，λ = 1", f"{R.relative_change(10 * xs_, ys_, 1.0):+.6f}"],
+        ["x × 10，λ = 100", f"{R.relative_change(10 * xs_, ys_, 100.0):+.6f}"]]
+nb.table(["数据和 λ", "相对变化"], rows, ["l", "r"])
+```
+
+这也说明一个实际问题：**同一个 $\lambda$，换了 $x$ 的单位（比如把"元"改成"万元"），收缩程度就完全不同。**这就是为什么做岭回归之前通常要先把每个自变量标准化（除以标准差），否则惩罚对不同单位的自变量不公平。
+
+## 7 几何解释
+
+**一维的图。**目标函数是两条抛物线相加：误差部分 $v(\beta-\beta_O)^2$（加一个和 $\beta$ 无关的常数），中心在 $\beta_O$，陡峭程度是 $v$；惩罚部分 $\lambda\beta^2$，中心在 0，陡峭程度是 $\lambda$。两条抛物线相加，最低点是两个中心的加权平均，权重就是各自的陡峭程度：
+
+$$\beta_R = \frac{v\cdot\beta_O + \lambda\cdot 0}{v+\lambda}.$$
+
+```{python}
+#| fig-cap: "左：同样的 Var(x) = 1、λ = 1，OLS 系数分别是 1 和 3（比如 y 的方差或相关系数不同）。抛物线的中心不同，最低点都落在中心到 0 的正中间，保留比例都是 1/2。右：同样的 OLS 系数 2、λ = 1，Var(x) 分别是 0.5 和 4。x 越分散，误差抛物线越陡，岭回归的最低点离 OLS 越近。"
+fig, axs = plt.subplots(1, 2, figsize=(9.4, 3.4), layout="constrained")
+b = np.linspace(-0.5, 3.5, 400)
+for bo, col in [(1.0, ps.BLUE), (3.0, ps.ORANGE)]:
+    f = 1.0 * (b - bo) ** 2 + 1.0 * b ** 2
+    axs[0].plot(b, f, color=col, label=f"β_OLS = {bo:g}")
+    br = bo / 2
+    axs[0].plot([br], [1.0 * (br - bo) ** 2 + br ** 2], "o", color=col)
+    axs[0].axvline(bo, color=col, lw=0.8, ls=":")
+axs[0].set_ylim(0, 8); axs[0].set_xlabel("β"); axs[0].set_ylabel("误差 + 惩罚"); axs[0].legend()
+axs[0].set_title("Var(x) 相同，中心不同：比例相同", fontsize=10)
+for vv, col in [(0.5, ps.BLUE), (4.0, ps.ORANGE)]:
+    f = vv * (b - 2.0) ** 2 + 1.0 * b ** 2
+    br = vv * 2.0 / (vv + 1.0)
+    axs[1].plot(b, f, color=col, label=f"Var(x) = {vv:g}：β_R = {br:.2f}")
+    axs[1].plot([br], [vv * (br - 2) ** 2 + br ** 2], "o", color=col)
+axs[1].axvline(2.0, color=ps.EDGE, lw=0.8, ls=":")
+axs[1].set_ylim(0, 12); axs[1].set_xlabel("β"); axs[1].legend()
+axs[1].set_title("中心相同，陡峭程度不同：比例不同", fontsize=10)
+plt.show()
+```
+
+**朋友说的二维的图**是岭回归的另一种写法：在"系数的平方和不超过某个上限"的圆里找误差最小的点，答案是误差的椭圆等高线和圆相切的地方。圆越小，系数被压得越多。这种写法和加惩罚的写法是等价的，第 36 题专门讲。不过要用这张图回答"依赖哪两个量"，还得说明椭圆的形状由 $x$ 的方差决定、椭圆的中心由 OLS 系数决定，否则图本身推不出结论。
+
+## 8 结论成立的前提
+
+| 前提 | 如果不成立会怎样 |
+|:---|:---|
+| 只有一个自变量 | 单个系数的相对变化可以是正的或小于 $-1$（第 9 节） |
+| 截距不惩罚（或数据已中心化） | 惩罚截距时，结果还和 $x$、$y$ 的均值有关（下面演示） |
+| 目标函数是"平均平方误差 $+\lambda\beta^2$" | 用"平方误差之和 $+\lambda\beta^2$"时变成 $-\lambda/(n\operatorname{Var}(x)+\lambda)$，还和样本量 $n$ 有关；用 $\frac{1}{2n}$ 和 $\frac\lambda2$ 的写法结果和平均平方误差一样 |
+| $\lambda$ 是事先固定的常数 | 如果 $\lambda$ 是用交叉验证在这份数据上选出来的，它本身就依赖 $\operatorname{Var}(y)$、相关系数，相对变化也就间接依赖它们 |
+| 惩罚加在原始单位的系数上 | 很多软件默认先把 $x$ 标准化再惩罚（比如 R 的 glmnet），这时标准化后 $\operatorname{Var}=1$，比例只和 $\lambda$ 有关 |
+| $\beta_{\text{OLS}} \ne 0$ | 否则是 $0/0$ |
+| $\lambda \ge 0$ | $\lambda < 0$ 不是岭回归；$-v < \lambda < 0$ 时系数反而放大 |
+| 样本内、同一份数据 | 这是两个估计量之间的代数关系，和真实系数、样本外表现无关 |
+
+**惩罚截距时的演示**：同一组数据，只把 $y$ 整体加一个常数（不改变方差和相关系数），截距不惩罚时斜率的相对变化不变，惩罚截距时就变了：
+
+```{python}
+#| output: asis
+def slope_rel_penalized_intercept(x, y, lam):
+    X = np.column_stack([np.ones_like(x), x])
+    n = len(x)
+    b_r = np.linalg.solve(X.T @ X / n + lam * np.eye(2), X.T @ y / n)
+    b_o = np.linalg.lstsq(X, y, rcond=None)[0]
+    return (b_r[1] - b_o[1]) / b_o[1]
+xa, ya = R.make_xy(100, 1.0, 1.0, 0.6, 11, mx=2.0)
+rows = []
+for shift in [0.0, 5.0, 50.0]:
+    rows.append([f"y + {shift:g}", f"{R.relative_change(xa, ya + shift, 0.5):+.4f}", f"{slope_rel_penalized_intercept(xa, ya + shift, 0.5):+.4f}"])
+nb.table(["数据", "截距不惩罚", "截距也惩罚"], rows, ["l", "r", "r"])
+```
+
+## 9 多个自变量时
+
+### 9.1 单个系数可以变大、甚至变号
+
+两个自变量，协方差矩阵 $C = \begin{pmatrix}2 & 1\\ 1 & 2\end{pmatrix}$（两个自变量正相关），OLS 系数 $\beta_O = (1,\ 0.1)$。用 $\beta_R = (C+\lambda I)^{-1}C\beta_O$ 算：
+
+```{python}
+print(cpprun.run(EXE, "two 2 1 2 1 0.1 5 0.5 1 3 10 100\n"))
+print("把 β_OLS 换成 (1, -0.1)：")
+print(cpprun.run(EXE, "two 2 1 2 1 -0.1 4 0.5 1 3 100\n"))
+```
+
+- 第一组：第二个系数从 0.1 **变大**到 0.19 左右（相对变化约 $+0.9$），$\lambda$ 很大时才往 0 走。
+- 第二组：第二个系数从 $-0.1$ **变成正数**（相对变化小于 $-1$）。
+
+原因：两个自变量相关时，岭回归会把它们的系数往"平均"拉。第一个系数大、第二个小，收缩时第二个分到了第一个的一部分。
+
+```{python}
+#| fig-cap: "岭迹图：两组例子里两个系数随 λ 的变化。第一个系数（蓝）一路缩向 0；第二个系数（橙）先变大（实线）或先穿过 0 变号（虚线），λ 很大时才回到 0。"
+C2 = np.array([[2.0, 1.0], [1.0, 2.0]])
+lams = np.logspace(-2, 3, 300)
+fig, ax = ps.small((7.2, 3.4))
+for bo, ls in [((1.0, 0.1), "-"), ((1.0, -0.1), "--")]:
+    tr = np.array([R.ridge_from_C(C2, bo, l) for l in lams])
+    ax.plot(lams, tr[:, 0], color=ps.BLUE, ls=ls, label=f"β₁，β_OLS = {bo}")
+    ax.plot(lams, tr[:, 1], color=ps.ORANGE, ls=ls, label=f"β₂，β_OLS = {bo}")
+ax.axhline(0, color=ps.EDGE, lw=0.8)
+ax.set_xscale("log"); ax.set_xlabel("λ"); ax.set_ylabel("岭回归系数"); ax.legend(fontsize=8)
+plt.show()
+```
+
+### 9.2 一定被缩小的是什么
+
+把系数投到主成分方向上（$C$ 的特征向量 $v_j$，特征值 $d_j$ 是该方向上自变量的方差）：
+
+$$v_j^\top\beta_R = \frac{d_j}{d_j+\lambda}\,v_j^\top\beta_O .$$
+
+**每个主成分方向上，相对变化是 $-\lambda/(d_j+\lambda)$**，和单变量公式完全一样，只是 $\operatorname{Var}(x)$ 换成了这个方向上的方差。方差小的方向缩得多。由此还能推出系数向量的长度一定变短，而且
+
+$$\frac{d_{\min}}{d_{\min}+\lambda} \le \frac{\|\beta_R\|}{\|\beta_O\|} \le \frac{d_{\max}}{d_{\max}+\lambda},\qquad \frac{\lambda}{d_{\max}+\lambda} \le \frac{\|\beta_R-\beta_O\|}{\|\beta_O\|} \le \frac{\lambda}{d_{\min}+\lambda} .$$
+
+```{python}
+d2, V2, sh = R.pc_shrinkage(C2, 1.0)
+print("C 的特征值（各主成分方向上的方差）:", d2, "  λ = 1 时各方向的保留比例:", sh)
+bo = np.array([1.0, 0.1]); br = R.ridge_from_C(C2, bo, 1.0)
+print("‖β_R‖/‖β_O‖ =", round(np.linalg.norm(br) / np.linalg.norm(bo), 4), "，界:", R.norm_ratio_bounds(C2, 1.0))
+```
+
+### 9.3 什么时候每个系数各自按单变量公式缩小
+
+当自变量**互不相关**（$C$ 是对角矩阵）时，每个方向就是一个原始自变量，第 $j$ 个系数的相对变化是 $-\lambda/(\operatorname{Var}(x_j)+\lambda)$。如果再把所有自变量标准化成方差 1，所有系数都乘以同一个 $1/(1+\lambda)$。**只标准化、但自变量之间仍然相关时，不成立**：上面的例子对角线是 2、2，方差相同，系数的变化仍然各不相同。
+
+所以，如果原题确实是多个自变量，"只依赖 $x$ 的方差和 $\lambda$"要加条件：要么问的是主成分方向（那里依赖的是该方向的方差和 $\lambda$），要么自变量互不相关。否则单个系数的变化还依赖自变量之间的协方差和 OLS 系数本身的方向。
+
+## 10 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/ridge_ratio.py")
+```
+
+## 11 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/ridge_ratio.cpp")
+```
+
+把第 3 节的 8 个点和几个 $\lambda$ 交给 C++：
+
+```{python}
+inp = "one 8\n" + "".join(f"{a:g} {b:g}\n" for a, b in zip(x8, y8)) + "4 0 1 3.75 50\n"
+print(cpprun.run(EXE, inp))
+```
+
+## 12 考场上最简洁的写法
+
+白板上五行：
+
+1. 中心化（截距不惩罚）：目标 $\frac1n\sum(y-\beta x)^2 + \lambda\beta^2 = \operatorname{Var}(y) - 2\operatorname{Cov}\,\beta + (\operatorname{Var}(x)+\lambda)\beta^2$。
+2. 求导：$\beta_R = \operatorname{Cov}/(\operatorname{Var}(x)+\lambda)$；$\lambda=0$ 时 $\beta_O = \operatorname{Cov}/\operatorname{Var}(x)$。
+3. 相除：$\beta_R/\beta_O = \operatorname{Var}(x)/(\operatorname{Var}(x)+\lambda)$，相对变化 $= -\lambda/(\operatorname{Var}(x)+\lambda) \in (-1,0]$。
+4. 依赖：$\operatorname{Var}(x)$、$\lambda$；$\operatorname{Var}(y)$、$\rho$ 通过 $\operatorname{Cov} = \rho\sigma_x\sigma_y$ 在分子上约掉。
+5. 量纲：$[\beta]=[y]/[x]$，$[\lambda\beta^2]=[y]^2 \Rightarrow [\lambda]=[x]^2$，只能和 $\operatorname{Var}(x)$ 组成无量纲比值；$\rho$ 无量纲，要靠第 4 步排除。
+
+代码（Python）：
+
+```python
+import numpy as np
+def relative_change(x, y, lam):
+    xc, yc = x - x.mean(), y - y.mean()
+    v, c = xc @ xc / len(x), xc @ yc / len(x)
+    return (c / (v + lam) - c / v) / (c / v)        # = -lam / (v + lam)
+```
+
+## 13 追问
+
+- **$\lambda$ 怎么选？**交叉验证：试一串 $\lambda$，选样本外误差最小的。贝叶斯解释：系数有一个均值 0、方差 $\tau^2$ 的正态先验，噪声方差 $\sigma^2$，岭回归就是后验众数，$\lambda = \sigma^2/\tau^2$（这个对应关系里 $\lambda$ 乘的是平方误差之和的写法）。
+- **为什么要缩小？**OLS 无偏但方差可能很大（自变量相关时尤其严重）。缩小引入偏差、减少方差，均方误差可能更小。Hoerl 和 Kennard 证明了总存在某个 $\lambda > 0$ 让均方误差比 OLS 小。
+- **单变量时缩一半需要多大的 $\lambda$？**$\lambda = \operatorname{Var}(x)$。
+- **为什么做岭回归前要标准化？**第 6 节：同一个 $\lambda$ 对不同单位的自变量缩小程度不同，标准化以后惩罚才公平。
+- **Lasso 的相对变化呢？**单变量、平均平方误差加 $\lambda|\beta|$ 时，$\beta_{\text{lasso}} = \operatorname{sign}(\beta_O)\max(|\beta_O| - \lambda/(2\operatorname{Var}(x)), 0)$，是"减去一个固定量"而不是"乘一个比例"，相对变化 $= -\min\left(\frac{\lambda}{2\operatorname{Var}(x)|\beta_O|}, 1\right)$，**依赖 $|\beta_O|$**，也就依赖 $\operatorname{Var}(y)$ 和相关系数，而且能取到 $-1$（系数变成 0）。
+- **样本外的预测会变好还是变坏？**这道题只是两个估计量之间的代数关系，不涉及样本外；样本外取决于偏差和方差的权衡。
+
+## 14 面试时一分钟
+
+::: {.oneliner}
+假设单个自变量、截距不惩罚、目标函数是平均平方误差加 $\lambda\beta^2$。中心化以后目标函数是关于 $\beta$ 的抛物线 $\operatorname{Var}(y) - 2\operatorname{Cov}\,\beta + (\operatorname{Var}(x)+\lambda)\beta^2$，所以 $\beta_{\text{ridge}} = \operatorname{Cov}/(\operatorname{Var}(x)+\lambda)$，OLS 是 $\lambda = 0$ 的情况。相除得到相对变化 $-\lambda/(\operatorname{Var}(x)+\lambda)$：$\lambda=0$ 时为 0，随 $\lambda$ 增大单调趋近但达不到 $-1$，范围是 $(-1,0]$。它只依赖 $x$ 的方差和 $\lambda$，而且只通过 $\lambda/\operatorname{Var}(x)$；$y$ 的方差和相关系数都通过协方差进入分子，被约掉了。量纲上 $\beta$ 的单位是 $y/x$，惩罚项要和平方误差同单位，所以 $\lambda$ 的单位是 $x$ 的平方，和 $\operatorname{Var}(x)$ 相同，能组成无量纲比例的只有它们的比；但相关系数本身无量纲，量纲分析排除不了它，要靠推导。如果目标函数用平方误差之和，$\operatorname{Var}(x)$ 换成 $n\operatorname{Var}(x)$；如果有多个相关的自变量，单个系数可能变大甚至变号，只有主成分方向上按 $d_j/(d_j+\lambda)$ 收缩。
+:::
+
+**English version:** "Assume one predictor, an unpenalized intercept and the objective mean squared error plus λβ². After centering, the objective is a parabola in β: Var(y) − 2Cov·β + (Var(x)+λ)β², so the ridge coefficient is Cov/(Var(x)+λ) and OLS is the λ = 0 case. The relative change is therefore −λ/(Var(x)+λ): zero at λ = 0, decreasing monotonically towards −1 but never reaching it, so the range is (−1, 0]. It depends only on Var(x) and λ, through their ratio; Var(y) and the correlation enter both coefficients through the covariance and cancel. Dimensionally, β has units of y over x, and the penalty must have the units of squared error, so λ has units of x squared — the same as Var(x) — and their ratio is the only dimensionless combination. Dimensional analysis alone can't rule out the correlation, because it is already dimensionless; the derivation does that. With a sum-of-squares objective Var(x) becomes n·Var(x), and with several correlated predictors an individual coefficient can grow or even flip sign — only the components along the principal directions shrink, by d_j/(d_j+λ)."
+
+## 参考资料
+
+- Hoerl, A. E. and Kennard, R. W., *Ridge Regression: Biased Estimation for Nonorthogonal Problems*, Technometrics 12(1), 55–67 (1970)（在 $X^\top X$ 对角线上加正数；岭迹图）. <https://www.stat.cmu.edu/technometrics/70-79/VOL-12-01/v1201055.pdf>
+- Hastie, T., Tibshirani, R. and Friedman, J., *The Elements of Statistical Learning*, 第 3.4.1 节（主成分方向上的收缩因子 $d_j^2/(d_j^2+\lambda)$、标准化、贝叶斯解释 $\lambda=\sigma^2/\tau^2$）；读书笔记版本. <https://esl-notes.readthedocs.io/en/latest/chapter3-4.html>
+- Penn State STAT 897D, *5.1 Ridge Regression*（自变量正交时的收缩、有效自由度）. <https://online.stat.psu.edu/stat857/node/155/>
+- Shalizi, C., CMU 36-462 作业 4（单变量岭回归 $\hat\beta_\lambda = \frac{n^{-1}\sum x_iy_i}{\lambda + n^{-1}\sum x_i^2}$ 的推导，以及惩罚与约束两种写法）. <https://www.stat.cmu.edu/~cshalizi/dm/22/hw/04/hw-04.pdf>
+- 本站第 27 题：只有 OLS 求解器时怎么做岭回归（SVD 收缩、截距的处理）；第 36 题：惩罚形式和约束形式的等价.
