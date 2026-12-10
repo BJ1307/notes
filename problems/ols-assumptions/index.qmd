@@ -1,0 +1,430 @@
+---
+title: "OLS 的假设"
+subtitle: '线性、随机抽样、满秩、外生 $\mathbb E[\varepsilon\mid X]=0$ 保证 $\hat\beta=(X^\top X)^{-1}X^\top y$ 无偏；再加同方差、无自相关，普通标准误 $s^2(X^\top X)^{-1}$ 才对，且 OLS 是 BLUE；再加正态，小样本的 $t$、$F$ 才精确。违反外生性会让估计本身有偏（遗漏变量、测量误差、Stambaugh），而且在残差里看不出来；违反后几条只是标准误报错，换稳健标准误就能补救。'
+categories: [Headlands, 第一轮]
+---
+
+```{python}
+#| include: false
+import sys
+from math import sqrt, exp
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import olsassume as O
+
+EXE = cpprun.compile_cpp("code/olsassume.cpp")
+RES = {s: O.run(s) for s in O.SCENARIOS}
+DIAG = {s: O.diagnostics(s) for s in O.SCENARIOS}
+NAMES = {"baseline": "基准：全部成立", "hetero": "异方差", "autocorr": "自相关（时间序列）", "omitted": "遗漏变量",
+         "measure": "x 有测量误差", "collinear": "多重共线性（r = 0.98）", "small_norm": "n = 10，正态误差",
+         "small_skew": "n = 10，偏斜误差", "nonlinear": "真实关系非线性", "stambaugh": "预测回归（Stambaugh）"}
+```
+
+## 0 题目
+
+> stats: OLS assumptions
+
+中文：普通最小二乘（OLS）回归有哪些假设？每条假设是干什么用的？违反了会怎样？
+
+这一问没有出现在之前那段 GPT 对话里（那段对话只有 on-site 的 1–6 题）。接着放在 Headlands · 第一轮。
+
+**答案：**模型 $y = X\beta + \varepsilon$，$X$ 是 $n\times k$（含一列常数 1），估计量 $\hat\beta = (X^\top X)^{-1}X^\top y$。
+
+| # | 假设 | 写成数学 | 白话 |
+|:---:|:---|:---|:---|
+| A1 | 线性 | $y = X\beta + \varepsilon$ | 对**参数**是线性的（$x^2$、$\log x$ 当自变量没问题） |
+| A2 | 随机抽样 | $(x_i, y_i)$ 独立同分布（时间序列里换成平稳、弱相依） | 样本能代表总体 |
+| A3 | 没有完全共线性 | $\operatorname{rank}(X) = k$ | 没有哪个自变量是其他自变量的线性组合，否则 $X^\top X$ 不可逆 |
+| A4 | 外生性（零条件均值） | $\mathbb E[\varepsilon\mid X] = 0$ | 误差里没有任何和 $x$ 有关的东西：没漏掉相关变量、$x$ 没测错、不是 $y$ 反过来影响 $x$ |
+| A5 | 同方差 | $\operatorname{Var}(\varepsilon_i\mid X) = \sigma^2$ | 每个点的误差一样大 |
+| A6 | 无自相关 | $\operatorname{Cov}(\varepsilon_i, \varepsilon_j\mid X) = 0$ | 不同点的误差互不相关 |
+| A7 | 正态 | $\varepsilon\mid X\sim N(0, \sigma^2 I)$ | 误差服从正态分布 |
+
+每多加一层假设，多得到一个结论：
+
+| 假设 | 得到 |
+|:---|:---|
+| A1–A4 | $\hat\beta$ **无偏**：$\mathbb E[\hat\beta\mid X] = \beta$ |
+| A1–A6 | 方差公式 $\operatorname{Var}(\hat\beta\mid X) = \sigma^2(X^\top X)^{-1}$ 成立，普通标准误是对的；**Gauss–Markov**：OLS 是所有线性无偏估计里方差最小的（BLUE） |
+| A1–A7 | $\hat\beta$ 恰好服从正态，$t$ 检验、$F$ 检验、置信区间在**任何样本量**下都精确 |
+| 大样本 | A4 可以放宽成 $\mathbb E[x_i\varepsilon_i] = 0$，A7 不需要（中心极限定理），A5、A6 不成立时改用稳健标准误（White、Newey–West）即可 |
+
+**最重要的一条是 A4。**它被违反时估计本身是错的，样本再多也没用，而且从残差里看不出来；A5–A7 被违反时估计还是对的，只是"误差条"报错了，换一种标准误就能修好。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：前几条假设管"线画得准不准"，后几条管"误差条报得对不对"
+
+**先想一个生活里的场景。** 你想知道"每天多学习 1 小时，考试能多几分"。你找来 100 个同学，记下每人每天学习几小时（$x$）和考试分数（$y$），画一张散点图，用一把直尺穿过这堆点画一条最"居中"的直线（让每个点到直线的竖直距离的平方和最小）。直线的斜率就是你的答案。这就是 OLS。
+
+但这个答案靠不靠谱，要分两件事看：
+
+1. **线画得准不准**（估计有没有偏）。
+2. **你说"答案大概是 5 分、上下浮动 1 分"，这个"上下 1 分"报得对不对**（标准误、置信区间、$t$ 值对不对）。
+
+**第一类假设：保证线画得准。**最关键的是"误差里不能藏着和 $x$ 有关的东西"（外生性）。想象学习时间长的同学恰好也是本来就更聪明的同学，而"聪明程度"你没记录。那么"学得多的人分数高"里，有一部分其实是"聪明"的功劳，却被你算到了学习时间头上，斜率被高估。这叫**遗漏变量偏差**。同样的问题还有：学习时间是同学自己估的、有误差（**测量误差**，斜率会被低估）；或者是"考得好的人更愿意学"（**反向因果**）。这些问题的共同点是：**多收集数据也没用**，1 万个同学还是同样的偏差；而且**残差看起来完全正常**，你从图上发现不了。
+
+**第二类假设：保证误差条报得对。**
+
+- **同方差**：如果学习时间长的同学分数波动特别大（有人学得多考得极好，有人学得多但方法不对），误差的大小随 $x$ 变化，散点图呈喇叭形。直线还是对的，但普通公式把"上下浮动"报小了。
+- **无自相关**：如果 100 个同学其实是 10 个宿舍、每个宿舍的人一起学习、分数一起高一起低，那你的 100 个点只相当于大约 10 份独立的信息。普通公式以为有 100 份，误差条会报小约 $\sqrt{10}\approx3$ 倍。
+- **正态**：只在样本很小时影响 $t$ 检验是否精确；样本稍大，中心极限定理会帮你兜底。
+
+**用数字看一眼。**下面第 5 节做了一个实验：真实斜率是 2，每种情况各模拟 4000 次。
+
+- 全部假设成立：4000 次估计的平均是 2.00，95% 置信区间有 95% 的时候盖住了 2。
+- 漏掉一个和 $x$ 相关的变量：平均估计 2.90，置信区间几乎**从来**盖不住 2——这不是运气差，是系统性地错了。
+- 误差呈喇叭形：平均估计还是 2.00，但普通置信区间只有 79% 的时候盖住 2；换成 White 稳健标准误，回到 94%。
+
+**另外两条"基础设施"。**线性：要拟合的关系本来就是直的（或者你把 $x^2$、$\log x$ 放进来以后是直的）；满秩：自变量之间不能完全重复（比如同时放"以元计的价格"和"以分计的价格"），否则直尺不知道该把功劳算给谁。高度相关但不完全重复（多重共线性）不违反假设，估计仍然无偏，只是误差条会很宽。
+
+**和题目的关系。**面试官想听到的不只是背出 5–7 条假设，而是：每条管什么、哪些违反了致命（外生性）、哪些违反了能补救（稳健标准误）、怎么发现、在金融数据里最常见的是哪几种（波动率聚集导致异方差、重叠收益导致自相关、预测变量太持续导致 Stambaugh 偏差）。
+
+**记住这一句：** 外生性决定估计对不对，而且查不出来；同方差和无自相关决定标准误对不对，换稳健标准误就能修；正态性只在小样本里要紧。
+:::
+
+```{python}
+#| fig-cap: "三份模拟数据（n = 100，真实斜率 2）。左：所有假设成立，点均匀散在直线两侧。中：误差随 |x| 变大，呈喇叭形；拟合的直线仍然对，但普通标准误把不确定性报小了。右：漏掉了一个和 x 相关的变量 z（颜色表示 z 的高低）；在 z 相同的一组里，斜率确实是 2（虚线），但不分组时拟合出的斜率约 2.9（实线）。"
+fig, axs = plt.subplots(1, 3, figsize=(8.0, 2.8), layout="constrained", sharey=False)
+for ax, name, title in [(axs[0], "baseline", "全部成立"), (axs[1], "hetero", "异方差：喇叭形"), (axs[2], "omitted", "遗漏变量")]:
+    X, y, *_ = O.make(name, reps=1)
+    x, yy = X[0, :, 1], y[0]
+    b = np.polyfit(x, yy, 1)
+    xs = np.linspace(-2.6, 2.6, 50)
+    if name == "omitted":
+        z = O.normals(104, 300).reshape(1, 100, 3)
+        w = 0.6 * z[0, :, 0] + 0.8 * z[0, :, 1]
+        hi = w > np.median(w)
+        ax.scatter(x[hi], yy[hi], s=10, color=ps.ORANGE, alpha=0.85, label="z 高")
+        ax.scatter(x[~hi], yy[~hi], s=10, color=ps.AQUA, alpha=0.85, label="z 低")
+        for m, c in [(hi, ps.ORANGE), (~hi, ps.AQUA)]:
+            ax.plot(xs, 2 * xs + (yy[m] - 2 * x[m]).mean(), "--", color=c, lw=1.3)
+        ax.legend(fontsize=7.5, loc="upper left")
+    else:
+        ax.scatter(x, yy, s=10, color=ps.BLUE, alpha=0.8)
+    ax.plot(xs, np.polyval(b, xs), color=ps.TEXT, lw=1.6)
+    ax.set_title(f"{title}\n拟合斜率 {b[0]:.2f}", fontsize=10)
+    ax.set_xlabel("x"); ax.set_xlim(-2.8, 2.8)
+axs[0].set_ylabel("y")
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 矩阵写法
+
+$n$ 个观测、$k$ 个系数（含截距）：
+
+$$y = \begin{pmatrix}y_1\\ \vdots\\ y_n\end{pmatrix},\quad X = \begin{pmatrix}1 & x_{11} & \cdots\\ \vdots & \vdots & \\ 1 & x_{n1} & \cdots\end{pmatrix},\quad y = X\beta + \varepsilon.$$
+
+$X$ 的第 $i$ 行 $x_i^\top$ 是第 $i$ 个观测的所有自变量。$X^\top X$ 是 $k\times k$ 矩阵，$X^\top y$ 是长度 $k$ 的向量。
+
+### 2.2 期望、方差、条件期望
+
+- $\mathbb E[\varepsilon\mid X] = 0$ 的意思是：**不管 $X$ 取什么值**，误差的平均都是 0。它比"$\varepsilon$ 和 $x$ 不相关"更强。
+- 随机向量的方差是一个矩阵：$\operatorname{Var}(v) = \mathbb E[(v - \mathbb Ev)(v - \mathbb Ev)^\top]$。线性变换的规则：$\operatorname{Var}(Av) = A\operatorname{Var}(v)A^\top$。
+
+### 2.3 估计量的好坏
+
+| 性质 | 意思 |
+|:---|:---|
+| 无偏 | 重复抽样很多次，估计的平均等于真值 |
+| 一致 | 样本越来越大时，估计收敛到真值 |
+| 有效（BLUE） | 在某一类估计量里方差最小（Best Linear Unbiased Estimator） |
+| 标准误 | 估计量标准差的**估计值**；置信区间 = 估计 ± 临界值 × 标准误 |
+| 覆盖率 | 重复很多次，95% 置信区间真的盖住真值的比例；应该是 95% |
+
+### 2.4 本页用到的工具
+
+| 工具 | 做什么 |
+|:---|:---|
+| 蒙特卡洛 | 已知真值，生成几千份假数据，每份都做回归，看估计和区间的表现 |
+| White 稳健标准误 | 不假设同方差：$(X^\top X)^{-1}\big(\sum_i e_i^2x_ix_i^\top\big)(X^\top X)^{-1}$，"夹心"形状 |
+| Newey–West 标准误 | 再允许相邻 $L$ 个误差相关，加上带权重 $1-\ell/(L+1)$ 的交叉项（第 45 题讲过） |
+| White 检验 | $e^2$ 对 $x$、$x^2$ 回归，$nR^2$ 大说明误差大小随 $x$ 变 |
+| Durbin–Watson | $\sum(e_t - e_{t-1})^2/\sum e_t^2\approx 2(1-\hat\rho_1)$，远小于 2 说明残差正自相关 |
+| VIF | 方差膨胀因子 $1/(1-R_j^2)$，$R_j^2$ 是第 $j$ 个自变量对其他自变量回归的 $R^2$ |
+| `numpy.einsum`、`np.linalg.inv` | 一次做几千个小回归（批量矩阵乘法、批量求逆） |
+
+## 3 推导：每条假设用在哪一步
+
+### 3.1 OLS 公式（用到 A3）
+
+最小化残差平方和 $S(\beta) = (y - X\beta)^\top(y - X\beta)$。对 $\beta$ 求导令其为 0：
+
+$$-2X^\top(y - X\hat\beta) = 0\;\Longrightarrow\; X^\top X\hat\beta = X^\top y\;\Longrightarrow\;\hat\beta = (X^\top X)^{-1}X^\top y.$$
+
+最后一步需要 $X^\top X$ 可逆，就是 A3。把 $y = X\beta + \varepsilon$ 代进去：
+
+$$\hat\beta = \beta + (X^\top X)^{-1}X^\top\varepsilon.$$
+
+**估计误差 = $(X^\top X)^{-1}X^\top\varepsilon$**，后面所有结论都从这个式子来。
+
+### 3.2 无偏（用到 A1–A4）
+
+$$\mathbb E[\hat\beta\mid X] = \beta + (X^\top X)^{-1}X^\top\,\mathbb E[\varepsilon\mid X] = \beta.$$
+
+只要 $\mathbb E[\varepsilon\mid X]\neq0$，第二项就不为 0，估计有偏。$\blacksquare$
+
+### 3.3 方差（再用到 A5、A6）
+
+$$\operatorname{Var}(\hat\beta\mid X) = (X^\top X)^{-1}X^\top\operatorname{Var}(\varepsilon\mid X)X(X^\top X)^{-1}.$$
+
+A5、A6 合起来就是 $\operatorname{Var}(\varepsilon\mid X) = \sigma^2I$，代入得 $\sigma^2(X^\top X)^{-1}$；再用 $s^2 = \sum e_i^2/(n-k)$ 估计 $\sigma^2$，就是普通标准误。如果 $\operatorname{Var}(\varepsilon\mid X) = \Omega$ 不是 $\sigma^2I$，正确的方差是上面的"夹心"形式，White 和 Newey–West 就是在估计中间那块 $X^\top\Omega X$。
+
+### 3.4 Gauss–Markov：OLS 是 BLUE（A1–A6）
+
+任取一个线性无偏估计 $\tilde\beta = Cy$。写 $C = (X^\top X)^{-1}X^\top + D$。对所有 $\beta$ 都无偏要求 $\mathbb E[\tilde\beta\mid X] = CX\beta = \beta$，即 $CX = I$，即 $DX = 0$。于是
+
+$$\operatorname{Var}(\tilde\beta\mid X) = \sigma^2CC^\top = \sigma^2\big[(X^\top X)^{-1} + (X^\top X)^{-1}X^\top D^\top + DX(X^\top X)^{-1} + DD^\top\big] = \sigma^2(X^\top X)^{-1} + \sigma^2DD^\top.$$
+
+中间两项因为 $DX = 0$ 消失。$DD^\top$ 半正定，所以任何线性无偏估计的方差都不小于 OLS。$\blacksquare$
+
+（异方差或自相关时，方差最小的线性无偏估计变成 GLS：先把误差"变白"再做 OLS。）
+
+### 3.5 正态性（A7）
+
+$\hat\beta - \beta = (X^\top X)^{-1}X^\top\varepsilon$ 是正态向量的线性变换，所以恰好正态；$(n-k)s^2/\sigma^2\sim\chi^2_{n-k}$ 并且和 $\hat\beta$ 独立，所以 $t = (\hat\beta_j - \beta_j)/\operatorname{se}_j$ 恰好服从 $t_{n-k}$。没有 A7 时，大样本里由中心极限定理得到近似正态。
+
+### 3.6 遗漏变量偏差
+
+真实模型 $y = \beta x + \gamma z + \varepsilon$，只用 $x$ 回归（为简单起见去掉截距、变量都去均值）：
+
+$$\hat\beta = \frac{\sum x_iy_i}{\sum x_i^2} = \beta + \gamma\frac{\sum x_iz_i}{\sum x_i^2} + \frac{\sum x_i\varepsilon_i}{\sum x_i^2}\;\xrightarrow{\;n\to\infty\;}\;\beta + \gamma\,\frac{\operatorname{Cov}(x, z)}{\operatorname{Var}(x)}.$$
+
+漏掉的 $z$ 进入了误差，而它和 $x$ 相关，A4 被破坏。偏差 = 被漏掉变量的系数 × 它对 $x$ 回归的斜率。第 5 节的设置：$\gamma = 1.5$，$\operatorname{Cov}(x, z) = 0.6$，$\operatorname{Var}(x) = 1$，极限是 $2 + 0.9 = 2.9$。
+
+### 3.7 测量误差：衰减偏差
+
+观测到的 $x^* = x + u$，$u$ 是和一切无关的噪声。用 $x^*$ 回归：
+
+$$\hat\beta\to\frac{\operatorname{Cov}(x^*, y)}{\operatorname{Var}(x^*)} = \frac{\beta\operatorname{Var}(x)}{\operatorname{Var}(x) + \operatorname{Var}(u)}.$$
+
+斜率被往 0 的方向压缩（第 9 题讲过同样的"衰减"）。设置 $\operatorname{Var}(x) = 1$，$\operatorname{Var}(u) = 0.25$：极限 $2\times0.8 = 1.6$。
+
+### 3.8 多重共线性：不违反假设，只是方差变大
+
+$$\operatorname{Var}(\hat\beta_j\mid X) = \frac{\sigma^2}{\sum_i(x_{ij} - \bar x_j)^2}\cdot\frac{1}{1 - R_j^2}.$$
+
+$R_j^2$ 越接近 1，第二个因子（VIF）越大。两个自变量相关系数 0.98 时，$\text{VIF} = 1/(1-0.98^2) = 25.3$，标准差放大 $\sqrt{25.3}\approx5$ 倍。
+
+## 4 一步一步：一份数据的回归
+
+用基准场景的第一份数据，看看 $X^\top X$、$X^\top y$、$\hat\beta$ 和三种标准误：
+
+```{python}
+#| output: asis
+X, y, *_ = O.make("baseline", reps=1)
+Xs, ys = X[0], y[0]
+print("前 5 行数据：\n")
+nb.table(["i", "常数", "x_i", "y_i"], [[i + 1, f"{Xs[i, 0]:g}", f"{Xs[i, 1]:.4f}", f"{ys[i]:.4f}"] for i in range(5)], ["c", "r", "r", "r"])
+XtX, Xty = Xs.T @ Xs, Xs.T @ ys
+b, vc, vw, vn, e = O.ols_batch(X, y)
+print(f"$X^\\top X = \\begin{{pmatrix}}{XtX[0, 0]:.2f} & {XtX[0, 1]:.2f}\\\\ {XtX[1, 0]:.2f} & {XtX[1, 1]:.2f}\\end{{pmatrix}}$，"
+      f"$X^\\top y = \\begin{{pmatrix}}{Xty[0]:.2f}\\\\ {Xty[1]:.2f}\\end{{pmatrix}}$，"
+      f"$\\hat\\beta = (X^\\top X)^{{-1}}X^\\top y = ({b[0, 0]:.4f},\\ {b[0, 1]:.4f})$。\n")
+s2 = float(e[0] @ e[0]) / (100 - 2)
+print(f"残差平方和 {float(e[0] @ e[0]):.3f}，$s^2 = {s2:.4f}$。斜率的普通标准误 $\\sqrt{{s^2[(X^\\top X)^{{-1}}]_{{22}}}} = {sqrt(vc[0, 1, 1]):.4f}$，"
+      f"White 标准误 {sqrt(vw[0, 1, 1]):.4f}。真值 2 落在 $[{b[0, 1] - 1.9845 * sqrt(vc[0, 1, 1]):.3f},\\ {b[0, 1] + 1.9845 * sqrt(vc[0, 1, 1]):.3f}]$ 里。\n")
+```
+
+## 5 蒙特卡洛：每条假设被违反时发生什么
+
+每个场景都已知真值，生成 4000 份数据，各做一次 OLS，统计：
+
+```{python}
+#| output: asis
+rows = []
+for s in O.SCENARIOS:
+    r = RES[s]
+    rob = "NW(8)" if r["robust"] == "nw" else "White"
+    rows.append([NAMES[s], r["n"], f"{r['truth']:.3f}", f"{r['mean']:.3f}", f"{r['bias']:+.3f}", f"{r['sd']:.3f}", f"{r['se_cls']:.3f}",
+                 f"{r['se_rob']:.3f}（{rob}）", f"{r['cov_cls']:.1%}", f"{r['cov_rob']:.1%}"])
+nb.table(["场景", "n", "真值", "估计的平均", "偏差", "估计的真实标准差", "普通标准误（平均）", "稳健标准误（平均）", "普通区间覆盖率", "稳健区间覆盖率"], rows,
+         ["l", "r", "r", "r", "r", "r", "r", "r", "r", "r"])
+```
+
+逐行读：
+
+```{python}
+#| output: asis
+R = RES
+print(f"- **基准**：没有偏差，普通标准误（{R['baseline']['se_cls']:.3f}）和估计真实的标准差（{R['baseline']['sd']:.3f}）几乎相等，覆盖率 {R['baseline']['cov_cls']:.1%}。这是所有其他行的参照。")
+print(f"- **异方差**（误差标准差 $0.3 + 1.2|x|$）：**仍然无偏**，但 $|x|$ 大的点误差大，恰恰是这些点对斜率影响最大，普通公式按“平均误差”算，把标准差 {R['hetero']['sd']:.3f} 报成了 {R['hetero']['se_cls']:.3f}，覆盖率掉到 {R['hetero']['cov_cls']:.1%}；White 标准误 {R['hetero']['se_rob']:.3f}，覆盖率回到 {R['hetero']['cov_rob']:.1%}。")
+print(f"- **自相关**（$x$ 和误差都是系数 0.8 的 AR(1)）：仍然无偏；100 个点里的独立信息远少于 100 份，普通标准误只有真实值的一半（{R['autocorr']['se_cls']:.3f} vs {R['autocorr']['sd']:.3f}），覆盖率 {R['autocorr']['cov_cls']:.1%}。Newey–West 改善到 {R['autocorr']['cov_rob']:.1%}，但 $n = 100$ 时仍不够，持续性越强需要的样本越多。")
+print(f"- **遗漏变量**：平均估计 {R['omitted']['mean']:.3f}，和公式 $2 + 1.5\\times0.6 = {O.ovb_formula():.1f}$ 一致。任何标准误都救不了，覆盖率接近 0。")
+print(f"- **测量误差**：平均估计 {R['measure']['mean']:.3f}，和公式 $2\\times\\frac{{1}}{{1 + 0.25}} = {O.attenuation():.1f}$ 一致，往 0 方向偏。")
+print(f"- **多重共线性**：无偏、覆盖率正常，但标准差 {R['collinear']['sd']:.3f}，是基准的 {R['collinear']['sd'] / R['baseline']['sd']:.1f} 倍，和 $\\sqrt{{\\text{{VIF}}}} = \\sqrt{{{O.vif():.1f}}} = {sqrt(O.vif()):.1f}$ 一致。系数单独看很不准，但两个系数之和仍然很准。")
+print(f"- **小样本**：$n = 10$ 时用 $t_8$ 的临界值 2.306，正态误差下覆盖率 {R['small_norm']['cov_cls']:.1%}（理论上恰好 95%）；误差换成很偏的指数分布，覆盖率 {R['small_skew']['cov_cls']:.1%}，几乎没变——正态性是最不要紧的假设。反倒是 White 标准误在小样本里系统性偏小（覆盖率 {R['small_norm']['cov_rob']:.1%}），所以小样本要用 HC3 之类的修正版本。")
+print(f"- **非线性**（真实关系 $y = e^x$）：OLS 估计的是“最优线性近似”的斜率 $\\mathbb E[e^x] = e^{{1/2}} = {exp(0.5):.3f}$，平均 {R['nonlinear']['mean']:.3f}。但线性模型的残差里装着没拟合到的弯曲部分，它随 $x$ 变化，普通区间覆盖率只有 {R['nonlinear']['cov_cls']:.1%}。")
+print(f"- **Stambaugh 偏差**（$n = 60$ 个月，预测变量 AR 系数 0.95，它的新息和收益误差相关 $-0.9$）：真实系数是 0，平均估计却是 {R['stambaugh']['mean']:.3f}，约 {R['stambaugh']['mean'] / R['stambaugh']['sd']:.1f} 个标准差；Stambaugh 的近似公式给出 {O.stambaugh_bias():.3f}。普通检验有 {1 - R['stambaugh']['cov_cls']:.0%} 的时候“发现”了根本不存在的可预测性。")
+print()
+```
+
+```{python}
+#| fig-cap: "每个场景里 95% 置信区间真正盖住真值的比例。虚线是应有的 95%。异方差、自相关、非线性时普通区间（橙）太窄，换成稳健区间（蓝）大部分能补回来；遗漏变量和测量误差时估计本身偏了，哪种区间都没用。"
+fig, ax = ps.small((7.0, 3.4))
+idx = np.arange(len(O.SCENARIOS))
+ax.bar(idx - 0.2, [RES[s]["cov_cls"] for s in O.SCENARIOS], width=0.38, color=ps.ORANGE, label="普通标准误")
+ax.bar(idx + 0.2, [RES[s]["cov_rob"] for s in O.SCENARIOS], width=0.38, color=ps.BLUE, label="稳健标准误（White / NW）")
+ax.axhline(0.95, color=ps.TEXT2, ls="--", lw=1)
+ax.set_xticks(idx); ax.set_xticklabels([NAMES[s].split("（")[0].replace("，", "\n") for s in O.SCENARIOS], fontsize=7.5, rotation=30, ha="right")
+ax.set_ylabel("覆盖率"); ax.set_ylim(0, 1.05); ax.legend(fontsize=8, loc="lower left", bbox_to_anchor=(0.27, 0.22))
+plt.show()
+```
+
+## 6 怎么发现：残差诊断
+
+```{python}
+#| fig-cap: "残差的'指纹'。左上：基准，一团均匀的点。右上：异方差，喇叭形。左下：非线性，残差随 x 呈 U 形。右下：自相关，按时间画残差，连续好几个点同号、缓慢起伏。遗漏变量和测量误差的残差图和左上一样正常，看不出来。"
+S = O.residual_samples()
+fig, axs = plt.subplots(2, 2, figsize=(7.2, 4.6), layout="constrained")
+for ax, name, title in [(axs[0, 0], "baseline", "基准"), (axs[0, 1], "hetero", "异方差"), (axs[1, 0], "nonlinear", "非线性"), (axs[1, 1], "autocorr", "自相关（按时间）")]:
+    x, fit, e = S[name]
+    if name == "autocorr":
+        ax.plot(np.arange(len(e)), e, color=ps.BLUE, lw=1.2); ax.set_xlabel("时间 t")
+    else:
+        ax.scatter(x, e, s=9, color=ps.BLUE, alpha=0.8); ax.set_xlabel("x")
+    ax.axhline(0, color=ps.EDGE, lw=1); ax.set_title(title, fontsize=10); ax.set_ylabel("残差")
+plt.show()
+```
+
+几个检验统计量（每个场景取 500 份数据的平均或拒绝比例）：
+
+```{python}
+#| output: asis
+rows = []
+for s in O.SCENARIOS:
+    d = DIAG[s]
+    rows.append([NAMES[s], "—" if np.isnan(d["white_rej"]) else f"{d['white_rej']:.0%}", f"{d['dw']:.2f}", f"{d['skew']:+.2f}", f"{d['vif']:.1f}"])
+nb.table(["场景", "White 检验拒绝'同方差'的比例", "Durbin–Watson 平均", "残差偏度平均", "VIF"], rows, ["l", "r", "r", "r", "r"])
+```
+
+- 异方差、非线性都会让 White 检验几乎每次都拒绝（非线性时它其实是在报"模型设定错了"）。
+- Durbin–Watson 在自相关场景只有约 0.5（$\approx 2(1 - 0.75)$），其他场景都在 2 附近。
+- **遗漏变量、测量误差、Stambaugh 三行的所有诊断都和基准一样。**外生性的问题只能靠想：数据是怎么来的、还有什么变量同时影响 $x$ 和 $y$、$x$ 测得准不准、因果方向会不会反过来。
+
+## 7 怎么补救
+
+| 违反的假设 | 后果 | 怎么发现 | 怎么办 |
+|:---|:---|:---|:---|
+| 线性（A1） | 估计的是"最优线性近似"，可能误导 | 残差对 $x$ 或拟合值有规律；RESET 检验 | 加 $x^2$、交互项、取对数、分段；或用非线性模型 |
+| 外生性（A4）：遗漏变量 | 有偏、不一致 | 残差看不出；靠领域知识 | 把变量加进来；固定效应（个股、日期）；差分 |
+| 外生性：测量误差 | 往 0 偏 | 看不出；同一个量不同来源的差异 | 工具变量；用多次测量的平均；已知信噪比时修正 |
+| 外生性：反向因果、同时决定 | 有偏 | 看不出 | 工具变量、自然实验、用滞后的 $x$（但要小心 Stambaugh） |
+| 满秩（A3）/ 高度共线 | 完全共线时无法估计；高度共线时方差大 | VIF > 10；系数符号怪、加减一个样本变化很大 | 删掉或合并变量；岭回归（第 23、24 题）；只解读组合 |
+| 同方差（A5） | 标准误错，OLS 不再最有效 | 残差图喇叭形；White / Breusch–Pagan 检验 | White（HC1/HC3）稳健标准误；加权最小二乘；对 $y$ 做波动率标准化 |
+| 无自相关（A6） | 标准误偏小，$t$ 值虚高 | Durbin–Watson；残差的自相关图 | Newey–West；按日期/个股聚类的标准误；不用重叠样本；GLS |
+| 正态（A7） | 只影响小样本的精确性 | QQ 图；Jarque–Bera | 样本稍大就不用管；小样本用 bootstrap |
+
+## 8 金融数据里最常见的几种
+
+- **异方差几乎总是存在**：波动率聚集，平静期和危机期的误差大小差好几倍。默认用稳健标准误；建模时常先除以预测的波动率（第 46 题）。
+- **自相关来自重叠收益**：用每天的数据回归未来 20 天的收益，相邻样本共享 19 天，普通标准误低估好几倍（第 45 题的模拟里，误报率从 5% 变成 59%）。
+- **Stambaugh 偏差**：用股息率、估值比率这类很持续的变量预测收益时，变量的意外变动和当期收益强负相关（价格涨，股息率跌），小样本里系数被系统性地往"有预测力"的方向推。
+- **测量误差**：个股的 beta 是估计出来的，再拿它去解释收益，系数会被衰减（这是 Fama–MacBeth 用组合而不用个股的原因之一）。
+- **前视偏差也是外生性问题**：自变量里不小心用到了未来的信息，误差项和自变量就相关了。
+- **非平稳和结构变化**：关系本身在变，全样本的一个 $\beta$ 只是平均；用滚动窗口（第 45、46 题）。
+- **厚尾**：日收益的峰度很高，少数极端日子主导估计；样本外表现比 $t$ 值看起来差。可以做缩尾（winsorize）或用稳健回归。
+
+## 9 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/olsassume.py")
+```
+
+```{python}
+for s in ["baseline", "hetero", "omitted", "stambaugh"]:
+    r = O.run(s)
+    print(f"{s:10s} 平均 {r['mean']:.4f}  偏差 {r['bias']:+.4f}  普通覆盖率 {r['cov_cls']:.3f}  稳健覆盖率 {r['cov_rob']:.3f}")
+```
+
+## 10 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/olsassume.cpp")
+```
+
+```{python}
+out = cpprun.run(EXE, "sim 4000\n")
+print(out)
+mx = 0.0
+for ln in out.splitlines():
+    v = ln.split()
+    mx = max(mx, abs(float(v[1]) - RES[v[0]]["mean"]))
+print(f"和 Python 的平均估计最大相差 {mx:.1e}")
+```
+
+## 11 考场上最简洁的写法
+
+口头回答（30 秒版）：
+
+> OLS 的经典假设：一，对参数线性；二，随机抽样；三，没有完全共线性，$X^\top X$ 可逆；四，外生性，$\mathbb E[\varepsilon\mid X] = 0$。这四条保证无偏，因为 $\hat\beta = \beta + (X^\top X)^{-1}X^\top\varepsilon$。五，同方差；六，误差不相关。加上这两条，方差是 $\sigma^2(X^\top X)^{-1}$，普通标准误才对，而且 Gauss–Markov 说 OLS 是 BLUE。七，误差正态，小样本的 $t$、$F$ 才精确，大样本靠中心极限定理就行。最要命的是外生性：遗漏变量、测量误差、反向因果都会让估计有偏，样本再多也没用，残差里还看不出来。异方差和自相关只是让标准误错，用 White 或 Newey–West 修。
+
+验证"遗漏变量偏差"的最小代码：
+
+```python
+import numpy as np
+rng = np.random.default_rng(0)
+n = 100_000
+x = rng.standard_normal(n)
+z = 0.6 * x + 0.8 * rng.standard_normal(n)      # 和 x 相关、但没放进回归的变量
+y = 1 + 2 * x + 1.5 * z + rng.standard_normal(n)
+X = np.column_stack([np.ones(n), x])
+beta = np.linalg.solve(X.T @ X, X.T @ y)          # 不要显式求逆，解方程更稳
+print(beta)                                       # 斜率约 2.9 = 2 + 1.5 × 0.6
+
+e = y - X @ beta                                  # White 稳健标准误
+bread = np.linalg.inv(X.T @ X)
+meat = (X * e[:, None] ** 2).T @ X
+se_white = np.sqrt(np.diag(bread @ meat @ bread))
+```
+
+statsmodels 一行：`sm.OLS(y, X).fit(cov_type="HC3")`（White 类）或 `cov_type="HAC", cov_kwds={"maxlags": L}`（Newey–West）。
+
+C++ 的核心（$k$ 个系数）：
+
+```cpp
+// XtX[a][c] += X[i][a]*X[i][c];  Xty[a] += X[i][a]*y[i];  然后解 XtX · b = Xty
+// 普通方差:  s2 * inv(XtX)[j][j],  s2 = Σe² / (n − k)
+// White 方差: Σ_ac inv[j][a] · (Σ_i e_i² X[i][a] X[i][c]) · inv[c][j]
+```
+
+## 12 追问
+
+- **"线性"是指什么是线性的？**对参数线性。$y = \beta_0 + \beta_1x + \beta_2x^2$ 是线性模型；$y = \beta_0e^{\beta_1x}$ 不是（取对数后才是）。
+- **为什么不直接要求"$\varepsilon$ 和 $x$ 不相关"？**不相关 $\mathbb E[x\varepsilon] = 0$ 足以保证一致性（大样本）；要在有限样本里无偏，需要更强的 $\mathbb E[\varepsilon\mid X] = 0$。时间序列里的预测回归只满足前者，所以小样本有偏（Stambaugh）。
+- **残差的均值恰好是 0，能说明外生性成立吗？**不能。只要有截距，OLS 残差的均值、残差和每个自变量的样本协方差**按构造**都是 0，这是正规方程 $X^\top e = 0$ 决定的，和真实误差满不满足假设无关。
+- **$R^2$ 低说明违反了假设吗？**不说明。$R^2$ 低只是噪声大（第 25 题），假设可以完全成立。
+- **为什么不总是用稳健标准误？**同方差成立时普通标准误更精确；小样本里 HC0 偏小（第 5 节的 $n = 10$），要用 HC2、HC3。实践中大样本默认用稳健的。
+- **共线性要不要处理？**看目的。只要预测，共线性无所谓；要解读单个系数，它让系数不稳定。岭回归用一点偏差换方差（第 23、24、28 题）。
+- **误差不正态时 OLS 还是 BLUE 吗？**是。Gauss–Markov 不需要正态；但在非线性估计量里可能有更好的（比如厚尾时的稳健回归）。
+- **异方差下 OLS 还无偏吗？**无偏，只是不再是最有效的，标准误也要换。
+- **怎么检验外生性？**一般没法直接检验；有工具变量时可以做 Hausman 检验（比较 OLS 和 IV 的估计差异）。
+
+## 13 面试时一分钟
+
+::: {.oneliner}
+模型是 $y = X\beta + \varepsilon$，估计量 $\hat\beta = (X^\top X)^{-1}X^\top y$，代入后 $\hat\beta = \beta + (X^\top X)^{-1}X^\top\varepsilon$，所有假设都围绕这个误差项。第一组管无偏：对参数线性、随机抽样、没有完全共线性（$X^\top X$ 可逆）、外生性 $\mathbb E[\varepsilon\mid X] = 0$，有了这四条，第二项期望为 0。第二组管方差：同方差、误差不相关，有了它们方差才是 $\sigma^2(X^\top X)^{-1}$，普通标准误才对，Gauss–Markov 说此时 OLS 是最优线性无偏估计。第三是正态，只用于小样本的精确 $t$、$F$ 检验，大样本靠中心极限定理。实践中最要命的是外生性：遗漏变量、测量误差、反向因果，样本再大也纠正不了，而且残差诊断看不出来，我做过模拟，遗漏一个相关变量时斜率从 2 变成 2.9，置信区间几乎从不覆盖真值。异方差和自相关只让标准误出错，在金融数据里几乎总有，用 White 或 Newey–West 修正。共线性不违反假设，只是方差变大。
+:::
+
+**English version:** "The model is y = Xβ + ε and the estimator is β̂ = (XᵀX)⁻¹Xᵀy, which equals β + (XᵀX)⁻¹Xᵀε, so every assumption is about that error term. The first group gives unbiasedness: linear in parameters, random sampling, no perfect collinearity so XᵀX is invertible, and exogeneity, E[ε | X] = 0, which makes the second term mean zero. The second group gives the variance: homoskedasticity and no autocorrelation, so Var(β̂) = σ²(XᵀX)⁻¹, the usual standard errors are right, and by Gauss–Markov OLS is BLUE. Third, normal errors, which only matter for exact small-sample t and F tests; in large samples the CLT takes over. In practice exogeneity is the one that kills you: omitted variables, measurement error and reverse causality bias the estimate no matter how much data you have, and residual diagnostics can't detect them. In my simulation, omitting a correlated variable moved the slope from 2 to 2.9 and the confidence interval almost never covered the truth. Heteroskedasticity and autocorrelation only break the standard errors, they're almost always present in financial data, and White or Newey–West fixes them. Multicollinearity doesn't violate anything; it just inflates the variance."
+
+## 参考资料
+
+- Wikipedia, *Ordinary least squares*（经典线性回归模型的假设、有限样本和大样本性质）. <https://en.wikipedia.org/wiki/Ordinary_least_squares>
+- Wikipedia, *Gauss–Markov theorem*（同方差、不相关、零均值误差下 OLS 是 BLUE，以及证明）. <https://en.wikipedia.org/wiki/Gauss%E2%80%93Markov_theorem>
+- Wikipedia, *Omitted-variable bias*（偏差公式：被漏掉变量的系数乘以它对自变量的回归系数）. <https://en.wikipedia.org/wiki/Omitted-variable_bias>
+- Wikipedia, *Errors-in-variables model*（自变量有测量误差时斜率被衰减）. <https://en.wikipedia.org/wiki/Errors-in-variables_model>
+- Wikipedia, *Heteroskedasticity-consistent standard errors*（HC0–HC3；Greene 的提醒：稳健标准误救不了本身不一致的估计）. <https://en.wikipedia.org/wiki/Heteroskedasticity-consistent_standard_errors>
+- H. White (1980), *A Heteroskedasticity-Consistent Covariance Matrix Estimator and a Direct Test for Heteroskedasticity*, Econometrica 48(4)（不需要知道异方差的具体形式也能一致地估计协方差矩阵）. <https://www.jstor.org/stable/1912934>
+- W. Newey and K. West (1987), *A Simple, Positive Semi-Definite, Heteroskedasticity and Autocorrelation Consistent Covariance Matrix*, Econometrica 55(3). <https://www.jstor.org/stable/1913610>
+- R. Stambaugh (1999), *Predictive Regressions*, Journal of Financial Economics 54(3)（用滞后的持续变量预测收益时，回归误差和该变量的新息相关，OLS 的小样本性质和标准情形差别很大）. <https://doi.org/10.1016/S0304-405X(99)00041-0>
+- statsmodels 文档 *RegressionResults.get_robustcov_results*（`HC0`–`HC3`、`HAC` 等稳健协方差的用法）. <https://www.statsmodels.org/stable/generated/statsmodels.regression.linear_model.RegressionResults.get_robustcov_results.html>
