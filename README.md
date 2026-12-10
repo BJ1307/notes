@@ -43,6 +43,11 @@ problems/
   twitter-signal/      第 22 题：把推特帖子变成收益信号（index，code/ tests/）
   market-industry-beta/ 第 23 题：估计市场 beta 和行业 beta（index，code/ tests/）
   r2-vs-profit/        第 24 题：为什么 R² 更高的模型赚得更少（index，code/ tests/）
+  validate-predictor/  第 25 题：在 500 只股票上验证日频信号要多少数据（index，code/ tests/）
+  pvalue-sample-size/  第 26 题：p 值相同、样本量不同，哪个证据更强（index，code/ tests/）
+  ridge-via-ols/       第 27 题：只有 OLS 求解器，怎么做岭回归（index，code/ tests/）
+  car-groups/          第 28 题：单车道车队数的期望（index，code/ tests/）
+  flight-occupancy/    第 29 题：随机乘客看到的上座率（index，code/ tests/）
   max-sharpe-two/      第 30 题：两个已知 Sharpe 的资产，组合的最大 Sharpe（index，code/ tests/）
 docs/                  生成好的网站（不要手改）
 _freeze/               代码块的运行结果缓存（不要手改）
@@ -52,7 +57,7 @@ _freeze/               代码块的运行结果缓存（不要手改）
 
 | 公司 · 轮次 | 题目 |
 |---|---|
-| Headlands · on-site | 1 均匀重采样，2 依赖排序，14 主观题，15 改参数后回测变好，16 15 分钟 alpha 交易多少，17 主观题（交易 vs AI；改 Python），18 数逆序对，19 最近 k 个数的方差，20 丢了登机牌的乘客，21 用成交量构造 alpha，22 推特帖子变成收益信号，23 市场 beta 和行业 beta，24 R² 更高为什么赚得更少 |
+| Headlands · on-site | 1 均匀重采样，2 依赖排序，14 主观题，15 改参数后回测变好，16 15 分钟 alpha 交易多少，17 主观题（交易 vs AI；改 Python），18 数逆序对，19 最近 k 个数的方差，20 丢了登机牌的乘客，21 用成交量构造 alpha，22 推特帖子变成收益信号，23 市场 beta 和行业 beta，24 R² 更高为什么赚得更少，25 验证日频信号要多少数据，26 同样 p 值不同样本量，27 用 OLS 做岭回归，28 单车道车队数，29 乘客看到的上座率 |
 | Headlands · 第一轮 | 3 随机子空间投影 |
 | Three Red Partners | 4 订单簿 code test，5 TWAP 母单识别 |
 | Arrowstreet · on-site | 6 风险资产与现金，7 两项风险资产，8 自相关与反向回归，9 交互项与衰减偏差，30 两个 Sharpe 组合的最大 Sharpe |
@@ -63,7 +68,7 @@ _freeze/               代码块的运行结果缓存（不要手改）
 ## 本地运行
 
 ```bash
-pip install quarto-cli jupyter numpy scipy pandas matplotlib statsmodels scikit-learn pytest
+pip install quarto-cli jupyter numpy scipy pandas matplotlib statsmodels scikit-learn pytest mpmath
 quarto preview              # 本地预览，改完自动刷新
 quarto render               # 生成到 docs/
 pytest problems             # 跑所有测试

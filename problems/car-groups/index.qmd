@@ -1,0 +1,304 @@
+---
+title: "单车道上的车追上前车就合并，最后平均有几个车队"
+subtitle: "答案是调和数 H_n = 1 + 1/2 + … + 1/n。从一个 8 辆车的例子开始，先证明\"头车 = 比前面所有车都慢的车\"，再用对称性和期望的线性得到 H_n；顺带求出方差、完整分布、有限时间的情形和 LeetCode 853 的版本；Python 和 C++ 逐行注释"
+categories: [Headlands, on-site]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import cars as C
+fs = lambda q: f"{q.numerator}/{q.denominator}" if q.denominator != 1 else str(q.numerator)
+rng = np.random.default_rng(7)
+V8 = np.round(rng.uniform(40, 120, 8)).astype(int)
+X8 = np.array([140, 120, 100, 80, 60, 40, 20, 0], float)
+```
+
+## 0 题目
+
+Cars with i.i.d. random speeds travel along a single lane and merge upon catching up. Find the expected number of remaining groups. 一条单车道上有 $n$ 辆车，各自的速度独立同分布（连续分布）。不能超车，追上前车后就跟在后面一起走。最后平均会形成几个车队？
+
+**答案：** $\mathbb E[\text{车队数}]=H_n=1+\frac12+\frac13+\dots+\frac1n\approx\ln n+0.5772$。$n=10$ 时约 2.93，$n=100$ 时约 5.19。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 谁会成为车队的头车
+- **最前面那辆车**永远是头车：前面没有车挡它。
+- 往后看，一辆车**会被挡住**，当且仅当前面**有**比它慢的车：迟早会追上。
+- 一辆车**不会被挡住**，当且仅当它**比前面所有车都慢**：前面的车都比它快，距离只会越拉越大。这样的车就是一个新车队的头车。
+- 所以从前往后数，"到目前为止最慢的车"每刷新一次，就多一个车队。第 $k$ 辆车比前面 $k-1$ 辆车都慢的概率是 $\frac1k$（$k$ 辆车里谁最慢，机会均等），把每辆车的概率加起来就是答案 $1+\frac12+\dots+\frac1n$。
+- 答案和速度服从什么分布、车之间隔多远都无关（只要时间足够长）。
+:::
+
+## 2 工具箱：用到的概率，从零讲起
+
+### 2.1 指示变量和期望的线性
+
+**指示变量** $I_k$：事件发生取 1，否则取 0。它的期望就是事件的概率：$\mathbb E[I_k]=1\cdot P+0\cdot(1-P)=P$。
+
+**期望的线性**：$\mathbb E[X+Y]=\mathbb E[X]+\mathbb E[Y]$，**不需要** $X,Y$ 独立。所以"一共有几个"的期望 = 每个"是不是"的概率之和。这是这类计数题最常用的工具。
+
+### 2.2 对称性：$k$ 个独立同分布的连续随机变量，谁最小机会均等
+
+$V_1,\dots,V_k$ 独立同分布，分布连续（所以两两相等的概率是 0）。任意交换它们的顺序，联合分布不变，所以"第 $j$ 个最小"对每个 $j$ 概率一样，都是 $\frac1k$。更进一步，$k!$ 种大小顺序每一种的概率都是 $\frac{1}{k!}$。
+
+例：3 个数有 6 种大小顺序，第 3 个是最小的有 2 种（$V_3<V_1<V_2$、$V_3<V_2<V_1$），概率 $\frac26=\frac13$。
+
+### 2.3 调和数
+
+$H_n=\sum_{k=1}^n\frac1k$。用积分夹住：$\frac1k$ 在 $[k,k+1]$ 上大于 $\frac1x$、在 $[k-1,k]$ 上小于 $\frac1x$，所以 $\ln(n+1)\le H_n\le1+\ln n$。更精确地，$H_n=\ln n+\gamma+\frac{1}{2n}-\dots$，$\gamma\approx0.5772$ 是欧拉常数。
+
+```{python}
+#| output: asis
+nb.table(["n", "H_n", "ln n + γ + 1/(2n)", "ln(n+1)", "1 + ln n"],
+         [[n, f"{C.harmonic(n):.4f}", f"{np.log(n) + 0.5772156649 + 1 / (2 * n):.4f}", f"{np.log(n + 1):.4f}", f"{1 + np.log(n):.4f}"] for n in [1, 2, 5, 10, 100, 1000]])
+```
+
+### 2.4 独立事件的方差
+
+若 $I_1,\dots,I_n$ **互相独立**，$\operatorname{Var}(\sum I_k)=\sum\operatorname{Var}(I_k)=\sum p_k(1-p_k)$。不独立时还要加上协方差，所以第 5 节会专门证明独立性。
+
+### 2.5 第一类 Stirling 数
+
+$c(n,m)$ = $n$ 个元素的排列中恰好有 $m$ 个"从左往右的新最小值"的个数（它也等于恰好有 $m$ 个循环的排列个数）。递推 $c(n,m)=c(n-1,m-1)+(n-1)\,c(n-1,m)$，$c(0,0)=1$。
+
+## 3 一步一步：8 辆车的例子
+
+### 3.1 数据和"从前往后扫一遍"
+
+8 辆车，1 号在最前面，速度（公里/小时）：
+
+```{python}
+#| output: asis
+rows, slowest = [], np.inf
+lead = C.group_of(V8)
+for k, v in enumerate(V8):
+    before = "—" if k == 0 else str(int(slowest))
+    is_lead = v < slowest
+    rows.append([k + 1, int(v), before, "是" if is_lead else "否", lead[k] + 1])
+    slowest = min(slowest, v)
+nb.table(["车（从前往后）", "速度", "前面所有车里最慢的速度", "是头车吗", "最后属于哪个车队（头车编号）"], rows)
+print(f"车队数 = {C.count_groups(V8)}。")
+```
+
+每辆车最后的速度，是"它自己和它前面所有车"里最慢的那个；速度相同、连在一起的车就是一个车队。
+
+### 3.2 看它们实际怎么开：时间-位置图
+
+初始位置每隔 20 米一辆，1 号在最前面（位置最大）。用 4.1 节的公式算每个时刻的位置：
+
+```{python}
+#| label: fig-st
+#| fig-cap: "8 辆车的时间-位置图。纵轴是位置（米），横轴是时间（秒）。线汇合表示追上了前车；最后形成 3 个车队，颜色按最后所属的车队区分。"
+ts = np.linspace(0, 12, 600)
+spd = V8 / 3.6                                            # 公里/小时 → 米/秒
+path = np.array([C.positions_at(X8, spd, t) for t in ts])
+cols = {0: ps.BLUE, 3: ps.ORANGE, 6: ps.AQUA}
+fig, ax = ps.small((6.4, 3.4))
+for k in range(8):
+    ax.plot(ts, path[:, k], color=cols[lead[k]], lw=1.6)
+    ax.text(-0.25, X8[k], str(k + 1), fontsize=8, color=ps.TEXT2, ha="right", va="center")
+ax.set_xlabel("时间（秒）"); ax.set_ylabel("位置（米）")
+plt.show()
+print("各时刻的车队数：" + "，".join(f"t = {t:g} 秒时 {C.groups_at(X8, spd, t)}" for t in [0, 1, 2, 4, 8, 12, 1000]))
+```
+
+时间越长车队越少，但不会少于 3：最后剩下的正好是 1、4、7 号带头的三个车队。
+
+## 4 证明：头车 = 前缀最小值
+
+### 4.1 位置公式
+
+把车从前往后编号 $1,\dots,n$，初始位置 $x_1>x_2>\dots>x_n$，期望速度 $v_k$。规则：每辆车以自己的速度行驶，除非被前车挡住，那时就贴着前车走。
+
+**引理**：$t$ 时刻第 $k$ 辆车的位置是 $X_k(t)=\min_{j\le k}(x_j+v_jt)$。
+
+**证明**（对 $k$ 归纳）：$k=1$ 时前面没车，$X_1(t)=x_1+v_1t$。设对 $k-1$ 成立。第 $k$ 辆车不能超过第 $k-1$ 辆车，也不能超过自己自由行驶能到的位置，所以 $X_k(t)\le\min(x_k+v_kt,\ X_{k-1}(t))$。反过来，它只在被挡住时才减速，被挡住时恰好贴着前车，所以总能达到这两者中较小的那个：在追上之前它等于自由位置，追上之后它等于前车的位置（前车的速度只会越来越慢——它的位置是若干条直线的最小值，斜率只会变小——所以一旦追上就不会再分开）。于是 $X_k(t)=\min(x_k+v_kt,\ \min_{j\le k-1}(x_j+v_jt))=\min_{j\le k}(x_j+v_jt)$。$\square$
+
+测试里用一个**独立的逐事件模拟**（一次次计算下一次追尾的时刻）在 200 组随机初值上验证了这个公式。
+
+### 4.2 时间足够长以后
+
+$X_k(t)$ 是 $k$ 条直线的最小值。$t$ 足够大时，斜率最小的那条一定在最下面，所以
+
+$$
+X_k(t)=x_{j^*}+v_{j^*}t,\qquad j^*(k)=\arg\min_{j\le k}v_j\quad(t\text{ 足够大}).
+$$
+
+两辆车最后在同一个车队 $\iff$ 它们的位置最后完全一样 $\iff$ 它们的 $j^*$ 相同。所以车队和"前缀最慢的车" $j^*$ 一一对应，第 $k$ 辆车是头车 $\iff$ $j^*(k)=k$ $\iff$ $v_k<\min_{j<k}v_j$。$\square$
+
+### 4.3 期望
+
+令 $I_k=1$ 表示第 $k$ 辆车是头车。$I_k=1\iff v_k$ 是 $v_1,\dots,v_k$ 中最小的，由 2.2 节，$P(I_k=1)=\frac1k$。由期望的线性：
+
+$$
+\mathbb E[K]=\sum_{k=1}^n\mathbb E[I_k]=\sum_{k=1}^n\frac1k=H_n .
+$$
+
+只用到了"速度独立同分布、连续"，和具体分布、初始间距无关。
+
+## 5 方差和完整分布
+
+### 5.1 $I_1,\dots,I_n$ 互相独立
+
+**命题**：对任意 $k$，事件 $\{I_k=1\}$ 和前 $k-1$ 辆车之间的相对快慢顺序独立。
+
+**证明**：前 $k$ 辆车的 $k!$ 种快慢顺序等可能（2.2 节）。固定前 $k-1$ 辆车的某一种相对顺序，第 $k$ 辆车在这 $k$ 辆车中的排名可以是 $k$ 个位置中的任意一个，而且每个位置对应恰好一种完整顺序，所以等可能；"最慢"只占其中一个，条件概率是 $\frac1k$，和前面的顺序无关。$I_1,\dots,I_{k-1}$ 只取决于前 $k-1$ 辆车的相对顺序，所以 $I_k$ 和 $(I_1,\dots,I_{k-1})$ 独立。对 $k$ 依次使用，就得到全部独立。$\square$
+
+（这是 Rényi 关于"记录值"的定理在本题里的形式。）
+
+于是
+
+$$
+\operatorname{Var}(K)=\sum_{k=1}^n\frac1k\Big(1-\frac1k\Big)=H_n-\sum_{k=1}^n\frac1{k^2}\approx\ln n+\gamma-\frac{\pi^2}{6}.
+$$
+
+### 5.2 完整分布
+
+独立性给出生成函数 $\mathbb E[z^K]=\prod_{k=1}^n\Big(\frac{k-1}{k}+\frac zk\Big)=\frac{z(z+1)\cdots(z+n-1)}{n!}$，展开的系数就是 $P(K=m)=\frac{c(n,m)}{n!}$（第一类 Stirling 数）。
+
+```{python}
+#| output: asis
+n = 6
+d = C.distribution(n); b = C.brute_distribution(n)
+nb.table(["m（车队数）", *range(1, n + 1)], [["Stirling 数公式", *[fs(d[m]) for m in range(1, n + 1)]], ["穷举 720 种快慢顺序", *[fs(b[m]) for m in range(1, n + 1)]]])
+mean = C.harmonic(n, exact=True)
+print(f"n = 6：期望 {fs(mean)} ≈ {float(mean):.4f}，方差 {C.variance(n):.4f}。")
+```
+
+```{python}
+#| label: fig-dist
+#| fig-cap: "车队数的精确分布：n = 10（蓝）和 n = 100（橙）。虚线是各自的期望 H_n。"
+fig, ax = ps.small((6.4, 3.0))
+for nn, col, off in [(10, ps.BLUE, -0.2), (100, ps.ORANGE, 0.2)]:
+    dd = [float(p) for p in C.distribution(nn)]
+    ms = np.arange(1, 13)
+    ax.bar(ms + off, [dd[m] if m <= nn else 0 for m in ms], width=0.38, color=col, label=f"n = {nn}")
+    ax.axvline(C.harmonic(nn), color=col, lw=1, ls="--")
+ax.set_xlabel("车队数"); ax.set_ylabel("概率"); ax.set_xticks(range(1, 13)); ax.legend(fontsize=8.5)
+plt.show()
+```
+
+### 5.3 模拟验证（和速度分布无关）
+
+```{python}
+#| output: asis
+rows = []
+for nn in [5, 10, 100]:
+    for dist in ["uniform", "exponential", "lognormal"]:
+        m, v = C.monte_carlo(nn, 100000, seed=nn, dist=dist)
+        rows.append([nn, {"uniform": "均匀", "exponential": "指数", "lognormal": "对数正态"}[dist], f"{m:.4f}", f"{C.harmonic(nn):.4f}", f"{v:.4f}", f"{C.variance(nn):.4f}"])
+nb.table(["n", "速度分布", "模拟平均", "H_n", "模拟方差", "公式方差"], rows)
+```
+
+## 6 有限时间：车队数怎么随时间减少
+
+上面的答案是"时间足够长以后"。如果车之间有间距、只开一段时间，还没追上的车仍然分开。用 4.1 节的公式模拟：20 辆车，初始间距 1，速度在 $[0.5,1.5]$ 上均匀：
+
+```{python}
+#| label: fig-time
+#| fig-cap: "20 辆车，平均车队数随时间的变化（2000 次模拟）。虚线是 H₂₀ ≈ 3.60。"
+rng = np.random.default_rng(11)
+nn, reps = 20, 2000
+x0 = np.arange(nn, 0, -1, dtype=float)
+ts = np.logspace(-1, 3, 60)
+avg = np.zeros(len(ts))
+for _ in range(reps):
+    v = rng.uniform(0.5, 1.5, nn)
+    avg += [C.groups_at(x0, v, t) for t in ts]
+avg /= reps
+fig, ax = ps.small((6.4, 3.0))
+ax.plot(ts, avg, color=ps.BLUE, lw=2)
+ax.axhline(C.harmonic(nn), color=ps.EDGE, lw=1, ls="--")
+ax.set_xscale("log"); ax.set_xlabel("时间"); ax.set_ylabel("平均车队数")
+plt.show()
+```
+
+车队数从 20 开始单调减少，趋于 $H_{20}$。追上前车需要的时间 = 间距 ÷ 速度差，速度差很小的那些要等很久，所以收敛很慢（横轴是对数刻度）。
+
+## 7 LeetCode 853：有终点的版本
+
+如果路有一个终点 `target`，问"有几个车队到达终点"（在终点之前追上才算合并），思路一样：按位置从前往后，算每辆车**单独**开到终点要多久；比前面车队的到达时间还短，就会在终点前追上；否则自己成为新车队。
+
+```{python}
+target, pos, spd = 12, [10, 8, 0, 5, 3], [2, 4, 1, 1, 3]
+cars = sorted(zip(pos, spd), reverse=True)
+for p, s in cars:
+    print(f"位置 {p:2d}，速度 {s}：单独到终点要 {(target - p) / s:.2f}")
+print(f"车队数 = {C.car_fleet(target, pos, spd)}")
+```
+
+到达时间依次是 1、1、7、3、12：第二辆车（1）不比前一个车队（1）慢，并入；第四辆（3）比 7 快，并入第三个车队；最后一辆 12 自成一队。一共 3 个。和无限长的路相比，唯一的区别是"在终点前追上"这个时间限制。
+
+## 8 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/cars.py")
+```
+
+## 9 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/cars.cpp")
+```
+
+依次运行：3.1 节的 8 辆车；$n=6$ 的精确分布（后两个数是期望和方差）；$n=10$ 的 20 万次模拟；第 7 节的 LeetCode 例子：
+
+```{python}
+exe = cpprun.compile_cpp("code/cars.cpp")
+print(cpprun.run(exe, f"count 8 {' '.join(map(str, V8))}\ndist 6\nmc 10 200000 1\nfleet 12 5 10 2 8 4 0 1 5 1 3 3\n"))
+```
+
+## 10 考场上最简洁的写法
+
+```python
+def groups(speeds):                  # speeds[0] 是最前面的车
+    k, slowest = 0, float("inf")
+    for v in speeds:
+        if v < slowest:              # 比前面所有车都慢 → 新车队
+            k, slowest = k + 1, v
+    return k
+expected = sum(1 / k for k in range(1, n + 1))   # H_n
+```
+
+```cpp
+int groups(const vector<double>& v) {           // v[0] 是最前面的车
+    int k = 0; double slowest = 1e300;
+    for (double s : v) if (s < slowest) { ++k; slowest = s; }
+    return k;
+}
+```
+
+## 11 追问
+
+- **最后面那个车队平均有多大？** 最后一个车队的头车是所有车里最慢的那辆，它后面的车全被它挡住。最慢的车在 $n$ 个位置上均匀分布，所以最后一个车队的大小在 $1,\dots,n$ 上均匀，平均 $\frac{n+1}{2}$。
+- **只有一个车队的概率？** 最前面的车最慢，概率 $\frac1n$。**每辆车都单独成队的概率？** 速度从前往后严格递减，$\frac{1}{n!}$。
+- **环形跑道呢？** 时间足够长时，全场最慢的车会被所有车追上，最后只剩 1 个车队。
+- **如果速度有相同的（离散分布）？** 和前面最慢的车一样快的车不会追上，也不会被拉开，按"严格更慢才是头车"算会少数；要看题目怎么定义"合并"。连续分布时这种情况的概率是 0。
+- **开了一个超车道（只能在某个入口选择一次车道）？** 这是 Riddler 的扩展题，每辆车在入口时根据两条车道当前的情况选择，答案不再是 $H_n$，可以用同样的"每辆车贡献的期望车队数"来算。
+
+## 12 面试时一分钟
+
+::: {.oneliner}
+答案是 $H_n=1+\frac12+\dots+\frac1n\approx\ln n+0.577$。关键是：第 $k$ 辆车（从前往后数）成为车队的头车，当且仅当它比前面所有车都慢；前面有更慢的车就迟早被挡住，前面都更快就永远追不上。严格地说，$t$ 时刻第 $k$ 辆车的位置是 $\min_{j\le k}(x_j+v_jt)$，时间够长时斜率最小的那条直线胜出，所以车队对应前缀最小值。$k$ 辆独立同分布的车里第 $k$ 辆最慢的概率是 $\frac1k$，用期望的线性加起来就是 $H_n$。这些指示变量还互相独立，所以方差是 $\sum\frac1k(1-\frac1k)$，分布是第一类 Stirling 数除以 $n!$。和速度分布、间距都无关。
+:::
+
+**English version:** "The answer is the harmonic number $H_n\approx\ln n+0.577$. Car $k$, counting from the front, leads a group exactly when it is slower than every car ahead of it: if some car ahead is slower it eventually gets blocked, and if all are faster it never catches up. Formally, car $k$'s position at time $t$ is $\min_{j\le k}(x_j+v_jt)$, and for large $t$ the line with the smallest slope wins, so groups correspond to prefix minima. By symmetry car $k$ is the slowest of the first $k$ with probability $1/k$, and linearity of expectation gives $H_n$. The indicators are independent, so the variance is $\sum\frac1k(1-\frac1k)$ and the distribution is given by unsigned Stirling numbers of the first kind over $n!$, regardless of the speed distribution or spacing."
+
+## 参考资料
+
+- *Clumps on a One Lane Road*, Cut the Knot（两种解法，从最慢的车开始依次插入）. <https://www.cut-the-knot.org/Probability/ClumpsOnAOneLaneRoad.shtml>
+- *How Many Cars Will Get Stuck In Traffic?*, The Riddler, FiveThirtyEight. <https://fivethirtyeight.com/features/how-many-cars-will-get-stuck-in-traffic>
+- Silverman, J. M., *Traffic groups*（Riddler 双车道扩展题的解答）. <https://joshmaxsilverman.github.io/2022-08-29-traffic-groups>
+- *Phynance*（量化面试题集，Problem 7a 即本题）. <https://arxiv.org/abs/1405.1948>
+- Rényi, A., *Théorie des éléments saillants d'une suite d'observations* (1962)（记录值指示变量的独立性）；Knuth, D. E., *The Art of Computer Programming*, Vol. 1, §1.2.10（从左到右最小值的个数与调和数）.
+- LeetCode 853, *Car Fleet*. <https://leetcode.com/problems/car-fleet/>

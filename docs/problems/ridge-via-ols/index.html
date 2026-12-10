@@ -1,0 +1,2078 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="zh-Hans" xml:lang="zh-Hans"><head>
+
+<meta charset="utf-8">
+<meta name="generator" content="quarto-1.11.9">
+
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+
+
+<title>只有一个最小二乘求解器，怎么做岭回归 – 面试题笔记</title>
+<style>
+/* Default styles provided by pandoc.
+** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
+*/
+span.smallcaps{font-variant: small-caps;}
+div.columns{display: flex; gap: 1.5em;}
+div.column{flex: auto;}
+@media screen {
+div.columns{gap: min(4vw, 1.5em);}
+div.column{overflow-x: auto;}
+}
+div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+ul.task-list{list-style: none;}
+ul.task-list li input[type="checkbox"] {
+  width: 0.8em;
+  margin: 0 0.8em 0.2em -1em; /* quarto-specific, see https://github.com/quarto-dev/quarto-cli/issues/4556 */ 
+  vertical-align: middle;
+}
+/* CSS for syntax highlighting */
+html { -webkit-text-size-adjust: 100%; }
+pre > code.sourceCode { white-space: pre; position: relative; }
+pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+pre > code.sourceCode > span:empty { height: 1.2em; }
+.sourceCode { overflow: visible; }
+code.sourceCode > span { color: inherit; text-decoration: inherit; }
+div.sourceCode { margin: 1em 0; }
+pre.sourceCode { margin: 0; }
+@media screen {
+div.sourceCode { overflow: auto; }
+}
+@media print {
+pre > code.sourceCode { white-space: pre-wrap; }
+pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+}
+pre.numberSource code
+  { counter-reset: source-line 0; }
+pre.numberSource code > span
+  { position: relative; left: -4em; counter-increment: source-line; }
+pre.numberSource code > span > a:first-child::before
+  { content: counter(source-line);
+    position: relative; left: -1em; text-align: right; vertical-align: baseline;
+    border: none; display: inline-block;
+    -webkit-touch-callout: none; -webkit-user-select: none;
+    -khtml-user-select: none; -moz-user-select: none;
+    -ms-user-select: none; user-select: none;
+    padding: 0 4px; width: 4em;
+  }
+pre.numberSource { margin-left: 3em;  padding-left: 4px; }
+div.sourceCode
+  {   }
+@media screen {
+pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+}
+</style>
+
+
+<script src="../../site_libs/quarto-nav/quarto-nav.js"></script>
+<script src="../../site_libs/quarto-nav/headroom.min.js"></script>
+<script src="../../site_libs/clipboard/clipboard.min.js"></script>
+<script src="../../site_libs/quarto-search/autocomplete.umd.js"></script>
+<script src="../../site_libs/quarto-search/fuse.min.js"></script>
+<script src="../../site_libs/quarto-search/quarto-search.js"></script>
+<meta name="quarto:offset" content="../../">
+<link href="../../problems/car-groups/index.html" rel="next">
+<link href="../../problems/pvalue-sample-size/index.html" rel="prev">
+<script src="../../site_libs/quarto-html/quarto.js" type="module"></script>
+<script src="../../site_libs/quarto-html/tabsets/tabsets.js" type="module"></script>
+<script src="../../site_libs/quarto-html/scrollable-regions/scrollable-regions.js" type="module"></script>
+<script src="../../site_libs/quarto-html/popper.min.js"></script>
+<script src="../../site_libs/quarto-html/tippy.umd.min.js"></script>
+<script src="../../site_libs/quarto-html/anchor.min.js"></script>
+<link href="../../site_libs/quarto-html/tippy.css" rel="stylesheet">
+<link href="../../site_libs/quarto-html/quarto-syntax-highlighting-dark-083d3c9366fabcc23016a89727a8a832.css" rel="stylesheet" id="quarto-text-highlighting-styles">
+<script src="../../site_libs/bootstrap/bootstrap.min.js"></script>
+<link href="../../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
+<link href="../../site_libs/bootstrap/bootstrap-20d6928137f4fe2d0e3b7a179dd8c14b.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="dark">
+<script id="quarto-search-options" type="application/json">{
+  "location": "sidebar",
+  "copy-button": false,
+  "collapse-after": 3,
+  "panel-placement": "start",
+  "type": "textbox",
+  "limit": 50,
+  "keyboard-shortcut": [
+    "f",
+    "/",
+    "s"
+  ],
+  "show-item-context": false,
+  "language": {
+    "search-no-results-text": "没有结果",
+    "search-matching-documents-text": "匹配的文档",
+    "search-copy-link-title": "复制搜索链接",
+    "search-hide-matches-text": "隐藏其它匹配结果",
+    "search-more-match-text": "更多匹配结果",
+    "search-more-matches-text": "更多匹配结果",
+    "search-clear-button-title": "清除",
+    "search-text-placeholder": "",
+    "search-detached-cancel-button-title": "取消",
+    "search-submit-button-title": "提交",
+    "search-label": "搜索"
+  }
+}</script>
+<style>html{ scroll-behavior: smooth; }</style>
+
+  <script>window.backupDefine = window.define; window.define = undefined;</script><script src="../../assets/katex/katex.min.js"></script>
+  <script>document.addEventListener("DOMContentLoaded", function () {
+ var mathElements = document.getElementsByClassName("math");
+ var macros = [];
+ for (var i = 0; i < mathElements.length; i++) {
+  var texText = mathElements[i].firstChild;
+  if (mathElements[i].tagName == "SPAN") {
+   katex.render(texText.data, mathElements[i], {
+    displayMode: mathElements[i].classList.contains('display'),
+    throwOnError: false,
+    macros: macros,
+    fleqn: false
+   });
+}}});
+  </script>
+  <script>window.define = window.backupDefine; window.backupDefine = undefined;</script><link rel="stylesheet" href="../../assets/katex/katex.min.css">
+
+<script type="text/javascript">
+const typesetMath = (el) => {
+  if (window.MathJax) {
+    // MathJax Typeset
+    window.MathJax.typeset([el]);
+  } else if (window.katex) {
+    // KaTeX Render
+    var mathElements = el.getElementsByClassName("math");
+    var macros = [];
+    for (var i = 0; i < mathElements.length; i++) {
+      var texText = mathElements[i].firstChild;
+      if (mathElements[i].tagName == "SPAN" && texText && texText.data) {
+        window.katex.render(texText.data, mathElements[i], {
+          displayMode: mathElements[i].classList.contains('display'),
+          throwOnError: false,
+          macros: macros,
+          fleqn: false
+        });
+      }
+    }
+  }
+}
+window.Quarto = {
+  typesetMath
+};
+</script>
+
+<link rel="stylesheet" href="../../styles.css">
+</head>
+
+<body class="nav-sidebar docked quarto-light"><a id="quarto-skip-link" class="visually-hidden-focusable" href="#quarto-document-content">跳至主要内容</a>
+
+<div id="quarto-search-results"></div>
+  <header id="quarto-header" class="headroom fixed-top">
+  <nav class="quarto-secondary-nav" aria-label="工具栏">
+    <div class="container-fluid d-flex">
+      <button type="button" class="quarto-btn-toggle btn" data-bs-toggle="collapse" role="button" data-bs-target=".quarto-sidebar-collapse-item" aria-controls="quarto-sidebar" aria-expanded="false" aria-label="展开或折叠侧边栏导航" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">
+        <i class="bi bi-layout-text-sidebar-reverse"></i>
+      </button>
+        <nav class="quarto-page-breadcrumbs" aria-label="路径"><ol class="breadcrumb"><li class="breadcrumb-item">Headlands · on-site</li><li class="breadcrumb-item"><a href="../../problems/ridge-via-ols/index.html">27 · 用 OLS 求解器做岭回归</a></li></ol></nav>
+        <a class="flex-grow-1" data-bs-toggle="collapse" data-bs-target=".quarto-sidebar-collapse-item" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">      
+        </a>
+      <button type="button" class="btn quarto-search-button" aria-label="搜索" onclick="window.quartoOpenSearch();">
+        <i class="bi bi-search"></i>
+      </button>
+    </div>
+  </nav>
+</header>
+<!-- content -->
+<div id="quarto-content" class="quarto-container page-columns page-rows-contents page-layout-article">
+<!-- sidebar -->
+  <nav id="quarto-sidebar" class="sidebar collapse collapse-horizontal quarto-sidebar-collapse-item sidebar-navigation docked overflow-auto" aria-label="网站">
+    <div class="pt-lg-2 mt-2 text-left sidebar-header">
+    <div class="sidebar-title mb-0 py-0">
+      <a href="../../">面试题笔记</a> 
+    </div>
+      </div>
+        <div class="mt-2 flex-shrink-0 align-items-center">
+        <div class="sidebar-search">
+        <div id="quarto-search" class="" title="搜索"></div>
+        </div>
+        </div>
+    <div class="sidebar-menu-container"> 
+    <ul class="list-unstyled mt-1">
+        <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">首页</span></a>
+  </div>
+</li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-1" aria-controls="quarto-sidebar-section-1" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-1-label">Headlands · on-site</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-1" aria-labelledby="quarto-sidebar-section-1-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-2" aria-controls="quarto-sidebar-section-2" aria-expanded="false">
+ <span class="menu-text" id="quarto-sidebar-section-2-label">1 · 均匀重采样</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-2" aria-labelledby="quarto-sidebar-section-2-label" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/uniform-resampler/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">主讲义</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/uniform-resampler/followups.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">追问与实际用途</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/uniform-resampler/engineering.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">代码与工程</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/uniform-resampler/faq.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">疑难问答与自测</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-3" aria-controls="quarto-sidebar-section-3" aria-expanded="false">
+ <span class="menu-text" id="quarto-sidebar-section-3-label">2 · 依赖排序</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-3" aria-labelledby="quarto-sidebar-section-3-label" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/topo-sort/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">主讲义</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/topo-sort/followups.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">追问与实际用途</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/topo-sort/engineering.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">代码、工程与自测</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/subjective-code-alpha/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">14 · 主观题：好代码、代码库、判断 alpha</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/param-change-backtest/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">15 · 改参数后回测变好：真的吗</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/optimal-trade-size/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">16 · 15 分钟 alpha 交易多少</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/subjective-trading-python/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">17 · 主观题：交易 vs AI；改 Python</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/count-inversions/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">18 · 数逆序对 O(N log N)</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/sliding-variance/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">19 · 最近 k 个数的方差</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/lost-boarding-pass/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">20 · 丢了登机牌的乘客</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/volume-alpha/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">21 · 用成交量构造 alpha</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/twitter-signal/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">22 · 推特帖子变成收益信号</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/market-industry-beta/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">23 · 市场 beta 和行业 beta</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/r2-vs-profit/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">24 · R² 更高为什么赚得更少</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/validate-predictor/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">25 · 验证日频信号要多少数据</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/pvalue-sample-size/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">26 · 同样的 p 值、不同的样本量</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/ridge-via-ols/index.html" class="sidebar-item-text sidebar-link active">
+ <span class="menu-text">27 · 用 OLS 求解器做岭回归</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/car-groups/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">28 · 单车道车队数 H_n</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/flight-occupancy/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">29 · 乘客看到的上座率 2/3</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-4" aria-controls="quarto-sidebar-section-4" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-4-label">Headlands · 第一轮</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-4" aria-labelledby="quarto-sidebar-section-4-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-5" aria-controls="quarto-sidebar-section-5" aria-expanded="false">
+ <span class="menu-text" id="quarto-sidebar-section-5-label">3 · 随机子空间投影</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-5" aria-labelledby="quarto-sidebar-section-5-label" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/random-subspace/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">主讲义</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/random-subspace/followups.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">追问与实际用途</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/random-subspace/engineering.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">代码、工程与自测</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-6" aria-controls="quarto-sidebar-section-6" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-6-label">Three Red Partners</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-6" aria-labelledby="quarto-sidebar-section-6-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-7" aria-controls="quarto-sidebar-section-7" aria-expanded="false">
+ <span class="menu-text" id="quarto-sidebar-section-7-label">4 · 订单簿 code test</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-7" aria-labelledby="quarto-sidebar-section-7-label" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/lob-code-test/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">题目与总览</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/lob-code-test/eda.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">数据全貌（EDA）</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/lob-code-test/part1.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Part 1：C++ 重建订单簿</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/lob-code-test/part2.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Part 2：面试官想要的做法</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-8" aria-controls="quarto-sidebar-section-8" aria-expanded="false">
+ <span class="menu-text" id="quarto-sidebar-section-8-label">5 · TWAP 母单识别</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-8" aria-labelledby="quarto-sidebar-section-8-label" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/twap/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">主讲义</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/twap/followups.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">追问与实际用途</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/twap/engineering.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">代码、工程与自测</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-9" aria-controls="quarto-sidebar-section-9" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-9-label">Arrowstreet · on-site</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-9" aria-labelledby="quarto-sidebar-section-9-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/portfolio-cash/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">6 · 风险资产与现金</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/two-assets/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">7 · 两项风险资产</span></a>
+  </div>
+</li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-10" aria-controls="quarto-sidebar-section-10" aria-expanded="false">
+ <span class="menu-text" id="quarto-sidebar-section-10-label">8 · 自相关与反向回归</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-10" aria-labelledby="quarto-sidebar-section-10-label" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/autocorr-regression/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">A：自相关下的样本方差</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/autocorr-regression/reverse.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">B：反向回归</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/interaction-attenuation/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">9 · 交互项与衰减偏差</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/max-sharpe-two/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">30 · 两个 Sharpe 组合的最大 Sharpe</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-11" aria-controls="quarto-sidebar-section-11" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-11-label">HRT · 第一轮</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-11" aria-labelledby="quarto-sidebar-section-11-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/islands/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">10 · 岛屿与飞地</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/dice-game/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">11 · 骰子游戏</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/is-square/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">12 · 判断正方形</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/swap-square/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">13 · 交换恢复 a² = b</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+    </ul>
+    </div>
+</nav>
+<div id="quarto-sidebar-glass" class="quarto-sidebar-collapse-item" data-bs-toggle="collapse" data-bs-target=".quarto-sidebar-collapse-item"></div>
+<!-- margin-sidebar -->
+    <div id="quarto-margin-sidebar" class="sidebar margin-sidebar">
+        <nav id="TOC" role="doc-toc" aria-labelledby="toc-title" class="toc-active">
+    <h2 id="toc-title">本页目录</h2>
+   
+  <ul>
+  <li><a href="#题目" id="toc-题目" class="nav-link active" data-scroll-target="#题目">0 题目</a></li>
+  <li><a href="#先看直觉" id="toc-先看直觉" class="nav-link" data-scroll-target="#先看直觉">1 先看直觉</a></li>
+  <li><a href="#工具箱用到的线性代数从零讲起" id="toc-工具箱用到的线性代数从零讲起" class="nav-link" data-scroll-target="#工具箱用到的线性代数从零讲起">2 工具箱：用到的线性代数，从零讲起</a>
+  <ul class="collapse">
+  <li><a href="#最小二乘和正规方程" id="toc-最小二乘和正规方程" class="nav-link" data-scroll-target="#最小二乘和正规方程">2.1 最小二乘和正规方程</a></li>
+  <li><a href="#岭回归" id="toc-岭回归" class="nav-link" data-scroll-target="#岭回归">2.2 岭回归</a></li>
+  <li><a href="#分块矩阵的乘法和范数" id="toc-分块矩阵的乘法和范数" class="nav-link" data-scroll-target="#分块矩阵的乘法和范数">2.3 分块矩阵的乘法和范数</a></li>
+  <li><a href="#svd-和条件数" id="toc-svd-和条件数" class="nav-link" data-scroll-target="#svd-和条件数">2.4 SVD 和条件数</a></li>
+  <li><a href="#qr-分解" id="toc-qr-分解" class="nav-link" data-scroll-target="#qr-分解">2.5 QR 分解</a></li>
+  </ul></li>
+  <li><a href="#一步一步一个-6-行2-个高度相关特征的例子" id="toc-一步一步一个-6-行2-个高度相关特征的例子" class="nav-link" data-scroll-target="#一步一步一个-6-行2-个高度相关特征的例子">3 一步一步：一个 6 行、2 个高度相关特征的例子</a>
+  <ul class="collapse">
+  <li><a href="#数据" id="toc-数据" class="nav-link" data-scroll-target="#数据">3.1 数据</a></li>
+  <li><a href="#普通最小二乘系数不稳定" id="toc-普通最小二乘系数不稳定" class="nav-link" data-scroll-target="#普通最小二乘系数不稳定">3.2 普通最小二乘：系数不稳定</a></li>
+  <li><a href="#构造增广数据" id="toc-构造增广数据" class="nav-link" data-scroll-target="#构造增广数据">3.3 构造增广数据</a></li>
+  <li><a href="#交给最小二乘求解器" id="toc-交给最小二乘求解器" class="nav-link" data-scroll-target="#交给最小二乘求解器">3.4 交给最小二乘求解器</a></li>
+  </ul></li>
+  <li><a href="#严格证明" id="toc-严格证明" class="nav-link" data-scroll-target="#严格证明">4 严格证明</a>
+  <ul class="collapse">
+  <li><a href="#截距两种做法为什么等价" id="toc-截距两种做法为什么等价" class="nav-link" data-scroll-target="#截距两种做法为什么等价">4.1 截距：两种做法为什么等价</a></li>
+  </ul></li>
+  <li><a href="#推广同一个技巧能做的事" id="toc-推广同一个技巧能做的事" class="nav-link" data-scroll-target="#推广同一个技巧能做的事">5 推广：同一个技巧能做的事</a></li>
+  <li><a href="#svd-看收缩岭回归到底做了什么" id="toc-svd-看收缩岭回归到底做了什么" class="nav-link" data-scroll-target="#svd-看收缩岭回归到底做了什么">6 SVD 看收缩：岭回归到底做了什么</a></li>
+  <li><a href="#为什么用增广-ols-而不是直接解公式数值稳定性" id="toc-为什么用增广-ols-而不是直接解公式数值稳定性" class="nav-link" data-scroll-target="#为什么用增广-ols-而不是直接解公式数值稳定性">7 为什么用增广 OLS 而不是直接解公式：数值稳定性</a></li>
+  <li><a href="#pnols-无解增广-ols-照样能解" id="toc-pnols-无解增广-ols-照样能解" class="nav-link" data-scroll-target="#pnols-无解增广-ols-照样能解">8 <span class="math inline">p&gt;n</span>：OLS 无解，增广 OLS 照样能解</a></li>
+  <li><a href="#python-代码逐行注释" id="toc-python-代码逐行注释" class="nav-link" data-scroll-target="#python-代码逐行注释">9 Python 代码（逐行注释）</a></li>
+  <li><a href="#c-代码逐行注释" id="toc-c-代码逐行注释" class="nav-link" data-scroll-target="#c-代码逐行注释">10 C++ 代码（逐行注释）</a></li>
+  <li><a href="#考场上最简洁的写法" id="toc-考场上最简洁的写法" class="nav-link" data-scroll-target="#考场上最简洁的写法">11 考场上最简洁的写法</a></li>
+  <li><a href="#面试怎么答" id="toc-面试怎么答" class="nav-link" data-scroll-target="#面试怎么答">12 面试怎么答</a></li>
+  <li><a href="#追问" id="toc-追问" class="nav-link" data-scroll-target="#追问">13 追问</a></li>
+  <li><a href="#面试时一分钟" id="toc-面试时一分钟" class="nav-link" data-scroll-target="#面试时一分钟">14 面试时一分钟</a></li>
+  <li><a href="#参考资料" id="toc-参考资料" class="nav-link" data-scroll-target="#参考资料">参考资料</a></li>
+  </ul>
+</nav>
+    </div>
+<!-- main -->
+<main class="content" id="quarto-document-content" tabindex="-1">
+
+<header id="title-block-header" class="quarto-title-block default"><nav class="quarto-page-breadcrumbs quarto-title-breadcrumbs d-none d-lg-block" aria-label="路径"><ol class="breadcrumb"><li class="breadcrumb-item">Headlands · on-site</li><li class="breadcrumb-item"><a href="../../problems/ridge-via-ols/index.html">27 · 用 OLS 求解器做岭回归</a></li></ol></nav>
+<div class="quarto-title">
+<h1 class="title">只有一个最小二乘求解器，怎么做岭回归</h1>
+<p class="subtitle lead">在 X 下面加 p 行 √λ·I、在 y 下面加 p 个 0，再做普通最小二乘，得到的就是岭回归。证明为什么、截距怎么处理、能推广到哪些情形（先验均值、不同惩罚、加权、p &gt; n），以及为什么这样做数值上更稳；Python 和 C++ 逐行注释</p>
+  <div class="quarto-categories">
+    <div class="quarto-category">Headlands</div>
+    <div class="quarto-category">on-site</div>
+  </div>
+  </div>
+
+
+
+<div class="quarto-title-meta">
+
+    
+  
+    
+  </div>
+  
+
+
+</header>
+
+
+<section id="题目" class="level2">
+<h2 class="anchored" data-anchor-id="题目">0 题目</h2>
+<p>How can ridge regression be implemented using an OLS solver? Explain the mathematical rationale. 只有一个普通最小二乘的求解器，怎么用它做岭回归？解释背后的数学。</p>
+<p><strong>答案：</strong> 把数据”增广”：</p>
+<p><span class="math display">
+\tilde X=\begin{pmatrix}X\\\sqrt\lambda\,I_p\end{pmatrix},\qquad \tilde y=\begin{pmatrix}y\\0_p\end{pmatrix},
+</span></p>
+<p>对 <span class="math inline">(\tilde X,\tilde y)</span> 做普通最小二乘，得到的系数就是岭回归的系数。原因：<span class="math inline">\|\tilde y-\tilde X\beta\|^2=\|y-X\beta\|^2+\lambda\|\beta\|^2</span>，两个问题的目标函数一模一样。截距不惩罚：要么先把 <span class="math inline">X,y</span> 中心化，要么在增广的那几行里把截距那一列填 0。</p>
+</section>
+<section id="先看直觉" class="level2">
+<h2 class="anchored" data-anchor-id="先看直觉">1 先看直觉</h2>
+<div class="callout callout-style-default callout-tip callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">提示</span>岭回归 = 最小二乘 + p 个”假观测”，每个都说”这个系数应该是 0”
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<ul>
+<li>最小二乘做的事：找一组系数，让所有观测的误差平方和最小。</li>
+<li>岭回归多了一项惩罚 <span class="math inline">\lambda\sum_j\beta_j^2</span>：系数离 0 越远，罚得越多。</li>
+<li>这项惩罚可以看成<strong>额外的观测</strong>：第 <span class="math inline">j</span> 个假观测的特征是”第 <span class="math inline">j</span> 个位置为 <span class="math inline">\sqrt\lambda</span>、其余为 0”，观测值是 0。它的误差是 <span class="math inline">0-\sqrt\lambda\beta_j</span>，平方以后正好是 <span class="math inline">\lambda\beta_j^2</span>。</li>
+<li>所以把这 <span class="math inline">p</span> 行假观测拼到真数据下面，交给任何一个最小二乘求解器，它最小化的就是岭回归的目标函数。<span class="math inline">\lambda</span> 越大，假观测越”响亮”，系数被拉向 0 越多。</li>
+<li>贝叶斯的看法：这些假观测就是先验 <span class="math inline">\beta_j\sim N(0,\sigma^2/\lambda)</span>，岭回归的解就是后验均值。</li>
+</ul>
+</div>
+</div>
+</section>
+<section id="工具箱用到的线性代数从零讲起" class="level2">
+<h2 class="anchored" data-anchor-id="工具箱用到的线性代数从零讲起">2 工具箱：用到的线性代数，从零讲起</h2>
+<section id="最小二乘和正规方程" class="level3">
+<h3 class="anchored" data-anchor-id="最小二乘和正规方程">2.1 最小二乘和正规方程</h3>
+<p><span class="math inline">n</span> 个观测、<span class="math inline">p</span> 个特征，<span class="math inline">X</span> 是 <span class="math inline">n\times p</span> 矩阵，<span class="math inline">y</span> 是长度 <span class="math inline">n</span> 的向量。最小二乘找 <span class="math inline">\beta</span> 让 <span class="math inline">\|y-X\beta\|^2=\sum_i(y_i-x_i^\top\beta)^2</span> 最小。对 <span class="math inline">\beta</span> 求导令为 0：<span class="math inline">-2X^\top(y-X\beta)=0</span>，即<strong>正规方程</strong> <span class="math inline">X^\top X\beta=X^\top y</span>。<span class="math inline">X</span> 的列线性无关时 <span class="math inline">X^\top X</span> 可逆，<span class="math inline">\hat\beta=(X^\top X)^{-1}X^\top y</span>。</p>
+<p><strong>特征高度相关时的问题</strong>：<span class="math inline">X^\top X</span> 接近不可逆，<span class="math inline">\hat\beta</span> 对数据的微小变化极其敏感，两个相关特征的系数会一个很大、一个很负。<span class="math inline">p&gt;n</span> 时 <span class="math inline">X^\top X</span> 一定不可逆，解不唯一。</p>
+</section>
+<section id="岭回归" class="level3">
+<h3 class="anchored" data-anchor-id="岭回归">2.2 岭回归</h3>
+<p>目标函数加上 <span class="math inline">\lambda\|\beta\|^2</span>（<span class="math inline">\lambda&gt;0</span>）。求导：<span class="math inline">-2X^\top(y-X\beta)+2\lambda\beta=0</span>，即 <span class="math inline">(X^\top X+\lambda I)\beta=X^\top y</span>。<span class="math inline">X^\top X</span> 的特征值都 <span class="math inline">\ge0</span>，加上 <span class="math inline">\lambda I</span> 以后都 <span class="math inline">\ge\lambda&gt;0</span>，所以<strong>一定可逆</strong>，解唯一。</p>
+</section>
+<section id="分块矩阵的乘法和范数" class="level3">
+<h3 class="anchored" data-anchor-id="分块矩阵的乘法和范数">2.3 分块矩阵的乘法和范数</h3>
+<p>把两个矩阵上下拼起来，乘法按块进行：</p>
+<p><span class="math display">
+\begin{pmatrix}A\\B\end{pmatrix}^{\!\top}\begin{pmatrix}A\\B\end{pmatrix}=A^\top A+B^\top B,\qquad
+\Big\|\begin{pmatrix}u\\v\end{pmatrix}\Big\|^2=\|u\|^2+\|v\|^2 .
+</span></p>
+<p>第二个式子就是”长向量的平方和 = 上半段的平方和 + 下半段的平方和”。</p>
+</section>
+<section id="svd-和条件数" class="level3">
+<h3 class="anchored" data-anchor-id="svd-和条件数">2.4 SVD 和条件数</h3>
+<p>任何矩阵都能写成 <span class="math inline">X=UDV^\top</span>（奇异值分解）：<span class="math inline">U,V</span> 的列互相正交，<span class="math inline">D</span> 是对角阵，对角线上的 <span class="math inline">d_1\ge d_2\ge\dots\ge0</span> 叫奇异值。<strong>条件数</strong> <span class="math inline">\kappa=d_\max/d_\min</span>：输入有相对误差 <span class="math inline">\varepsilon</span> 时，解的相对误差最多被放大约 <span class="math inline">\kappa</span> 倍。<span class="math inline">X^\top X=VD^2V^\top</span> 的条件数是 <span class="math inline">\kappa^2</span>：<strong>解正规方程会把条件数平方</strong>，所以好的最小二乘求解器（QR 分解、SVD）直接在 <span class="math inline">X</span> 上操作，不先算 <span class="math inline">X^\top X</span>。</p>
+</section>
+<section id="qr-分解" class="level3">
+<h3 class="anchored" data-anchor-id="qr-分解">2.5 QR 分解</h3>
+<p><span class="math inline">X=QR</span>，<span class="math inline">Q</span> 的列正交（<span class="math inline">Q^\top Q=I</span>），<span class="math inline">R</span> 是上三角。最小二乘就变成 <span class="math inline">R\beta=Q^\top y</span>，回代即可。正交变换不改变长度，所以没有平方条件数的问题。Householder 反射是构造 <span class="math inline">Q</span> 的标准方法（C++ 代码里就是这么做的）。</p>
+</section>
+</section>
+<section id="一步一步一个-6-行2-个高度相关特征的例子" class="level2">
+<h2 class="anchored" data-anchor-id="一步一步一个-6-行2-个高度相关特征的例子">3 一步一步：一个 6 行、2 个高度相关特征的例子</h2>
+<section id="数据" class="level3">
+<h3 class="anchored" data-anchor-id="数据">3.1 数据</h3>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb1"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"i"</span>, <span class="st">"x₁"</span>, <span class="st">"x₂"</span>, <span class="st">"y"</span>], [[i <span class="op">+</span> <span class="dv">1</span>, <span class="ss">f"</span><span class="sc">{</span>X0[i, <span class="dv">0</span>]<span class="sc">:.2f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>X0[i, <span class="dv">1</span>]<span class="sc">:.2f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>y0[i]<span class="sc">:.2f}</span><span class="ss">"</span>] <span class="cf">for</span> i <span class="kw">in</span> <span class="bu">range</span>(<span class="dv">6</span>)])</span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"两列的相关系数 </span><span class="sc">{</span>np<span class="sc">.</span>corrcoef(X0.T)[<span class="dv">0</span>, <span class="dv">1</span>]<span class="sc">:.4f}</span><span class="ss">。真实模型 y = x₁ + x₂ + 噪声。"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: left;">i</th>
+<th style="text-align: right;">x₁</th>
+<th style="text-align: right;">x₂</th>
+<th style="text-align: right;">y</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">1</td>
+<td style="text-align: right;">1.83</td>
+<td style="text-align: right;">2.01</td>
+<td style="text-align: right;">4.12</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">2</td>
+<td style="text-align: right;">-2.63</td>
+<td style="text-align: right;">-2.21</td>
+<td style="text-align: right;">-4.90</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">3</td>
+<td style="text-align: right;">0.44</td>
+<td style="text-align: right;">0.38</td>
+<td style="text-align: right;">0.83</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">4</td>
+<td style="text-align: right;">-0.59</td>
+<td style="text-align: right;">-0.63</td>
+<td style="text-align: right;">-0.76</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">5</td>
+<td style="text-align: right;">-0.56</td>
+<td style="text-align: right;">-0.49</td>
+<td style="text-align: right;">-0.88</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">6</td>
+<td style="text-align: right;">-0.17</td>
+<td style="text-align: right;">-0.24</td>
+<td style="text-align: right;">-0.56</td>
+</tr>
+</tbody>
+</table>
+<p>两列的相关系数 0.9926。真实模型 y = x₁ + x₂ + 噪声。</p>
+</section>
+<section id="普通最小二乘系数不稳定" class="level3">
+<h3 class="anchored" data-anchor-id="普通最小二乘系数不稳定">3.2 普通最小二乘：系数不稳定</h3>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb2"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a>rows <span class="op">=</span> []</span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a>rng <span class="op">=</span> np.random.default_rng(<span class="dv">0</span>)</span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> k <span class="kw">in</span> <span class="bu">range</span>(<span class="dv">4</span>):</span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a>    yk <span class="op">=</span> y0 <span class="cf">if</span> k <span class="op">==</span> <span class="dv">0</span> <span class="cf">else</span> np.<span class="bu">round</span>(y0 <span class="op">+</span> rng.normal(<span class="dv">0</span>, <span class="fl">0.05</span>, <span class="dv">6</span>), <span class="dv">2</span>)</span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a>    b <span class="op">=</span> R.ols(np.column_stack([np.ones(<span class="dv">6</span>), X0]), yk)</span>
+<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a>    br <span class="op">=</span> R.ridge_via_ols(X0, yk, LAM)[<span class="dv">1</span>]</span>
+<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a>    rows.append([<span class="st">"原始 y"</span> <span class="cf">if</span> k <span class="op">==</span> <span class="dv">0</span> <span class="cf">else</span> <span class="ss">f"y 加 ±0.05 的扰动（第 </span><span class="sc">{</span>k<span class="sc">}</span><span class="ss"> 次）"</span>, <span class="ss">f"</span><span class="sc">{</span>b[<span class="dv">1</span>]<span class="sc">:+.3f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>b[<span class="dv">2</span>]<span class="sc">:+.3f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>br[<span class="dv">0</span>]<span class="sc">:+.3f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>br[<span class="dv">1</span>]<span class="sc">:+.3f}</span><span class="ss">"</span>])</span>
+<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">""</span>, <span class="st">"OLS β₁"</span>, <span class="st">"OLS β₂"</span>, <span class="ss">f"岭回归（λ = </span><span class="sc">{</span>LAM<span class="sc">:g}</span><span class="ss">）β₁"</span>, <span class="st">"岭回归 β₂"</span>], rows)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: left;"></th>
+<th style="text-align: right;">OLS β₁</th>
+<th style="text-align: right;">OLS β₂</th>
+<th style="text-align: right;">岭回归（λ = 1）β₁</th>
+<th style="text-align: right;">岭回归 β₂</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">原始 y</td>
+<td style="text-align: right;">+1.033</td>
+<td style="text-align: right;">+1.018</td>
+<td style="text-align: right;">+1.003</td>
+<td style="text-align: right;">+0.950</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">y 加 ±0.05 的扰动（第 1 次）</td>
+<td style="text-align: right;">+1.080</td>
+<td style="text-align: right;">+0.976</td>
+<td style="text-align: right;">+1.009</td>
+<td style="text-align: right;">+0.950</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">y 加 ±0.05 的扰动（第 2 次）</td>
+<td style="text-align: right;">+0.776</td>
+<td style="text-align: right;">+1.295</td>
+<td style="text-align: right;">+0.987</td>
+<td style="text-align: right;">+0.971</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">y 加 ±0.05 的扰动（第 3 次）</td>
+<td style="text-align: right;">+1.101</td>
+<td style="text-align: right;">+0.920</td>
+<td style="text-align: right;">+0.996</td>
+<td style="text-align: right;">+0.932</td>
+</tr>
+</tbody>
+</table>
+<p>y 只改了第二位小数，OLS 的两个系数就上下摇摆 0.2 到 0.3（两列几乎一样，模型分不清功劳该给谁，而且一个变大时另一个变小）；岭回归的系数只变 0.02 左右。</p>
+</section>
+<section id="构造增广数据" class="level3">
+<h3 class="anchored" data-anchor-id="构造增广数据">3.3 构造增广数据</h3>
+<p><span class="math inline">\lambda=1</span>，带截距（第 0 列全是 1）。增广的两行：截距列填 0（不惩罚截距），特征列填 <span class="math inline">\sqrt\lambda</span>，<span class="math inline">y</span> 填 0：</p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb3"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a>X1 <span class="op">=</span> np.column_stack([np.ones(<span class="dv">6</span>), X0])</span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a>Xa, ya <span class="op">=</span> R.augment(X1, y0, LAM, weights<span class="op">=</span>[<span class="dv">0</span>, <span class="dv">1</span>, <span class="dv">1</span>])</span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a>keep <span class="op">=</span> np.<span class="bu">any</span>(Xa <span class="op">!=</span> <span class="dv">0</span>, axis<span class="op">=</span><span class="dv">1</span>)                <span class="co"># 截距对应的那一行假观测全是 0（不惩罚），对结果没有影响，展示时省掉</span></span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a>Xd, yd <span class="op">=</span> Xa[keep], ya[keep]</span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"行"</span>, <span class="st">"截距列"</span>, <span class="st">"x₁"</span>, <span class="st">"x₂"</span>, <span class="st">"y"</span>], [[(<span class="st">"真实 "</span> <span class="cf">if</span> i <span class="op">&lt;</span> <span class="dv">6</span> <span class="cf">else</span> <span class="st">"假观测 "</span>) <span class="op">+</span> <span class="bu">str</span>(i <span class="op">+</span> <span class="dv">1</span> <span class="cf">if</span> i <span class="op">&lt;</span> <span class="dv">6</span> <span class="cf">else</span> i <span class="op">-</span> <span class="dv">5</span>), <span class="ss">f"</span><span class="sc">{</span>Xd[i, <span class="dv">0</span>]<span class="sc">:g}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>Xd[i, <span class="dv">1</span>]<span class="sc">:.2f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>Xd[i, <span class="dv">2</span>]<span class="sc">:.2f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>yd[i]<span class="sc">:.2f}</span><span class="ss">"</span>] <span class="cf">for</span> i <span class="kw">in</span> <span class="bu">range</span>(<span class="dv">8</span>)])</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: left;">行</th>
+<th style="text-align: right;">截距列</th>
+<th style="text-align: right;">x₁</th>
+<th style="text-align: right;">x₂</th>
+<th style="text-align: right;">y</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">真实 1</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">1.83</td>
+<td style="text-align: right;">2.01</td>
+<td style="text-align: right;">4.12</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">真实 2</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">-2.63</td>
+<td style="text-align: right;">-2.21</td>
+<td style="text-align: right;">-4.90</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">真实 3</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">0.44</td>
+<td style="text-align: right;">0.38</td>
+<td style="text-align: right;">0.83</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">真实 4</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">-0.59</td>
+<td style="text-align: right;">-0.63</td>
+<td style="text-align: right;">-0.76</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">真实 5</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">-0.56</td>
+<td style="text-align: right;">-0.49</td>
+<td style="text-align: right;">-0.88</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">真实 6</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">-0.17</td>
+<td style="text-align: right;">-0.24</td>
+<td style="text-align: right;">-0.56</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">假观测 1</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">1.00</td>
+<td style="text-align: right;">0.00</td>
+<td style="text-align: right;">0.00</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">假观测 2</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0.00</td>
+<td style="text-align: right;">1.00</td>
+<td style="text-align: right;">0.00</td>
+</tr>
+</tbody>
+</table>
+<p>（代码里 <code>augment</code> 对截距也生成了一行假观测，但那一行权重是 0、整行都是 0，残差恒为 0，加不加都一样。）</p>
+</section>
+<section id="交给最小二乘求解器" class="level3">
+<h3 class="anchored" data-anchor-id="交给最小二乘求解器">3.4 交给最小二乘求解器</h3>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb4"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a>b_aug <span class="op">=</span> R.ols(Xa, ya)</span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a>c0, c <span class="op">=</span> R.ridge_centered(X0, y0, LAM)</span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a>sk <span class="op">=</span> Ridge(alpha<span class="op">=</span>LAM).fit(X0, y0)</span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a>r <span class="op">=</span> ya <span class="op">-</span> Xa <span class="op">@</span> b_aug</span>
+<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"做法"</span>, <span class="st">"截距"</span>, <span class="st">"β₁"</span>, <span class="st">"β₂"</span>], [</span>
+<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a>    [<span class="st">"增广数据 + np.linalg.lstsq"</span>, <span class="ss">f"</span><span class="sc">{</span>b_aug[<span class="dv">0</span>]<span class="sc">:.6f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>b_aug[<span class="dv">1</span>]<span class="sc">:.6f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>b_aug[<span class="dv">2</span>]<span class="sc">:.6f}</span><span class="ss">"</span>],</span>
+<span id="cb4-7"><a href="#cb4-7" aria-hidden="true" tabindex="-1"></a>    [<span class="st">"中心化 + 公式 (XᵀX + λI)⁻¹Xᵀy"</span>, <span class="ss">f"</span><span class="sc">{</span>c0<span class="sc">:.6f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>c[<span class="dv">0</span>]<span class="sc">:.6f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>c[<span class="dv">1</span>]<span class="sc">:.6f}</span><span class="ss">"</span>],</span>
+<span id="cb4-8"><a href="#cb4-8" aria-hidden="true" tabindex="-1"></a>    [<span class="st">"sklearn.linear_model.Ridge(alpha=1)"</span>, <span class="ss">f"</span><span class="sc">{</span>sk<span class="sc">.</span>intercept_<span class="sc">:.6f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>sk<span class="sc">.</span>coef_[<span class="dv">0</span>]<span class="sc">:.6f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>sk<span class="sc">.</span>coef_[<span class="dv">1</span>]<span class="sc">:.6f}</span><span class="ss">"</span>]], [<span class="st">"l"</span>, <span class="st">"r"</span>, <span class="st">"r"</span>, <span class="st">"r"</span>])</span>
+<span id="cb4-9"><a href="#cb4-9" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"增广数据上的残差平方和 = </span><span class="sc">{</span>r <span class="op">@</span> r<span class="sc">:.6f}</span><span class="ss">；岭回归目标函数 ‖y − b₀ − Xβ‖² + λ‖β‖² = </span><span class="sc">{</span>R<span class="sc">.</span>objective(X0, y0, b_aug[<span class="dv">1</span>:], LAM, b_aug[<span class="dv">0</span>])<span class="sc">:.6f}</span><span class="ss">。"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: left;">做法</th>
+<th style="text-align: right;">截距</th>
+<th style="text-align: right;">β₁</th>
+<th style="text-align: right;">β₂</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">增广数据 + np.linalg.lstsq</td>
+<td style="text-align: right;">0.109292</td>
+<td style="text-align: right;">1.002835</td>
+<td style="text-align: right;">0.949991</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">中心化 + 公式 (XᵀX + λI)⁻¹Xᵀy</td>
+<td style="text-align: right;">0.109292</td>
+<td style="text-align: right;">1.002835</td>
+<td style="text-align: right;">0.949991</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">sklearn.linear_model.Ridge(alpha=1)</td>
+<td style="text-align: right;">0.109292</td>
+<td style="text-align: right;">1.002835</td>
+<td style="text-align: right;">0.949991</td>
+</tr>
+</tbody>
+</table>
+<p>增广数据上的残差平方和 = 2.237491；岭回归目标函数 ‖y − b₀ − Xβ‖² + λ‖β‖² = 2.237491。</p>
+<p>三种做法完全一致；增广 OLS 的残差平方和就等于岭回归的目标函数值。</p>
+</section>
+</section>
+<section id="严格证明" class="level2">
+<h2 class="anchored" data-anchor-id="严格证明">4 严格证明</h2>
+<p><strong>命题</strong>：对任意 <span class="math inline">\lambda&gt;0</span>，<span class="math inline">\tilde X=\begin{pmatrix}X\\\sqrt\lambda I_p\end{pmatrix}</span>、<span class="math inline">\tilde y=\begin{pmatrix}y\\0\end{pmatrix}</span> 的最小二乘解唯一，且等于岭回归的解。</p>
+<p><strong>证明一（目标函数相同）</strong>：由 2.3 节，</p>
+<p><span class="math display">
+\|\tilde y-\tilde X\beta\|^2=\Big\|\begin{pmatrix}y-X\beta\\0-\sqrt\lambda\,\beta\end{pmatrix}\Big\|^2=\|y-X\beta\|^2+\lambda\|\beta\|^2 .
+</span></p>
+<p>对每一个 <span class="math inline">\beta</span> 两边都相等，所以最小值点相同。</p>
+<p><strong>证明二（正规方程相同）</strong>：增广问题的正规方程是 <span class="math inline">\tilde X^\top\tilde X\beta=\tilde X^\top\tilde y</span>，而</p>
+<p><span class="math display">
+\tilde X^\top\tilde X=X^\top X+(\sqrt\lambda I)^\top(\sqrt\lambda I)=X^\top X+\lambda I,\qquad
+\tilde X^\top\tilde y=X^\top y+\sqrt\lambda I\cdot0=X^\top y,
+</span></p>
+<p>正好是岭回归的方程 <span class="math inline">(X^\top X+\lambda I)\beta=X^\top y</span>。</p>
+<p><strong>唯一性</strong>：<span class="math inline">\tilde X</span> 的下半部分 <span class="math inline">\sqrt\lambda I</span> 的列线性无关，所以 <span class="math inline">\tilde X</span> 列满秩（不管 <span class="math inline">X</span> 本身怎样，包括 <span class="math inline">p&gt;n</span>），最小二乘解唯一。</p>
+<section id="截距两种做法为什么等价" class="level3">
+<h3 class="anchored" data-anchor-id="截距两种做法为什么等价">4.1 截距：两种做法为什么等价</h3>
+<p>截距一般不惩罚（惩罚它会让结果依赖于 <span class="math inline">y</span> 的平移，比如收益用百分比还是小数）。</p>
+<p><strong>做法 A</strong>：在 <span class="math inline">X</span> 前加一列 1，增广行在这一列填 0。目标函数是 <span class="math inline">\|y-b_0\mathbf 1-X\beta\|^2+\lambda\|\beta\|^2</span>，只罚 <span class="math inline">\beta</span>。</p>
+<p><strong>做法 B</strong>：把 <span class="math inline">X</span> 每一列、<span class="math inline">y</span> 都减去均值，做不带截距的岭回归，再令 <span class="math inline">b_0=\bar y-\bar x^\top\beta</span>。</p>
+<p><strong>等价的证明</strong>：做法 A 的目标函数对 <span class="math inline">b_0</span> 求导令为 0，<span class="math inline">b_0=\bar y-\bar x^\top\beta</span>（任何 <span class="math inline">\beta</span> 下最优截距都是这个）。代回去，<span class="math inline">y-b_0\mathbf 1-X\beta=(y-\bar y\mathbf 1)-(X-\mathbf 1\bar x^\top)\beta</span>，目标函数变成”中心化后的岭回归”，正是做法 B。</p>
+</section>
+</section>
+<section id="推广同一个技巧能做的事" class="level2">
+<h2 class="anchored" data-anchor-id="推广同一个技巧能做的事">5 推广：同一个技巧能做的事</h2>
+<p>假观测的写法可以换，于是一个 OLS 求解器能解一整类问题：</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>想要的惩罚</th>
+<th>增广的行</th>
+<th>增广的 y</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><span class="math inline">\lambda\|\beta\|^2</span>（岭回归）</td>
+<td><span class="math inline">\sqrt\lambda I</span></td>
+<td><span class="math inline">0</span></td>
+</tr>
+<tr class="even">
+<td><span class="math inline">\lambda\|\beta-\beta_0\|^2</span>（往先验值 <span class="math inline">\beta_0</span> 收缩）</td>
+<td><span class="math inline">\sqrt\lambda I</span></td>
+<td><span class="math inline">\sqrt\lambda\beta_0</span></td>
+</tr>
+<tr class="odd">
+<td><span class="math inline">\lambda\sum_jw_j\beta_j^2</span>（每个系数惩罚不同，<span class="math inline">w_j=0</span> 表示不惩罚）</td>
+<td><span class="math inline">\sqrt\lambda\operatorname{diag}(\sqrt{w_j})</span></td>
+<td><span class="math inline">0</span></td>
+</tr>
+<tr class="even">
+<td><span class="math inline">\lambda\|\Gamma\beta\|^2</span>（一般的 Tikhonov，比如惩罚相邻系数之差让曲线平滑）</td>
+<td><span class="math inline">\sqrt\lambda\Gamma</span></td>
+<td><span class="math inline">0</span></td>
+</tr>
+<tr class="odd">
+<td>加权最小二乘 <span class="math inline">\sum_iw_i(y_i-x_i^\top\beta)^2</span></td>
+<td>每一行真数据乘 <span class="math inline">\sqrt{w_i}</span></td>
+<td><span class="math inline">y_i</span> 也乘 <span class="math inline">\sqrt{w_i}</span></td>
+</tr>
+</tbody>
+</table>
+<p>例：往先验 <span class="math inline">(0.5,0.5)</span> 收缩、第二个系数罚得重一倍：</p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb5"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a>b0v, w <span class="op">=</span> np.array([<span class="fl">0.5</span>, <span class="fl">0.5</span>]), np.array([<span class="fl">1.0</span>, <span class="fl">2.0</span>])</span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a>_, bp <span class="op">=</span> R.ridge_via_ols(X0, y0, LAM, prior<span class="op">=</span>b0v, weights<span class="op">=</span>w)</span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a>Xc, yc <span class="op">=</span> X0 <span class="op">-</span> X0.mean(<span class="dv">0</span>), y0 <span class="op">-</span> y0.mean()</span>
+<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a>W <span class="op">=</span> np.diag(w)</span>
+<span id="cb5-5"><a href="#cb5-5" aria-hidden="true" tabindex="-1"></a>want <span class="op">=</span> np.linalg.solve(Xc.T <span class="op">@</span> Xc <span class="op">+</span> LAM <span class="op">*</span> W, Xc.T <span class="op">@</span> yc <span class="op">+</span> LAM <span class="op">*</span> W <span class="op">@</span> b0v)</span>
+<span id="cb5-6"><a href="#cb5-6" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"增广 OLS：</span><span class="sc">{</span>np<span class="sc">.</span><span class="bu">round</span>(bp, <span class="dv">6</span>)<span class="sc">}</span><span class="ss">；公式 (XᵀX + λW)⁻¹(Xᵀy + λWβ₀)：</span><span class="sc">{</span>np<span class="sc">.</span><span class="bu">round</span>(want, <span class="dv">6</span>)<span class="sc">}</span><span class="ss">"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<p>增广 OLS：[1.155912 0.821387]；公式 (XᵀX + λW)⁻¹(Xᵀy + λWβ₀)：[1.155912 0.821387]</p>
+<p><strong>金融里的例子</strong>：Theil 和 Goldberger（1961）的”混合估计”就是这个思路：把先验信息写成假观测拼到真数据下面。Black–Litterman 模型可以看成同样的结构：市场均衡收益是”先验观测”，投资者的观点是另外几行”观测”，每行的权重由置信度决定。</p>
+</section>
+<section id="svd-看收缩岭回归到底做了什么" class="level2">
+<h2 class="anchored" data-anchor-id="svd-看收缩岭回归到底做了什么">6 SVD 看收缩：岭回归到底做了什么</h2>
+<p><span class="math inline">X=UDV^\top</span> 代入：</p>
+<p><span class="math display">
+\hat\beta_{\text{ridge}}=V\,\operatorname{diag}\!\Big(\frac{d_j}{d_j^2+\lambda}\Big)U^\top y,\qquad \hat\beta_{\text{OLS}}=V\,\operatorname{diag}\!\Big(\frac{1}{d_j}\Big)U^\top y .
+</span></p>
+<p>两者在每个主方向上差一个<strong>收缩因子</strong> <span class="math inline">\frac{d_j^2}{d_j^2+\lambda}</span>：<span class="math inline">d_j</span> 大（数据里变化多的方向）几乎不缩，<span class="math inline">d_j</span> 小（高度共线造成的”细长”方向）缩得最多。有效自由度 <span class="math inline">\mathrm{df}(\lambda)=\sum_j\frac{d_j^2}{d_j^2+\lambda}</span>，从 <span class="math inline">p</span>（<span class="math inline">\lambda=0</span>）连续降到 0。</p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb6"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a>Xc <span class="op">=</span> X0 <span class="op">-</span> X0.mean(<span class="dv">0</span>)</span>
+<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a>d <span class="op">=</span> np.linalg.svd(Xc, compute_uv<span class="op">=</span><span class="va">False</span>)</span>
+<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a>rows <span class="op">=</span> []</span>
+<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> lam <span class="kw">in</span> [<span class="dv">0</span>, <span class="fl">0.1</span>, <span class="dv">1</span>, <span class="dv">10</span>, <span class="dv">100</span>]:</span>
+<span id="cb6-5"><a href="#cb6-5" aria-hidden="true" tabindex="-1"></a>    f <span class="op">=</span> d <span class="op">**</span> <span class="dv">2</span> <span class="op">/</span> (d <span class="op">**</span> <span class="dv">2</span> <span class="op">+</span> lam)</span>
+<span id="cb6-6"><a href="#cb6-6" aria-hidden="true" tabindex="-1"></a>    rows.append([lam, <span class="ss">f"</span><span class="sc">{</span>f[<span class="dv">0</span>]<span class="sc">:.4f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>f[<span class="dv">1</span>]<span class="sc">:.4f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>f<span class="sc">.</span><span class="bu">sum</span>()<span class="sc">:.3f}</span><span class="ss">"</span>])</span>
+<span id="cb6-7"><a href="#cb6-7" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"λ"</span>, <span class="ss">f"方向 1（d = </span><span class="sc">{</span>d[<span class="dv">0</span>]<span class="sc">:.3f}</span><span class="ss">）的收缩因子"</span>, <span class="ss">f"方向 2（d = </span><span class="sc">{</span>d[<span class="dv">1</span>]<span class="sc">:.3f}</span><span class="ss">）的收缩因子"</span>, <span class="st">"有效自由度"</span>], rows)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">λ</th>
+<th style="text-align: right;">方向 1（d = 4.487）的收缩因子</th>
+<th style="text-align: right;">方向 2（d = 0.273）的收缩因子</th>
+<th style="text-align: right;">有效自由度</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">0</td>
+<td style="text-align: right;">1.0000</td>
+<td style="text-align: right;">1.0000</td>
+<td style="text-align: right;">2.000</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">0.1</td>
+<td style="text-align: right;">0.9951</td>
+<td style="text-align: right;">0.4273</td>
+<td style="text-align: right;">1.422</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">1</td>
+<td style="text-align: right;">0.9527</td>
+<td style="text-align: right;">0.0694</td>
+<td style="text-align: right;">1.022</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">10</td>
+<td style="text-align: right;">0.6682</td>
+<td style="text-align: right;">0.0074</td>
+<td style="text-align: right;">0.676</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">100</td>
+<td style="text-align: right;">0.1676</td>
+<td style="text-align: right;">0.0007</td>
+<td style="text-align: right;">0.168</td>
+</tr>
+</tbody>
+</table>
+<p>方向 1 是”两个特征一起变大”，数据充分，几乎不缩；方向 2 是”<span class="math inline">x_1</span> 大、<span class="math inline">x_2</span> 小”，数据里几乎没有这种变化，OLS 在这个方向上全靠噪声，岭回归把它压到接近 0。这就是岭回归让共线特征的系数”分摊”、变稳的原因。</p>
+<div id="cell-fig-path" class="cell" data-execution_count="8">
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb7"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a>lams <span class="op">=</span> np.logspace(<span class="op">-</span><span class="dv">3</span>, <span class="dv">3</span>, <span class="dv">200</span>)</span>
+<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a>paths <span class="op">=</span> np.array([R.ridge_via_ols(X0, y0, l)[<span class="dv">1</span>] <span class="cf">for</span> l <span class="kw">in</span> lams])</span>
+<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a>fig, ax <span class="op">=</span> ps.small((<span class="fl">6.4</span>, <span class="fl">3.0</span>))</span>
+<span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a>ax.plot(lams, paths[:, <span class="dv">0</span>], color<span class="op">=</span>ps.BLUE, lw<span class="op">=</span><span class="dv">2</span>, label<span class="op">=</span><span class="st">"β₁"</span>)</span>
+<span id="cb7-5"><a href="#cb7-5" aria-hidden="true" tabindex="-1"></a>ax.plot(lams, paths[:, <span class="dv">1</span>], color<span class="op">=</span>ps.ORANGE, lw<span class="op">=</span><span class="dv">2</span>, label<span class="op">=</span><span class="st">"β₂"</span>)</span>
+<span id="cb7-6"><a href="#cb7-6" aria-hidden="true" tabindex="-1"></a>ax.axhline(<span class="dv">0</span>, color<span class="op">=</span>ps.EDGE, lw<span class="op">=</span><span class="dv">1</span>)</span>
+<span id="cb7-7"><a href="#cb7-7" aria-hidden="true" tabindex="-1"></a>ax.set_xscale(<span class="st">"log"</span>)<span class="op">;</span> ax.set_xlabel(<span class="st">"λ"</span>)<span class="op">;</span> ax.set_ylabel(<span class="st">"系数"</span>)<span class="op">;</span> ax.legend(fontsize<span class="op">=</span><span class="fl">8.5</span>)</span>
+<span id="cb7-8"><a href="#cb7-8" aria-hidden="true" tabindex="-1"></a>plt.show()</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="cell-output cell-output-display">
+<div id="fig-path" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-path-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<img src="index_files/figure-html/fig-path-output-1.png" width="716" height="342" class="figure-img">
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-path-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+图&nbsp;1: 岭回归的系数路径：随着 λ 变大，两个系数从 OLS 的不稳定值收拢到接近的数值，再一起缩向 0。
+</figcaption>
+</figure>
+</div>
+</div>
+</div>
+</section>
+<section id="为什么用增广-ols-而不是直接解公式数值稳定性" class="level2">
+<h2 class="anchored" data-anchor-id="为什么用增广-ols-而不是直接解公式数值稳定性">7 为什么用增广 OLS 而不是直接解公式：数值稳定性</h2>
+<p>增广矩阵的奇异值是 <span class="math inline">\sqrt{d_j^2+\lambda}</span>（因为 <span class="math inline">\tilde X^\top\tilde X=X^\top X+\lambda I</span>），所以</p>
+<p><span class="math display">
+\kappa(\tilde X)=\sqrt{\frac{d_\max^2+\lambda}{d_\min^2+\lambda}},\qquad \kappa(X^\top X+\lambda I)=\kappa(\tilde X)^2 .
+</span></p>
+<p>解正规方程要先算 <span class="math inline">X^\top X+\lambda I</span>，舍入误差按 <span class="math inline">\kappa(\tilde X)^2</span> 放大；用 QR 或 SVD 直接解增广问题，矩阵本身的条件数只有 <span class="math inline">\kappa(\tilde X)</span>（不过最小二乘问题在残差很大时，自身的敏感度里也有一项 <span class="math inline">\kappa^2</span>，见下面的读法）。构造一个奇异值是 1 和 <span class="math inline">10^{-7}</span> 的 <span class="math inline">X</span>（两个特征几乎完全共线），用 60 位有效数字的高精度算术算出”精确解”作为对照：</p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb8"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a>mp.mp.dps <span class="op">=</span> <span class="dv">60</span></span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a>rng <span class="op">=</span> np.random.default_rng(<span class="dv">1</span>)</span>
+<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a>U, _ <span class="op">=</span> np.linalg.qr(rng.standard_normal((<span class="dv">50</span>, <span class="dv">2</span>)))<span class="op">;</span> V, _ <span class="op">=</span> np.linalg.qr(rng.standard_normal((<span class="dv">2</span>, <span class="dv">2</span>)))</span>
+<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a>dd <span class="op">=</span> np.array([<span class="fl">1.0</span>, <span class="fl">1e-7</span>])<span class="op">;</span> Xs <span class="op">=</span> U <span class="op">@</span> np.diag(dd) <span class="op">@</span> V.T<span class="op">;</span> ys <span class="op">=</span> rng.standard_normal(<span class="dv">50</span>)</span>
+<span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> exact(lam):                                                  <span class="co"># 高精度解 (XᵀX + λI)β = Xᵀy</span></span>
+<span id="cb8-6"><a href="#cb8-6" aria-hidden="true" tabindex="-1"></a>    Xm, ym <span class="op">=</span> mp.matrix(Xs.tolist()), mp.matrix(ys.tolist())</span>
+<span id="cb8-7"><a href="#cb8-7" aria-hidden="true" tabindex="-1"></a>    sol <span class="op">=</span> mp.lu_solve(Xm.T <span class="op">*</span> Xm <span class="op">+</span> mp.mpf(lam) <span class="op">*</span> mp.eye(<span class="dv">2</span>), Xm.T <span class="op">*</span> ym)</span>
+<span id="cb8-8"><a href="#cb8-8" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> np.array([<span class="bu">float</span>(sol[<span class="dv">0</span>]), <span class="bu">float</span>(sol[<span class="dv">1</span>])])</span>
+<span id="cb8-9"><a href="#cb8-9" aria-hidden="true" tabindex="-1"></a>rows <span class="op">=</span> []</span>
+<span id="cb8-10"><a href="#cb8-10" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> lam <span class="kw">in</span> [<span class="fl">1e-12</span>, <span class="fl">1e-10</span>, <span class="fl">1e-8</span>, <span class="fl">1e-4</span>]:</span>
+<span id="cb8-11"><a href="#cb8-11" aria-hidden="true" tabindex="-1"></a>    ex <span class="op">=</span> exact(lam)</span>
+<span id="cb8-12"><a href="#cb8-12" aria-hidden="true" tabindex="-1"></a>    b_ne <span class="op">=</span> np.linalg.solve(Xs.T <span class="op">@</span> Xs <span class="op">+</span> lam <span class="op">*</span> np.eye(<span class="dv">2</span>), Xs.T <span class="op">@</span> ys)</span>
+<span id="cb8-13"><a href="#cb8-13" aria-hidden="true" tabindex="-1"></a>    Xa_, ya_ <span class="op">=</span> R.augment(Xs, ys, lam)<span class="op">;</span> b_aug <span class="op">=</span> R.ols(Xa_, ya_)</span>
+<span id="cb8-14"><a href="#cb8-14" aria-hidden="true" tabindex="-1"></a>    err <span class="op">=</span> <span class="kw">lambda</span> b: np.linalg.norm(b <span class="op">-</span> ex) <span class="op">/</span> np.linalg.norm(ex)</span>
+<span id="cb8-15"><a href="#cb8-15" aria-hidden="true" tabindex="-1"></a>    cx, cn, ca <span class="op">=</span> R.cond_numbers(Xs, lam)</span>
+<span id="cb8-16"><a href="#cb8-16" aria-hidden="true" tabindex="-1"></a>    rows.append([<span class="ss">f"</span><span class="sc">{</span>lam<span class="sc">:g}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>ca<span class="sc">:.3g}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>cn<span class="sc">:.3g}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>err(b_ne)<span class="sc">:.1e}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>err(b_aug)<span class="sc">:.1e}</span><span class="ss">"</span>])</span>
+<span id="cb8-17"><a href="#cb8-17" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"λ"</span>, <span class="st">"增广矩阵的条件数"</span>, <span class="st">"XᵀX + λI 的条件数"</span>, <span class="st">"解正规方程的相对误差"</span>, <span class="st">"增广 + lstsq 的相对误差"</span>], rows)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">λ</th>
+<th style="text-align: right;">增广矩阵的条件数</th>
+<th style="text-align: right;">XᵀX + λI 的条件数</th>
+<th style="text-align: right;">解正规方程的相对误差</th>
+<th style="text-align: right;">增广 + lstsq 的相对误差</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">1e-12</td>
+<td style="text-align: right;">9.95e+05</td>
+<td style="text-align: right;">9.9e+11</td>
+<td style="text-align: right;">6.7e-07</td>
+<td style="text-align: right;">5.4e-11</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">1e-10</td>
+<td style="text-align: right;">1e+05</td>
+<td style="text-align: right;">1e+10</td>
+<td style="text-align: right;">3.0e-08</td>
+<td style="text-align: right;">3.1e-10</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">1e-08</td>
+<td style="text-align: right;">1e+04</td>
+<td style="text-align: right;">1e+08</td>
+<td style="text-align: right;">1.0e-10</td>
+<td style="text-align: right;">5.2e-10</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">0.0001</td>
+<td style="text-align: right;">100</td>
+<td style="text-align: right;">1e+04</td>
+<td style="text-align: right;">1.0e-12</td>
+<td style="text-align: right;">6.9e-12</td>
+</tr>
+</tbody>
+</table>
+<p>读法：</p>
+<ul>
+<li><span class="math inline">\lambda</span> 极小（<span class="math inline">10^{-12}</span>）时，<span class="math inline">X^\top X+\lambda I</span> 的条件数接近 <span class="math inline">10^{12}</span>，而双精度浮点只有约 16 位有效数字，解正规方程只剩 6、7 位是对的；增广 OLS 还有 10 位。这是增广做法真正有用的场合：<strong><span class="math inline">\lambda</span> 很小、特征接近共线</strong>（比如只是为了数值稳定而加一点点岭）。</li>
+<li><span class="math inline">\lambda=10^{-10}</span> 时正规方程仍然差两个数量级。到 <span class="math inline">\lambda\ge10^{-8}</span>，两种做法的误差都在 <span class="math inline">10^{-9}</span> 以下，增广做法甚至略差一点。原因是最小二乘问题本身的敏感度：残差很大时（这里 <span class="math inline">y</span> 是随机数，拟合得很差），误差里有一项和 <span class="math inline">\kappa^2</span> 成正比，用 QR 也躲不开。所以准确的说法是：增广 + QR <strong>不会比</strong>正规方程差很多，而在病态到正规方程失效时好得多。</li>
+</ul>
+</section>
+<section id="pnols-无解增广-ols-照样能解" class="level2">
+<h2 class="anchored" data-anchor-id="pnols-无解增广-ols-照样能解">8 <span class="math inline">p&gt;n</span>：OLS 无解，增广 OLS 照样能解</h2>
+<div id="fd8408ad" class="cell" data-execution_count="10">
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb9"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a>rng <span class="op">=</span> np.random.default_rng(<span class="dv">4</span>)</span>
+<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a>Xw, yw <span class="op">=</span> rng.standard_normal((<span class="dv">5</span>, <span class="dv">20</span>)), rng.standard_normal(<span class="dv">5</span>)</span>
+<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a>_, bw <span class="op">=</span> R.ridge_via_ols(Xw, yw, <span class="fl">1.0</span>, fit_intercept<span class="op">=</span><span class="va">False</span>)</span>
+<span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a>dual <span class="op">=</span> Xw.T <span class="op">@</span> np.linalg.solve(Xw <span class="op">@</span> Xw.T <span class="op">+</span> np.eye(<span class="dv">5</span>), yw)</span>
+<span id="cb9-5"><a href="#cb9-5" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"5 个观测、20 个特征：XᵀX 的秩 = </span><span class="sc">{</span>np<span class="sc">.</span>linalg<span class="sc">.</span>matrix_rank(Xw.T <span class="op">@</span> Xw)<span class="sc">}</span><span class="ss">（不可逆）；增广矩阵 </span><span class="sc">{</span>Xw<span class="sc">.</span>shape[<span class="dv">0</span>] <span class="op">+</span> <span class="dv">20</span><span class="sc">}</span><span class="ss">×20，秩 = </span><span class="sc">{</span>np<span class="sc">.</span>linalg<span class="sc">.</span>matrix_rank(R.augment(Xw, yw, <span class="fl">1.0</span>)[<span class="dv">0</span>])<span class="sc">}</span><span class="ss">。"</span>)</span>
+<span id="cb9-6"><a href="#cb9-6" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"增广 OLS 和对偶公式 Xᵀ(XXᵀ + λI)⁻¹y 的最大差 = </span><span class="sc">{</span>np<span class="sc">.</span><span class="bu">abs</span>(bw <span class="op">-</span> dual)<span class="sc">.</span><span class="bu">max</span>()<span class="sc">:.2e}</span><span class="ss">"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="cell-output cell-output-stdout">
+<pre><code>5 个观测、20 个特征：XᵀX 的秩 = 5（不可逆）；增广矩阵 25×20，秩 = 20。
+增广 OLS 和对偶公式 Xᵀ(XXᵀ + λI)⁻¹y 的最大差 = 3.89e-16</code></pre>
+</div>
+</div>
+<p>对偶公式只需要解 <span class="math inline">n\times n</span> 的方程，<span class="math inline">p\gg n</span> 时更快；增广做法的好处是不用写任何新代码。</p>
+</section>
+<section id="python-代码逐行注释" class="level2">
+<h2 class="anchored" data-anchor-id="python-代码逐行注释">9 Python 代码（逐行注释）</h2>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb11"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a>nb.show_code(<span class="st">"code/ridge.py"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="code-with-filename">
+<div class="code-with-filename-file">
+<pre><strong>ridge.py</strong></pre>
+</div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb12" data-filename="ridge.py"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a><span class="co">"""第 27 题：只有一个普通最小二乘（OLS）求解器，怎么做岭回归。</span></span>
+<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a><span class="co">岭回归：min_β ‖y − Xβ‖² + λ‖β‖²，解 β = (XᵀX + λI)⁻¹Xᵀy。</span></span>
+<span id="cb12-4"><a href="#cb12-4" aria-hidden="true" tabindex="-1"></a><span class="co">做法：在 X 下面加 p 行 √λ·I，在 y 下面加 p 个 0，对新的数据做 OLS。</span></span>
+<span id="cb12-5"><a href="#cb12-5" aria-hidden="true" tabindex="-1"></a><span class="co">因为 ‖[y; 0] − [X; √λI]β‖² = ‖y − Xβ‖² + ‖0 − √λβ‖² = ‖y − Xβ‖² + λ‖β‖²，两个问题的目标函数完全相同。</span></span>
+<span id="cb12-6"><a href="#cb12-6" aria-hidden="true" tabindex="-1"></a><span class="co">"""</span></span>
+<span id="cb12-7"><a href="#cb12-7" aria-hidden="true" tabindex="-1"></a><span class="im">import</span> numpy <span class="im">as</span> np</span>
+<span id="cb12-8"><a href="#cb12-8" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb12-9"><a href="#cb12-9" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb12-10"><a href="#cb12-10" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> ols(X, y):</span>
+<span id="cb12-11"><a href="#cb12-11" aria-hidden="true" tabindex="-1"></a>    <span class="co">""""现成的 OLS 求解器"：numpy 的 lstsq（内部用 SVD），解 min ‖y − Xβ‖²。"""</span></span>
+<span id="cb12-12"><a href="#cb12-12" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> np.linalg.lstsq(X, y, rcond<span class="op">=</span><span class="va">None</span>)[<span class="dv">0</span>]</span>
+<span id="cb12-13"><a href="#cb12-13" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb12-14"><a href="#cb12-14" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb12-15"><a href="#cb12-15" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> ridge_closed(X, y, lam):</span>
+<span id="cb12-16"><a href="#cb12-16" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""教科书公式：解线性方程组 (XᵀX + λI)β = Xᵀy（不含截距）。"""</span></span>
+<span id="cb12-17"><a href="#cb12-17" aria-hidden="true" tabindex="-1"></a>    p <span class="op">=</span> X.shape[<span class="dv">1</span>]</span>
+<span id="cb12-18"><a href="#cb12-18" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> np.linalg.solve(X.T <span class="op">@</span> X <span class="op">+</span> lam <span class="op">*</span> np.eye(p), X.T <span class="op">@</span> y)</span>
+<span id="cb12-19"><a href="#cb12-19" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb12-20"><a href="#cb12-20" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb12-21"><a href="#cb12-21" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> augment(X, y, lam, prior<span class="op">=</span><span class="va">None</span>, weights<span class="op">=</span><span class="va">None</span>):</span>
+<span id="cb12-22"><a href="#cb12-22" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""构造增广数据。</span></span>
+<span id="cb12-23"><a href="#cb12-23" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb12-24"><a href="#cb12-24" aria-hidden="true" tabindex="-1"></a><span class="co">    X̃ = [X; √λ·D]，ỹ = [y; √λ·D·β₀]，D = diag(√weights)。</span></span>
+<span id="cb12-25"><a href="#cb12-25" aria-hidden="true" tabindex="-1"></a><span class="co">    weights：每个系数各自的惩罚倍数（默认全是 1；某个为 0 表示这个系数不惩罚）。</span></span>
+<span id="cb12-26"><a href="#cb12-26" aria-hidden="true" tabindex="-1"></a><span class="co">    prior：往哪里收缩（默认往 0）。惩罚变成 λ·Σ_j weights_j·(β_j − β₀_j)²。</span></span>
+<span id="cb12-27"><a href="#cb12-27" aria-hidden="true" tabindex="-1"></a><span class="co">    """</span></span>
+<span id="cb12-28"><a href="#cb12-28" aria-hidden="true" tabindex="-1"></a>    n, p <span class="op">=</span> X.shape</span>
+<span id="cb12-29"><a href="#cb12-29" aria-hidden="true" tabindex="-1"></a>    w <span class="op">=</span> np.ones(p) <span class="cf">if</span> weights <span class="kw">is</span> <span class="va">None</span> <span class="cf">else</span> np.asarray(weights, <span class="bu">float</span>)</span>
+<span id="cb12-30"><a href="#cb12-30" aria-hidden="true" tabindex="-1"></a>    b0 <span class="op">=</span> np.zeros(p) <span class="cf">if</span> prior <span class="kw">is</span> <span class="va">None</span> <span class="cf">else</span> np.asarray(prior, <span class="bu">float</span>)</span>
+<span id="cb12-31"><a href="#cb12-31" aria-hidden="true" tabindex="-1"></a>    D <span class="op">=</span> np.diag(np.sqrt(w))                       <span class="co"># 对角线是 √weights_j</span></span>
+<span id="cb12-32"><a href="#cb12-32" aria-hidden="true" tabindex="-1"></a>    X_aug <span class="op">=</span> np.vstack([X, np.sqrt(lam) <span class="op">*</span> D])      <span class="co"># 在 X 下面拼上 p 行"假数据"</span></span>
+<span id="cb12-33"><a href="#cb12-33" aria-hidden="true" tabindex="-1"></a>    y_aug <span class="op">=</span> np.concatenate([y, np.sqrt(lam) <span class="op">*</span> D <span class="op">@</span> b0])  <span class="co"># 假数据的"观测值"：√λ·√w_j·β₀_j（默认 0）</span></span>
+<span id="cb12-34"><a href="#cb12-34" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> X_aug, y_aug</span>
+<span id="cb12-35"><a href="#cb12-35" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb12-36"><a href="#cb12-36" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb12-37"><a href="#cb12-37" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> ridge_via_ols(X, y, lam, fit_intercept<span class="op">=</span><span class="va">True</span>, <span class="op">**</span>kw):</span>
+<span id="cb12-38"><a href="#cb12-38" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""用增广数据 + OLS 求岭回归。fit_intercept=True 时截距不受惩罚：</span></span>
+<span id="cb12-39"><a href="#cb12-39" aria-hidden="true" tabindex="-1"></a><span class="co">    在 X 前面加一列 1，增广的那几行在这一列上填 0（weights 里对应 0），截距就没有"假数据"把它拉向 0。"""</span></span>
+<span id="cb12-40"><a href="#cb12-40" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="kw">not</span> fit_intercept:</span>
+<span id="cb12-41"><a href="#cb12-41" aria-hidden="true" tabindex="-1"></a>        Xa, ya <span class="op">=</span> augment(X, y, lam, <span class="op">**</span>kw)</span>
+<span id="cb12-42"><a href="#cb12-42" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> <span class="fl">0.0</span>, ols(Xa, ya)</span>
+<span id="cb12-43"><a href="#cb12-43" aria-hidden="true" tabindex="-1"></a>    n, p <span class="op">=</span> X.shape</span>
+<span id="cb12-44"><a href="#cb12-44" aria-hidden="true" tabindex="-1"></a>    X1 <span class="op">=</span> np.column_stack([np.ones(n), X])         <span class="co"># 第 0 列是截距</span></span>
+<span id="cb12-45"><a href="#cb12-45" aria-hidden="true" tabindex="-1"></a>    w <span class="op">=</span> np.concatenate([[<span class="fl">0.0</span>], np.ones(p) <span class="cf">if</span> kw.get(<span class="st">"weights"</span>) <span class="kw">is</span> <span class="va">None</span> <span class="cf">else</span> kw[<span class="st">"weights"</span>]])</span>
+<span id="cb12-46"><a href="#cb12-46" aria-hidden="true" tabindex="-1"></a>    prior <span class="op">=</span> <span class="va">None</span> <span class="cf">if</span> kw.get(<span class="st">"prior"</span>) <span class="kw">is</span> <span class="va">None</span> <span class="cf">else</span> np.concatenate([[<span class="fl">0.0</span>], kw[<span class="st">"prior"</span>]])</span>
+<span id="cb12-47"><a href="#cb12-47" aria-hidden="true" tabindex="-1"></a>    Xa, ya <span class="op">=</span> augment(X1, y, lam, prior<span class="op">=</span>prior, weights<span class="op">=</span>w)</span>
+<span id="cb12-48"><a href="#cb12-48" aria-hidden="true" tabindex="-1"></a>    b <span class="op">=</span> ols(Xa, ya)</span>
+<span id="cb12-49"><a href="#cb12-49" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> b[<span class="dv">0</span>], b[<span class="dv">1</span>:]</span>
+<span id="cb12-50"><a href="#cb12-50" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb12-51"><a href="#cb12-51" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb12-52"><a href="#cb12-52" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> ridge_centered(X, y, lam):</span>
+<span id="cb12-53"><a href="#cb12-53" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""截距的另一种做法：先把 X 和 y 都减去均值，做不带截距的岭回归，再补回截距 ȳ − x̄ᵀβ。"""</span></span>
+<span id="cb12-54"><a href="#cb12-54" aria-hidden="true" tabindex="-1"></a>    xm, ym <span class="op">=</span> X.mean(<span class="dv">0</span>), y.mean()</span>
+<span id="cb12-55"><a href="#cb12-55" aria-hidden="true" tabindex="-1"></a>    b <span class="op">=</span> ridge_closed(X <span class="op">-</span> xm, y <span class="op">-</span> ym, lam)</span>
+<span id="cb12-56"><a href="#cb12-56" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> ym <span class="op">-</span> xm <span class="op">@</span> b, b</span>
+<span id="cb12-57"><a href="#cb12-57" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb12-58"><a href="#cb12-58" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb12-59"><a href="#cb12-59" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> ridge_svd(X, y, lam):</span>
+<span id="cb12-60"><a href="#cb12-60" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""SVD 写法：X = U·diag(d)·Vᵀ，β = V·diag(d/(d² + λ))·Uᵀy。</span></span>
+<span id="cb12-61"><a href="#cb12-61" aria-hidden="true" tabindex="-1"></a><span class="co">    同时返回有效自由度 df = Σ d²/(d² + λ)：λ = 0 时等于 p，λ → ∞ 时趋于 0。"""</span></span>
+<span id="cb12-62"><a href="#cb12-62" aria-hidden="true" tabindex="-1"></a>    U, d, Vt <span class="op">=</span> np.linalg.svd(X, full_matrices<span class="op">=</span><span class="va">False</span>)</span>
+<span id="cb12-63"><a href="#cb12-63" aria-hidden="true" tabindex="-1"></a>    shrink <span class="op">=</span> d <span class="op">/</span> (d <span class="op">**</span> <span class="dv">2</span> <span class="op">+</span> lam)</span>
+<span id="cb12-64"><a href="#cb12-64" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> Vt.T <span class="op">@</span> (shrink <span class="op">*</span> (U.T <span class="op">@</span> y)), <span class="bu">float</span>(np.<span class="bu">sum</span>(d <span class="op">**</span> <span class="dv">2</span> <span class="op">/</span> (d <span class="op">**</span> <span class="dv">2</span> <span class="op">+</span> lam)))</span>
+<span id="cb12-65"><a href="#cb12-65" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb12-66"><a href="#cb12-66" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb12-67"><a href="#cb12-67" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> objective(X, y, beta, lam, intercept<span class="op">=</span><span class="fl">0.0</span>):</span>
+<span id="cb12-68"><a href="#cb12-68" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""岭回归的目标函数 ‖y − b₀ − Xβ‖² + λ‖β‖²。"""</span></span>
+<span id="cb12-69"><a href="#cb12-69" aria-hidden="true" tabindex="-1"></a>    r <span class="op">=</span> y <span class="op">-</span> intercept <span class="op">-</span> X <span class="op">@</span> beta</span>
+<span id="cb12-70"><a href="#cb12-70" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="bu">float</span>(r <span class="op">@</span> r <span class="op">+</span> lam <span class="op">*</span> beta <span class="op">@</span> beta)</span>
+<span id="cb12-71"><a href="#cb12-71" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb12-72"><a href="#cb12-72" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb12-73"><a href="#cb12-73" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> cond_numbers(X, lam):</span>
+<span id="cb12-74"><a href="#cb12-74" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""条件数（最大奇异值 / 最小奇异值）：越大，数值误差被放大得越厉害。</span></span>
+<span id="cb12-75"><a href="#cb12-75" aria-hidden="true" tabindex="-1"></a><span class="co">    返回 (X 的, XᵀX + λI 的, 增广矩阵的)。正规方程的条件数是增广矩阵的平方。"""</span></span>
+<span id="cb12-76"><a href="#cb12-76" aria-hidden="true" tabindex="-1"></a>    Xa, _ <span class="op">=</span> augment(X, np.zeros(<span class="bu">len</span>(X)), lam)</span>
+<span id="cb12-77"><a href="#cb12-77" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> np.linalg.cond(X), np.linalg.cond(X.T <span class="op">@</span> X <span class="op">+</span> lam <span class="op">*</span> np.eye(X.shape[<span class="dv">1</span>])), np.linalg.cond(Xa)</span>
+<span id="cb12-78"><a href="#cb12-78" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb12-79"><a href="#cb12-79" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb12-80"><a href="#cb12-80" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> make_collinear(n<span class="op">=</span><span class="dv">60</span>, p<span class="op">=</span><span class="dv">3</span>, rho<span class="op">=</span><span class="fl">0.98</span>, noise<span class="op">=</span><span class="fl">1.0</span>, beta<span class="op">=</span>(<span class="fl">1.0</span>, <span class="fl">1.0</span>, <span class="fl">0.0</span>), seed<span class="op">=</span><span class="dv">0</span>):</span>
+<span id="cb12-81"><a href="#cb12-81" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""造一组高度相关的特征：每一列 = 共同部分 + 一点点自己的部分，两两相关系数约为 rho。"""</span></span>
+<span id="cb12-82"><a href="#cb12-82" aria-hidden="true" tabindex="-1"></a>    rng <span class="op">=</span> np.random.default_rng(seed)</span>
+<span id="cb12-83"><a href="#cb12-83" aria-hidden="true" tabindex="-1"></a>    common <span class="op">=</span> rng.standard_normal((n, <span class="dv">1</span>))</span>
+<span id="cb12-84"><a href="#cb12-84" aria-hidden="true" tabindex="-1"></a>    X <span class="op">=</span> np.sqrt(rho) <span class="op">*</span> common <span class="op">+</span> np.sqrt(<span class="dv">1</span> <span class="op">-</span> rho) <span class="op">*</span> rng.standard_normal((n, p))</span>
+<span id="cb12-85"><a href="#cb12-85" aria-hidden="true" tabindex="-1"></a>    y <span class="op">=</span> X <span class="op">@</span> np.asarray(beta[:p], <span class="bu">float</span>) <span class="op">+</span> noise <span class="op">*</span> rng.standard_normal(n)</span>
+<span id="cb12-86"><a href="#cb12-86" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> X, y</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</div>
+</section>
+<section id="c-代码逐行注释" class="level2">
+<h2 class="anchored" data-anchor-id="c-代码逐行注释">10 C++ 代码（逐行注释）</h2>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb13"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a>nb.show_code(<span class="st">"code/ridge.cpp"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="code-with-filename">
+<div class="code-with-filename-file">
+<pre><strong>ridge.cpp</strong></pre>
+</div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb14" data-filename="ridge.cpp"><pre class="sourceCode cpp code-with-copy"><code class="sourceCode cpp"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a><span class="co">// 第 27 题：用一个 OLS 求解器（Householder QR 分解）做岭回归，并和正规方程的公式对照（C++ 版，和 ridge.py 一致）。</span></span>
+<span id="cb14-2"><a href="#cb14-2" aria-hidden="true" tabindex="-1"></a><span class="co">// 输入：n p λ，然后 n 行，每行 p 个特征 x 和一个 y。</span></span>
+<span id="cb14-3"><a href="#cb14-3" aria-hidden="true" tabindex="-1"></a><span class="co">// 输出三行：截距 + 系数（增广数据 + QR，截距不惩罚）；截距 + 系数（先中心化，再解 (XᵀX + λI)β = Xᵀy）；增广后 OLS 的残差平方和。</span></span>
+<span id="cb14-4"><a href="#cb14-4" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;cmath&gt;</span></span>
+<span id="cb14-5"><a href="#cb14-5" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;cstdio&gt;</span></span>
+<span id="cb14-6"><a href="#cb14-6" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;vector&gt;</span></span>
+<span id="cb14-7"><a href="#cb14-7" aria-hidden="true" tabindex="-1"></a><span class="kw">using</span> <span class="kw">namespace</span> std<span class="op">;</span></span>
+<span id="cb14-8"><a href="#cb14-8" aria-hidden="true" tabindex="-1"></a><span class="kw">using</span> Vec <span class="op">=</span> vector<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;;</span></span>
+<span id="cb14-9"><a href="#cb14-9" aria-hidden="true" tabindex="-1"></a><span class="kw">using</span> Mat <span class="op">=</span> vector<span class="op">&lt;</span>Vec<span class="op">&gt;;</span></span>
+<span id="cb14-10"><a href="#cb14-10" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb14-11"><a href="#cb14-11" aria-hidden="true" tabindex="-1"></a><span class="co">// OLS 求解器：min ‖b − A x‖²，A 是 m×k（m ≥ k，列满秩）。</span></span>
+<span id="cb14-12"><a href="#cb14-12" aria-hidden="true" tabindex="-1"></a><span class="co">// Householder QR：依次用一个"镜面反射" H = I − 2vvᵀ/(vᵀv) 把第 j 列对角线以下的元素变成 0，</span></span>
+<span id="cb14-13"><a href="#cb14-13" aria-hidden="true" tabindex="-1"></a><span class="co">// 同样的反射也作用在 b 上；最后得到上三角 R 和 Qᵀb，回代解 R x = (Qᵀb) 的前 k 个分量。</span></span>
+<span id="cb14-14"><a href="#cb14-14" aria-hidden="true" tabindex="-1"></a><span class="co">// 正交变换不改变向量长度，所以残差平方和 = (Qᵀb) 后 m − k 个分量的平方和。</span></span>
+<span id="cb14-15"><a href="#cb14-15" aria-hidden="true" tabindex="-1"></a>Vec qr_solve<span class="op">(</span>Mat A<span class="op">,</span> Vec b<span class="op">,</span> <span class="dt">double</span><span class="op">*</span> rss<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb14-16"><a href="#cb14-16" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int</span> m <span class="op">=</span> <span class="op">(</span><span class="dt">int</span><span class="op">)</span>A<span class="op">.</span>size<span class="op">(),</span> k <span class="op">=</span> <span class="op">(</span><span class="dt">int</span><span class="op">)</span>A<span class="op">[</span><span class="dv">0</span><span class="op">].</span>size<span class="op">();</span></span>
+<span id="cb14-17"><a href="#cb14-17" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> j <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> j <span class="op">&lt;</span> k<span class="op">;</span> <span class="op">++</span>j<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb14-18"><a href="#cb14-18" aria-hidden="true" tabindex="-1"></a>        <span class="dt">double</span> norm <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb14-19"><a href="#cb14-19" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> i <span class="op">=</span> j<span class="op">;</span> i <span class="op">&lt;</span> m<span class="op">;</span> <span class="op">++</span>i<span class="op">)</span> norm <span class="op">+=</span> A<span class="op">[</span>i<span class="op">][</span>j<span class="op">]</span> <span class="op">*</span> A<span class="op">[</span>i<span class="op">][</span>j<span class="op">];</span></span>
+<span id="cb14-20"><a href="#cb14-20" aria-hidden="true" tabindex="-1"></a>        norm <span class="op">=</span> sqrt<span class="op">(</span>norm<span class="op">);</span>                                     <span class="co">// 第 j 列从对角线往下这一段的长度</span></span>
+<span id="cb14-21"><a href="#cb14-21" aria-hidden="true" tabindex="-1"></a>        <span class="dt">double</span> alpha <span class="op">=</span> A<span class="op">[</span>j<span class="op">][</span>j<span class="op">]</span> <span class="op">&gt;</span> <span class="dv">0</span> <span class="op">?</span> <span class="op">-</span>norm <span class="op">:</span> norm<span class="op">;</span>             <span class="co">// 反射后对角线上的值；符号和原值相反，避免相减抵消</span></span>
+<span id="cb14-22"><a href="#cb14-22" aria-hidden="true" tabindex="-1"></a>        Vec v<span class="op">(</span>m<span class="op">,</span> <span class="fl">0.0</span><span class="op">);</span></span>
+<span id="cb14-23"><a href="#cb14-23" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> i <span class="op">=</span> j<span class="op">;</span> i <span class="op">&lt;</span> m<span class="op">;</span> <span class="op">++</span>i<span class="op">)</span> v<span class="op">[</span>i<span class="op">]</span> <span class="op">=</span> A<span class="op">[</span>i<span class="op">][</span>j<span class="op">];</span></span>
+<span id="cb14-24"><a href="#cb14-24" aria-hidden="true" tabindex="-1"></a>        v<span class="op">[</span>j<span class="op">]</span> <span class="op">-=</span> alpha<span class="op">;</span>                                         <span class="co">// v = x − α·e_j</span></span>
+<span id="cb14-25"><a href="#cb14-25" aria-hidden="true" tabindex="-1"></a>        <span class="dt">double</span> vv <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb14-26"><a href="#cb14-26" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> i <span class="op">=</span> j<span class="op">;</span> i <span class="op">&lt;</span> m<span class="op">;</span> <span class="op">++</span>i<span class="op">)</span> vv <span class="op">+=</span> v<span class="op">[</span>i<span class="op">]</span> <span class="op">*</span> v<span class="op">[</span>i<span class="op">];</span></span>
+<span id="cb14-27"><a href="#cb14-27" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>vv <span class="op">==</span> <span class="dv">0</span><span class="op">)</span> <span class="cf">continue</span><span class="op">;</span>                                 <span class="co">// 这一列已经是想要的形状</span></span>
+<span id="cb14-28"><a href="#cb14-28" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> c <span class="op">=</span> j<span class="op">;</span> c <span class="op">&lt;</span> k<span class="op">;</span> <span class="op">++</span>c<span class="op">)</span> <span class="op">{</span>                          <span class="co">// 把反射作用到第 j..k−1 列</span></span>
+<span id="cb14-29"><a href="#cb14-29" aria-hidden="true" tabindex="-1"></a>            <span class="dt">double</span> s <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb14-30"><a href="#cb14-30" aria-hidden="true" tabindex="-1"></a>            <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> i <span class="op">=</span> j<span class="op">;</span> i <span class="op">&lt;</span> m<span class="op">;</span> <span class="op">++</span>i<span class="op">)</span> s <span class="op">+=</span> v<span class="op">[</span>i<span class="op">]</span> <span class="op">*</span> A<span class="op">[</span>i<span class="op">][</span>c<span class="op">];</span></span>
+<span id="cb14-31"><a href="#cb14-31" aria-hidden="true" tabindex="-1"></a>            s <span class="op">=</span> <span class="dv">2</span> <span class="op">*</span> s <span class="op">/</span> vv<span class="op">;</span></span>
+<span id="cb14-32"><a href="#cb14-32" aria-hidden="true" tabindex="-1"></a>            <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> i <span class="op">=</span> j<span class="op">;</span> i <span class="op">&lt;</span> m<span class="op">;</span> <span class="op">++</span>i<span class="op">)</span> A<span class="op">[</span>i<span class="op">][</span>c<span class="op">]</span> <span class="op">-=</span> s <span class="op">*</span> v<span class="op">[</span>i<span class="op">];</span></span>
+<span id="cb14-33"><a href="#cb14-33" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb14-34"><a href="#cb14-34" aria-hidden="true" tabindex="-1"></a>        <span class="dt">double</span> s <span class="op">=</span> <span class="dv">0</span><span class="op">;</span>                                          <span class="co">// 同样作用到 b</span></span>
+<span id="cb14-35"><a href="#cb14-35" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> i <span class="op">=</span> j<span class="op">;</span> i <span class="op">&lt;</span> m<span class="op">;</span> <span class="op">++</span>i<span class="op">)</span> s <span class="op">+=</span> v<span class="op">[</span>i<span class="op">]</span> <span class="op">*</span> b<span class="op">[</span>i<span class="op">];</span></span>
+<span id="cb14-36"><a href="#cb14-36" aria-hidden="true" tabindex="-1"></a>        s <span class="op">=</span> <span class="dv">2</span> <span class="op">*</span> s <span class="op">/</span> vv<span class="op">;</span></span>
+<span id="cb14-37"><a href="#cb14-37" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> i <span class="op">=</span> j<span class="op">;</span> i <span class="op">&lt;</span> m<span class="op">;</span> <span class="op">++</span>i<span class="op">)</span> b<span class="op">[</span>i<span class="op">]</span> <span class="op">-=</span> s <span class="op">*</span> v<span class="op">[</span>i<span class="op">];</span></span>
+<span id="cb14-38"><a href="#cb14-38" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb14-39"><a href="#cb14-39" aria-hidden="true" tabindex="-1"></a>    Vec x<span class="op">(</span>k<span class="op">);</span></span>
+<span id="cb14-40"><a href="#cb14-40" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> i <span class="op">=</span> k <span class="op">-</span> <span class="dv">1</span><span class="op">;</span> i <span class="op">&gt;=</span> <span class="dv">0</span><span class="op">;</span> <span class="op">--</span>i<span class="op">)</span> <span class="op">{</span>                         <span class="co">// 回代：R 是上三角</span></span>
+<span id="cb14-41"><a href="#cb14-41" aria-hidden="true" tabindex="-1"></a>        <span class="dt">double</span> s <span class="op">=</span> b<span class="op">[</span>i<span class="op">];</span></span>
+<span id="cb14-42"><a href="#cb14-42" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> c <span class="op">=</span> i <span class="op">+</span> <span class="dv">1</span><span class="op">;</span> c <span class="op">&lt;</span> k<span class="op">;</span> <span class="op">++</span>c<span class="op">)</span> s <span class="op">-=</span> A<span class="op">[</span>i<span class="op">][</span>c<span class="op">]</span> <span class="op">*</span> x<span class="op">[</span>c<span class="op">];</span></span>
+<span id="cb14-43"><a href="#cb14-43" aria-hidden="true" tabindex="-1"></a>        x<span class="op">[</span>i<span class="op">]</span> <span class="op">=</span> s <span class="op">/</span> A<span class="op">[</span>i<span class="op">][</span>i<span class="op">];</span></span>
+<span id="cb14-44"><a href="#cb14-44" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb14-45"><a href="#cb14-45" aria-hidden="true" tabindex="-1"></a>    <span class="dt">double</span> r <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb14-46"><a href="#cb14-46" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> i <span class="op">=</span> k<span class="op">;</span> i <span class="op">&lt;</span> m<span class="op">;</span> <span class="op">++</span>i<span class="op">)</span> r <span class="op">+=</span> b<span class="op">[</span>i<span class="op">]</span> <span class="op">*</span> b<span class="op">[</span>i<span class="op">];</span>              <span class="co">// 残差平方和</span></span>
+<span id="cb14-47"><a href="#cb14-47" aria-hidden="true" tabindex="-1"></a>    <span class="op">*</span>rss <span class="op">=</span> r<span class="op">;</span></span>
+<span id="cb14-48"><a href="#cb14-48" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> x<span class="op">;</span></span>
+<span id="cb14-49"><a href="#cb14-49" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb14-50"><a href="#cb14-50" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb14-51"><a href="#cb14-51" aria-hidden="true" tabindex="-1"></a><span class="co">// 解 k×k 方程组 M x = r（高斯消元 + 部分选主元），用来算教科书公式</span></span>
+<span id="cb14-52"><a href="#cb14-52" aria-hidden="true" tabindex="-1"></a>Vec gauss<span class="op">(</span>Mat M<span class="op">,</span> Vec r<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb14-53"><a href="#cb14-53" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int</span> k <span class="op">=</span> <span class="op">(</span><span class="dt">int</span><span class="op">)</span>M<span class="op">.</span>size<span class="op">();</span></span>
+<span id="cb14-54"><a href="#cb14-54" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> c <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> c <span class="op">&lt;</span> k<span class="op">;</span> <span class="op">++</span>c<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb14-55"><a href="#cb14-55" aria-hidden="true" tabindex="-1"></a>        <span class="dt">int</span> piv <span class="op">=</span> c<span class="op">;</span></span>
+<span id="cb14-56"><a href="#cb14-56" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> i <span class="op">=</span> c <span class="op">+</span> <span class="dv">1</span><span class="op">;</span> i <span class="op">&lt;</span> k<span class="op">;</span> <span class="op">++</span>i<span class="op">)</span> <span class="cf">if</span> <span class="op">(</span>fabs<span class="op">(</span>M<span class="op">[</span>i<span class="op">][</span>c<span class="op">])</span> <span class="op">&gt;</span> fabs<span class="op">(</span>M<span class="op">[</span>piv<span class="op">][</span>c<span class="op">]))</span> piv <span class="op">=</span> i<span class="op">;</span></span>
+<span id="cb14-57"><a href="#cb14-57" aria-hidden="true" tabindex="-1"></a>        swap<span class="op">(</span>M<span class="op">[</span>c<span class="op">],</span> M<span class="op">[</span>piv<span class="op">]);</span> swap<span class="op">(</span>r<span class="op">[</span>c<span class="op">],</span> r<span class="op">[</span>piv<span class="op">]);</span></span>
+<span id="cb14-58"><a href="#cb14-58" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> i <span class="op">=</span> c <span class="op">+</span> <span class="dv">1</span><span class="op">;</span> i <span class="op">&lt;</span> k<span class="op">;</span> <span class="op">++</span>i<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb14-59"><a href="#cb14-59" aria-hidden="true" tabindex="-1"></a>            <span class="dt">double</span> f <span class="op">=</span> M<span class="op">[</span>i<span class="op">][</span>c<span class="op">]</span> <span class="op">/</span> M<span class="op">[</span>c<span class="op">][</span>c<span class="op">];</span></span>
+<span id="cb14-60"><a href="#cb14-60" aria-hidden="true" tabindex="-1"></a>            <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> j <span class="op">=</span> c<span class="op">;</span> j <span class="op">&lt;</span> k<span class="op">;</span> <span class="op">++</span>j<span class="op">)</span> M<span class="op">[</span>i<span class="op">][</span>j<span class="op">]</span> <span class="op">-=</span> f <span class="op">*</span> M<span class="op">[</span>c<span class="op">][</span>j<span class="op">];</span></span>
+<span id="cb14-61"><a href="#cb14-61" aria-hidden="true" tabindex="-1"></a>            r<span class="op">[</span>i<span class="op">]</span> <span class="op">-=</span> f <span class="op">*</span> r<span class="op">[</span>c<span class="op">];</span></span>
+<span id="cb14-62"><a href="#cb14-62" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb14-63"><a href="#cb14-63" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb14-64"><a href="#cb14-64" aria-hidden="true" tabindex="-1"></a>    Vec x<span class="op">(</span>k<span class="op">);</span></span>
+<span id="cb14-65"><a href="#cb14-65" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> i <span class="op">=</span> k <span class="op">-</span> <span class="dv">1</span><span class="op">;</span> i <span class="op">&gt;=</span> <span class="dv">0</span><span class="op">;</span> <span class="op">--</span>i<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb14-66"><a href="#cb14-66" aria-hidden="true" tabindex="-1"></a>        <span class="dt">double</span> s <span class="op">=</span> r<span class="op">[</span>i<span class="op">];</span></span>
+<span id="cb14-67"><a href="#cb14-67" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> j <span class="op">=</span> i <span class="op">+</span> <span class="dv">1</span><span class="op">;</span> j <span class="op">&lt;</span> k<span class="op">;</span> <span class="op">++</span>j<span class="op">)</span> s <span class="op">-=</span> M<span class="op">[</span>i<span class="op">][</span>j<span class="op">]</span> <span class="op">*</span> x<span class="op">[</span>j<span class="op">];</span></span>
+<span id="cb14-68"><a href="#cb14-68" aria-hidden="true" tabindex="-1"></a>        x<span class="op">[</span>i<span class="op">]</span> <span class="op">=</span> s <span class="op">/</span> M<span class="op">[</span>i<span class="op">][</span>i<span class="op">];</span></span>
+<span id="cb14-69"><a href="#cb14-69" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb14-70"><a href="#cb14-70" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> x<span class="op">;</span></span>
+<span id="cb14-71"><a href="#cb14-71" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb14-72"><a href="#cb14-72" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb14-73"><a href="#cb14-73" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> main<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb14-74"><a href="#cb14-74" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int</span> n<span class="op">,</span> p<span class="op">;</span> <span class="dt">double</span> lam<span class="op">;</span></span>
+<span id="cb14-75"><a href="#cb14-75" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>scanf<span class="op">(</span><span class="st">"</span><span class="sc">%d</span><span class="st"> </span><span class="sc">%d</span><span class="st"> </span><span class="sc">%lf</span><span class="st">"</span><span class="op">,</span> <span class="op">&amp;</span>n<span class="op">,</span> <span class="op">&amp;</span>p<span class="op">,</span> <span class="op">&amp;</span>lam<span class="op">)</span> <span class="op">!=</span> <span class="dv">3</span><span class="op">)</span> <span class="cf">return</span> <span class="dv">1</span><span class="op">;</span></span>
+<span id="cb14-76"><a href="#cb14-76" aria-hidden="true" tabindex="-1"></a>    Mat X<span class="op">(</span>n<span class="op">,</span> Vec<span class="op">(</span>p<span class="op">));</span> Vec y<span class="op">(</span>n<span class="op">);</span></span>
+<span id="cb14-77"><a href="#cb14-77" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> n<span class="op">;</span> <span class="op">++</span>i<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb14-78"><a href="#cb14-78" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> j <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> j <span class="op">&lt;</span> p<span class="op">;</span> <span class="op">++</span>j<span class="op">)</span> <span class="cf">if</span> <span class="op">(</span>scanf<span class="op">(</span><span class="st">"</span><span class="sc">%lf</span><span class="st">"</span><span class="op">,</span> <span class="op">&amp;</span>X<span class="op">[</span>i<span class="op">][</span>j<span class="op">])</span> <span class="op">!=</span> <span class="dv">1</span><span class="op">)</span> <span class="cf">return</span> <span class="dv">1</span><span class="op">;</span></span>
+<span id="cb14-79"><a href="#cb14-79" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>scanf<span class="op">(</span><span class="st">"</span><span class="sc">%lf</span><span class="st">"</span><span class="op">,</span> <span class="op">&amp;</span>y<span class="op">[</span>i<span class="op">])</span> <span class="op">!=</span> <span class="dv">1</span><span class="op">)</span> <span class="cf">return</span> <span class="dv">1</span><span class="op">;</span></span>
+<span id="cb14-80"><a href="#cb14-80" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb14-81"><a href="#cb14-81" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb14-82"><a href="#cb14-82" aria-hidden="true" tabindex="-1"></a>    <span class="co">// 1) 增广数据：第 0 列是截距（全 1），下面再加 p 行：截距列填 0（不惩罚），第 j 个特征列填 √λ，y 填 0</span></span>
+<span id="cb14-83"><a href="#cb14-83" aria-hidden="true" tabindex="-1"></a>    Mat A<span class="op">(</span>n <span class="op">+</span> p<span class="op">,</span> Vec<span class="op">(</span>p <span class="op">+</span> <span class="dv">1</span><span class="op">,</span> <span class="fl">0.0</span><span class="op">));</span> Vec b<span class="op">(</span>n <span class="op">+</span> p<span class="op">,</span> <span class="fl">0.0</span><span class="op">);</span></span>
+<span id="cb14-84"><a href="#cb14-84" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> n<span class="op">;</span> <span class="op">++</span>i<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb14-85"><a href="#cb14-85" aria-hidden="true" tabindex="-1"></a>        A<span class="op">[</span>i<span class="op">][</span><span class="dv">0</span><span class="op">]</span> <span class="op">=</span> <span class="fl">1.0</span><span class="op">;</span></span>
+<span id="cb14-86"><a href="#cb14-86" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> j <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> j <span class="op">&lt;</span> p<span class="op">;</span> <span class="op">++</span>j<span class="op">)</span> A<span class="op">[</span>i<span class="op">][</span>j <span class="op">+</span> <span class="dv">1</span><span class="op">]</span> <span class="op">=</span> X<span class="op">[</span>i<span class="op">][</span>j<span class="op">];</span></span>
+<span id="cb14-87"><a href="#cb14-87" aria-hidden="true" tabindex="-1"></a>        b<span class="op">[</span>i<span class="op">]</span> <span class="op">=</span> y<span class="op">[</span>i<span class="op">];</span></span>
+<span id="cb14-88"><a href="#cb14-88" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb14-89"><a href="#cb14-89" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> j <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> j <span class="op">&lt;</span> p<span class="op">;</span> <span class="op">++</span>j<span class="op">)</span> A<span class="op">[</span>n <span class="op">+</span> j<span class="op">][</span>j <span class="op">+</span> <span class="dv">1</span><span class="op">]</span> <span class="op">=</span> sqrt<span class="op">(</span>lam<span class="op">);</span>   <span class="co">// 第 j 行"假数据"：√λ·β_j 应该等于 0</span></span>
+<span id="cb14-90"><a href="#cb14-90" aria-hidden="true" tabindex="-1"></a>    <span class="dt">double</span> rss<span class="op">;</span></span>
+<span id="cb14-91"><a href="#cb14-91" aria-hidden="true" tabindex="-1"></a>    Vec beta <span class="op">=</span> qr_solve<span class="op">(</span>A<span class="op">,</span> b<span class="op">,</span> <span class="op">&amp;</span>rss<span class="op">);</span></span>
+<span id="cb14-92"><a href="#cb14-92" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> j <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> j <span class="op">&lt;=</span> p<span class="op">;</span> <span class="op">++</span>j<span class="op">)</span> printf<span class="op">(</span><span class="st">"</span><span class="sc">%.12g%c</span><span class="st">"</span><span class="op">,</span> beta<span class="op">[</span>j<span class="op">],</span> j <span class="op">&lt;</span> p <span class="op">?</span> <span class="ch">' '</span> <span class="op">:</span> <span class="ch">'</span><span class="sc">\n</span><span class="ch">'</span><span class="op">);</span></span>
+<span id="cb14-93"><a href="#cb14-93" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb14-94"><a href="#cb14-94" aria-hidden="true" tabindex="-1"></a>    <span class="co">// 2) 教科书公式：先中心化，再解 (XᵀX + λI)β = Xᵀy，截距 = ȳ − x̄ᵀβ</span></span>
+<span id="cb14-95"><a href="#cb14-95" aria-hidden="true" tabindex="-1"></a>    Vec xm<span class="op">(</span>p<span class="op">,</span> <span class="fl">0.0</span><span class="op">);</span> <span class="dt">double</span> ym <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb14-96"><a href="#cb14-96" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> n<span class="op">;</span> <span class="op">++</span>i<span class="op">)</span> <span class="op">{</span> ym <span class="op">+=</span> y<span class="op">[</span>i<span class="op">];</span> <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> j <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> j <span class="op">&lt;</span> p<span class="op">;</span> <span class="op">++</span>j<span class="op">)</span> xm<span class="op">[</span>j<span class="op">]</span> <span class="op">+=</span> X<span class="op">[</span>i<span class="op">][</span>j<span class="op">];</span> <span class="op">}</span></span>
+<span id="cb14-97"><a href="#cb14-97" aria-hidden="true" tabindex="-1"></a>    ym <span class="op">/=</span> n<span class="op">;</span> <span class="cf">for</span> <span class="op">(</span><span class="kw">auto</span><span class="op">&amp;</span> v <span class="op">:</span> xm<span class="op">)</span> v <span class="op">/=</span> n<span class="op">;</span></span>
+<span id="cb14-98"><a href="#cb14-98" aria-hidden="true" tabindex="-1"></a>    Mat M<span class="op">(</span>p<span class="op">,</span> Vec<span class="op">(</span>p<span class="op">,</span> <span class="fl">0.0</span><span class="op">));</span> Vec r<span class="op">(</span>p<span class="op">,</span> <span class="fl">0.0</span><span class="op">);</span></span>
+<span id="cb14-99"><a href="#cb14-99" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> n<span class="op">;</span> <span class="op">++</span>i<span class="op">)</span></span>
+<span id="cb14-100"><a href="#cb14-100" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> j <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> j <span class="op">&lt;</span> p<span class="op">;</span> <span class="op">++</span>j<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb14-101"><a href="#cb14-101" aria-hidden="true" tabindex="-1"></a>            <span class="dt">double</span> xij <span class="op">=</span> X<span class="op">[</span>i<span class="op">][</span>j<span class="op">]</span> <span class="op">-</span> xm<span class="op">[</span>j<span class="op">];</span></span>
+<span id="cb14-102"><a href="#cb14-102" aria-hidden="true" tabindex="-1"></a>            r<span class="op">[</span>j<span class="op">]</span> <span class="op">+=</span> xij <span class="op">*</span> <span class="op">(</span>y<span class="op">[</span>i<span class="op">]</span> <span class="op">-</span> ym<span class="op">);</span></span>
+<span id="cb14-103"><a href="#cb14-103" aria-hidden="true" tabindex="-1"></a>            <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> c <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> c <span class="op">&lt;</span> p<span class="op">;</span> <span class="op">++</span>c<span class="op">)</span> M<span class="op">[</span>j<span class="op">][</span>c<span class="op">]</span> <span class="op">+=</span> xij <span class="op">*</span> <span class="op">(</span>X<span class="op">[</span>i<span class="op">][</span>c<span class="op">]</span> <span class="op">-</span> xm<span class="op">[</span>c<span class="op">]);</span></span>
+<span id="cb14-104"><a href="#cb14-104" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb14-105"><a href="#cb14-105" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> j <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> j <span class="op">&lt;</span> p<span class="op">;</span> <span class="op">++</span>j<span class="op">)</span> M<span class="op">[</span>j<span class="op">][</span>j<span class="op">]</span> <span class="op">+=</span> lam<span class="op">;</span></span>
+<span id="cb14-106"><a href="#cb14-106" aria-hidden="true" tabindex="-1"></a>    Vec bc <span class="op">=</span> gauss<span class="op">(</span>M<span class="op">,</span> r<span class="op">);</span></span>
+<span id="cb14-107"><a href="#cb14-107" aria-hidden="true" tabindex="-1"></a>    <span class="dt">double</span> b0 <span class="op">=</span> ym<span class="op">;</span></span>
+<span id="cb14-108"><a href="#cb14-108" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> j <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> j <span class="op">&lt;</span> p<span class="op">;</span> <span class="op">++</span>j<span class="op">)</span> b0 <span class="op">-=</span> xm<span class="op">[</span>j<span class="op">]</span> <span class="op">*</span> bc<span class="op">[</span>j<span class="op">];</span></span>
+<span id="cb14-109"><a href="#cb14-109" aria-hidden="true" tabindex="-1"></a>    printf<span class="op">(</span><span class="st">"</span><span class="sc">%.12g</span><span class="st">"</span><span class="op">,</span> b0<span class="op">);</span></span>
+<span id="cb14-110"><a href="#cb14-110" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> j <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> j <span class="op">&lt;</span> p<span class="op">;</span> <span class="op">++</span>j<span class="op">)</span> printf<span class="op">(</span><span class="st">" </span><span class="sc">%.12g</span><span class="st">"</span><span class="op">,</span> bc<span class="op">[</span>j<span class="op">]);</span></span>
+<span id="cb14-111"><a href="#cb14-111" aria-hidden="true" tabindex="-1"></a>    printf<span class="op">(</span><span class="st">"</span><span class="sc">\n%.12g\n</span><span class="st">"</span><span class="op">,</span> rss<span class="op">);</span>                                  <span class="co">// 增广 OLS 的残差平方和 = 岭回归的目标函数值</span></span>
+<span id="cb14-112"><a href="#cb14-112" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb14-113"><a href="#cb14-113" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</div>
+<p>把第 3 节的 6 行数据喂给 C++（<span class="math inline">\lambda=1</span>）。三行依次是：增广数据 + Householder QR 的截距和系数；中心化 + 公式的截距和系数；增广 OLS 的残差平方和：</p>
+<div id="dd24a80e" class="cell" data-execution_count="13">
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb15"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a>exe <span class="op">=</span> cpprun.compile_cpp(<span class="st">"code/ridge.cpp"</span>)</span>
+<span id="cb15-2"><a href="#cb15-2" aria-hidden="true" tabindex="-1"></a>inp <span class="op">=</span> <span class="ss">f"6 2 </span><span class="sc">{</span>LAM<span class="sc">}</span><span class="ch">\n</span><span class="ss">"</span> <span class="op">+</span> <span class="st">"</span><span class="ch">\n</span><span class="st">"</span>.join(<span class="ss">f"</span><span class="sc">{</span>X0[i, <span class="dv">0</span>]<span class="sc">}</span><span class="ss"> </span><span class="sc">{</span>X0[i, <span class="dv">1</span>]<span class="sc">}</span><span class="ss"> </span><span class="sc">{</span>y0[i]<span class="sc">}</span><span class="ss">"</span> <span class="cf">for</span> i <span class="kw">in</span> <span class="bu">range</span>(<span class="dv">6</span>)) <span class="op">+</span> <span class="st">"</span><span class="ch">\n</span><span class="st">"</span></span>
+<span id="cb15-3"><a href="#cb15-3" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(cpprun.run(exe, inp))</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="cell-output cell-output-stdout">
+<pre><code>0.109291876741 1.00283450866 0.949990920244
+0.109291876741 1.00283450866 0.949990920244
+2.23749117556
+</code></pre>
+</div>
+</div>
+<p>和 3.4 节的表一致。</p>
+</section>
+<section id="考场上最简洁的写法" class="level2">
+<h2 class="anchored" data-anchor-id="考场上最简洁的写法">11 考场上最简洁的写法</h2>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb17"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb17-1"><a href="#cb17-1" aria-hidden="true" tabindex="-1"></a><span class="im">import</span> numpy <span class="im">as</span> np</span>
+<span id="cb17-2"><a href="#cb17-2" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> ridge_via_ols(X, y, lam):</span>
+<span id="cb17-3"><a href="#cb17-3" aria-hidden="true" tabindex="-1"></a>    Xc, yc <span class="op">=</span> X <span class="op">-</span> X.mean(<span class="dv">0</span>), y <span class="op">-</span> y.mean()                      <span class="co"># 中心化，截距不罚</span></span>
+<span id="cb17-4"><a href="#cb17-4" aria-hidden="true" tabindex="-1"></a>    p <span class="op">=</span> X.shape[<span class="dv">1</span>]</span>
+<span id="cb17-5"><a href="#cb17-5" aria-hidden="true" tabindex="-1"></a>    Xa <span class="op">=</span> np.vstack([Xc, np.sqrt(lam) <span class="op">*</span> np.eye(p)])            <span class="co"># 加 p 行假观测</span></span>
+<span id="cb17-6"><a href="#cb17-6" aria-hidden="true" tabindex="-1"></a>    ya <span class="op">=</span> np.concatenate([yc, np.zeros(p)])</span>
+<span id="cb17-7"><a href="#cb17-7" aria-hidden="true" tabindex="-1"></a>    b <span class="op">=</span> np.linalg.lstsq(Xa, ya, rcond<span class="op">=</span><span class="va">None</span>)[<span class="dv">0</span>]                <span class="co"># 任何 OLS 求解器</span></span>
+<span id="cb17-8"><a href="#cb17-8" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> y.mean() <span class="op">-</span> X.mean(<span class="dv">0</span>) <span class="op">@</span> b, b                        <span class="co"># 截距、系数</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb18"><pre class="sourceCode cpp code-with-copy"><code class="sourceCode cpp"><span id="cb18-1"><a href="#cb18-1" aria-hidden="true" tabindex="-1"></a><span class="co">// 增广：A 是 (n+p)×p，前 n 行是中心化后的 X，后 p 行是 √λ·I；b 前 n 个是中心化后的 y，后 p 个是 0</span></span>
+<span id="cb18-2"><a href="#cb18-2" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> j <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> j <span class="op">&lt;</span> p<span class="op">;</span> <span class="op">++</span>j<span class="op">)</span> A<span class="op">[</span>n <span class="op">+</span> j<span class="op">][</span>j<span class="op">]</span> <span class="op">=</span> sqrt<span class="op">(</span>lam<span class="op">);</span></span>
+<span id="cb18-3"><a href="#cb18-3" aria-hidden="true" tabindex="-1"></a>Vec beta <span class="op">=</span> qr_solve<span class="op">(</span>A<span class="op">,</span> b<span class="op">,</span> <span class="op">&amp;</span>rss<span class="op">);</span>   <span class="co">// 任何最小二乘求解器</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</section>
+<section id="面试怎么答" class="level2">
+<h2 class="anchored" data-anchor-id="面试怎么答">12 面试怎么答</h2>
+<p><strong>中文版：</strong> 把 <span class="math inline">X</span> 下面拼上 <span class="math inline">p</span> 行 <span class="math inline">\sqrt\lambda I</span>，<span class="math inline">y</span> 下面拼上 <span class="math inline">p</span> 个 0，对增广后的数据做普通最小二乘就是岭回归。理由有两种说法：一是目标函数，增广数据的残差平方和等于 <span class="math inline">\|y-X\beta\|^2+\lambda\|\beta\|^2</span>，因为新加的每一行的残差是 <span class="math inline">-\sqrt\lambda\beta_j</span>；二是正规方程，<span class="math inline">\tilde X^\top\tilde X=X^\top X+\lambda I</span>，<span class="math inline">\tilde X^\top\tilde y=X^\top y</span>。直觉上，每一行都是一个”这个系数应该是 0”的假观测，<span class="math inline">\lambda</span> 是它的权重，等价于贝叶斯的先验 <span class="math inline">\beta\sim N(0,\sigma^2/\lambda)</span>。截距不罚：先中心化，或者增广行的截距列填 0。特征要先标准化，因为惩罚对所有系数一视同仁。同一个技巧能做往先验值收缩、每个系数不同的惩罚、Tikhonov 平滑和加权最小二乘。数值上也更稳：增广矩阵列满秩，即使 <span class="math inline">p&gt;n</span> 也有唯一解；用 QR 直接解增广问题，不用先算 <span class="math inline">X^\top X</span>（那会把条件数平方），在 <span class="math inline">\lambda</span> 很小、特征接近共线时精度高得多。</p>
+<p><strong>English version:</strong> “Stack <span class="math inline">\sqrt\lambda I_p</span> under <span class="math inline">X</span> and <span class="math inline">p</span> zeros under <span class="math inline">y</span>, then run ordinary least squares on the augmented data. Rationale: the augmented residual sum of squares is <span class="math inline">\|y-X\beta\|^2+\lambda\|\beta\|^2</span>, since each extra row contributes the residual <span class="math inline">-\sqrt\lambda\beta_j</span>; equivalently the normal equations become <span class="math inline">(X^\top X+\lambda I)\beta=X^\top y</span>. Each extra row is a pseudo-observation saying ‘this coefficient is zero’ with weight <span class="math inline">\lambda</span> — the Bayesian prior <span class="math inline">\beta\sim N(0,\sigma^2/\lambda)</span>. Don’t penalize the intercept: center first, or put zeros in the intercept column of the pseudo-rows; standardize features since the penalty is scale-dependent. The same trick handles shrinkage toward a prior mean, per-coefficient penalties, Tikhonov smoothing and weighted least squares. Numerically it’s more robust too: the augmented matrix always has full column rank, even with <span class="math inline">p&gt;n</span>, and solving it by QR avoids forming <span class="math inline">X^\top X</span>, which squares the condition number — that matters when <span class="math inline">\lambda</span> is tiny and the features are nearly collinear.”</p>
+</section>
+<section id="追问" class="level2">
+<h2 class="anchored" data-anchor-id="追问">13 追问</h2>
+<ul>
+<li><strong>为什么特征要标准化？</strong> 惩罚 <span class="math inline">\lambda\beta_j^2</span> 对每个系数一样，但系数的大小取决于特征的单位：把一个特征从”元”改成”万元”，它的系数放大一万倍，被罚得多得多。标准化后，惩罚才公平。增广做法里也可以不标准化，而是把第 <span class="math inline">j</span> 个假观测写成 <span class="math inline">\sqrt\lambda\,s_j</span>（<span class="math inline">s_j</span> 是第 <span class="math inline">j</span> 列的标准差），效果相同。</li>
+<li><strong>Lasso 能这样做吗？</strong> 不能直接做，因为 <span class="math inline">|\beta_j|</span> 不是平方。但 Zou 和 Hastie（2005）证明了<strong>弹性网</strong>（L1 + L2）可以通过增广数据变成一个 Lasso 问题：L2 那部分用同样的假观测吸收掉。</li>
+<li><strong>λ 怎么选？</strong> 交叉验证。岭回归有一个方便的性质：留一法的残差有闭式解 <span class="math inline">e_i/(1-H_{ii})</span>，<span class="math inline">H=X(X^\top X+\lambda I)^{-1}X^\top</span>，不用真的重拟合 <span class="math inline">n</span> 次。</li>
+<li><strong>为什么岭回归在金融里常用？</strong> 信号之间、资产收益之间高度相关，最小二乘或者均值-方差优化会给出极端、不稳定的权重；岭回归（或者对协方差矩阵加 <span class="math inline">\lambda I</span>）相当于对每个方向的噪声做收缩，结果更稳定。协方差矩阵的 Ledoit–Wolf 收缩也是同一个思路。</li>
+<li><strong>λ → 0 和 λ → ∞ 分别是什么？</strong> <span class="math inline">\lambda\to0</span> 时趋于最小二乘的最小范数解（<span class="math inline">p&gt;n</span> 时也是）；<span class="math inline">\lambda\to\infty</span> 时系数趋于 0（只剩截距）。</li>
+</ul>
+</section>
+<section id="面试时一分钟" class="level2">
+<h2 class="anchored" data-anchor-id="面试时一分钟">14 面试时一分钟</h2>
+<div class="oneliner">
+<p>在 <span class="math inline">X</span> 下面加 <span class="math inline">p</span> 行 <span class="math inline">\sqrt\lambda I</span>、<span class="math inline">y</span> 下面加 <span class="math inline">p</span> 个 0，做普通最小二乘就是岭回归：增广后的残差平方和是 <span class="math inline">\|y-X\beta\|^2+\|0-\sqrt\lambda\beta\|^2</span>，正好是岭回归的目标函数；正规方程也变成 <span class="math inline">(X^\top X+\lambda I)\beta=X^\top y</span>。每一行假观测说”这个系数应该是 0”，权重 <span class="math inline">\lambda</span>，相当于先验 <span class="math inline">\beta\sim N(0,\sigma^2/\lambda)</span>。截距不罚（中心化，或增广行的截距列填 0），特征先标准化。同样的技巧能往先验值收缩（假观测的 y 填 <span class="math inline">\sqrt\lambda\beta_0</span>）、给每个系数不同惩罚、做 Tikhonov 平滑。增广矩阵总是列满秩，<span class="math inline">p&gt;n</span> 也有唯一解；用 QR 直接解它，不用先算 <span class="math inline">X^\top X</span>（会把条件数平方），<span class="math inline">\lambda</span> 很小、特征共线时精度高得多。</p>
+</div>
+</section>
+<section id="参考资料" class="level2">
+<h2 class="anchored" data-anchor-id="参考资料">参考资料</h2>
+<ul>
+<li>Hastie, T., Tibshirani, R. and Friedman, J., <em>The Elements of Statistical Learning</em>, 2nd ed.&nbsp;(2009)，练习 3.12：岭回归可以用增广数据上的最小二乘得到。一份公开的解答：<a href="https://yuhangzhou88.github.io/ESL_Solution/ESL-Solution/3-Linear-Methods-for-Regression/ex3-12" class="uri">https://yuhangzhou88.github.io/ESL_Solution/ESL-Solution/3-Linear-Methods-for-Regression/ex3-12</a></li>
+<li>Hastie, T., <em>Ridge Regularization: an Essential Concept in Data Science</em>, Technometrics (2020)，第 4 节”Ridge and data augmentation”. <a href="https://arxiv.org/abs/2006.00371" class="uri">https://arxiv.org/abs/2006.00371</a></li>
+<li>Hoerl, A. E. and Kennard, R. W., <em>Ridge Regression: Biased Estimation for Nonorthogonal Problems</em>, Technometrics 12(1) (1970).</li>
+<li>Zou, H. and Hastie, T., <em>Regularization and variable selection via the elastic net</em>, JRSS B 67(2) (2005)（用增广数据把弹性网化成 Lasso）.</li>
+<li>Theil, H. and Goldberger, A. S., <em>On Pure and Mixed Statistical Estimation in Economics</em>, International Economic Review 2(1) (1961)（把先验信息写成额外观测的”混合估计”）.</li>
+<li>Ding, P., <em>Linear Model and Extensions</em> (2024)，第 14 章习题 14.4”Ridge as OLS with augmented data”. <a href="https://arxiv.org/abs/2401.00649" class="uri">https://arxiv.org/abs/2401.00649</a></li>
+<li>Golub, G. H. and Van Loan, C. F., <em>Matrix Computations</em>, 4th ed.&nbsp;(2013)（QR 分解、条件数和最小二乘的数值稳定性）.</li>
+</ul>
+
+
+</section>
+
+</main> <!-- /main -->
+<script>
+/* 访问提醒：有人打开本站页面时，通过 Bark 推送到手机。
+   - 只在 bj1307.github.io 上运行（本地预览不推送）。
+   - 自己的设备打开一次任意页面并在网址后加 ?notrack ，这台设备以后不再推送；加 ?track 恢复。
+   - 同一次浏览里刷新同一页不重复推送；爬虫和自动化浏览器不推送。
+   - 大致位置和网络来自公开的 IP 查询服务（ipapi.co，失败时用 ipwho.is）。 */
+(function () {
+  try {
+    var host = location.hostname;
+    if (!/\.github\.io$/.test(host)) return;
+    var ls = window.localStorage, ss = window.sessionStorage;
+    var q = location.search;
+    if (/[?&]notrack\b/.test(q)) { ls.setItem("nt_off", "1"); return; }
+    if (/[?&]track\b/.test(q)) { ls.removeItem("nt_off"); }
+    if (ls.getItem("nt_off") === "1") return;
+    var ua = navigator.userAgent || "";
+    if (navigator.webdriver || /bot|crawl|spider|slurp|headless|lighthouse|preview|facebookexternalhit|inspectiontool|python|curl|wget/i.test(ua)) return;
+    var seenKey = "nt_seen:" + location.pathname;
+    if (ss.getItem(seenKey)) return;
+    ss.setItem(seenKey, "1");
+
+    var K = ["aAEyh9RT", "KBCptRz", "is2gDf3"].join("");          // Bark 设备 key
+
+    // 访客编号、第几次来、这次看到第几页
+    var vid = ls.getItem("nt_vid");
+    if (!vid) { vid = Math.random().toString(16).slice(2, 6); ls.setItem("nt_vid", vid); }
+    if (!ss.getItem("nt_session")) {
+      ss.setItem("nt_session", "1");
+      ls.setItem("nt_visits", String(Number(ls.getItem("nt_visits") || 0) + 1));
+    }
+    var visits = ls.getItem("nt_visits") || "1";
+    var pages = Number(ss.getItem("nt_pages") || 0) + 1;
+    ss.setItem("nt_pages", String(pages));
+
+    // 设备、系统、浏览器
+    var os = /iPhone/.test(ua) ? "iPhone" : /iPad/.test(ua) ? "iPad" : /Android/.test(ua) ? "Android" :
+             /Mac OS X/.test(ua) ? "Mac" : /Windows/.test(ua) ? "Windows" : /CrOS/.test(ua) ? "ChromeOS" : /Linux/.test(ua) ? "Linux" : "其他系统";
+    var br = /MicroMessenger/.test(ua) ? "微信" : /LinkedInApp/.test(ua) ? "LinkedIn App" : /Edg\//.test(ua) ? "Edge" :
+             /OPR\//.test(ua) ? "Opera" : /CriOS|Chrome\//.test(ua) ? "Chrome" : /FxiOS|Firefox\//.test(ua) ? "Firefox" :
+             /Safari\//.test(ua) ? "Safari" : "其他浏览器";
+    var tz = "", lang = navigator.language || "";
+    try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (e) {}
+
+    // 从哪来
+    var ref = document.referrer || "";
+    var from = "直接打开（书签、输入网址或聊天软件里点开）";
+    if (ref) {
+      try {
+        var r = new URL(ref);
+        from = r.hostname === host ? "站内：" + decodeURIComponent(r.pathname) : r.hostname + decodeURIComponent(r.pathname === "/" ? "" : r.pathname);
+      } catch (e) { from = ref; }
+    }
+
+    var page = (document.title || "").replace(/\s*[–-]\s*面试题笔记\s*$/, "") || location.pathname;
+
+    function timeout(ms) {
+      return new Promise(function (_, rej) { setTimeout(function () { rej(new Error("timeout")); }, ms); });
+    }
+    function getJSON(url) {
+      return Promise.race([fetch(url, { cache: "no-store" }).then(function (r) { return r.json(); }), timeout(3000)]);
+    }
+    function lookup() {
+      var cached = ss.getItem("nt_geo");
+      if (cached) return Promise.resolve(JSON.parse(cached));
+      return getJSON("https://ipapi.co/json/").then(function (j) {
+        if (!j || j.error || !j.ip) throw new Error("ipapi");
+        return { ip: j.ip, city: j.city, region: j.region, country: j.country_name, org: j.org };
+      }).catch(function () {
+        return getJSON("https://ipwho.is/").then(function (j) {
+          if (!j || j.success === false) throw new Error("ipwho");
+          var c = j.connection || {};
+          return { ip: j.ip, city: j.city, region: j.region, country: j.country, org: c.org || c.isp };
+        });
+      }).then(function (g) { ss.setItem("nt_geo", JSON.stringify(g)); return g; })
+        .catch(function () { return null; });
+    }
+
+    lookup().then(function (g) {
+      var where = g ? [g.city, g.region, g.country].filter(Boolean).join(", ") : "（IP 查询失败）";
+      var lines = [
+        "访客 #" + vid + "（第 " + visits + " 次来，这次第 " + pages + " 页）",
+        "位置：" + where,
+        "网络：" + (g && g.org ? g.org : "未知"),
+        "IP：" + (g && g.ip ? g.ip : "未知"),
+        "来源：" + from,
+        "设备：" + os + " · " + br + "；语言 " + lang + "；时区 " + tz + "；屏幕 " + screen.width + "×" + screen.height
+      ];
+      var url = "https://api.day.app/" + K + "/" + encodeURIComponent("笔记网站：" + page) + "/" +
+                encodeURIComponent(lines.join("\n")) +
+                "?group=" + encodeURIComponent("笔记网站") + "&isArchive=1&url=" + encodeURIComponent(location.href);
+      try { fetch(url, { mode: "no-cors", keepalive: true }); }
+      catch (e) { new Image().src = url; }
+    });
+  } catch (e) {}
+})();
+</script>
+<script id="quarto-html-after-body" type="application/javascript">
+  window.document.addEventListener("DOMContentLoaded", function (event) {
+    const icon = "";
+    const anchorJS = new window.AnchorJS();
+    anchorJS.options = {
+      placement: 'right',
+      icon: icon
+    };
+    anchorJS.add('.anchored');
+    const isCodeAnnotation = (el) => {
+      for (const clz of el.classList) {
+        if (clz.startsWith('code-annotation-')) {                     
+          return true;
+        }
+      }
+      return false;
+    }
+    const onCopySuccess = function(e) {
+      // button target
+      const button = e.trigger;
+      // don't keep focus
+      button.blur();
+      // flash "checked"
+      button.classList.add('code-copy-button-checked');
+      var currentTitle = button.getAttribute("title");
+      button.setAttribute("title", "已复制");
+      let tooltip;
+      if (window.bootstrap) {
+        button.setAttribute("data-bs-toggle", "tooltip");
+        button.setAttribute("data-bs-placement", "left");
+        button.setAttribute("data-bs-title", "已复制");
+        tooltip = new bootstrap.Tooltip(button, 
+          { trigger: "manual", 
+            customClass: "code-copy-button-tooltip",
+            offset: [0, -8]});
+        tooltip.show();    
+      }
+      setTimeout(function() {
+        if (tooltip) {
+          tooltip.hide();
+          button.removeAttribute("data-bs-title");
+          button.removeAttribute("data-bs-toggle");
+          button.removeAttribute("data-bs-placement");
+        }
+        button.setAttribute("title", currentTitle);
+        button.classList.remove('code-copy-button-checked');
+      }, 1000);
+      // clear code selection
+      e.clearSelection();
+    }
+    const getTextToCopy = function(trigger) {
+      const outerScaffold = trigger.parentElement.cloneNode(true);
+      const codeEl = outerScaffold.querySelector('code');
+      for (const childEl of codeEl.children) {
+        if (isCodeAnnotation(childEl)) {
+          childEl.remove();
+        }
+      }
+      return codeEl.innerText;
+    }
+    const clipboard = new window.ClipboardJS('.code-copy-button:not([data-in-quarto-modal])', {
+      text: getTextToCopy
+    });
+    clipboard.on('success', onCopySuccess);
+    if (window.document.getElementById('quarto-embedded-source-code-modal')) {
+      const clipboardModal = new window.ClipboardJS('.code-copy-button[data-in-quarto-modal]', {
+        text: getTextToCopy,
+        container: window.document.getElementById('quarto-embedded-source-code-modal')
+      });
+      clipboardModal.on('success', onCopySuccess);
+    }
+      var localhostRegex = new RegExp(/^(?:http|https):\/\/localhost\:?[0-9]*\//);
+      var mailtoRegex = new RegExp(/^mailto:/);
+        var filterRegex = new RegExp('/' + window.location.host + '/');
+      var isInternal = (href) => {
+          return filterRegex.test(href) || localhostRegex.test(href) || mailtoRegex.test(href);
+      }
+      // Inspect non-navigation links and adorn them if external
+      window.quartoDecorateExternalLinks = function (root) {
+     var links = (root || window.document).querySelectorAll('a[href]:not(.nav-link):not(.navbar-brand):not(.toc-action):not(.sidebar-link):not(.sidebar-item-toggle):not(.pagination-link):not(.no-external):not([aria-hidden]):not(.dropdown-item):not(.quarto-navigation-tool):not(.about-link)');
+      for (var i=0; i<links.length; i++) {
+        const link = links[i];
+        if (!isInternal(link.href)) {
+          // undo the damage that might have been done by quarto-nav.js in the case of
+          // links that we want to consider external
+          if (link.dataset.originalHref !== undefined) {
+            link.href = link.dataset.originalHref;
+          }
+          if (!link.classList.contains('no-external-icon')) {
+          }
+        }
+      }
+      };
+      window.quartoDecorateExternalLinks(window.document);
+    // Esc closes the popup (WCAG 1.4.13) and focus leaving both trigger and
+    // popup closes it (WCAG 2.4.11); tippy handles neither for interactive popups.
+    const hideOnEscAndFocusOut = {
+      name: 'hideOnEscAndFocusOut',
+      defaultValue: true,
+      fn(instance) {
+        const dismiss = () => {
+          // A show scheduled by the trigger delay would otherwise reopen it
+          instance.clearDelayTimeouts();
+          instance.hide();
+        };
+        const onKeyDown = (event) => {
+          if (event.key !== 'Escape') {
+            return;
+          }
+          // Keep Esc from also reaching page handlers (e.g. reveal.js overview),
+          // except an open reveal.js slide menu, which Esc should close too.
+          // The menu handles keys only when its keyboard option is on.
+          const menuHandlesEsc = window.Reveal?.getPlugin?.('menu')?.isOpen() &&
+            window.Reveal.getConfig().menu?.keyboard !== false;
+          if (!menuHandlesEsc) {
+            event.stopPropagation();
+          }
+          if (instance.popper.contains(window.document.activeElement)) {
+            // Disabled while refocusing so the focus trigger does not reopen it
+            instance.disable();
+            instance.reference.focus();
+            instance.enable();
+          }
+          dismiss();
+        };
+        const onFocusOut = (event) => {
+          const target = event.relatedTarget;
+          if (target && !instance.reference.contains(target) &&
+              !instance.popper.contains(target)) {
+            dismiss();
+          }
+        };
+        // On the trigger too: a click trigger (code-annotations: select) has no
+        // blur handling. Attached for the instance's lifetime so leaving the
+        // trigger also cancels a show still pending on the trigger delay.
+        instance.reference.addEventListener('focusout', onFocusOut);
+        return {
+          onShow() {
+            window.document.addEventListener('keydown', onKeyDown, true);
+            instance.popper.addEventListener('focusout', onFocusOut);
+          },
+          onHide() {
+            window.document.removeEventListener('keydown', onKeyDown, true);
+            instance.popper.removeEventListener('focusout', onFocusOut);
+          },
+          onDestroy() {
+            instance.reference.removeEventListener('focusout', onFocusOut);
+          },
+        };
+      },
+    };
+    function tippyHover(el, contentFn, onTriggerFn, onUntriggerFn) {
+      const config = {
+        allowHTML: true,
+        maxWidth: 500,
+        delay: 100,
+        arrow: false,
+        appendTo: function(el) {
+            return el.parentElement;
+        },
+        interactive: true,
+        interactiveBorder: 10,
+        theme: 'quarto',
+        placement: 'bottom-start',
+        plugins: [hideOnEscAndFocusOut],
+      };
+      if (contentFn) {
+        config.content = contentFn;
+      }
+      if (onTriggerFn) {
+        config.onTrigger = onTriggerFn;
+      }
+      if (onUntriggerFn) {
+        config.onUntrigger = onUntriggerFn;
+      }
+      window.tippy(el, config); 
+    }
+    const noterefs = window.document.querySelectorAll('a[role="doc-noteref"]');
+    for (var i=0; i<noterefs.length; i++) {
+      const ref = noterefs[i];
+      tippyHover(ref, function() {
+        // use id or data attribute instead here
+        let href = ref.getAttribute('data-footnote-href') || ref.getAttribute('href');
+        try { href = new URL(href).hash; } catch {}
+        const id = href.replace(/^#\/?/, "");
+        const note = window.document.getElementById(id);
+        if (note) {
+          return note.innerHTML;
+        } else {
+          return "";
+        }
+      });
+    }
+    const xrefs = window.document.querySelectorAll('a.quarto-xref');
+    const processXRef = (id, note) => {
+      // Strip column container classes
+      const stripColumnClz = (el) => {
+        el.classList.remove("page-full", "page-columns");
+        if (el.children) {
+          for (const child of el.children) {
+            stripColumnClz(child);
+          }
+        }
+      }
+      stripColumnClz(note)
+      if (id === null || id.startsWith('sec-')) {
+        // Special case sections, only their first couple elements
+        const container = document.createElement("div");
+        if (note.children && note.children.length > 2) {
+          container.appendChild(note.children[0].cloneNode(true));
+          for (let i = 1; i < note.children.length; i++) {
+            const child = note.children[i];
+            if (child.tagName === "P" && child.innerText === "") {
+              continue;
+            } else {
+              container.appendChild(child.cloneNode(true));
+              break;
+            }
+          }
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(container);
+          }
+          return container.innerHTML
+        } else {
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(note);
+          }
+          return note.innerHTML;
+        }
+      } else {
+        // Remove any anchor links if they are present
+        const anchorLink = note.querySelector('a.anchorjs-link');
+        if (anchorLink) {
+          anchorLink.remove();
+        }
+        if (window.Quarto?.typesetMath) {
+          window.Quarto.typesetMath(note);
+        }
+        if (note.classList.contains("callout")) {
+          return note.outerHTML;
+        } else {
+          return note.innerHTML;
+        }
+      }
+    }
+    for (var i=0; i<xrefs.length; i++) {
+      const xref = xrefs[i];
+      tippyHover(xref, undefined, function(instance) {
+        instance.disable();
+        let url = xref.getAttribute('href');
+        let hash = undefined; 
+        if (url.startsWith('#')) {
+          hash = url;
+        } else {
+          try { hash = new URL(url).hash; } catch {}
+        }
+        if (hash) {
+          const id = hash.replace(/^#\/?/, "");
+          const note = window.document.getElementById(id);
+          if (note !== null) {
+            try {
+              const html = processXRef(id, note.cloneNode(true));
+              instance.setContent(html);
+            } finally {
+              instance.enable();
+              instance.show();
+            }
+          } else {
+            // See if we can fetch this
+            fetch(url.split('#')[0])
+            .then(res => res.text())
+            .then(html => {
+              const parser = new DOMParser();
+              const htmlDoc = parser.parseFromString(html, "text/html");
+              const note = htmlDoc.getElementById(id);
+              if (note !== null) {
+                const html = processXRef(id, note);
+                instance.setContent(html);
+              } 
+            }).finally(() => {
+              instance.enable();
+              instance.show();
+            });
+          }
+        } else {
+          // See if we can fetch a full url (with no hash to target)
+          // This is a special case and we should probably do some content thinning / targeting
+          fetch(url)
+          .then(res => res.text())
+          .then(html => {
+            const parser = new DOMParser();
+            const htmlDoc = parser.parseFromString(html, "text/html");
+            const note = htmlDoc.querySelector('main.content');
+            if (note !== null) {
+              // This should only happen for chapter cross references
+              // (since there is no id in the URL)
+              // remove the first header
+              if (note.children.length > 0 && note.children[0].tagName === "HEADER") {
+                note.children[0].remove();
+              }
+              const html = processXRef(null, note);
+              instance.setContent(html);
+            } 
+          }).finally(() => {
+            instance.enable();
+            instance.show();
+          });
+        }
+      }, function(instance) {
+      });
+    }
+        let selectedAnnoteEl;
+        const selectorForAnnotation = ( cell, annotation) => {
+          let cellAttr = 'data-code-cell="' + cell + '"';
+          let lineAttr = 'data-code-annotation="' +  annotation + '"';
+          const selector = 'span[' + cellAttr + '][' + lineAttr + ']';
+          return selector;
+        }
+        const selectCodeLines = (annoteEl) => {
+          const doc = window.document;
+          const targetCell = annoteEl.getAttribute("data-target-cell");
+          const targetAnnotation = annoteEl.getAttribute("data-target-annotation");
+          const annoteSpan = window.document.querySelector(selectorForAnnotation(targetCell, targetAnnotation));
+          const lines = annoteSpan.getAttribute("data-code-lines").split(",");
+          const lineIds = lines.map((line) => {
+            return targetCell + "-" + line;
+          })
+          // Each band is positioned against its own containing block, which is
+          // not the offsetParent of the lines, so place it from client rects.
+          const placeBand = (band, firstEl, lastEl, codeBlock) => {
+            const container = band.offsetParent;
+            if (container === null) {
+              return;
+            }
+            const containerRect = container.getBoundingClientRect();
+            // Reveal.js scales slides with a transform, so convert client
+            // pixels back to the CSS pixels of the container.
+            const scale = containerRect.height / container.offsetHeight || 1;
+            const firstRect = firstEl.getBoundingClientRect();
+            const lastRect = lastEl.getBoundingClientRect();
+            const top = (firstRect.top - containerRect.top) / scale - container.clientTop + container.scrollTop;
+            const height = (lastRect.bottom - firstRect.top) / scale;
+            band.style.top = top - 2 + "px";
+            band.style.height = height + 4 + "px";
+            if (codeBlock) {
+              // Without the copy button wrapper, the containing block is wider
+              // than the code block, so span the code block explicitly.
+              const blockRect = codeBlock.getBoundingClientRect();
+              band.style.left = (blockRect.left - containerRect.left) / scale - container.clientLeft + container.scrollLeft + "px";
+              band.style.width = blockRect.width / scale + "px";
+            }
+          };
+          if (lineIds.length > 0) {
+            const el = window.document.getElementById(lineIds[0]);
+            const lastEl = window.document.getElementById(lineIds[lineIds.length - 1]);
+            const parent = el.parentElement.parentElement;
+            // cook up a div (if necessary) and position it
+            let div = window.document.getElementById("code-annotation-line-highlight");
+            if (div === null) {
+              div = window.document.createElement("div");
+              div.setAttribute("id", "code-annotation-line-highlight");
+              div.style.position = 'absolute';
+              parent.appendChild(div);
+            }
+            placeBand(div, el, lastEl, parent.closest("div.sourceCode") || parent);
+            let gutterDiv = window.document.getElementById("code-annotation-line-highlight-gutter");
+            if (gutterDiv === null) {
+              gutterDiv = window.document.createElement("div");
+              gutterDiv.setAttribute("id", "code-annotation-line-highlight-gutter");
+              gutterDiv.style.position = 'absolute';
+              const codeCell = window.document.getElementById(targetCell);
+              const gutter = codeCell.querySelector('.code-annotation-gutter');
+              gutter.appendChild(gutterDiv);
+            }
+            placeBand(gutterDiv, el, lastEl);
+            selectedAnnoteEl = annoteEl;
+          }
+        };
+        const unselectCodeLines = () => {
+          const elementsIds = ["code-annotation-line-highlight", "code-annotation-line-highlight-gutter"];
+          elementsIds.forEach((elId) => {
+            const div = window.document.getElementById(elId);
+            if (div) {
+              div.remove();
+            }
+          });
+          selectedAnnoteEl = undefined;
+        };
+          // Handle positioning of the toggle
+      window.addEventListener(
+        "resize",
+        throttle(() => {
+          elRect = undefined;
+          if (selectedAnnoteEl) {
+            selectCodeLines(selectedAnnoteEl);
+          }
+        }, 10)
+      );
+      function throttle(fn, ms) {
+      let throttle = false;
+      let timer;
+        return (...args) => {
+          if(!throttle) { // first call gets through
+              fn.apply(this, args);
+              throttle = true;
+          } else { // all the others get throttled
+              if(timer) clearTimeout(timer); // cancel #2
+              timer = setTimeout(() => {
+                fn.apply(this, args);
+                timer = throttle = false;
+              }, ms);
+          }
+        };
+      }
+        // Attach click handler to the DT
+        const annoteDls = window.document.querySelectorAll('dt[data-target-cell]');
+        for (const annoteDlNode of annoteDls) {
+          annoteDlNode.addEventListener('click', (event) => {
+            const clickedEl = event.target;
+            if (clickedEl !== selectedAnnoteEl) {
+              unselectCodeLines();
+              const activeEl = window.document.querySelector('dt[data-target-cell].code-annotation-active');
+              if (activeEl) {
+                activeEl.classList.remove('code-annotation-active');
+              }
+              selectCodeLines(clickedEl);
+              clickedEl.classList.add('code-annotation-active');
+            } else {
+              // Unselect the line
+              unselectCodeLines();
+              clickedEl.classList.remove('code-annotation-active');
+            }
+          });
+        }
+    const findCites = (el) => {
+      const parentEl = el.parentElement;
+      if (parentEl) {
+        const cites = parentEl.dataset.cites;
+        if (cites) {
+          return {
+            el,
+            cites: cites.split(' ')
+          };
+        } else {
+          return findCites(el.parentElement)
+        }
+      } else {
+        return undefined;
+      }
+    };
+    var bibliorefs = window.document.querySelectorAll('a[role="doc-biblioref"]');
+    for (var i=0; i<bibliorefs.length; i++) {
+      const ref = bibliorefs[i];
+      const citeInfo = findCites(ref);
+      if (citeInfo) {
+        tippyHover(citeInfo.el, function() {
+          var popup = window.document.createElement('div');
+          citeInfo.cites.forEach(function(cite) {
+            var citeDiv = window.document.createElement('div');
+            citeDiv.classList.add('hanging-indent');
+            citeDiv.classList.add('csl-entry');
+            var biblioDiv = window.document.getElementById('ref-' + cite);
+            if (biblioDiv) {
+              citeDiv.innerHTML = biblioDiv.innerHTML;
+            }
+            popup.appendChild(citeDiv);
+          });
+          return popup.innerHTML;
+        });
+      }
+    }
+  });
+  </script>
+  <script type="application/javascript">
+  window.quartoScrollableRegionsLabels = {"code":"可滚动的代码","output":"可滚动的输出"};
+  </script>
+<nav class="page-navigation" aria-label="页面">
+  <div class="nav-page nav-page-previous">
+      <a href="../../problems/pvalue-sample-size/index.html" class="pagination-link" aria-label="26 · 同样的 p 值、不同的样本量">
+        <i class="bi bi-arrow-left-short"></i> <span class="nav-page-text">26 · 同样的 p 值、不同的样本量</span>
+      </a>          
+  </div>
+  <div class="nav-page nav-page-next">
+      <a href="../../problems/car-groups/index.html" class="pagination-link" aria-label="28 · 单车道车队数 H_n">
+        <span class="nav-page-text">28 · 单车道车队数 H_n</span> <i class="bi bi-arrow-right-short"></i>
+      </a>
+  </div>
+</nav>
+</div> <!-- /content -->
+
+
+
+
+<script src="../../site_libs/quarto-html/zenscroll-min.js"></script>
+</body></html>

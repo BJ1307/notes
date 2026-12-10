@@ -1,0 +1,347 @@
+---
+title: "在 500 只股票上验证一个日频收益预测信号，需要多少数据"
+subtitle: "把问题变成一个检验力（power）计算：需要的天数 ≈ ((门槛 + z_β)·sd(IC)/IC)²。一步一步算出每个量，看清楚什么让需要的数据变多（信号弱、没中性化、持有期重叠、试过很多版本），再加上统计之外的要求；Python 和 C++ 逐行注释"
+categories: [Headlands, on-site]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+from scipy.stats import norm
+import plotstyle as ps
+import nb
+import cpprun
+import power as P
+N = 500
+D = P.simulate_panel(N=N, T=3000, seed=1)
+IC = P.daily_ic(D["signal"], D["ret"])
+MU, SD = IC.mean(), IC.std(ddof=1)
+yrs = lambda d: f"{d / 252:.1f} 年"
+```
+
+## 0 题目
+
+How much data is needed to validate a daily return predictor across 500 equities? 一个预测股票第二天收益的信号，在 500 只股票上，要多少数据才能确认它有用？
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## "多少数据"取决于信号有多强、噪声有多大、你要多大的把握
+1. **每天其实是一次"截面实验"**：今天 500 只股票，按信号排序，看明天谁涨得多。这一天的结果浓缩成一个数：信号和明天收益的相关系数 IC。好的日频信号，IC 也只有 0.01 到 0.03。
+2. **一天的 IC 噪声有多大**：500 只股票互相独立时，一天 IC 的标准差大约是 $1/\sqrt{500}\approx0.045$，比信号本身大一倍以上。所以要靠很多天平均：$T$ 天平均以后标准差变成 $0.045/\sqrt T$。
+3. **需要的天数**：要让平均 IC 比它的标准误大 $c$ 倍（$c$ 是门槛，比如 2 或 3），需要 $T\approx(c\cdot\mathrm{sd}/\mathrm{IC})^2$。想有 80% 的把握做到，把 $c$ 换成 $c+0.84$。IC = 0.02、sd = 0.045 时：刚好达到 $t=2$ 要 20 天左右，80% 把握达到 $t=3$ 要 75 天左右。
+4. **但实际要多得多**，原因有四个：信号带着行业、市场的倾斜（sd 变大）；持有期是多天（每天的 IC 相关，有效样本变少）；你试过很多版本（门槛要提高）；最重要的是要验证的不是"IC 不为 0"，而是"扣掉成本后能赚钱，而且在不同市场环境里都成立"。这要求以**年**计的数据。
+:::
+
+## 2 工具箱：用到的统计，从零讲起
+
+### 2.1 均值的标准误和 t 值
+
+$T$ 个独立观测 $x_1,\dots,x_T$，均值 $\bar x$，标准差 $s$。均值的标准误是 $s/\sqrt T$：独立的随机误差平均以后互相抵消，方差除以 $T$，标准差除以 $\sqrt T$。$t=\bar x/(s/\sqrt T)$ 衡量"均值离 0 有几个标准误"。例：$\bar x=0.02$，$s=0.05$，$T=100$：标准误 0.005，$t=4$。
+
+### 2.2 IC（信息系数）
+
+某一天，$N$ 只股票的信号 $s_i$ 和第二天收益 $r_i$ 的相关系数：
+
+$$
+\mathrm{IC}_t=\frac{\sum_i(s_i-\bar s)(r_i-\bar r)}{\sqrt{\sum_i(s_i-\bar s)^2\sum_i(r_i-\bar r)^2}}.
+$$
+
+例：3 只股票，信号 $(1,0,-1)$，第二天收益 $(+0.5\%,-0.2\%,-0.1\%)$，IC ≈ 0.69。用排名代替原始值就是 rank IC，对极端值更稳。
+
+### 2.3 为什么一天 IC 的标准差约等于 $1/\sqrt N$
+
+把信号和收益都标准化（截面均值 0、方差 1），IC 就是 $\frac1N\sum_i s_ir_i$。如果信号没用、各股票互相独立，每一项 $s_ir_i$ 均值 0、方差 1，$N$ 项平均后方差 $1/N$，标准差 $1/\sqrt N$。$N=500$ 时是 0.045。股票之间有相关时（同一行业一起涨跌），相当于独立的样本没有 $N$ 个那么多，标准差变大，可以写成 $1/\sqrt{N_\text{eff}}$，$N_\text{eff}$ 叫**有效广度**。
+
+### 2.4 检验力和需要的样本量
+
+**第一类错误**：信号没用却判成有用，概率控制在 $\alpha$（比如 5%，对应门槛 $c=1.96$）。**检验力**：信号真有用时判对的概率，通常要求 80%。
+
+$T$ 天后 $t\approx\dfrac{\mathrm{IC}}{\mathrm{sd}}\sqrt T+Z$，$Z$ 是标准正态噪声。要 $P(t>c)=1-\beta$，需要 $\dfrac{\mathrm{IC}}{\mathrm{sd}}\sqrt T-c=z_{1-\beta}$，即
+
+$$
+T=\Big(\frac{(c+z_{1-\beta})\,\mathrm{sd}}{\mathrm{IC}}\Big)^2,\qquad z_{0.8}=0.84 .
+$$
+
+只要求"期望的 $t$ 等于 $c$"（$\beta=0.5$，一半把握）时去掉 $z_{1-\beta}$。注意：**信号强度减半，需要的数据变成 4 倍**。
+
+### 2.5 Sharpe 和 t 值
+
+一个策略每天盈亏的均值 $\mu$、标准差 $\sigma$，年化 Sharpe $\mathrm{SR}=\frac{\mu}{\sigma}\sqrt{252}$。$Y$ 年、$252Y$ 天的 t 值是 $\frac{\mu}{\sigma}\sqrt{252Y}=\mathrm{SR}\sqrt Y$。所以 Sharpe 为 1 的策略，要 4 年 $t$ 才到 2。
+
+### 2.6 因子、倾斜和中性化
+
+股票收益 = β × 市场 + 行业因子 + 个股部分。如果信号**长期**偏向某些行业或高 β 股票（"倾斜"），那么市场或行业哪天大涨大跌，IC 就跟着大起大落，和信号的真本事无关。**中性化**：每天把信号在行业内部去均值，再对 β 做回归取残差，去掉这些倾斜。
+
+### 2.7 自相关和 Newey-West
+
+预测 5 天收益、每天都算一次 IC 时，相邻几天的 IC 用了重叠的收益，互相相关。这时 $T$ 个 IC 不是 $T$ 个独立样本，普通 t 值会偏大。Newey-West 用"长期方差" $\gamma_0+2\sum_{k\le L}(1-\frac{k}{L+1})\gamma_k$（$\gamma_k$ 是滞后 $k$ 的自协方差）代替普通方差。
+
+### 2.8 多重检验
+
+试了 $K$ 个版本、挑最好的一个，即使都没用，最好的那个 $t$ 也会很大。最简单的修正（Bonferroni）是把显著性水平除以 $K$：$K=10$ 时门槛从 1.96 升到 2.81，$K=100$ 时 3.48。Harvey、Liu、Zhu（2016）据此建议新因子的 $t$ 至少要超过 3。
+
+## 3 一步一步：在模拟面板上算
+
+::: {.callout-note}
+模拟 `{python} N` 只股票、`{python} f"{len(IC):,}"` 天。每只股票的收益 = β × 市场 + 10 个行业因子之一 + 个股噪声（日波动 2%）+ 信号带来的一点点收益（目标 IC 0.02）。信号每天更新。因为知道真相，可以直接检验每个公式。
+:::
+
+### 3.1 数据长什么样
+
+```{python}
+#| output: asis
+nb.table(["天", "股票", "行业", "β", "信号（前一天收盘已知）", "当天收益"],
+         [[t, i, int(D["ind"][i]), f"{D['beta'][i]:.2f}", f"{D['signal'][t, i]:+.3f}", f"{D['ret'][t, i]:+.4f}"] for t in range(2) for i in range(4)])
+```
+
+### 3.2 第 0 天的 IC
+
+```{python}
+s0, r0 = D["signal"][0], D["ret"][0]
+print(f"500 对 (信号, 收益) 的相关系数 = {np.corrcoef(s0, r0)[0, 1]:+.4f}（第 0 天）")
+print(f"前 10 天的 IC：{np.round(IC[:10], 3)}")
+```
+
+一天的 IC 正负跳来跳去，单看一天什么也说明不了。
+
+### 3.3 IC 序列：均值、噪声、累计 t 值
+
+```{python}
+#| output: asis
+nb.table(["量", "数值"], [["全部天数的平均 IC", f"{MU:.4f}"], ["每天 IC 的标准差", f"{SD:.4f}"], ["1/√500", f"{1 / np.sqrt(500):.4f}"],
+                          ["有效广度 N_eff = 1/sd²", f"{1 / SD ** 2:.0f}"], ["相邻两天 IC 的相关系数", f"{np.corrcoef(IC[1:], IC[:-1])[0, 1]:+.3f}"]], ["l", "r"])
+```
+
+平均 IC 略低于 0.02：共同因子让截面上的收益更分散，摊薄了一点相关系数。每天 IC 的标准差和 $1/\sqrt{500}$ 几乎一样，说明这个信号是"干净"的（没有倾斜），相邻两天也几乎不相关。
+
+```{python}
+#| label: fig-tpaths
+#| fig-cap: "模拟数据：20 次独立的模拟里，累计 t 值随天数的变化。虚线是 t = 2 和 t = 3；黑线是期望值 IC·√T/sd。"
+fig, ax = ps.small((6.4, 3.2))
+Tmax = 500
+first = []
+for k in range(20):
+    x = P.daily_ic(*[P.simulate_panel(N=N, T=Tmax, seed=200 + k)[key] for key in ("signal", "ret")])
+    tt = np.cumsum(x) / (np.arange(1, Tmax + 1) ** 0.5) / SD
+    ax.plot(np.arange(1, Tmax + 1), tt, color=ps.BLUE, lw=0.8, alpha=0.5)
+    above = np.flatnonzero(tt[10:] > 3)
+    first.append(10 + above[0] + 1 if len(above) else np.nan)
+ax.plot(np.arange(1, Tmax + 1), MU * np.sqrt(np.arange(1, Tmax + 1)) / SD, color=ps.TEXT, lw=2)
+for c in (2, 3):
+    ax.axhline(c, color=ps.ORANGE, lw=1, ls="--")
+ax.set_xlabel("天数 T"); ax.set_ylabel("累计 t 值")
+plt.show()
+print(f"20 条路径第一次超过 t = 3（从第 11 天起算）的天数：最快 {np.nanmin(first):.0f} 天，中位数 {np.nanmedian(first):.0f} 天，最慢 {np.nanmax(first):.0f} 天；公式里期望 t 等于 3 的天数是 {(3 * SD / MU) ** 2:.0f} 天。")
+```
+
+期望的 t 值按 $\sqrt T$ 增长，但每一条实际路径的波动很大，第一次越过 3 的时间可以差好几倍。这就是"需要多少天"必须用概率（检验力）来回答的原因。
+
+### 3.4 检验力曲线：公式 vs 模拟
+
+```{python}
+#| label: fig-power
+#| fig-cap: "T 天以后 t 值超过 1.96（实线）的概率。点是 4000 次模拟（每天的 IC 按正态分布抽，均值和标准差取上面测出的值）。"
+rng = np.random.default_rng(9)
+Ts = np.arange(5, 401)
+fig, ax = ps.small((6.4, 3.2))
+for ic, col in [(0.01, ps.BLUE), (0.02, ps.ORANGE), (0.03, ps.AQUA)]:
+    ax.plot(Ts, P.power_curve(ic, SD, Ts), color=col, lw=2, label=f"IC = {ic}")
+    pts = [20, 60, 120, 200, 300, 400]
+    ax.plot(pts, [np.mean([P.t_stat(rng.normal(ic, SD, T)) > 1.96 for _ in range(4000)]) for T in pts], "o", color=col, ms=5)
+ax.axhline(0.8, color=ps.EDGE, lw=1, ls="--")
+ax.set_xlabel("天数 T"); ax.set_ylabel("检验力"); ax.set_ylim(0, 1.02); ax.legend(fontsize=8.5)
+plt.show()
+```
+
+公式和模拟吻合。为什么可以只模拟 IC 序列：3.3 节已经看到，这个面板里每天的 IC 近似独立、标准差稳定。
+
+### 3.5 信号带着倾斜：噪声变大，中性化之后恢复
+
+```{python}
+#| output: asis
+rows = []
+for name, it, bt in [("干净的信号", 0, 0), ("带行业倾斜（0.4）", 0.4, 0), ("带 β 倾斜（0.4）", 0, 0.4), ("行业和 β 都倾斜（各 0.4）", 0.4, 0.4)]:
+    Dk = P.simulate_panel(N=N, T=2000, seed=11, ind_tilt=it, beta_tilt=bt)
+    raw = P.daily_ic(Dk["signal"], Dk["ret"])
+    neu = P.daily_ic(P.neutralize_beta(P.neutralize(Dk["signal"], Dk["ind"]), Dk["beta"]), Dk["ret"])
+    for lab, x in (("原始", raw), ("中性化后", neu)):
+        rows.append([name, lab, f"{x.mean():.4f}", f"{x.std(ddof=1):.4f}", f"{1 / x.std(ddof=1) ** 2:.0f}", f"{P.required_days(x.mean(), x.std(ddof=1), 3.0, 0.8):.0f}"])
+nb.table(["信号", "", "平均 IC", "IC 标准差", "有效广度", "80% 把握 t > 3 需要的天数"], rows, ["l", "l", "r", "r", "r", "r"])
+```
+
+倾斜主要让 IC 的标准差变大（两个倾斜都有时接近翻倍），需要的天数随标准差的平方增长，变成原来的 4 倍左右；平均 IC 的变化在噪声范围以内。中性化以后标准差回到 $1/\sqrt{500}$ 附近。**实际做法：先中性化，再评估**；否则评估的是"信号 + 行业和市场择时"的混合物。
+
+### 3.6 需要多少天：汇总表
+
+用干净信号的 sd = `{python} f"{SD:.4f}"`，以及一个更现实的、带倾斜信号的 sd = 0.08：
+
+```{python}
+#| output: asis
+rows = []
+for ic in [0.01, 0.02, 0.03, 0.05]:
+    for sd in [SD, 0.08]:
+        d1, d2, d3 = (P.required_days(ic, sd), P.required_days(ic, sd, 1.96, 0.8), P.required_days(ic, sd, 3.0, 0.8))
+        rows.append([ic, f"{sd:.3f}", f"{d1:.0f}（{yrs(d1)}）", f"{d2:.0f}（{yrs(d2)}）", f"{d3:.0f}（{yrs(d3)}）"])
+nb.table(["IC", "sd(IC)", "期望 t = 1.96", "80% 把握 t > 1.96", "80% 把握 t > 3"], rows)
+```
+
+**只看"IC 是否显著不为 0"**，一个 IC = 0.02 的干净信号，几个月就够了。IC = 0.01、带倾斜的信号，要将近 4 年才有 80% 把握过 $t>3$。
+
+### 3.7 从 IC 到钱：Sharpe 和需要的年数
+
+基本定律：日 Sharpe ≈ IC × $\sqrt{N_\text{eff}}$。在模拟里直接做一个多空组合（按信号排名的权重），看实际的 Sharpe：
+
+```{python}
+#| output: asis
+s = D["signal"] - D["signal"].mean(1, keepdims=True)
+w = s / np.abs(s).sum(1, keepdims=True)
+pnl = (w * D["ret"]).sum(1)
+sr_sim = pnl.mean() / pnl.std() * np.sqrt(252)
+print(f"模拟组合（不含成本）的年化 Sharpe = {sr_sim:.2f}；基本定律 IC·√N·√252 = {P.sharpe_from_ic(MU, 1 / SD ** 2):.2f}。\n")
+```
+
+不含成本时 Sharpe 很高，所以"IC 显著"很快就能证明。可是日频信号每天换手很大，**扣掉成本以后的 Sharpe 通常只剩 1 到 2**，而真正要验证的是扣成本后的利润：
+
+```{python}
+#| output: asis
+rows = []
+for sr in [0.5, 1.0, 2.0, 3.0]:
+    srd = sr / np.sqrt(252)
+    rows.append([sr, f"{P.years_for_sharpe(sr):.1f}", f"{P.years_for_sharpe(sr, 1.96, 0.8):.1f}", f"{P.years_for_sharpe(sr, 3.0, 0.8):.1f}",
+                 f"{P.min_track_record(srd, 0, 0, 3, 0.05) / 252:.1f}", f"{P.min_track_record(srd, 0, -1, 8, 0.05) / 252:.1f}"])
+nb.table(["年化 Sharpe（扣成本后）", "期望 t = 1.96（年）", "80% 把握 t > 1.96", "80% 把握 t > 3", "最短记录长度：正态（年）", "最短记录长度：偏度 −1、峰度 8"], rows)
+```
+
+最后两列是 Bailey 和 López de Prado 的"最短记录长度"（单侧 95%，日数据）：负偏、厚尾的收益需要更长。Sharpe 为 1 的策略，要大约 4 年才能在 5% 水平上和 0 区分开，要 8 年才有 80% 把握。
+
+### 3.8 持有期多天：重叠让有效样本变少
+
+信号变化慢（自相关 0.9）、预测的是之后 5 天的收益、每天都算一次 IC：
+
+```{python}
+#| output: asis
+Dp = P.simulate_panel(N=N, T=3000, seed=1, persist=0.9)
+r5 = np.array([Dp["ret"][t:t + 5].sum(0) for t in range(2996)])
+ic5 = P.daily_ic(Dp["signal"][:2996], r5)
+ac = [np.corrcoef(ic5[k:], ic5[:-k])[0, 1] for k in range(1, 7)]
+nb.table(["滞后（天）", *range(1, 7)], [["IC 的自相关", *[f"{v:+.2f}" for v in ac]]])
+fp = [0, 0]
+for k in range(150):
+    Dz = P.simulate_panel(N=150, T=250, ic=0.0, persist=0.9, seed=500 + k)
+    rz = np.array([Dz["ret"][t:t + 5].sum(0) for t in range(246)])
+    x = P.daily_ic(Dz["signal"][:246], rz)
+    fp[0] += abs(P.t_stat(x)) > 1.96; fp[1] += abs(P.newey_west_t(x, 4)) > 1.96
+print(f"信号完全没用时（150 次模拟，每次 246 天）：普通 t 值有 {fp[0] / 150:.0%} 的次数 > 1.96，Newey-West（滞后 4）有 {fp[1] / 150:.0%}。应该是 5%。")
+```
+
+自相关一直延续到第 4 天（5 天收益重叠 4 天）。普通 t 值把 246 个高度相关的数当成 246 个独立样本，"显著"的频率是应有水平的好几倍。Newey-West 好很多但在短样本里仍偏高；更稳的办法是只用不重叠的样本（每 5 天算一次），或者直接评估组合每天的盈亏。
+
+### 3.9 试过很多版本
+
+```{python}
+#| output: asis
+rows = []
+for K in [1, 10, 100, 1000]:
+    c = norm.isf(0.025 / K)
+    rows.append([K, f"{c:.2f}", f"{P.required_days(0.02, 0.08, c, 0.8):.0f}", f"{P.years_for_sharpe(1.0, c, 0.8):.1f}"])
+nb.table(["试过的版本数 K", "Bonferroni 门槛（双侧 5%）", "IC 0.02、sd 0.08，80% 把握需要的天数", "Sharpe 1，80% 把握需要的年数"], rows)
+```
+
+试过 100 个版本，门槛从 1.96 升到 3.48，需要的数据变成原来的 2.4 倍。Bailey 和 López de Prado 的"压缩 Sharpe"（deflated Sharpe ratio）用的是同一个思路：根据试过的次数，算出纯靠运气最好能有多高的 Sharpe，再看实际的 Sharpe 是否明显超过它。
+
+## 4 统计之外：数据还要满足什么
+
+- **跨越不同的市场环境**：牛市、熊市、高波动、低波动、利率上升期。一个在 2 年低波动牛市里验证的信号，可能只是在押某种风格。所以即使 $t$ 早就过了门槛，通常也要求 3 到 5 年以上的历史。
+- **留出样本**：最后 1 到 2 年完全不碰，所有选择定下来以后只在上面算一次。之后再加一段**模拟盘或小资金实盘**，检验成本、延迟和数据的实时可得性。
+- **数据当时能拿到**：财报的公布日期、指数成分的历史变化（幸存者偏差）、价格的复权，都要用当时的版本。
+- **衰减**：信号的效果会随时间变弱（被别人发现），只看全样本平均会高估现在的效果。分年度看 IC，或者给近期更高的权重。
+- **容量和成本**：IC 集中在小盘股、高换手的信号，扣掉成本后可能不剩什么。验证的终点是扣成本后的盈亏，而不是 IC。
+
+## 5 文献和博客里的说法
+
+- **Harvey、Liu（2014）** 在《Evaluating Trading Strategies》里给出换算：$t$ = Sharpe × $\sqrt{\text{年数}}$，并指出试过很多策略后必须提高门槛。**Harvey、Liu、Zhu（2016）** 估计，考虑到已有几百个因子被"发现"，新因子的 $t$ 至少要超过 3。
+- **Farmer（1998 年的工作论文）** 粗算过：信息比率为 1 的策略，要大约 4 年才能达到两个标准差的显著性；他据此认为市场变得有效需要以年甚至十年计的时间。
+- **Bailey、López de Prado（2012）** 的"最短记录长度"：在非正态收益下，Sharpe 要超过某个门槛、并有给定的置信度，记录至少要多长；负偏、厚尾都会让它变长。**压缩 Sharpe**（2014）进一步修正多重检验带来的选择偏差。
+- **《How should you discount your backtest PnL?》**（2019）：Sharpe 0.5 的策略要 43 年数据才能在 99.9% 的置信度上和噪声区分开；所以低 Sharpe 策略的统计验证本身就很难。
+- **Robot Wealth（Euan Sinclair，2025，博客）**：用模拟说明，一个年化收益 10%、波动 20% 的策略，即使优势在最近一个月完全消失，t 检验也几乎不可能发现；结论是不要指望用 p 值决定何时停掉策略，而要用风险控制。同一个道理反过来说：**用很短的数据"验证"一个信号也不可能**。
+- **Lo（2002）**：样本 Sharpe 的标准误约为 $\sqrt{(1+\mathrm{SR}^2/2)/T}$，收益有自相关时还要修正。
+
+## 6 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/power.py")
+```
+
+## 7 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/power.cpp")
+```
+
+拿模拟面板的前 250 天喂给 C++，输出：平均 IC、IC 标准差、t 值、Newey-West t 值（滞后 4）、期望 $t=1.96$ 需要的天数、80% 把握 $t>1.96$ 和 $t>3$ 需要的天数：
+
+```{python}
+exe = cpprun.compile_cpp("code/power.cpp")
+fmt = lambda M: "\n".join(" ".join(f"{v:.17g}" for v in row) for row in M)
+print("C++   :", cpprun.run(exe, f"250 {N} 4\n{fmt(D['signal'][:250])}\n{fmt(D['ret'][:250])}\n").strip())
+x = IC[:250]
+print("Python:", " ".join(f"{v:.6g}" for v in [x.mean(), x.std(ddof=1), P.t_stat(x), P.newey_west_t(x, 4), P.required_days(x.mean(), x.std(ddof=1)),
+                                             P.required_days(x.mean(), x.std(ddof=1), 1.96, 0.8), P.required_days(x.mean(), x.std(ddof=1), 3.0, 0.8)]))
+```
+
+## 8 考场上最简洁的写法
+
+```python
+import numpy as np
+from scipy.stats import norm
+def days_needed(ic, sd_ic, c=1.96, power=0.8):          # 需要多少天
+    return ((c + norm.ppf(power)) * sd_ic / ic) ** 2
+ic_t = [np.corrcoef(s[t], r[t])[0, 1] for t in range(T)]   # 每天的截面 IC
+t_stat = np.mean(ic_t) / np.std(ic_t, ddof=1) * np.sqrt(T)
+```
+
+```cpp
+// T = ((c + z) * sd / ic)^2，z = 0.84 对应 80% 把握
+double days_needed(double ic, double sd, double c = 1.96, double z = 0.8416) {
+    double q = (c + z) * sd / ic; return q * q;
+}
+```
+
+## 9 面试怎么答
+
+**中文版：** 我会把它变成一个检验力计算。每天算一次截面 IC，$T$ 天的 t 值约等于平均 IC 除以 IC 的标准差再乘 $\sqrt T$。500 只股票互相独立时，一天 IC 的标准差大约是 $1/\sqrt{500}\approx0.045$；信号带着行业或市场倾斜时会大很多，所以先中性化。需要的天数是 $((c+z_\beta)\cdot\mathrm{sd}/\mathrm{IC})^2$：IC 0.02 的干净信号，几十天就能证明 IC 不为 0；IC 0.01、带倾斜、要 80% 把握过 $t>3$，要好几年。还要做三个修正：多天持有期的重叠用 Newey-West 或不重叠采样；试过很多版本要提高门槛；最重要的是要验证的是扣成本后的盈亏，Sharpe 为 1 的策略要 4 年才到 $t=2$。所以实务上我会要求至少 3 到 5 年、覆盖不同市场环境的数据，最后 1 到 2 年留作样本外，再加一段模拟盘。
+
+**English version:** "I'd frame it as a power calculation. Each day gives one cross-sectional IC; over $T$ days the t-stat is roughly mean IC over its daily standard deviation times $\sqrt T$. With 500 independent names the daily IC noise is about $1/\sqrt{500}\approx0.045$, more if the signal carries sector or market tilts, so neutralize first. Required days are $((c+z_\beta)\,\mathrm{sd}/\mathrm{IC})^2$: a clean IC of 0.02 is distinguishable from zero within a few months, while an IC of 0.01 with tilts needs several years for 80% power at $t>3$. Then adjust for overlapping horizons with Newey–West or non-overlapping sampling, and raise the bar for the number of variants tried. Most importantly, what needs validating is net P&L: a net Sharpe of 1 needs four years to reach $t=2$. In practice I'd want three to five-plus years across regimes, hold out the last one or two, then paper-trade."
+
+## 10 追问
+
+- **用 rank IC 还是普通 IC？** rank IC 对极端收益更稳，sd 也更接近 $1/\sqrt N$；普通 IC 和组合盈亏的关系更直接。两个都看。
+- **更多股票能替代更长时间吗？** 部分可以：$N$ 翻倍，IC 的噪声降到 $1/\sqrt2$。但只对"个股之间独立的那部分"有效，而且市场环境的多样性只能靠时间积累，股票再多也不能替代熊市。
+- **为什么不直接用 t 值 2？** 一是试过很多版本，二是金融数据有厚尾和结构变化，三是假阳性的代价很大（真金白银的亏损）。业界常用 $t>3$ 作为起点。
+- **如果信号的效果在变弱怎么办？** 分段看 IC 的走势，检验后半段的 IC 是否显著低于前半段；或者用指数加权估计当前的 IC。衰减中的信号，用全样本平均会高估。
+- **日内数据能帮忙吗？** 如果信号本身是日频的，日内数据不会增加独立的预测次数；但可以更准确地估计成本和成交价格。
+
+## 11 面试时一分钟
+
+::: {.oneliner}
+把它当检验力计算：每天一个截面 IC，$t\approx\frac{\overline{\mathrm{IC}}}{\mathrm{sd}(\mathrm{IC})}\sqrt T$。500 只独立股票时一天 IC 的标准差约 $1/\sqrt{500}=0.045$，有行业或市场倾斜时更大，所以先中性化。需要的天数 $T=((c+z_\beta)\,\mathrm{sd}/\mathrm{IC})^2$，信号减半、数据要 4 倍：IC 0.02 的干净信号几个月就能证明不为 0，IC 0.01 带倾斜要好几年。再修正三件事：多天持有期重叠（Newey-West 或不重叠采样）、试过很多版本（门槛提到 3 左右）、以及真正要验证的是扣成本后的盈亏，Sharpe 1 要 4 年才到 $t=2$。所以实务上要 3 到 5 年以上、覆盖不同环境，留最后一两年做样本外，再跑模拟盘。
+:::
+
+## 参考资料
+
+- Harvey, C. R. and Liu, Y., *Evaluating Trading Strategies*, Journal of Portfolio Management 40(5) (2014). <https://people.duke.edu/~charvey/Research/Published_Papers/P116_Evaluating_trading_strategies.pdf>
+- Harvey, C. R., Liu, Y. and Zhu, H., *… and the Cross-Section of Expected Returns*, Review of Financial Studies 29(1) (2016). <https://www.nber.org/papers/w20592>
+- Bailey, D. H. and López de Prado, M., *The Sharpe Ratio Efficient Frontier*, Journal of Risk 15(2) (2012)（最短记录长度）. <https://www.risk.net/journal-risk/2223785/sharpe-ratio-efficient-frontier>
+- Bailey, D. H. and López de Prado, M., *The Deflated Sharpe Ratio: Correcting for Selection Bias, Backtest Overfitting and Non-Normality* (2014). <https://papers.ssrn.com/abstract=2460551>
+- Farmer, J. D., *Market force, ecology and evolution* (1998 年工作论文；后发表于 Industrial and Corporate Change, 2002). <https://arxiv.org/abs/adap-org/9812005>
+- *How should you discount your backtest PnL?* (2019). <https://arxiv.org/abs/1902.01802>
+- Sinclair, E. (Robot Wealth), *Why You Can't Tell if Your Strategy "Stopped Working" (Statistically Speaking)* (2025). <https://www.interactivebrokers.com/campus/ibkr-quant-news/why-you-cant-tell-if-your-strategy-stopped-working-statistically-speaking/>
+- Lo, A. W., *The Statistics of Sharpe Ratios*, Financial Analysts Journal 58(4) (2002).
+- Newey, W. K. and West, K. D., *A Simple, Positive Semi-Definite, Heteroskedasticity and Autocorrelation Consistent Covariance Matrix*, Econometrica 55(3) (1987).
+- Grinold, R. C. and Kahn, R. N., *Active Portfolio Management*, 2nd ed. (2000)（主动管理基本定律）.

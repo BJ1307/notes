@@ -1,0 +1,302 @@
+---
+title: "p 值相同、样本量差很多的两个实验，哪个证据更强"
+subtitle: "p 值相同就是 z 相同，但同一个 z 在大样本里意味着小得多的效应。用似然比、贝叶斯因子和一个\"模拟世界\"一步一步算清楚：什么时候小样本证据更强（Lindley 悖论），什么时候反过来；Python 和 C++ 逐行注释"
+categories: [Headlands, on-site]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+from scipy.stats import norm
+import plotstyle as ps
+import nb
+import cpprun
+import evidence as E
+P0 = 0.03
+Z = E.z_from_p(P0)
+NA, NB = 20, 20000
+TAU = 0.3
+```
+
+## 0 题目
+
+Two experiments have identical p-values but drastically different sample sizes. Which provides stronger evidence? 两个实验的 p 值一样，样本量差很多，哪个证据更强？
+
+**简短的答案：** 要先问"证据"指什么。
+
+- 如果问的是"效应存在"的证据，而且两个实验都有足够的样本（下面会给出精确的条件），那么**小样本那个更强**。同一个 p 值在大样本里对应的效应小得多，对任何有意义的效应大小来说，大样本的结果反而更支持"几乎没有效应"。这就是 Jeffreys–Lindley 悖论。
+- 如果问的是"p < 0.05 这件事有多可靠"，大样本更可靠，因为小样本的检验力低，显著结果里假阳性更多，效应还会被高估。
+- 结论：p 值本身不是证据的度量，必须同时看效应大小和置信区间。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 同一个 z，在大样本里意味着"效应很小"
+- **p 值相同 = z 相同**：两个实验的估计都离 0 有 2.17 个标准误（$p=0.03$）。
+- **但标准误不一样大**：标准误是 $\sigma/\sqrt n$。$n=20$ 时标准误是 $0.22\sigma$，所以估计的效应是 $0.49\sigma$；$n=20000$ 时标准误是 $0.007\sigma$，估计的效应只有 $0.015\sigma$。
+- **用"如果真有效应会怎样"来想**：假设真实效应是 $0.2\sigma$（一个中等大小的效应）。在 $n=20000$ 的实验里，它会产生 $z\approx28$，你却只看到 2.17：这个结果在"有 $0.2\sigma$ 的效应"下比在"没有效应"下更不可能。在 $n=20$ 的实验里，$0.2\sigma$ 的效应产生的 $z$ 大约是 0.9，看到 2.17 很正常。
+- 所以小样本的 $p=0.03$ 和"有中等效应"吻合，大样本的 $p=0.03$ 只和"效应几乎为 0"吻合。
+- **反过来的一面**：如果只问"它显著了吗"，小样本因为检验力低，显著结果里假阳性的比例更高，估计的效应还会被系统性放大。
+:::
+
+## 2 工具箱：用到的统计，从零讲起
+
+### 2.1 p 值和 z 检验
+
+$n$ 个独立观测，均值 $\delta$、标准差 $\sigma$。样本均值 $\hat d$ 的标准误是 $\sigma/\sqrt n$，$z=\hat d/(\sigma/\sqrt n)$。在 $H_0:\delta=0$ 下 $z$ 服从标准正态，双侧 p 值 $=P(|Z|\ge|z|)=2(1-\Phi(|z|))$。p 值的意思是"如果效应真是 0，看到这么极端或更极端结果的概率"。它**不是** $H_0$ 为真的概率。
+
+### 2.2 似然和似然比
+
+**似然** $L(\delta)$：如果真实效应是 $\delta$，看到手里这组数据的概率密度。$\hat d\sim N(\delta,\sigma^2/n)$，所以
+
+$$
+\frac{L(\delta)}{L(0)}=\exp\!\Big(-\frac{n(\hat d-\delta)^2}{2\sigma^2}+\frac{n\hat d^2}{2\sigma^2}\Big)=\exp\!\Big(z\,k-\frac{k^2}{2}\Big),\qquad k=\frac{\delta\sqrt n}{\sigma}.
+$$
+
+$k$ 是"效应 $\delta$ 有几个标准误那么大"。似然比大于 1 说明数据更支持 $\delta$，小于 1 说明更支持 0。把 $\delta$ 放在最有利的位置 $\hat d$（$k=z$），得到**最大似然比** $e^{z^2/2}$，它只和 $z$ 有关。
+
+### 2.3 贝叶斯公式和贝叶斯因子
+
+$$
+\underbrace{\frac{P(H_1\mid\text{数据})}{P(H_0\mid\text{数据})}}_{\text{后验几率}}=\underbrace{\frac{P(H_1)}{P(H_0)}}_{\text{先验几率}}\times\underbrace{\frac{p(\text{数据}\mid H_1)}{p(\text{数据}\mid H_0)}}_{\text{贝叶斯因子 }\mathrm{BF}_{10}}.
+$$
+
+$H_1$ 不是一个具体的 $\delta$，而是"效应大小的分布"。常用 $\delta\sim N(0,\tau^2)$，$\tau$ 表示"真有效应时，效应通常有多大"。这时 $\hat d$ 在 $H_1$ 下服从 $N(0,\sigma^2/n+\tau^2)$，在 $H_0$ 下服从 $N(0,\sigma^2/n)$，两个密度相除（记 $r=n\tau^2/\sigma^2$）：
+
+$$
+\mathrm{BF}_{10}=\frac{1}{\sqrt{1+r}}\exp\!\Big(\frac{z^2}{2}\cdot\frac{r}{1+r}\Big).
+$$
+
+### 2.4 检验力、假阳性比例、M 型错误
+
+- **检验力**：效应真存在时，检验显著的概率。
+- **显著结果里的假阳性比例**：如果一半的研究效应为 0，显著结果里有多少来自效应为 0 的研究。检验力越低，这个比例越高。
+- **M 型错误（夸大比例）**：只看显著的结果时，估计的效应平均是真实效应的几倍。检验力低时，只有运气好、估计偏大的那些才能显著，所以被系统性放大（Gelman、Carlin 2014）。**S 型错误**：显著但方向错了。
+
+## 3 一步一步：$p=`{python} P0`$、$n=`{python} NA`$ 和 $n=`{python} f"{NB:,}"`$
+
+### 3.1 两个实验的效应估计
+
+```{python}
+#| output: asis
+rows = []
+for n in (NA, NB):
+    d, lo, hi = E.effect_and_ci(Z, n)
+    rows.append([f"{n:,}", f"{Z:.3f}", P0, f"{1 / np.sqrt(n):.4f}σ", f"{d:.4f}σ", f"[{lo:.4f}σ, {hi:.4f}σ]", f"{E.max_likelihood_ratio(Z):.2f}"])
+nb.table(["样本量 n", "z", "p", "标准误", "效应估计", "95% 置信区间", "最大似然比 e^{z²/2}"], rows)
+```
+
+最大似然比一样（都是 10.5）：如果允许把备择假设"量身定做"在估计值上，两者的证据一样强。但备择假设应该是**事先**有意义的效应，而不是看完数据再定。
+
+### 3.2 两个实验的抽样分布
+
+```{python}
+#| label: fig-dist
+#| fig-cap: "两个实验里效应估计 d̂ 的分布：灰色是 δ = 0 时，橙色是 δ = 0.2σ 时；竖线是观测到的 d̂（p = 0.03）。"
+fig, axes = plt.subplots(1, 2, figsize=(7.2, 2.9))
+for ax, n in zip(axes, (NA, NB)):
+    se = 1 / np.sqrt(n); d = Z * se
+    lo, hi = min(-4 * se, 0.2 - 4 * se), max(4 * se, 0.2 + 4 * se)
+    x = np.linspace(lo, hi, 800)
+    ax.fill_between(x, norm.pdf(x, 0, se), color=ps.MUTED, alpha=0.5, lw=0, label="δ = 0")
+    ax.fill_between(x, norm.pdf(x, 0.2, se), color=ps.ORANGE, alpha=0.5, lw=0, label="δ = 0.2σ")
+    ax.axvline(d, color=ps.TEXT, lw=1.5)
+    ax.set_title(f"n = {n:,}", fontsize=10); ax.set_xlabel("效应估计 d̂（单位 σ）"); ax.set_yticks([])
+axes[0].legend(fontsize=8)
+plt.tight_layout(); plt.show()
+```
+
+左边：观测值落在两个分布重叠的地方，略偏向 $\delta=0.2\sigma$。右边：两个分布完全分开，观测值紧贴着 $\delta=0$ 的分布、离 $\delta=0.2\sigma$ 有 26 个标准误远。
+
+### 3.3 对具体的备择效应算似然比
+
+```{python}
+#| output: asis
+rows = []
+for delta in [0.01, 0.05, 0.1, 0.2, 0.5]:
+    def fmt_lr(n):
+        k = delta * np.sqrt(n)
+        lg = (Z * k - k * k / 2) / np.log(10)          # 用对数算，避免极小的数下溢成 0
+        return f"{10 ** lg:.3g}" if lg > -4 else f"约 10^{lg:.0f}"
+    rows.append([f"{delta}σ", fmt_lr(NA), fmt_lr(NB)])
+nb.table(["备择效应 δ", f"n = {NA}：L(δ)/L(0)", f"n = {NB:,}：L(δ)/L(0)"], rows)
+```
+
+对任何 $\delta\ge0.05\sigma$，大样本的数据都**强烈支持** $\delta=0$ 而不是 $\delta$（似然比远小于 1）；只有对 $0.01\sigma$ 这种极小的效应，它才支持备择。小样本的数据对 $0.1\sigma$ 到 $0.5\sigma$ 的效应都有几倍的支持。
+
+### 3.4 贝叶斯因子随样本量怎么变（Lindley 悖论）
+
+固定 $p=0.03$，先验 $\tau=`{python} TAU`\sigma$（真有效应时，效应通常在 $\pm0.3\sigma$ 以内）：
+
+```{python}
+#| label: fig-bf
+#| fig-cap: "p 固定在 0.03 时，贝叶斯因子 BF₁₀ 随样本量的变化（τ = 0.3σ）。虚线是 BF = 1：上方支持有效应，下方支持没有效应。竖线是最大值的位置 nτ² = z² − 1。"
+ns = np.logspace(0, 6, 400)
+bf = E.bayes_factor_10(Z, ns, TAU)
+fig, ax = ps.small((6.4, 3.0))
+ax.plot(ns, bf, color=ps.BLUE, lw=2)
+ax.axhline(1, color=ps.EDGE, lw=1, ls="--")
+n_peak = (Z ** 2 - 1) / TAU ** 2
+ax.axvline(n_peak, color=ps.MUTED, lw=1)
+for n, c in [(NA, ps.ORANGE), (NB, ps.AQUA)]:
+    ax.plot(n, E.bayes_factor_10(Z, n, TAU), "o", color=c, ms=8)
+ax.set_xscale("log"); ax.set_yscale("log"); ax.set_xlabel("样本量 n"); ax.set_ylabel("BF₁₀")
+plt.show()
+rows = [[f"{n:,}", f"{E.bayes_factor_10(Z, n, TAU):.3f}", f"{E.posterior_null(E.bayes_factor_10(Z, n, TAU)):.3f}"] for n in (NA, NB)]
+print(f"最大值在 n = (z² − 1)/τ² = {n_peak:.0f}，最大 BF₁₀ = {E.bayes_factor_10(Z, n_peak, TAU):.2f}；Sellke–Bayarri–Berger 上界 1/(−e·p·ln p) = {E.sellke_bound(P0):.2f}。")
+```
+
+```{python}
+#| output: asis
+nb.table(["n", "BF₁₀", "P(H₀ ∣ 数据)（先验各一半）"], rows)
+```
+
+**为什么先升后降**：把 $\ln\mathrm{BF}_{10}=\frac{z^2}{2}\frac{r}{1+r}-\frac12\ln(1+r)$ 对 $r=n\tau^2$ 求导：$\frac{z^2}{2(1+r)^2}-\frac{1}{2(1+r)}=0$，得 $1+r=z^2$。
+
+- $n\tau^2<z^2-1$：样本太小，即使真有效应，$z$ 也常常只有 1 左右。这时 $z=2.17$ 有点"超额"，样本越大证据越强。
+- $n\tau^2>z^2-1$：真有效应时 $z$ 通常会比 2.17 大得多，$z$ 只到 2.17 反而说明效应很小，样本越大，证据越偏向 $H_0$。$n\to\infty$ 时 $\mathrm{BF}_{10}\to0$，无论 p 值多小，这就是 **Jeffreys–Lindley 悖论**。
+
+所以 $\mathrm{BF}_{10}$ 是 $n$ 的单峰函数，严格的回答是：**两个实验都在峰值右边（$n\tau^2>z^2-1$，都有足够的检验力）时，样本小的那个证据更强；都在左边时反过来；一左一右时直接比较两个数。** 本题 $n=20$ 时 $n\tau^2=1.8$，在峰值（$n\approx41$）左边一点，贝叶斯因子已经接近峰值；$n=20000$ 远在右边，贝叶斯因子小于 1。所以小样本的证据强得多。
+
+（Sellke、Bayarri、Berger 给的上界说明：对任何在 0 附近对称、单峰的先验，$p=0.03$ 最多只能提供 3.5 : 1 的证据，远弱于"1/0.03 ≈ 33 : 1"的直觉。）
+
+### 3.5 在一个"模拟世界"里直接数
+
+不依赖贝叶斯公式，直接模拟：40 万个研究，一半效应为 0，另一半效应 $\delta\sim N(0,0.3^2)$。按 p 值分组，数一数每组里有多少是"效应真为 0"的：
+
+```{python}
+#| output: asis
+rows = []
+for n in [20, 200, 2000, 20000]:
+    null, delta, z, p = E.simulate_world(n, seed=3)
+    b = (p > 0.02) & (p < 0.04); s = p < 0.05
+    rows.append([f"{n:,}", f"{null[b].mean():.3f}", f"{E.posterior_null(E.bayes_factor_10(Z, n, TAU)):.3f}", f"{null[s].mean():.3f}",
+                 f"{s[~null].mean():.3f}"])
+nb.table(["n", "p 在 0.02–0.04 时，效应为 0 的比例（模拟）", "贝叶斯公式（p = 0.03）", "p < 0.05 时，效应为 0 的比例", "有效应时的平均检验力"], rows)
+```
+
+两列放在一起就是全部答案：
+
+- **"p ≈ 0.03"这个具体的值**（第 2、3 列）：样本越大，它越可能来自没有效应的研究。$n=20000$ 时，p ≈ 0.03 的研究里约八成其实没有效应。
+- **"p < 0.05"这件事**（第 4 列）：样本越大越可靠，因为大样本里真有效应的研究几乎都会得到非常小的 p 值，显著结果里假阳性的比例接近 5% × 一半 / 显著总数。
+
+### 3.6 小样本的另一个问题：效应被夸大
+
+真实效应 $0.2\sigma$，只看显著的结果：
+
+```{python}
+#| output: asis
+rows = []
+for n in [20, 50, 200, 2000]:
+    m, s = E.exaggeration(0.2, n)
+    rows.append([f"{n:,}", f"{E.power(0.2, n):.2f}", f"{m:.2f}", f"{s:.3f}"])
+nb.table(["n", "检验力", "显著时效应估计 / 真实效应（M 型）", "显著时方向错的比例（S 型）"], rows)
+```
+
+$n=20$ 时检验力只有 15%，显著的结果平均把效应夸大到将近 3 倍。所以小样本 $p=0.03$ 给出的"$0.49\sigma$"大概率是高估。
+
+### 3.7 交易里的版本：两个回测，p 值都是 0.03
+
+一个回测 6 个月，一个回测 20 年，策略日收益的 t 值都是 2.17。$t=\mathrm{SR}\sqrt{\text{年数}}$，所以：
+
+```{python}
+#| output: asis
+rows = []
+for yrs, name in [(0.5, "6 个月"), (20, "20 年")]:
+    sr = Z / np.sqrt(yrs)
+    bf = E.bayes_factor_10(Z, yrs, 0.5)
+    rows.append([name, f"{sr:.2f}", f"[{sr - 1.96 / np.sqrt(yrs):.2f}, {sr + 1.96 / np.sqrt(yrs):.2f}]", f"{bf:.2f}", f"{E.posterior_null(bf):.2f}"])
+nb.table(["回测长度", "年化 Sharpe 估计", "95% 区间", "BF₁₀（先验：真策略的 Sharpe ~ N(0, 0.5²)）", "P(没有优势 ∣ 数据)"], rows)
+```
+
+这里结果**反过来**了：6 个月的回测估计出 Sharpe 3.07，而真实策略的 Sharpe 很少有这么高（先验 $\tau=0.5$），所以 6 个月回测落在峰值的左边（$n\tau^2=0.125<z^2-1$），证据很弱；20 年的回测（$n\tau^2=5$）在峰值右边不远，证据反而更强，而且估计的 Sharpe 0.49 很合理。这说明"小样本证据更强"不是无条件成立的：**要看样本量和"合理的效应大小"的乘积是否已经够大**。金融里合理的 Sharpe 很小，短回测几乎总是在峰值左边。
+
+## 4 汇总：怎么回答
+
+| 问的是 | 小样本（同样 p） | 大样本（同样 p） |
+|---|---|---|
+| 效应估计 | 大，但置信区间宽，而且显著时被系统性高估 | 很小，置信区间窄 |
+| 对"有意义大小的效应"的证据（似然比、贝叶斯因子） | 更强（只要样本量没有小到检验力极低） | 更弱，常常反而支持 $H_0$（Lindley） |
+| "p < 0.05"这件事的可靠性 | 低：检验力低，假阳性比例高 | 高 |
+| 实际意义 | 需要重复验证 | 可能统计显著但经济上无意义（扣成本后为 0） |
+
+## 5 文献和博客里的说法
+
+- **Jeffreys（1939）、Lindley（1957）**：p 值固定、样本量趋于无穷时，贝叶斯因子会越来越支持零假设。Wagenmakers 和 Ly（2022）梳理了这段历史，强调 Jeffreys 早就认为，任何合理的证据度量都不能是"和样本量无关的固定几个标准误"，他的贝叶斯因子总是带着一个 $\sqrt n$ 的因子。
+- **Royall（1986）**：专门讨论"样本量如何改变显著性检验的含义"，指出统计学家对这个问题有两种相反的直觉。**Mayo（2018）** 把"同样的 p 值、样本量更大就说明效应更大"称为"小题大做"谬误（mountains out of molehills），并引用 Rosenthal 和 Gaito（1963）的发现：心理学研究者对样本更大的结果更有信心，但同样的显著性水平在大样本里其实意味着更小的偏离。
+- **Lakens（博客，2014、2021）**：一个 p 值有多少证据，取决于检验力；检验力非常高时，$p<0.05$ 可以同时是"对零假设的更强支持"。2021 年那篇的例子：同一个 p = 0.168，在 50% 检验力下支持备择，在 99% 检验力下反而支持零假设。
+- **Sellke、Bayarri、Berger（2001）**：$p=0.05$ 对应的贝叶斯因子最多约 2.5 : 1，所以单个 $p\approx0.05$ 的结果证据很弱。这是 Benjamin 等人（2018）建议把显著性门槛降到 0.005 的理由之一。
+- **Gelman、Carlin（2014）**：提出 S 型（方向）和 M 型（大小）错误，主张在做完实验后也用合理的效应大小做"设计计算"，估计显著结果被夸大了多少。**Button 等人（2013）**：小样本、低检验力的研究，显著结果更可能是假的，效应也更可能被高估。
+
+## 6 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/evidence.py")
+```
+
+## 7 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/evidence.cpp")
+```
+
+两个实验，加上一次模拟（每行依次是 z、效应估计、区间下限和上限、最大似然比、对 0.2σ 的似然比、BF₁₀、P(H₀|数据)、Sellke 上界、检验力；最后两行是 n = 20 和 n = 20,000 的模拟：p 在 0.02–0.04 时、p < 0.05 时，效应为 0 的比例）：
+
+```{python}
+exe = cpprun.compile_cpp("code/evidence.cpp")
+print(cpprun.run(exe, f"{P0} {NA} 0.2 {TAU} 0.5\n{P0} {NB} 0.2 {TAU} 0.5\nsim {NA} 400000 {TAU} 7\nsim {NB} 400000 {TAU} 7\n"))
+```
+
+## 8 考场上最简洁的写法
+
+```python
+from scipy.stats import norm; import numpy as np
+z = norm.isf(p / 2)                                   # 同一个 p → 同一个 z
+effect = z / np.sqrt(n)                               # 效应估计（单位 σ），n 越大越小
+r = n * tau**2
+bf10 = np.exp(z**2 / 2 * r / (1 + r)) / np.sqrt(1 + r)  # n 很大时 → 0（Lindley）
+```
+
+```cpp
+double bf10(double z, double n, double tau) {        // 先验 δ ~ N(0, τ²)，σ = 1
+    double r = n * tau * tau;
+    return exp(z * z / 2 * r / (1 + r)) / sqrt(1 + r);
+}
+```
+
+## 9 面试怎么答
+
+**中文版：** 先说 p 值相同意味着 z 相同，也就是两者都离 0 同样几个标准误；但标准误是 $\sigma/\sqrt n$，所以大样本对应的效应小得多。问哪个证据更强，要看"证据"指什么。如果是"存在有意义大小的效应"，在两个实验都有基本检验力的前提下，小样本更强：对任何合理的备择效应，大样本的似然比反而支持零假设，贝叶斯因子在 p 固定、n 趋于无穷时趋于 0，这就是 Lindley 悖论；精确地说，当 $n\tau^2>z^2-1$ 以后，样本越大，同样的 p 值证据越弱。反过来，如果问"显著这件事有多可靠"，大样本更可靠，因为小样本检验力低，显著结果里假阳性更多，效应还被高估。在交易里，金融的合理效应很小，短回测通常连检验力都不够，所以 6 个月的 $p=0.03$ 比 20 年的 $p=0.03$ 弱。最终 p 值不是证据的度量，要看效应大小、置信区间和先验上合理的效应范围。
+
+**English version:** "Same p means same z — both estimates are the same number of standard errors from zero — but the standard error is $\sigma/\sqrt n$, so the large study implies a much smaller effect. Which is stronger depends on what 'evidence' means. For evidence of a meaningfully sized effect, provided both studies have reasonable power, the smaller study is stronger: against any sensible alternative the large study's likelihood ratio actually favors the null, and with p fixed the Bayes factor goes to zero as n grows — Lindley's paradox; precisely, once $n\tau^2>z^2-1$, a larger n makes the same p weaker evidence. On the other hand, a significant result from a low-powered small study is more likely to be a false positive and its effect is exaggerated. In trading, plausible Sharpe ratios are small, so a six-month backtest is usually underpowered and its p = 0.03 is weaker than a twenty-year backtest's. Bottom line: p-values aren't measures of evidence; look at effect sizes, intervals and plausible priors."
+
+## 10 追问
+
+- **最大似然比一样，为什么不说两者证据相同？** 因为那个备择假设是看完数据才定的（就放在估计值上），它对任何数据都最有利，所以是证据的上界，不是事先有意义的比较。
+- **频率学派的回答是什么？** 严格的频率学派只控制长期错误率：两者都在 5% 水平拒绝了零假设，第一类错误率相同。但这回答的是"这个程序的长期表现"，不是"这一次的证据强度"。Mayo 的"严苛检验"框架也会说，大样本的显著只能说明效应大于一个很小的值，不能说明效应大。
+- **怎样让结论不依赖先验？** 报告效应大小和置信区间；或者检验区间零假设（"效应小于某个经济上无意义的值"），即等价性检验，大样本 p = 0.03 的结果通常会被判为"实际上等于零"。
+- **在交易里怎么用？** 两个回测 t 值一样，回测更长的那个估计出的 Sharpe 更小、更可信；回测很短但 t 值一样的，估计出的 Sharpe 往往高得不合理，先验上应该大打折扣，并要求样本外验证。
+
+## 11 面试时一分钟
+
+::: {.oneliner}
+p 值相同就是 z 相同，但大样本的标准误小得多，同一个 z 意味着小得多的效应。问"有没有有意义的效应"：只要两个实验都有基本的检验力（$n\tau^2>z^2-1$），小样本的证据更强，因为对任何合理大小的效应，大样本的数据都更支持零假设，贝叶斯因子在 p 固定、n→∞ 时趋于 0，这是 Lindley 悖论。问"显著这件事有多可靠"：大样本更可靠，小样本检验力低、假阳性多、效应被夸大。交易里合理的 Sharpe 很小，短回测通常检验力不够，所以同样 p 值的长回测更可信。最终 p 值不是证据，要看效应大小、置信区间和合理的效应范围。
+:::
+
+## 参考资料
+
+- Lindley, D. V., *A Statistical Paradox*, Biometrika 44 (1957)；Jeffreys, H., *Theory of Probability* (1939).
+- Wagenmakers, E.-J. and Ly, A., *History and nature of the Jeffreys–Lindley paradox*, Archive for History of Exact Sciences 77 (2022). <https://pmc.ncbi.nlm.nih.gov/articles/PMC11442617>
+- Royall, R. M., *The Effect of Sample Size on the Meaning of Significance Tests*, The American Statistician 40(4) (1986). <https://doi.org/10.2307/2684616>
+- Mayo, D. G., *Statistical Inference as Severe Testing*, Cambridge University Press (2018)，"Rejection Fallacies: Who's Exaggerating What?" 一节. <https://www.cambridge.org/core/books/statistical-inference-as-severe-testing/rejection-fallacies-whos-exaggerating-what/51CA4D02E88CB2FF32C8633DDCDDF92D>
+- Lakens, D., *The probability of p-values as a function of the statistical power of a test*（博客，2014）. <https://daniellakens.blogspot.com/2014/05/the-probability-of-p-values-as-function.html>
+- Lakens, D., *Why p-values should be interpreted as p-values and not as measures of evidence*（博客，2021）. <https://daniellakens.blogspot.com/2021/11/why-p-values-should-be-interpreted-as-p.html>
+- Sellke, T., Bayarri, M. J. and Berger, J. O., *Calibration of p Values for Testing Precise Null Hypotheses*, The American Statistician 55(1) (2001).
+- Gelman, A. and Carlin, J., *Beyond Power Calculations: Assessing Type S (Sign) and Type M (Magnitude) Errors*, Perspectives on Psychological Science 9(6) (2014). <https://sites.stat.columbia.edu/gelman/research/published/PPS551642_REV2.pdf>
+- Button, K. S. et al., *Power failure: why small sample size undermines the reliability of neuroscience*, Nature Reviews Neuroscience 14 (2013).
+- Benjamin, D. J. et al., *Redefine statistical significance*, Nature Human Behaviour 2 (2018).
