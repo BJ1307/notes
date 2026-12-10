@@ -780,7 +780,7 @@ window.Quarto = {
 <header id="title-block-header" class="quarto-title-block default"><nav class="quarto-page-breadcrumbs quarto-title-breadcrumbs d-none d-lg-block" aria-label="路径"><ol class="breadcrumb"><li class="breadcrumb-item">Headlands · on-site</li><li class="breadcrumb-item"><a href="../../problems/machine-allocation-debug/index.html">33 · C++ 调试：任务分配给最少的机器</a></li></ol></nav>
 <div class="quarto-title">
 <h1 class="title">C++ 调试题：把任务分配给最少的机器（重构的原题代码库）</h1>
-<p class="subtitle lead">Headlands 现场第一轮：给一个写好但有错误的单文件 C++ 程序，修好它并自己加测试。按朋友的口述把整个代码库重构出来，逐句讲解；然后一处一处地修，每修一处都真的编译、运行，看到的现象和他在面试里遇到的一样（包括那个”.a 能读、.b 报 buffer overflow”）。C++ 为主，Python 对照，工具从零讲起</p>
+<p class="subtitle lead">Headlands 现场第一轮：修好一个有编译、运行、逻辑错误的单文件 C++ 程序并自己加测试。算法核心：按开始时间处理任务，用 <code>std::set</code> 存每台机器的下一次空闲时刻，最早空闲的来得及就复用、否则新开一台，机器数 = 同一时刻最多同时在跑的任务数，已是最少。要修的是比较规则、空集合、机器计数、没删旧记录、比较规则漏了机器编号、输入顺序。按口述把代码库重构出来，每修一处都真的编译运行（包括 “.a 能读、.b 报 buffer overflow”）。</p>
   <div class="quarto-categories">
     <div class="quarto-category">Headlands</div>
     <div class="quarto-category">on-site</div>
@@ -923,17 +923,61 @@ window.Quarto = {
 <i class="callout-icon"></i>
 </div>
 <div class="callout-title-container flex-fill">
-<span class="screen-reader-only">提示</span>每来一个任务，只看”最早空闲的那台机器”
+<span class="screen-reader-only">提示</span>一句话：像安排会议室一样——每来一个会，先看”最早空出来的那间”，来得及就用它，来不及才开新的
 </div>
 </div>
 <div class="callout-body-container callout-body">
+<p><strong>先想一个生活里的场景。</strong> 公司要安排一天的会议，每个会的开始时间和长度都定死了，一间会议室同一时刻只能开一个会。怎样用最少的会议室？自然的做法是：按开始时间一个个安排；每来一个会，看看<strong>最早空出来的那间会议室</strong>。它在会议开始前（或正好开始时）空了，就用它；如果连它都还没空，别的会议室更不会空，只能再开一间新的。</p>
+<p>这道题的”任务”就是会议，“机器”就是会议室。</p>
+<p><strong>用题目的例子手算一遍。</strong> 三个任务（开始, 持续）=（0, 5）、（2, 5）、（5, 3），任务占用的时间是 <span class="math inline">[s, s + d)</span>。</p>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: left;">处理的任务</th>
+<th style="text-align: center;">时刻</th>
+<th style="text-align: left;">最早空闲的机器</th>
+<th style="text-align: left;">决定</th>
+<th style="text-align: left;">之后各机器的空闲时刻</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">(0, 5)</td>
+<td style="text-align: center;">0</td>
+<td style="text-align: left;">没有机器</td>
+<td style="text-align: left;">新开 M0</td>
+<td style="text-align: left;">M0: 5</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">(2, 5)</td>
+<td style="text-align: center;">2</td>
+<td style="text-align: left;">M0，5 点才空</td>
+<td style="text-align: left;">来不及，新开 M1</td>
+<td style="text-align: left;">M0: 5，M1: 7</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">(5, 3)</td>
+<td style="text-align: center;">5</td>
+<td style="text-align: left;">M0，5 点空</td>
+<td style="text-align: left;">正好接上，用 M0</td>
+<td style="text-align: left;">M0: 8，M1: 7</td>
+</tr>
+</tbody>
+</table>
+<p>一共 2 台。</p>
+<p><strong>为什么这样用的机器最少？</strong> 每次被迫新开第 <span class="math inline">k</span> 台，都说明此刻其他 <span class="math inline">k - 1</span> 台都还在忙，加上这个任务，同一时刻有 <span class="math inline">k</span> 个任务在跑。任何方案都至少需要 <span class="math inline">k</span> 台。所以贪心用的台数，恰好等于”同一时刻最多有几个任务在跑”，不可能更少。</p>
+<p><strong>要快速找到”最早空闲的机器”</strong>，就把每台机器按空闲时刻排好，放进一个有序集合（<code>std::set</code>），第一个元素就是它。接完任务后，这台机器的空闲时刻变了：<strong>先把旧记录删掉，再放新记录进去</strong>。</p>
+<p><strong>这是一道调试题，上面的道理正好指出了该查哪里：</strong></p>
 <ul>
-<li>把任务按开始时间排好，一个一个处理。</li>
-<li>手里有若干台机器，每台记一个数：它下一次什么时候空出来。</li>
-<li>新任务在时刻 <span class="math inline">s</span> 开始。看所有机器里<strong>最早空出来的那台</strong>：如果它在 <span class="math inline">s</span> 之前（或正好在 <span class="math inline">s</span>）空出来，就让它接这个任务；如果连它都要到 <span class="math inline">s</span> 之后才空，那别的机器更不行，只能新开一台。</li>
-<li>要快速找到”最早空闲的机器”，就把机器按空闲时刻排好放进一个有序集合，第一个元素就是它。接完任务后，这台机器的空闲时刻变了，要把<strong>旧记录删掉、新记录放进去</strong>。</li>
-<li>为什么这样最少：每次被迫新开第 <span class="math inline">k</span> 台机器，都说明此刻已经有 <span class="math inline">k-1</span> 个任务正在跑、再加上这个就是 <span class="math inline">k</span> 个同时在跑，任何方案都至少要 <span class="math inline">k</span> 台。</li>
+<li>比较规则写反了，集合第一个就不是最早空闲的。</li>
+<li>集合为空时去取第一个元素，程序崩溃。</li>
+<li>两台机器空闲时刻相同时，<code>std::set</code> 会把它们当成”同一个”而丢掉一台——比较规则要把机器编号也算进去。</li>
+<li>接完任务忘了删旧记录，同一台机器在集合里出现两次。</li>
+<li>输入没按开始时间排序。</li>
+<li>端点：结束时刻等于下一个开始时刻，算”来得及”。</li>
 </ul>
+<p>每修一处，都用小例子（包括边界：空输入、完全重叠、首尾相接）跑一遍。</p>
+<p><strong>记住这一句：</strong> 按开始时间处理，最早空闲的来得及就复用，否则新开；机器数 = 最大同时在跑的任务数。</p>
 </div>
 </div>
 </section>
@@ -948,7 +992,7 @@ window.Quarto = {
 <li>每个会议具体放在哪个会议室？</li>
 </ol>
 <p>程序要输出的就是这两样：每个任务分到哪台机器，以及一共几台。题面例子画出来是这样（每一行是一个任务，横轴是时间）：</p>
-<div id="9642e095" class="cell" data-execution_count="2">
+<div id="9c0b57a3" class="cell" data-execution_count="2">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb1"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a>fig, ax <span class="op">=</span> plt.subplots(figsize<span class="op">=</span>(<span class="fl">7.2</span>, <span class="fl">2.2</span>), layout<span class="op">=</span><span class="st">"constrained"</span>)</span>
@@ -1135,7 +1179,7 @@ window.Quarto = {
 <span id="cb4-50"><a href="#cb4-50" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>cout <span class="op">&lt;&lt;</span> states<span class="op">.</span>size<span class="op">()</span> <span class="op">&lt;&lt;</span> <span class="ch">'</span><span class="sc">\n</span><span class="ch">'</span><span class="op">;</span>            <span class="co">// 第 4 步：每台机器恰好一条，大小就是机器数</span></span>
 <span id="cb4-51"><a href="#cb4-51" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
-<div id="e8a09514" class="cell" data-execution_count="5">
+<div id="4f065e58" class="cell" data-execution_count="5">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb5"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a>CORE <span class="op">=</span> cpprun.compile_cpp(<span class="st">"code/core.cpp"</span>)</span>
@@ -1229,7 +1273,7 @@ window.Quarto = {
 <li>最后集合大小 2，就是机器数。</li>
 </ul>
 <p>换一组 20 个随机任务，画出每台机器上的任务（左图），以及每个时刻同时在跑的任务数（右图）。机器数正好等于右图的最高点：</p>
-<div id="10fad229" class="cell" data-execution_count="7">
+<div id="c6be650c" class="cell" data-execution_count="7">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb9"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a>jobs20 <span class="op">=</span> M.random_jobs(<span class="dv">20</span>, <span class="dv">11</span>, horizon<span class="op">=</span><span class="dv">40</span>, max_dur<span class="op">=</span><span class="dv">12</span>)</span>
@@ -1477,7 +1521,7 @@ window.Quarto = {
 </tbody>
 </table>
 <p>下面这段程序把这些规则都跑一遍。<code>std::pair</code> 自带”先比第一项、再比第二项”的 <code>&lt;</code>，所以 <code>set&lt;pair&lt;...&gt;&gt;</code> 不用自己写比较规则：</p>
-<div id="7ee31ec4" class="cell" data-execution_count="8">
+<div id="4f5856be" class="cell" data-execution_count="8">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb14"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a>demo <span class="op">=</span> <span class="vs">r'''</span></span>
@@ -1533,7 +1577,7 @@ empty: 0; find((7,1)) 找到了吗: 1
 <li>“等价”也能传递。</li>
 </ol>
 <p>满足这些条件时，标准库按 <code>!(a &lt; b) &amp;&amp; !(b &lt; a)</code> 判断等价——注意它<strong>不看 <code>==</code>，也不看比较规则没提到的字段</strong>。只比时间的比较规则本身是合法的严格弱序，问题在于它把”两台不同的机器、同一时刻空闲”判成了等价：</p>
-<div id="40c592b9" class="cell" data-execution_count="9">
+<div id="caad0fad" class="cell" data-execution_count="9">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb17"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb17-1"><a href="#cb17-1" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(cpprun.run(VAR, <span class="st">"erase_demo"</span>))</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
@@ -2161,7 +2205,7 @@ SUMMARY: AddressSanitizer: stack-buffer-overflow stage.cpp:84 in allocate(...)</
 <p>倒数第二行说明越界的变量就是局部变量 <code>states</code>：它占栈上 [240, 288) 这 48 字节，读的位置 288 正好紧挨在它后面。</p>
 <p>这和朋友的描述一模一样：报的是 <strong>buffer overflow</strong>（这里是 <code>stack-buffer-overflow</code>，栈上的缓冲区越界读），<code>if</code> 那一行读 <code>next_free_machine.next_free_time</code>（他说的 <code>.a</code>）没出事，<code>else</code> 后的第一行读 <code>next_free_machine.machine</code>（他说的 <code>.b</code>）出事了。</p>
 <p><strong>为什么 <code>.a</code> 能读、<code>.b</code> 不能？</strong>要看 GCC 标准库里 <code>std::set</code> 对象在内存里长什么样。下面这段演示程序打印出各个部分的位置（用到了标准库的内部成员 <code>_M_node</code>，只是为了演示，正式代码里不要这样写）：</p>
-<div id="4340072e" class="cell" data-execution_count="20">
+<div id="4f75c4a8" class="cell" data-execution_count="20">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb44"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb44-1"><a href="#cb44-1" aria-hidden="true" tabindex="-1"></a>layout <span class="op">=</span> <span class="vs">r'''</span></span>
@@ -2197,7 +2241,7 @@ end() 指向的头结点在 set 对象的第 8 字节
 </code></pre>
 </div>
 </div>
-<div id="78a3699b" class="cell" data-execution_count="21">
+<div id="b6628b46" class="cell" data-execution_count="21">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb46"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb46-1"><a href="#cb46-1" aria-hidden="true" tabindex="-1"></a>fig, ax <span class="op">=</span> plt.subplots(figsize<span class="op">=</span>(<span class="fl">9.4</span>, <span class="fl">2.9</span>), layout<span class="op">=</span><span class="st">"constrained"</span>)</span>
@@ -2531,7 +2575,7 @@ Total machines: 2</code></pre>
 <li>把 <code>std::set</code> 换成 <code>std::multiset</code>，它允许”相等”的元素并存，只比时间也不会丢机器。但删除时必须用 <code>erase(迭代器)</code> 删一个，不能用 <code>erase(值)</code>，后者会把同一时刻空闲的机器全删掉（第 3.6 节输出的第二行）。</li>
 </ol>
 <p><strong>不能用的”修法”：把 <code>&lt;</code> 改成 <code>&lt;=</code>。</strong>想法是”相同时间也算小于，就能插进去了”。这样写违反了比较规则的第一条要求（自己不能小于自己，第 3.6 节），是未定义行为。危险在于它在这道题上<strong>碰巧能跑出正确答案</strong>（第 7 节：所有测试都通过），但集合已经坏了，查找和按值删除都会失效：</p>
-<div id="e3bde380" class="cell" data-execution_count="30">
+<div id="f39702d3" class="cell" data-execution_count="30">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb71"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb71-1"><a href="#cb71-1" aria-hidden="true" tabindex="-1"></a>le_demo <span class="op">=</span> <span class="vs">r'''</span></span>
@@ -2968,7 +3012,7 @@ Total machines: 2</code></pre>
 </tbody>
 </table>
 <p>最后一行最有用：写一个<strong>一定对的慢方法</strong>（这里是”扫描线求深度”，或者对很小的输入回溯枚举），再写一个<strong>检查函数</strong>（每台机器上的任务两两不重叠、每个任务都分配了、机器数等于深度），随机生成几百组小输入，两边对照。修好的 C++ 里 <code>verify()</code> 就是这样的检查函数。用它跑修好的程序里自己加的那批测试（每行：机器数、扫描线下界、检查结果）：</p>
-<div id="41423adc" class="cell" data-execution_count="36">
+<div id="e476daf2" class="cell" data-execution_count="36">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb83"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb83-1"><a href="#cb83-1" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(cpprun.run(FIXED, <span class="st">"demo"</span>))</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
@@ -3328,7 +3372,7 @@ big_times: machines=2 lower_bound=2 check=OK
 <span id="cb87-227"><a href="#cb87-227" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> machine_of, <span class="bu">len</span>(states)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
 <p>Python 版的标准解法用 <code>heapq</code>；<code>allocate_set_like</code> 用”排好序的列表 + <code>insort</code>“模仿 C++ 的 set，第 2.7 节的表也可以用它打出来：</p>
-<div id="7a84ca38" class="cell" data-execution_count="39">
+<div id="2f048687" class="cell" data-execution_count="39">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb88"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb88-1"><a href="#cb88-1" aria-hidden="true" tabindex="-1"></a>_, _, steps <span class="op">=</span> M.allocate_set_like(M.jobs_from(EXAMPLE), trace<span class="op">=</span><span class="va">True</span>)</span>

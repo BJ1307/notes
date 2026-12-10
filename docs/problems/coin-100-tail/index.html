@@ -747,7 +747,7 @@ window.Quarto = {
 <header id="title-block-header" class="quarto-title-block default"><nav class="quarto-page-breadcrumbs quarto-title-breadcrumbs d-none d-lg-block" aria-label="路径"><ol class="breadcrumb"><li class="breadcrumb-item">Headlands · on-site</li><li class="breadcrumb-item"><a href="../../problems/coin-100-tail/index.html">39 · 100 枚硬币多于 60 个正面</a></li></ol></nav>
 <div class="quarto-title">
 <h1 class="title">抛 100 枚公平硬币，正面多于 60 个的概率</h1>
-<p class="subtitle lead">精确答案约 1.76%。面试时的标准做法：均值 50、标准差 5，“多于 60”就是至少 61，连续性修正后看 60.5，z = 2.1，查表约 1.8%。从二项分布讲起，一步一步算精确值，比较几种近似和上界的误差，讲清楚连续性修正为什么必要、“&gt;” 和 “≥” 差多少、心算技巧，以及 C++ 里怎样精确地算、怎样避免随机数生成器带来的偏差。Python 和 C++</p>
+<p class="subtitle lead">正面数 <span class="math inline">X\sim\text{Binomial}(100, \tfrac12)</span>，“多于 60”是 <span class="math inline">X\ge61</span>，精确值 <span class="math inline">\sum_{k\ge61}\binom{100}{k}/2^{100}\approx1.76\%</span>。面试时：均值 50、标准差 5，连续性修正后从 60.5 算起，<span class="math inline">z = 2.1</span>，约 1.79%。常见错误：直接用 <span class="math inline">z = 2</span> 得 2.28%（偏大约 30%），用 <span class="math inline">(61 - 50)/5</span> 得 1.39%（偏小）。比较几种近似和上界的误差，心算技巧，以及 C++ 里怎样精确地算。</p>
   <div class="quarto-categories">
     <div class="quarto-category">Headlands</div>
     <div class="quarto-category">on-site</div>
@@ -789,16 +789,56 @@ window.Quarto = {
 <i class="callout-icon"></i>
 </div>
 <div class="callout-title-container flex-fill">
-<span class="screen-reader-only">提示</span>100 枚硬币的正面数：均值 50，标准差 5，60 离均值两个标准差
+<span class="screen-reader-only">提示</span>一句话：100 枚硬币的正面数平均 50、上下大约晃 5 个；“多于 60”差不多是”多出两个标准差”，概率约 2%，再修正一下”整数”的问题，得到 1.8%
 </div>
 </div>
 <div class="callout-body-container callout-body">
+<p><strong>先想一个生活里的场景。</strong> 全班 100 个同学每人抛一枚硬币，数正面朝上的有几个。大多数时候会是 45 到 55 个；偶尔 40 或 60；很少见到 30 或 70。问题是：超过 60 个有多罕见？</p>
+<p><strong>第一步：平均和波动。</strong> 每枚硬币正面记 1、反面记 0，平均 0.5，方差 <span class="math inline">0.5\times0.5 = 0.25</span>。100 枚独立相加：</p>
 <ul>
-<li>每枚硬币正面记 1、反面记 0，均值 1/2、方差 1/4。100 枚独立相加：均值 50，方差 25，标准差 5。</li>
-<li>由中心极限定理，正面数近似服从均值 50、标准差 5 的正态分布。60 比均值多 2 个标准差，正态分布超过 2 个标准差的概率约 2.3%。</li>
-<li>但正面数只能取整数。“多于 60”是从 61 开始。把每个整数看成宽度为 1 的小柱子，61 这根柱子从 60.5 开始，所以应该从 60.5 算起：<span class="math inline">z = 2.1</span>，约 1.8%。这一步叫连续性修正。</li>
-<li>精确值是 1.76%，和修正后的近似只差 0.03 个百分点。</li>
+<li>平均：<span class="math inline">100\times0.5 = 50</span>；</li>
+<li>方差：<span class="math inline">100\times0.25 = 25</span>，标准差 <span class="math inline">\sqrt{25} = 5</span>。</li>
 </ul>
+<p><strong>第二步：用正态分布近似。</strong> 很多枚独立硬币加起来，正面数的分布像一个钟形（中心极限定理）。钟形分布有一个好记的规律：落在平均 ± 1 个标准差内约 68%，± 2 个约 95%，± 3 个约 99.7%。60 比 50 多了 <span class="math inline">10/5 = 2</span> 个标准差，超出右边的概率约 <span class="math inline">(1 - 95\%)/2\approx2.3\%</span>。</p>
+<p><strong>第三步：别忘了正面数是整数。</strong> “多于 60”指的是 61、62、……，不包括 60。把每个整数想成一根宽度为 1 的柱子：61 这根柱子从 60.5 开始。所以应该从 60.5 算起：</p>
+<p><span class="math display">z = \frac{60.5 - 50}{5} = 2.1,\qquad P(Z &gt; 2.1)\approx 1.79\%.</span></p>
+<p>这一步叫<strong>连续性修正</strong>。精确答案是 1.76%，只差 0.03 个百分点。</p>
+<p><strong>几种算法放在一起比较：</strong></p>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: left;">算法</th>
+<th style="text-align: right;">结果</th>
+<th style="text-align: left;">误差</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">精确值（二项分布逐项相加）</td>
+<td style="text-align: right;">1.76%</td>
+<td style="text-align: left;">—</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">从 60.5 算起（连续性修正）</td>
+<td style="text-align: right;">1.79%</td>
+<td style="text-align: left;">约 +1.5%</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">直接从 60 算起（<span class="math inline">z = 2</span>）</td>
+<td style="text-align: right;">2.28%</td>
+<td style="text-align: left;">约 +30%，相当于算成了”至少 60”</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">从 61 算起（<span class="math inline">z = 2.2</span>）</td>
+<td style="text-align: right;">1.39%</td>
+<td style="text-align: left;">约 −21%</td>
+</tr>
+</tbody>
+</table>
+<p>“至少 60”的精确值是 2.84%，比”多于 60”多了一整根 60 的柱子（约 1.08%）。“&gt;”和”≥“差别不小，面试时要说清楚。</p>
+<p><strong>为什么能用钟形近似，又为什么还差一点？</strong> 每枚硬币对总数的影响都很小、彼此独立，加起来就会接近钟形，这是中心极限定理。但二项分布是一根根离散的柱子，钟形是一条光滑的曲线；尾部越远、硬币越少，两者差得越多。100 枚硬币、两个标准差左右，修正后的误差只有百分之一点几，面试时完全够用；要精确值，就把 61 到 100 的每一根柱子 <span class="math inline">\binom{100}{k}/2^{100}</span> 加起来（第 3 节）。</p>
+<p><strong>心算技巧。</strong> 记住几个正态尾部的值：<span class="math inline">z = 2</span> 是 2.3%，<span class="math inline">z = 2.5</span> 是 0.6%，<span class="math inline">z = 3</span> 是 0.13%；<span class="math inline">z = 2.1</span> 在 2 和 2.5 之间、靠近 2，约 1.8%。</p>
+<p><strong>记住这一句：</strong> 均值 <span class="math inline">np = 50</span>，标准差 <span class="math inline">\sqrt{np(1-p)} = 5</span>，从 60.5 算 <span class="math inline">z = 2.1</span>，约 1.8%（精确 1.76%）。</p>
 </div>
 </div>
 </section>
@@ -1017,7 +1057,7 @@ window.Quarto = {
 </tbody>
 </table>
 <p>精确值 1.7600%。</p>
-<div id="07f617ec" class="cell" data-execution_count="4">
+<div id="6df9123b" class="cell" data-execution_count="4">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb3"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a>k <span class="op">=</span> np.arange(<span class="dv">30</span>, <span class="dv">71</span>)</span>
@@ -1244,7 +1284,7 @@ window.Quarto = {
 <h2 class="anchored" data-anchor-id="c-里的两个坑">6 C++ 里的两个坑</h2>
 <p><strong>坑 1：组合数溢出。</strong><span class="math inline">\binom{100}{50} \approx 1.01\times10^{29}</span>，超过 64 位整数的上限（约 <span class="math inline">1.8\times10^{19}</span>）。直接用 <code>unsigned long long</code> 算阶乘或者组合数，会悄悄溢出、得到一个错误的数。解决办法是第 2.6 节的两种：128 位整数（<span class="math inline">n \le 126</span>）或者直接递推概率（任何 <span class="math inline">n</span>）。</p>
 <p><strong>坑 2：随机数生成器的质量。</strong>模拟时一个省事的写法是用 xorshift 生成 64 位随机数，每一位当一枚硬币。下面这段程序的随机数生成器是常见的 xorshift64，把每次产生的 64 位都当成 64 枚硬币、剩下 36 枚用下一个数的低 36 位：</p>
-<div id="ab608eb5" class="cell" data-execution_count="8">
+<div id="7364b202" class="cell" data-execution_count="8">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb7"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a>bad <span class="op">=</span> <span class="vs">r'''</span></span>
@@ -1447,7 +1487,7 @@ window.Quarto = {
 <span id="cb12-78"><a href="#cb12-78" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="dv">0</span><span class="op">;</span></span>
 <span id="cb12-79"><a href="#cb12-79" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
-<div id="3e2015d3" class="cell" data-execution_count="11">
+<div id="3cbd8a79" class="cell" data-execution_count="11">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb13"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(cpprun.run(EXE, <span class="st">"100 61 2000000</span><span class="ch">\n</span><span class="st">"</span>))</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>

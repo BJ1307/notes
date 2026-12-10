@@ -766,7 +766,7 @@ window.Quarto = {
 <header id="title-block-header" class="quarto-title-block default"><nav class="quarto-page-breadcrumbs quarto-title-breadcrumbs d-none d-lg-block" aria-label="路径"><ol class="breadcrumb"><li class="breadcrumb-item">Headlands · on-site</li><li class="breadcrumb-item"><a href="../../problems/backtest-vs-live/index.html">43 · 回测好、实盘不赚钱：原因与排查</a></li></ol></nav>
 <div class="quarto-title">
 <h1 class="title">主观题：回测很好，实盘不赚钱，可能的原因和排查方法</h1>
-<p class="subtitle lead">回测是对一条链的模拟：数据 → 信号 → 目标仓位 → 订单 → 成交 → 盈亏。哪一环模拟得太乐观，实盘就会在那一环掉下来。先判断是不是运气，再把回测放到实盘这段时间、用实盘的数据重跑，然后沿着链一环一环对账，找出第一处不一致。用一个可以逐项打开问题的玩具回测引擎，把前视偏差、执行延迟、手续费、市场冲击各吃掉多少夏普算出来，也演示过拟合和容量。Python 和 C++</p>
+<p class="subtitle lead">回测是对一条链的模拟：数据 → 信号 → 目标仓位 → 订单 → 成交 → 盈亏，每一处简化都偏乐观，实盘会在模拟得最乐观的那一环掉下来。排查：先判断是不是运气（试了多少版本、实盘多久），再把回测放到实盘这段时间、用实盘的数据重跑，沿着链逐环对账找第一处不一致。玩具回测引擎里夏普 3.4 → 去掉前视 2.3 → 加一天延迟 1.4 → 加手续费 0.6 → 实盘规模的冲击 −0.4；也演示过拟合和容量。</p>
   <div class="quarto-categories">
     <div class="quarto-category">Headlands</div>
     <div class="quarto-category">on-site</div>
@@ -847,19 +847,55 @@ window.Quarto = {
 <i class="callout-icon"></i>
 </div>
 <div class="callout-title-container flex-fill">
-<span class="screen-reader-only">提示</span>回测是一条链的模拟，实盘会在模拟得最乐观的那一环掉下来
+<span class="screen-reader-only">提示</span>一句话：回测是在模拟器里开飞机，实盘是真的开；模拟器里每一处”简化”都偏向乐观，实盘会在模拟得最假的那一环掉下来
 </div>
 </div>
 <div class="callout-body-container callout-body">
-<ul>
-<li>回测和实盘走的是同一条链：拿到数据、算信号、定目标仓位、发订单、成交、记盈亏。回测里每一环都是”模拟”的，实盘里每一环都是真的。</li>
-<li>回测几乎总是比实盘好，因为每一处简化都偏向乐观：数据是事后整理好的、成交是瞬间的、价格不会被你推动、代码只跑过历史。</li>
-<li>排查的办法就是对账：在同一段时间、用同样的输入，让回测和实盘各走一遍，逐环比较，第一处不一样的地方就是问题所在。</li>
-<li>每个原因吃掉的收益可以算出来。下面的玩具例子里：回测夏普 3.4，去掉前视偏差 2.3，加上一天延迟 1.4，加上手续费 0.6，加上实盘规模下的冲击 −0.4。没有哪一个单独是”那个原因”，是好几个一起。</li>
-</ul>
+<p><strong>先想一个生活里的场景。</strong> 一位厨师在家里试做一道新菜，大获好评，于是在餐厅推出，结果客人不买账。可能的原因很多：家里用的是最好的食材（数据是事后整理过的）、家里没有时间压力（下单是瞬间的）、家里只做一份（不会把菜市场的价格买涨）、试吃的是朋友（只在历史上跑过）。要找原因，最好的办法是<strong>一步一步对照</strong>：同样的食材、同样的步骤，在家和在餐厅各做一遍，看从哪一步开始不一样。</p>
+<p><strong>回测和实盘走的是同一条链：</strong>拿到数据 → 算信号 → 定目标仓位 → 发订单 → 成交 → 记盈亏。回测里每一环都是模拟的，实盘里每一环都是真的。</p>
+<p><strong>用一个玩具例子看每一环吃掉多少。</strong> 一个策略回测的夏普是 3.4，一项一项把”乐观的假设”换成”真实的情况”：</p>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: left;">改成真实情况</th>
+<th style="text-align: right;">夏普</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">原始回测</td>
+<td style="text-align: right;">3.4</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">去掉前视偏差（只用当时能拿到的数据）</td>
+<td style="text-align: right;">2.3</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">加上执行延迟（信号出来后晚一天成交）</td>
+<td style="text-align: right;">1.4</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">加上手续费和价差</td>
+<td style="text-align: right;">0.6</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">加上实盘规模下的市场冲击</td>
+<td style="text-align: right;">−0.4</td>
+</tr>
+</tbody>
+</table>
+<p>没有哪一个单独是”那个原因”，是好几个一起，把 3.4 一路吃到了负数。</p>
+<p><strong>排查的顺序。</strong></p>
+<ol type="1">
+<li><strong>先问是不是运气。</strong>实盘才跑了几周？回测之前试了多少个版本？短期的差距可能只是噪声；试了很多版本挑出来的回测，本来就偏高。</li>
+<li><strong>把回测放到实盘这段时间，用实盘当时的数据重跑。</strong>这样回测和实盘面对的是同一段行情，差距不能再怪”市场变了”。</li>
+<li><strong>沿着链逐环对账。</strong>同一时刻，两边的数据一样吗？信号一样吗？目标仓位一样吗？订单一样吗？成交价一样吗？<strong>第一处不一样的地方</strong>就是问题所在。</li>
+</ol>
+<p><strong>常见的几类原因。</strong>前视偏差（用了当时还不知道的数据，比如收盘价算的信号在收盘价成交）、幸存者偏差（数据里只有活下来的股票）、过拟合（参数是在同一段数据上挑的）、执行（延迟、成交率、滑点）、成本（手续费、价差、冲击）、容量（规模一大，冲击把边际吃光）、代码不一致（回测和实盘是两套代码）。</p>
+<p><strong>记住这一句：</strong> 先排除运气，再用实盘时段和实盘数据重跑回测，沿着”数据 → 信号 → 仓位 → 订单 → 成交 → 盈亏”逐环对账，找第一处不一致。</p>
 </div>
 </div>
-<div id="e5653ef5" class="cell" data-execution_count="2">
+<div id="937ca488" class="cell" data-execution_count="2">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb1"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a>steps <span class="op">=</span> [(<span class="st">"数据"</span>, [<span class="st">"事后修订的数据"</span>, <span class="st">"幸存者偏差"</span>, <span class="st">"时间戳/时区错位"</span>]),</span>
@@ -1213,7 +1249,7 @@ window.Quarto = {
 <section id="市场冲击和容量" class="level3">
 <h3 class="anchored" data-anchor-id="市场冲击和容量">5.3 市场冲击和容量</h3>
 <p>回测在”规模为零”的假设下做，冲击成本是 0。实盘有了规模，按平方根律，每只股票的冲击成本 <span class="math inline">\propto (\text{本金}\times|\Delta w|)^{1.5}</span>。下面横轴是本金相对每只股票日成交额的比例 <span class="math inline">q</span>：</p>
-<div id="63fa22b2" class="cell" data-execution_count="8">
+<div id="4da59620" class="cell" data-execution_count="8">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb7"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a>qs <span class="op">=</span> np.array([r[<span class="dv">0</span>] <span class="cf">for</span> r <span class="kw">in</span> CAP])<span class="op">;</span> rets <span class="op">=</span> np.array([r[<span class="dv">1</span>] <span class="cf">for</span> r <span class="kw">in</span> CAP])</span>
@@ -1358,7 +1394,7 @@ window.Quarto = {
 <section id="第-5-步把差距拆开" class="level3">
 <h3 class="anchored" data-anchor-id="第-5-步把差距拆开">8.6 第 5 步：把差距拆开</h3>
 <p>把每一步发现的问题依次”放回”回测，夏普一步一步从回测降到实盘：</p>
-<div id="ac8189a6" class="cell" data-execution_count="13">
+<div id="d6c59430" class="cell" data-execution_count="13">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb12"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a>vals <span class="op">=</span> [r[<span class="dv">3</span>] <span class="cf">for</span> r <span class="kw">in</span> WF]</span>
@@ -1661,7 +1697,7 @@ window.Quarto = {
 <span id="cb15-195"><a href="#cb15-195" aria-hidden="true" tabindex="-1"></a>        <span class="bu">print</span>(<span class="ss">f"</span><span class="sc">{</span>row[<span class="dv">0</span>]<span class="sc">:&lt;22}</span><span class="ss"> 年化收益 </span><span class="sc">{</span>row[<span class="dv">1</span>]<span class="sc">:+.2%}</span><span class="ss">  波动 </span><span class="sc">{</span>row[<span class="dv">2</span>]<span class="sc">:.2%}</span><span class="ss">  夏普 </span><span class="sc">{</span>row[<span class="dv">3</span>]<span class="sc">:+.2f}</span><span class="ss">  换手 </span><span class="sc">{</span>row[<span class="dv">4</span>]<span class="sc">:.3f}</span><span class="ss">"</span>)</span>
 <span id="cb15-196"><a href="#cb15-196" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(evidence())</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
-<div id="9ab3c614" class="cell" data-execution_count="16">
+<div id="2c6bcf50" class="cell" data-execution_count="16">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb16"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb16-1"><a href="#cb16-1" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> row <span class="kw">in</span> bt.waterfall():</span>
@@ -1879,7 +1915,7 @@ window.Quarto = {
 <span id="cb19-191"><a href="#cb19-191" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
 <p>四个模式依次运行（数字和 Python 一致）：</p>
-<div id="44058d0e" class="cell" data-execution_count="18">
+<div id="3fa74100" class="cell" data-execution_count="18">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb20"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb20-1"><a href="#cb20-1" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> mode <span class="kw">in</span> [<span class="st">"waterfall"</span>, <span class="st">"evidence"</span>, <span class="st">"capacity"</span>, <span class="st">"overfit"</span>]:</span>

@@ -755,7 +755,7 @@ window.Quarto = {
 <header id="title-block-header" class="quarto-title-block default"><nav class="quarto-page-breadcrumbs quarto-title-breadcrumbs d-none d-lg-block" aria-label="路径"><ol class="breadcrumb"><li class="breadcrumb-item">Headlands · on-site</li><li class="breadcrumb-item"><a href="../../problems/ridge-penalty-constraint/index.html">36 · 岭回归：惩罚形式与约束形式</a></li></ol></nav>
 <div class="quarto-title">
 <h1 class="title">岭回归的两种写法：加惩罚 和 限制系数大小，为什么等价、λ 和 t 怎么对应</h1>
-<p class="subtitle lead">Headlands 现场第二轮的追问。min RSS + λ‖β‖² 和 min RSS s.t. ‖β‖² ≤ t：给定 λ，令 t = ‖β_λ‖² 两者的解相同（三行就能证明）；反过来给定 t，只要 0 &lt; t &lt; ‖β_OLS‖²，就有唯一的 λ &gt; 0 对应，λ 就是拉格朗日乘子，也是”再放宽一点预算，误差能降多少”的影子价格。从拉格朗日乘子和 KKT 条件讲起，用数据一步一步算，列出等价成立和不成立的所有情况。Python 和 C++</p>
+<p class="subtitle lead">惩罚形式 <span class="math inline">\min\lVert y - X\beta\rVert^2 + \lambda\lVert\beta\rVert^2</span> 和约束形式 <span class="math inline">\min\lVert y - X\beta\rVert^2</span> s.t. <span class="math inline">\lVert\beta\rVert^2\le t</span>：给定 <span class="math inline">\lambda</span>，令 <span class="math inline">t = \lVert\beta_\lambda\rVert^2</span>，两者的解相同（三行证明）；给定 <span class="math inline">0 &lt; t &lt; \lVert\beta_{\text{OLS}}\rVert^2</span>，有唯一的 <span class="math inline">\lambda &gt; 0</span> 对应，它就是拉格朗日乘子，也是”预算再放宽一点误差能降多少”的影子价格；<span class="math inline">t\ge\lVert\beta_{\text{OLS}}\rVert^2</span> 对应 <span class="math inline">\lambda = 0</span>。<span class="math inline">t(\lambda)</span> 严格递减，对应关系依赖数据。从 KKT 条件讲起，逐步计算，列出等价成立和不成立的情况。</p>
   <div class="quarto-categories">
     <div class="quarto-category">Headlands</div>
     <div class="quarto-category">on-site</div>
@@ -806,16 +806,64 @@ window.Quarto = {
 <i class="callout-icon"></i>
 </div>
 <div class="callout-title-container flex-fill">
-<span class="screen-reader-only">提示</span>“预算”和”价格”：同一件事的两种说法
+<span class="screen-reader-only">提示</span>一句话：约束形式是给一笔”预算”，惩罚形式是定一个”价格”；每个价格下你自愿花掉的钱就是一个预算，两种说法描述的是同一个选择
 </div>
 </div>
 <div class="callout-body-container callout-body">
+<p><strong>先想一个生活里的场景。</strong> 你去买水果，有两种管法：</p>
 <ul>
-<li>约束形式像给你一笔<strong>预算</strong> <span class="math inline">t</span>：系数的平方和最多花这么多，在预算内把误差降到最低。</li>
-<li>惩罚形式像给系数定一个<strong>价格</strong> <span class="math inline">\lambda</span>：每花一单位”系数平方和”要付 <span class="math inline">\lambda</span> 的代价，你自己决定花多少，让”误差 + 花费”最小。</li>
-<li>价格定得高，你自然少花；价格定得低，你多花。对每一个价格，你最后花掉的那笔钱就是一个预算，在这个预算下你的选择也是最好的。反过来，给一个预算，总能找到一个价格，让你自愿花的正好等于预算。</li>
-<li>例外：预算太宽（比 OLS 需要的还多），预算根本用不完，等于价格为 0；价格不能是负的。</li>
+<li><strong>预算</strong>：家里说”最多花 50 块”，你在 50 块之内挑最好的。</li>
+<li><strong>价格</strong>：家里说”随便买，但每花 1 块钱，晚饭少一个菜”，你自己权衡要花多少。</li>
 </ul>
+<p>如果”少一个菜”的代价定得合适，你自愿花掉的钱恰好是 50 块，两种管法买回来的东西一模一样。代价定得越高，你花得越少。</p>
+<p>岭回归里，“花的钱”是系数的平方和 <span class="math inline">\lVert\beta\rVert^2</span>，“挑最好的”是让平方误差最小。约束形式给预算 <span class="math inline">t</span>，惩罚形式给价格 <span class="math inline">\lambda</span>。</p>
+<p><strong>用一个自变量手算一遍。</strong> 假设 <span class="math inline">x</span> 的方差为 1，OLS 系数 <span class="math inline">\beta_{\text{OLS}} = 2</span>（“不限预算时最想花的”是 <span class="math inline">2^2 = 4</span>）。用平均平方误差，惩罚形式的解是 <span class="math inline">\beta_\lambda = \frac{2}{1 + \lambda}</span>。</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: right;">价格 <span class="math inline">\lambda</span></th>
+<th style="text-align: right;">系数 <span class="math inline">\beta_\lambda</span></th>
+<th style="text-align: right;">自愿花掉的”钱” <span class="math inline">t = \beta_\lambda^2</span></th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: right;">4</td>
+</tr>
+<tr class="even">
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">1</td>
+</tr>
+<tr class="odd">
+<td style="text-align: right;">3</td>
+<td style="text-align: right;">0.5</td>
+<td style="text-align: right;">0.25</td>
+</tr>
+<tr class="even">
+<td style="text-align: right;">很大</td>
+<td style="text-align: right;">→ 0</td>
+<td style="text-align: right;">→ 0</td>
+</tr>
+</tbody>
+</table>
+<p>反过来：给预算 <span class="math inline">t = 1</span>，最好的选择是把预算花满、取 <span class="math inline">\beta = 1</span>；表里 <span class="math inline">\lambda = 1</span> 恰好对应它。给预算 <span class="math inline">t = 9</span>，比 OLS 需要的还多，花不完，等于价格为 0。</p>
+<p><strong>价格的另一层意思：影子价格。</strong> 预算是 <span class="math inline">t = 1</span> 时，再多给一点点预算，误差能降多少？约束下最好的误差是 <span class="math inline">(\sqrt t - 2)^2</span>，对 <span class="math inline">t</span> 求导，在 <span class="math inline">t = 1</span> 处是 <span class="math inline">1 - 2/\sqrt t = -1</span>：多一单位预算，误差降 1。这个”1”正好就是对应的 <span class="math inline">\lambda</span>。所以 <span class="math inline">\lambda</span> 就是约束的<strong>拉格朗日乘子</strong>，衡量”预算有多紧”。</p>
+<p><strong>为什么一一对应？</strong> 价格越高，花得越少：<span class="math inline">t(\lambda)</span> 随 <span class="math inline">\lambda</span> 严格减小，从 OLS 的 <span class="math inline">\lVert\beta_{\text{OLS}}\rVert^2</span> 一路降到 0。所以每个 <span class="math inline">0 &lt; t &lt; \lVert\beta_{\text{OLS}}\rVert^2</span> 都恰好对应一个 <span class="math inline">\lambda &gt; 0</span>。</p>
+<p><strong>要小心的地方。</strong></p>
+<ul>
+<li>预算比 OLS 还宽时，约束不起作用，对应的是 <span class="math inline">\lambda = 0</span>，不是”某个正的 <span class="math inline">\lambda</span>“。</li>
+<li><span class="math inline">\lambda</span> 和 <span class="math inline">t</span> 的对应关系<strong>依赖数据</strong>：换一份数据，同一个 <span class="math inline">\lambda</span> 对应的 <span class="math inline">t</span> 就变了。所以”两个参数一一对应”要说清楚是在给定数据下。</li>
+<li>OLS 不唯一（比如自变量个数多于样本）时，要取范数最小的那个 OLS 解来定上限。</li>
+</ul>
+<p><strong>记住这一句：</strong> 惩罚的 <span class="math inline">\lambda</span> = 约束的拉格朗日乘子 = 预算的影子价格；<span class="math inline">0 &lt; t &lt; \lVert\beta_{\text{OLS}}\rVert^2</span> 与 <span class="math inline">\lambda &gt; 0</span> 一一对应，且对应关系随数据而变。</p>
 </div>
 </div>
 </section>
@@ -1121,7 +1169,7 @@ window.Quarto = {
 <h2 class="anchored" data-anchor-id="lambda-和-t-的关系">5 <span class="math inline">\lambda</span> 和 <span class="math inline">t</span> 的关系</h2>
 <section id="一一对应的曲线" class="level3">
 <h3 class="anchored" data-anchor-id="一一对应的曲线">5.1 一一对应的曲线</h3>
-<div id="b37c5658" class="cell" data-execution_count="7">
+<div id="cc12dfc0" class="cell" data-execution_count="7">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb6"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a>lams <span class="op">=</span> np.logspace(<span class="op">-</span><span class="dv">3</span>, <span class="dv">4</span>, <span class="dv">300</span>)</span>
@@ -1293,7 +1341,7 @@ window.Quarto = {
 </section>
 <section id="几何图" class="level2">
 <h2 class="anchored" data-anchor-id="几何图">7 几何图</h2>
-<div id="9adb634e" class="cell" data-execution_count="10">
+<div id="83e38627" class="cell" data-execution_count="10">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb9"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a>g1 <span class="op">=</span> np.linspace(<span class="op">-</span><span class="fl">0.6</span>, <span class="fl">2.6</span>, <span class="dv">300</span>)<span class="op">;</span> g2 <span class="op">=</span> np.linspace(<span class="op">-</span><span class="fl">1.8</span>, <span class="fl">0.8</span>, <span class="dv">300</span>)</span>
@@ -1610,7 +1658,7 @@ window.Quarto = {
 <span id="cb13-147"><a href="#cb13-147" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
 <p>用第 3 节的数据跑 <span class="math inline">t = 0.9, 0.5, 0.1</span> 倍 <span class="math inline">t_{\max}</span>：</p>
-<div id="36504537" class="cell" data-execution_count="13">
+<div id="9621befc" class="cell" data-execution_count="13">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb14"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a>inp <span class="op">=</span> <span class="ss">f"</span><span class="sc">{</span><span class="bu">len</span>(X)<span class="sc">}</span><span class="ss"> 2</span><span class="ch">\n</span><span class="ss">"</span> <span class="op">+</span> <span class="st">""</span>.join(<span class="ss">f"</span><span class="sc">{</span>a<span class="sc">:.17g}</span><span class="ss"> </span><span class="sc">{</span>b<span class="sc">:.17g}</span><span class="ss"> </span><span class="sc">{</span>c<span class="sc">:.17g}</span><span class="ch">\n</span><span class="ss">"</span> <span class="cf">for</span> (a, b), c <span class="kw">in</span> <span class="bu">zip</span>(X, y)) <span class="op">+</span> <span class="st">"3 0.9 0.5 0.1</span><span class="ch">\n</span><span class="st">"</span></span>

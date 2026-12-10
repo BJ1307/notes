@@ -751,7 +751,7 @@ window.Quarto = {
 <header id="title-block-header" class="quarto-title-block default"><nav class="quarto-page-breadcrumbs quarto-title-breadcrumbs d-none d-lg-block" aria-label="路径"><ol class="breadcrumb"><li class="breadcrumb-item">Headlands · 第一轮</li><li class="breadcrumb-item"><a href="../../problems/matrix-chain-abx/index.html">48 · 优化 A @ B @ X</a></li></ol></nav>
 <div class="quarto-title">
 <h1 class="title">优化 A @ B @ X：矩阵连乘的顺序</h1>
-<p class="subtitle lead">Python 的 @ 从左往右算，A @ B @ X 先做了一次 n×n 乘 n×n，O(n³) 时间、O(n²) 额外空间。矩阵乘法满足结合律，改成 A @ (B @ X) 就是两次矩阵乘向量，O(n²) 时间、O(n) 额外空间，结果相同（只差浮点舍入）、形状不变。从矩阵乘法要做多少次乘法讲起，小例子逐步算，再做 Python 和 C++ 实测、讨论浮点结果为什么不逐位相同、多个 X 或多次调用时怎么选、一般的矩阵连乘动态规划，以及时间和空间的取舍。Python 和 C++</p>
+<p class="subtitle lead"><code>@</code> 从左往右算，<code>A @ B @ X</code> 先做 <span class="math inline">n\times n</span> 乘 <span class="math inline">n\times n</span>：<span class="math inline">n^3 + n^2</span> 次乘法、<span class="math inline">O(n^2)</span> 临时矩阵。矩阵乘法满足结合律，改成 <code>A @ (B @ X)</code> 是两次矩阵乘向量：<span class="math inline">2n^2</span> 次乘法、<span class="math inline">O(n)</span> 额外空间，结果只差浮点舍入、形状不变，已是最优量级（每个元素都要读）。讨论多列或多次调用时的取舍，以及矩阵连乘动态规划（<code>multi_dot</code>）。</p>
   <div class="quarto-categories">
     <div class="quarto-category">Headlands</div>
     <div class="quarto-category">第一轮</div>
@@ -841,16 +841,22 @@ window.Quarto = {
 <i class="callout-icon"></i>
 </div>
 <div class="callout-title-container flex-fill">
-<span class="screen-reader-only">提示</span>先让中间结果变小：向量先乘
+<span class="screen-reader-only">提示</span>一句话：矩阵连乘时，先乘让中间结果最小的那一对；右边是一个向量，就从右往左乘，永远不产生 <span class="math inline">n\times n</span> 的大矩阵
 </div>
 </div>
 <div class="callout-body-container callout-body">
+<p><strong>先想一个生活里的场景。</strong> 你有 100 美元，要先按一张汇率表换成欧元，再按另一张表换成日元。你会怎么做？当然是拿着这 100 美元一步一步换：先换成欧元，再换成日元。你不会先把”美元 → 欧元”和”欧元 → 日元”两张完整的汇率表乘在一起，做出一张”美元 → 日元”的新表，再查表——那张新表要算很多你根本用不上的格子。</p>
+<p><code>A @ B @ X</code> 就是这个情况：<span class="math inline">X</span> 是一个向量（“100 美元”），<span class="math inline">A</span>、<span class="math inline">B</span> 是两张大表。Python 的 <code>@</code> 从左往右算，先算 <span class="math inline">AB</span>（把两张大表乘在一起），再乘 <span class="math inline">X</span>，做了很多无用功。</p>
+<p><strong>用 2×2 的例子手算一遍。</strong> <span class="math inline">A = \begin{pmatrix}1&amp;2\\3&amp;4\end{pmatrix}</span>，<span class="math inline">B = \begin{pmatrix}5&amp;6\\7&amp;8\end{pmatrix}</span>，<span class="math inline">X = \begin{pmatrix}1\\1\end{pmatrix}</span>。</p>
 <ul>
-<li><code>@</code> 从左往右算，所以原代码先把两个大矩阵乘在一起，得到另一个大矩阵，再去乘向量。这一步的结果 <span class="math inline">AB</span> 有 <span class="math inline">n^2</span> 个数，每个数是一个长度为 <span class="math inline">n</span> 的点积，共 <span class="math inline">n^3</span> 次乘法。</li>
-<li>换个顺序，先算 <span class="math inline">BX</span>：结果只是一个长度为 <span class="math inline">n</span> 的向量，每个数一个点积，共 <span class="math inline">n^2</span> 次乘法；再用 <span class="math inline">A</span> 乘这个向量，又是 <span class="math inline">n^2</span> 次。</li>
-<li>一般原则：<strong>矩阵连乘时，让中间结果尽量小</strong>。最右边是一个”窄”的向量，就从右边开始乘。</li>
-<li><span class="math inline">n = 10000</span> 时：原来要 <span class="math inline">10^{12}</span> 次乘法和 800 MB 的临时矩阵；优化后 <span class="math inline">2\times10^8</span> 次乘法和 80 KB 的临时向量。</li>
+<li><strong>原来的顺序</strong> <span class="math inline">(AB)X</span>：先算 <span class="math inline">AB = \begin{pmatrix}19&amp;22\\43&amp;50\end{pmatrix}</span>，4 个元素、每个 2 次乘法，共 8 次；再乘 <span class="math inline">X</span> 得 <span class="math inline">\begin{pmatrix}41\\93\end{pmatrix}</span>，又 4 次。一共 <strong>12</strong> 次乘法。</li>
+<li><strong>换个顺序</strong> <span class="math inline">A(BX)</span>：先算 <span class="math inline">BX = \begin{pmatrix}11\\15\end{pmatrix}</span>，4 次；再算 <span class="math inline">A\begin{pmatrix}11\\15\end{pmatrix} = \begin{pmatrix}41\\93\end{pmatrix}</span>，4 次。一共 <strong>8</strong> 次。结果一样。</li>
 </ul>
+<p>一般的 <span class="math inline">n</span>：原来是 <span class="math inline">n^3 + n^2</span> 次乘法，还要一个 <span class="math inline">n\times n</span> 的临时矩阵；换顺序后是 <span class="math inline">2n^2</span> 次，临时的只是一个长度为 <span class="math inline">n</span> 的向量。<span class="math inline">n = 10000</span> 时，<span class="math inline">10^{12}</span> 次对 <span class="math inline">2\times10^8</span> 次，800 MB 对 80 KB。</p>
+<p><strong>为什么可以换顺序？</strong> 矩阵乘法满足结合律：<span class="math inline">(AB)X = A(BX)</span>，数学上完全相等。计算机里因为浮点舍入，两者在最后几位可能略有不同，但都在舍入误差范围内。</p>
+<p><strong>为什么已经是最优？</strong> <span class="math inline">A</span> 和 <span class="math inline">B</span> 的每个元素一般都会影响结果，至少要读一遍，这就要 <span class="math inline">O(n^2)</span> 时间。优化后的写法已经达到这个量级。</p>
+<p><strong>要小心的地方。</strong> 如果 <span class="math inline">X</span> 不是一个向量，而是很多列（比如 <span class="math inline">n</span> 列），换不换顺序就不那么明显了；如果同一对 <span class="math inline">A</span>、<span class="math inline">B</span> 要乘很多不同的 <span class="math inline">X</span>，先算一次 <span class="math inline">AB</span> 存起来反而划算。多个矩阵连乘时，最优顺序可以用动态规划求（numpy 的 <code>multi_dot</code> 会自动做）。</p>
+<p><strong>记住这一句：</strong> <code>A @ (B @ X)</code>：从向量那一侧开始乘，<span class="math inline">O(n^2)</span> 时间、<span class="math inline">O(n)</span> 空间；结合律保证结果相同。</p>
 </div>
 </div>
 </section>
@@ -1051,39 +1057,39 @@ window.Quarto = {
 <tbody>
 <tr class="odd">
 <td style="text-align: left;">100</td>
-<td style="text-align: right;">0.062 ms</td>
+<td style="text-align: right;">0.058 ms</td>
 <td style="text-align: right;">0.0035 ms</td>
-<td style="text-align: right;">18 倍</td>
+<td style="text-align: right;">17 倍</td>
 </tr>
 <tr class="even">
 <td style="text-align: left;">200</td>
-<td style="text-align: right;">0.427 ms</td>
-<td style="text-align: right;">0.0109 ms</td>
-<td style="text-align: right;">39 倍</td>
+<td style="text-align: right;">0.414 ms</td>
+<td style="text-align: right;">0.0104 ms</td>
+<td style="text-align: right;">40 倍</td>
 </tr>
 <tr class="odd">
 <td style="text-align: left;">400</td>
-<td style="text-align: right;">3.314 ms</td>
-<td style="text-align: right;">0.0692 ms</td>
-<td style="text-align: right;">48 倍</td>
+<td style="text-align: right;">3.478 ms</td>
+<td style="text-align: right;">0.0690 ms</td>
+<td style="text-align: right;">50 倍</td>
 </tr>
 <tr class="even">
 <td style="text-align: left;">800</td>
-<td style="text-align: right;">26.089 ms</td>
-<td style="text-align: right;">0.3665 ms</td>
-<td style="text-align: right;">71 倍</td>
+<td style="text-align: right;">26.618 ms</td>
+<td style="text-align: right;">0.3922 ms</td>
+<td style="text-align: right;">68 倍</td>
 </tr>
 <tr class="odd">
 <td style="text-align: left;">1600</td>
-<td style="text-align: right;">204.899 ms</td>
-<td style="text-align: right;">1.5504 ms</td>
-<td style="text-align: right;">132 倍</td>
+<td style="text-align: right;">204.570 ms</td>
+<td style="text-align: right;">1.4218 ms</td>
+<td style="text-align: right;">144 倍</td>
 </tr>
 <tr class="even">
 <td style="text-align: left;">3200</td>
-<td style="text-align: right;">1638.456 ms</td>
-<td style="text-align: right;">10.8829 ms</td>
-<td style="text-align: right;">151 倍</td>
+<td style="text-align: right;">1616.808 ms</td>
+<td style="text-align: right;">11.0048 ms</td>
+<td style="text-align: right;">147 倍</td>
 </tr>
 </tbody>
 </table>
@@ -1114,47 +1120,47 @@ window.Quarto = {
 <tbody>
 <tr class="odd">
 <td style="text-align: left;">100</td>
-<td style="text-align: right;">0.505 ms</td>
-<td style="text-align: right;">0.0098 ms</td>
-<td style="text-align: right;">52 倍</td>
+<td style="text-align: right;">0.556 ms</td>
+<td style="text-align: right;">0.0103 ms</td>
+<td style="text-align: right;">54 倍</td>
 <td style="text-align: right;">1,010,000</td>
 <td style="text-align: right;">20,000</td>
 </tr>
 <tr class="even">
 <td style="text-align: left;">200</td>
-<td style="text-align: right;">5.115 ms</td>
-<td style="text-align: right;">0.0719 ms</td>
-<td style="text-align: right;">71 倍</td>
+<td style="text-align: right;">4.311 ms</td>
+<td style="text-align: right;">0.0513 ms</td>
+<td style="text-align: right;">84 倍</td>
 <td style="text-align: right;">8,040,000</td>
 <td style="text-align: right;">80,000</td>
 </tr>
 <tr class="odd">
 <td style="text-align: left;">400</td>
-<td style="text-align: right;">34.695 ms</td>
-<td style="text-align: right;">0.3407 ms</td>
-<td style="text-align: right;">102 倍</td>
+<td style="text-align: right;">33.777 ms</td>
+<td style="text-align: right;">0.3151 ms</td>
+<td style="text-align: right;">107 倍</td>
 <td style="text-align: right;">64,160,000</td>
 <td style="text-align: right;">320,000</td>
 </tr>
 <tr class="even">
 <td style="text-align: left;">800</td>
-<td style="text-align: right;">281.200 ms</td>
-<td style="text-align: right;">1.4065 ms</td>
-<td style="text-align: right;">200 倍</td>
+<td style="text-align: right;">288.545 ms</td>
+<td style="text-align: right;">1.6126 ms</td>
+<td style="text-align: right;">179 倍</td>
 <td style="text-align: right;">512,640,000</td>
 <td style="text-align: right;">1,280,000</td>
 </tr>
 <tr class="odd">
 <td style="text-align: left;">1600</td>
-<td style="text-align: right;">2272.638 ms</td>
-<td style="text-align: right;">5.5648 ms</td>
-<td style="text-align: right;">408 倍</td>
+<td style="text-align: right;">2237.831 ms</td>
+<td style="text-align: right;">6.6901 ms</td>
+<td style="text-align: right;">334 倍</td>
 <td style="text-align: right;">4,098,560,000</td>
 <td style="text-align: right;">5,120,000</td>
 </tr>
 </tbody>
 </table>
-<div id="e3c3f1d8" class="cell" data-execution_count="6">
+<div id="17278051" class="cell" data-execution_count="6">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb7"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a>fig, ax <span class="op">=</span> ps.small((<span class="fl">6.6</span>, <span class="fl">3.6</span>))</span>
@@ -1183,7 +1189,7 @@ window.Quarto = {
 <span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"用最大的三个 n 拟合斜率：C++ 原来 </span><span class="sc">{</span>slope(cpp_times, <span class="dv">1</span>)<span class="sc">:.2f}</span><span class="ss">、优化后 </span><span class="sc">{</span>slope(cpp_times, <span class="dv">2</span>)<span class="sc">:.2f}</span><span class="ss">；"</span></span>
 <span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a>      <span class="ss">f"numpy 原来 </span><span class="sc">{</span>slope(py_times, <span class="dv">1</span>)<span class="sc">:.2f}</span><span class="ss">、优化后 </span><span class="sc">{</span>slope(py_times, <span class="dv">2</span>)<span class="sc">:.2f}</span><span class="ss">。</span><span class="ch">\n</span><span class="ss">"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
-<p>用最大的三个 n 拟合斜率：C++ 原来 3.02、优化后 2.01；numpy 原来 2.99、优化后 2.45。</p>
+<p>用最大的三个 n 拟合斜率：C++ 原来 3.02、优化后 2.20；numpy 原来 2.96、优化后 2.41。</p>
 <p>原来顺序的斜率接近理论的 3。优化后的斜率比 2 略大，原因是 <span class="math inline">n</span> 大了以后矩阵放不进 CPU 缓存（<span class="math inline">n = 1600</span> 时每个矩阵 20 MB），矩阵乘向量每读一个元素只做一次乘法，速度受内存带宽限制，平均每次乘法变慢；运算次数本身（C++ 表的最后两列）严格是 <span class="math inline">n^3+n^2</span> 和 <span class="math inline">2n^2</span>。numpy 原写法的 <code>gemm</code> 被高度优化（分块、向量化、多线程），绝对时间比手写循环快一个量级，所以实测的加速倍数比理论的 <span class="math inline">n/2</span> 小，但增长的量级不变。</p>
 </section>
 <section id="结果真的一样吗" class="level2">
@@ -1376,7 +1382,7 @@ window.Quarto = {
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb12"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a>v <span class="op">=</span> cpprun.run(EXE, <span class="st">"lowmem 400</span><span class="ch">\n</span><span class="st">"</span>).split()</span>
 <span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"C++，n = 400：$O(1)$ 额外空间的写法 </span><span class="sc">{</span><span class="bu">float</span>(v[<span class="dv">3</span>])<span class="sc">:.1f}</span><span class="ss"> ms，$O(n)$ 额外空间的写法 </span><span class="sc">{</span><span class="bu">float</span>(v[<span class="dv">5</span>])<span class="sc">:.3f}</span><span class="ss"> ms，两者结果的最大差 </span><span class="sc">{</span>v[<span class="dv">7</span>]<span class="sc">}</span><span class="ss">。</span><span class="ch">\n</span><span class="ss">"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
-<p>C++，n = 400：<span class="math inline">O(1)</span> 额外空间的写法 39.1 ms，<span class="math inline">O(n)</span> 额外空间的写法 0.335 ms，两者结果的最大差 0.000e+00。</p>
+<p>C++，n = 400：<span class="math inline">O(1)</span> 额外空间的写法 44.2 ms，<span class="math inline">O(n)</span> 额外空间的写法 0.353 ms，两者结果的最大差 0.000e+00。</p>
 </section>
 <section id="python-代码逐行注释" class="level2">
 <h2 class="anchored" data-anchor-id="python-代码逐行注释">9 Python 代码（逐行注释）</h2>
@@ -1493,7 +1499,7 @@ window.Quarto = {
 <span id="cb14-103"><a href="#cb14-103" aria-hidden="true" tabindex="-1"></a>        <span class="bu">print</span>(n, <span class="ss">f"</span><span class="sc">{</span>t1 <span class="op">*</span> <span class="fl">1e3</span><span class="sc">:.2f}</span><span class="ss"> ms"</span>, <span class="ss">f"</span><span class="sc">{</span>t2 <span class="op">*</span> <span class="fl">1e3</span><span class="sc">:.3f}</span><span class="ss"> ms"</span>, compare(n))</span>
 <span id="cb14-104"><a href="#cb14-104" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(chain_order([<span class="dv">4</span>, <span class="dv">4</span>, <span class="dv">4</span>, <span class="dv">1</span>]))</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
-<div id="691befd0" class="cell" data-execution_count="13">
+<div id="22185903" class="cell" data-execution_count="13">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb15"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a>A_, B_, X_ <span class="op">=</span> abx.make(<span class="dv">500</span>)</span>
@@ -1628,16 +1634,16 @@ window.Quarto = {
 <span id="cb18-109"><a href="#cb18-109" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="dv">0</span><span class="op">;</span></span>
 <span id="cb18-110"><a href="#cb18-110" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
-<div id="3a2c72e5" class="cell" data-execution_count="15">
+<div id="4f750694" class="cell" data-execution_count="15">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb19"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb19-1"><a href="#cb19-1" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(cpprun.run(EXE, <span class="st">"bench 100 200 400 800</span><span class="ch">\n</span><span class="st">"</span>))</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
 <div class="cell-output cell-output-stdout">
-<pre><code>n 100 left_ms 0.667 right_ms 0.0101 left_mults 1010000 right_mults 20000 maxdiff 4.619e-14 rel 8.573e-16
-n 200 left_ms 5.522 right_ms 0.0635 left_mults 8040000 right_mults 80000 maxdiff 1.421e-13 rel 1.267e-15
-n 400 left_ms 44.254 right_ms 0.6672 left_mults 64160000 right_mults 320000 maxdiff 4.121e-13 rel 1.756e-15
-n 800 left_ms 275.060 right_ms 1.4242 left_mults 512640000 right_mults 1280000 maxdiff 1.080e-12 rel 1.940e-15
+<pre><code>n 100 left_ms 0.547 right_ms 0.0102 left_mults 1010000 right_mults 20000 maxdiff 4.619e-14 rel 8.573e-16
+n 200 left_ms 4.442 right_ms 0.0583 left_mults 8040000 right_mults 80000 maxdiff 1.421e-13 rel 1.267e-15
+n 400 left_ms 34.099 right_ms 0.3695 left_mults 64160000 right_mults 320000 maxdiff 4.121e-13 rel 1.756e-15
+n 800 left_ms 274.294 right_ms 1.3827 left_mults 512640000 right_mults 1280000 maxdiff 1.080e-12 rel 1.940e-15
 </code></pre>
 </div>
 </div>

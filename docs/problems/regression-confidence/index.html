@@ -752,7 +752,7 @@ window.Quarto = {
 <header id="title-block-header" class="quarto-title-block default"><nav class="quarto-page-breadcrumbs quarto-title-breadcrumbs d-none d-lg-block" aria-label="路径"><ol class="breadcrumb"><li class="breadcrumb-item">Headlands · 第一轮</li><li class="breadcrumb-item"><a href="../../problems/regression-confidence/index.html">45 · 回归的 confidence 指标与样本量</a></li></ol></nav>
 <div class="quarto-title">
 <h1 class="title">主观题：用什么指标描述对回归的 confidence；样本越多越好吗，多少才够</h1>
-<p class="subtitle lead">R² 回答”解释了多少波动”，不回答”这个关系是不是真的”；后者看斜率的 t 统计量和置信区间，而且标准误要和数据的结构匹配（异方差、重叠收益用 White / Newey–West）。样本多，标准误按 1/√n 缩小，但前提是数据来自同一个、相互独立的过程：重叠采样不增加信息，关系在变时太长的窗口带来偏差。“够”可以算出来：按检验力、按想要的精度、按样本外 R² 的学习曲线、按偏差和方差的平衡。每一点都有模拟。Python 和 C++</p>
+<p class="subtitle lead">把 confidence 拆成两问：关系是不是真的，看斜率的 <span class="math inline">t</span> 统计量和置信区间（<span class="math inline">t\approx r\sqrt n</span>，标准误要稳健：异方差用 White，自相关和重叠收益用 Newey–West）；用来预测靠不靠谱，看样本外 <span class="math inline">R^2</span> 或 IC。<span class="math inline">R^2</span> 只说解释了多少波动，金融里 <span class="math inline">R^2 = 0.5\%</span> 也可以非常显著。样本越多越好，前提是新样本带来新信息：标准误按 <span class="math inline">1/\sqrt n</span> 缩小，但重叠采样不增加信息，关系在变时窗口太长有偏差。“够”可以算：检验力 <span class="math inline">n\approx7.8/r^2</span>、预测要 <span class="math inline">n\gg p/R^2</span>、最优窗口 <span class="math inline">L^*\approx\sqrt3\sigma/(\sigma_xq)</span>。</p>
   <div class="quarto-categories">
     <div class="quarto-category">Headlands</div>
     <div class="quarto-category">第一轮</div>
@@ -832,16 +832,52 @@ window.Quarto = {
 <i class="callout-icon"></i>
 </div>
 <div class="callout-title-container flex-fill">
-<span class="screen-reader-only">提示</span>R² 说”解释了多少”，t 说”有多确定”；样本多只在”新样本带来新信息”时有用
+<span class="screen-reader-only">提示</span>一句话：<span class="math inline">R^2</span> 说”解释了多少”，<span class="math inline">t</span> 说”有多确定”，这是两件事；样本多只有在”每个新样本都带来新信息”时才有用
 </div>
 </div>
 <div class="callout-body-container callout-body">
+<p><strong>先想一个生活里的场景。</strong> 一个人的身高和他每天喝多少牛奶有一点点关系，但影响很小，身高主要由基因决定。</p>
 <ul>
-<li><span class="math inline">R^2</span> 是一个<strong>比例</strong>：<span class="math inline">x</span> 解释了 <span class="math inline">y</span> 的多少波动。它和样本量无关，样本再多，真实的 <span class="math inline">R^2</span> 也不会变。</li>
-<li>对”斜率不是 0”有多大把握，取决于斜率相对它的误差有多大：<span class="math inline">t = \hat b/\text{SE}(\hat b)</span>。误差按 <span class="math inline">1/\sqrt n</span> 缩小，所以 <span class="math inline">t \approx r\sqrt n</span>：效应小、样本大，也可以很确定。</li>
-<li>误差公式默认”每个观测独立”。如果观测之间高度相关（比如每天都采一个 20 日收益，相邻两个重叠 19 天），实际的独立信息远少于样本个数，普通公式会把误差算小，把 <span class="math inline">t</span> 算大。</li>
-<li>关系本身在变的时候，老数据是”另一个时期”的证据。窗口拉长减少噪声，却增加了”平均掉的过去”和”现在”的差距。</li>
+<li>如果你只调查了 20 个人，这点小关系完全被个体差异淹没，你没法确定它存在。</li>
+<li>如果你调查了 100 万人，哪怕关系很弱，也能非常确定它存在。</li>
 </ul>
+<p>两种情况下”牛奶解释了身高的多少”（<span class="math inline">R^2</span>）是一样的，都很小；变的是”你有多确定这个关系不是 0”（<span class="math inline">t</span>）。所以描述回归的 confidence，要先问清楚：你想知道关系<strong>是不是真的</strong>，还是想知道<strong>用它预测准不准</strong>？</p>
+<p><strong>用两组数手算一遍。</strong></p>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: left;"></th>
+<th style="text-align: right;">样本量</th>
+<th style="text-align: right;"><span class="math inline">R^2</span></th>
+<th style="text-align: right;">斜率的 <span class="math inline">t</span></th>
+<th style="text-align: left;">结论</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">甲</td>
+<td style="text-align: right;">5000</td>
+<td style="text-align: right;">0.6%</td>
+<td style="text-align: right;">约 5.4</td>
+<td style="text-align: left;">关系很弱，但非常确定</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">乙</td>
+<td style="text-align: right;">20</td>
+<td style="text-align: right;">22%</td>
+<td style="text-align: right;">约 2.2</td>
+<td style="text-align: left;">关系看起来强，但只是勉强显著</td>
+</tr>
+</tbody>
+</table>
+<p>一元回归里 <span class="math inline">t\approx r\sqrt n</span>（<span class="math inline">r</span> 是相关系数）：甲的 <span class="math inline">r\approx0.075</span>、<span class="math inline">\sqrt{5000}\approx71</span>，<span class="math inline">t\approx5.3</span>。<strong>效应小、样本大，也可以很确定</strong>；金融里日收益预测的 <span class="math inline">R^2</span> 常常不到 1%，但可以非常值钱。</p>
+<p><strong>样本越多越好吗？</strong> 标准误按 <span class="math inline">1/\sqrt n</span> 缩小，样本翻 4 倍，误差减半。但这有前提：每个新样本都带来新信息。两种情况会打破它：</p>
+<ul>
+<li><strong>重叠的数据</strong>：每天都算一次”未来 20 天的收益”，相邻两个样本共享 19 天。样本数多了 20 倍，信息几乎没多；普通的标准误公式却以为信息多了 20 倍，把误差算小、<span class="math inline">t</span> 算大。第 6 节的模拟里，误报率从应有的 5% 变成了 59%，改用 Newey–West 才降回来。</li>
+<li><strong>关系在变</strong>：10 年前的数据描述的是另一个市场。窗口拉长减少了噪声，却把”过去”和”现在”平均在一起，带来偏差。所以存在一个最优窗口。</li>
+</ul>
+<p><strong>多少才够？</strong> 取决于你要回答的问题：要以 80% 的把握检测出相关系数 <span class="math inline">r</span>，需要 <span class="math inline">n\approx7.8/r^2</span> 个<strong>独立</strong>样本：<span class="math inline">r = 0.1</span> 要约 780 个，<span class="math inline">r = 0.02</span> 要约 2 万个。要用 10 个特征做出有用的预测，样本数要远大于”特征数 ÷ <span class="math inline">R^2</span>“。</p>
+<p><strong>记住这一句：</strong> 是不是真的看稳健的 <span class="math inline">t</span> 和置信区间，预测准不准看样本外 <span class="math inline">R^2</span>；样本多有用的前提是独立、同一个过程。</p>
 </div>
 </div>
 </section>
@@ -996,7 +1032,7 @@ window.Quarto = {
 </tbody>
 </table>
 <p>B 的 <span class="math inline">R^2</span> 是 A 的 40 倍，但 A 的 <span class="math inline">t</span> 是 B 的两倍多。A 的置信区间离 0 很远，B 的置信区间下端贴着 0：对 A 的斜率<strong>更有把握</strong>，尽管它只解释了约 0.6% 的波动。</p>
-<div id="d78eb6ab" class="cell" data-execution_count="3">
+<div id="29e5298c" class="cell" data-execution_count="3">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb2"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a>fig, axes <span class="op">=</span> plt.subplots(<span class="dv">1</span>, <span class="dv">2</span>, figsize<span class="op">=</span>(<span class="fl">8.6</span>, <span class="fl">3.2</span>), layout<span class="op">=</span><span class="st">"constrained"</span>)</span>
@@ -1298,7 +1334,7 @@ window.Quarto = {
 </tr>
 </tbody>
 </table>
-<div id="c7635297" class="cell" data-execution_count="8">
+<div id="2cbf1afb" class="cell" data-execution_count="8">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb7"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a>ns <span class="op">=</span> [r[<span class="dv">0</span>] <span class="cf">for</span> r <span class="kw">in</span> LC]</span>
@@ -1380,7 +1416,7 @@ window.Quarto = {
 </tr>
 </tbody>
 </table>
-<div id="29d9af34" class="cell" data-execution_count="10">
+<div id="70975f76" class="cell" data-execution_count="10">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb9"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a>fig, ax <span class="op">=</span> ps.small((<span class="fl">6.4</span>, <span class="fl">3.2</span>))</span>
@@ -1605,7 +1641,7 @@ window.Quarto = {
 <span id="cb11-190"><a href="#cb11-190" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(learning_curve(sims<span class="op">=</span><span class="dv">40</span>))</span>
 <span id="cb11-191"><a href="#cb11-191" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(window_sim(sims<span class="op">=</span><span class="dv">5</span>))</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
-<div id="fd6a478d" class="cell" data-execution_count="12">
+<div id="c978b43c" class="cell" data-execution_count="12">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb12"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> name, o <span class="kw">in</span> [(<span class="st">"A"</span>, DA), (<span class="st">"B"</span>, DB)]:</span>
@@ -1830,7 +1866,7 @@ r = 0.05 需要: 3137   t_from_r(0.1, 783) = 2.809</code></pre>
 <span id="cb15-199"><a href="#cb15-199" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="dv">0</span><span class="op">;</span></span>
 <span id="cb15-200"><a href="#cb15-200" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
-<div id="79871f24" class="cell" data-execution_count="14">
+<div id="0c5b1f08" class="cell" data-execution_count="14">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb16"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb16-1"><a href="#cb16-1" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> mode <span class="kw">in</span> [<span class="st">"demo"</span>, <span class="st">"overlap"</span>, <span class="st">"power"</span>, <span class="st">"learning"</span>, <span class="st">"window"</span>]:</span>

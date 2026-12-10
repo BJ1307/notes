@@ -755,7 +755,7 @@ window.Quarto = {
 <header id="title-block-header" class="quarto-title-block default"><nav class="quarto-page-breadcrumbs quarto-title-breadcrumbs d-none d-lg-block" aria-label="路径"><ol class="breadcrumb"><li class="breadcrumb-item">Headlands · 第一轮</li><li class="breadcrumb-item"><a href="../../problems/rolling-std-plot/index.html">46 · 滚动训练：目标与预测的标准差</a></li></ol></nav>
 <div class="quarto-title">
 <h1 class="title">主观题：滚动训练，目标和预测的标准差随时间变化很大、量级也差很多</h1>
-<p class="subtitle lead">10 年日频数据，每次用 1 年训练、预测下 1 个月，滚动向前。把每个测试月的目标标准差和预测标准差画成时序图：两条线都上下大幅变化，而且预测的标准差只有目标的一小部分。用一个可控的模拟市场一步一步复现这张图，解释为什么（全方差公式：最优预测的波动只有目标的 √R²；波动聚集；1 年窗口的估计噪声；危机进入训练窗口后的”回声”），判断哪些正常、哪些是问题，再比较波动标准化、岭回归、更长窗口的效果。Python 和 C++</p>
+<p class="subtitle lead">1 年训练、1 月测试滚动 10 年，目标和预测的标准差时序图差很多：量级差基本正常——全方差公式给出最优预测 <span class="math inline">\operatorname{sd}(\hat y)/\operatorname{sd}(y) = \sqrt{R^2} = \operatorname{corr}(\hat y, y)</span>，日收益预测只有百分之几到十几；要查的是比值是否远大于相关系数（校准斜率 <span class="math inline">&lt; 1</span>，预测里有估计噪声）。随时间变化来自波动聚集、随波动变化的特征、1 年窗口的系数噪声，以及危机进入训练窗口后持续一年的”回声”。用可控模拟复现，比较波动标准化、岭回归、长窗口等做法。</p>
   <div class="quarto-categories">
     <div class="quarto-category">Headlands</div>
     <div class="quarto-category">第一轮</div>
@@ -809,15 +809,22 @@ window.Quarto = {
 <i class="callout-icon"></i>
 </div>
 <div class="callout-title-container flex-fill">
-<span class="screen-reader-only">提示</span>好的预测本来就”胆小”；麻烦在于噪声让它不够胆小，而且噪声随时间变
+<span class="screen-reader-only">提示</span>一句话：一个诚实的预测本来就很”胆小”，它的波动只有目标的”相关系数”那么多；比这更大的波动不是信息，是噪声
 </div>
 </div>
 <div class="callout-body-container callout-body">
+<p><strong>先想一个生活里的场景。</strong> 天气预报员预测明天的气温。如果他有一点点本事，他会说”明天比季节平均高 0.5 度”、“低 0.3 度”，而不会说”明天高 8 度”——因为他知道明天的气温大部分是猜不到的，只有一小部分能预测。所以他的预测值会在平均附近小幅晃动，而真实的气温晃得大得多。<strong>预测的波动远小于实际的波动，是诚实的表现，不是问题。</strong></p>
+<p><strong>这个”小多少”有一个精确的答案。</strong> 收益 = 能预测的部分 + 猜不到的部分。最好的预测只包含能预测的那部分，所以</p>
+<p><span class="math display">\frac{\text{预测的标准差}}{\text{目标的标准差}} = \sqrt{R^2} = \text{预测和目标的相关系数}.</span></p>
+<p>日收益的预测，相关系数通常只有 0.05 到 0.1，预测的标准差就只有目标的 5% 到 10%。</p>
+<p><strong>真正要查的是：比值和相关系数对不对得上。</strong> 模拟里，预测的标准差是目标的 19%，但相关系数只有 0.05。多出来的那部分波动不是信息，是<strong>估计误差</strong>：1 年只有 252 天，用来估计好几个系数，误差带来的波动可以比真信号还大。表现是”校准斜率”（用预测去回归目标的斜率）只有 0.27，远小于 1：预测太”胆大”了，应该缩小。</p>
+<p><strong>为什么两条线都随时间大幅变化？</strong></p>
 <ul>
-<li>明天的收益绝大部分是猜不到的。一个诚实的预测只会给出”比平均好一点点”的数，所以它的波动远小于收益本身的波动。预测的波动等于收益的波动乘以相关系数，相关系数 0.1，预测的波动就是收益的十分之一。</li>
-<li>如果预测的波动比这个还大，多出来的部分不是信息，是估计误差。1 年只有 252 天，估计 5 个系数，误差带来的波动可以和真信号一样大。</li>
-<li>市场的波动会变：危机时收益的波动可以是平时的好几倍。预测的波动会不会跟着变，取决于用了什么特征；而且危机那几天会在训练窗口里待满一年，把系数扭歪一整年。</li>
+<li><strong>目标</strong>：市场有平静期和危机期，危机时收益的波动是平时的好几倍（波动聚集），这是数据本身的性质。</li>
+<li><strong>预测</strong>：一部分特征（比如过去的收益）本身就随波动变大；每个月都用新的 252 天重新估计系数，系数在抖；最麻烦的是<strong>危机的”回声”</strong>——危机那几天进入训练窗口后，最小二乘被这几天的大波动主导，系数被带偏，接下来整整一年的预测都偏大，直到危机移出窗口。</li>
 </ul>
+<p><strong>怎么改？</strong> 用不受量级影响的指标评估（每月的相关系数、校准斜率、样本外 <span class="math inline">R^2</span>）；把目标和随波动变化的特征先除以事先估计的波动；用岭回归、更少的特征、更长或指数加权的窗口来压低估计噪声。模拟里 4 年窗口加岭回归，校准斜率从 0.27 变成约 1.1，样本外 <span class="math inline">R^2</span> 由负转正。</p>
+<p><strong>记住这一句：</strong> <span class="math inline">\operatorname{sd}(\hat y)/\operatorname{sd}(y)</span> 应该约等于相关系数；比它大就是噪声。目标的波动随市场变，预测的波动随特征、估计噪声和危机回声变。</p>
 </div>
 </div>
 </section>
@@ -1060,7 +1067,7 @@ window.Quarto = {
 <section id="时序图" class="level2">
 <h2 class="anchored" data-anchor-id="时序图">5 时序图</h2>
 <p>对每个测试月重复第 4 节，画出两条标准差：</p>
-<div id="748f8c62" class="cell" data-execution_count="4">
+<div id="921404cf" class="cell" data-execution_count="4">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb3"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a>yrs <span class="op">=</span> A[:, <span class="dv">0</span>] <span class="op">/</span> <span class="dv">252</span></span>
@@ -1173,7 +1180,7 @@ window.Quarto = {
 <li><strong>系数每个月都在变</strong>：每次只用 252 天，系数估计的噪声很大（第 4 节），相邻两个月的窗口有 11 个月重叠，系数缓慢漂移。</li>
 <li><strong>危机的”回声”</strong>：最小二乘最小化平方误差，危机那几十天的收益量级是平时的好几倍，在训练集里的权重是平时的几十倍。危机进入训练窗口后，系数被这几十天带偏；它会在窗口里待满一年，然后突然移出。</li>
 </ol>
-<div id="3bbdf3db" class="cell" data-execution_count="9">
+<div id="37f71731" class="cell" data-execution_count="9">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb8"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a>fig, ax <span class="op">=</span> ps.small((<span class="fl">8.6</span>, <span class="fl">3.3</span>))</span>
@@ -1343,7 +1350,7 @@ window.Quarto = {
 </tbody>
 </table>
 <p>参照：真实模型的 <span class="math inline">R^2</span> 约 1.4%（样本外能达到的上限）。</p>
-<div id="0727c7ef" class="cell" data-execution_count="13">
+<div id="9279251e" class="cell" data-execution_count="13">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb12"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a>fig, ax <span class="op">=</span> ps.small((<span class="fl">8.6</span>, <span class="fl">3.3</span>))</span>
@@ -1540,7 +1547,7 @@ window.Quarto = {
 <span id="cb14-157"><a href="#cb14-157" aria-hidden="true" tabindex="-1"></a>        <span class="bu">print</span>(mode, ridge, {k: <span class="bu">round</span>(v, <span class="dv">4</span>) <span class="cf">for</span> k, v <span class="kw">in</span> summary(rolling(mode<span class="op">=</span>mode, ridge<span class="op">=</span>ridge)).items()})</span>
 <span id="cb14-158"><a href="#cb14-158" aria-hidden="true" tabindex="-1"></a>        <span class="bu">print</span>(<span class="st">"   pooled"</span>, {k: <span class="bu">round</span>(v, <span class="dv">4</span>) <span class="cf">for</span> k, v <span class="kw">in</span> pooled(mode<span class="op">=</span>mode, ridge<span class="op">=</span>ridge).items()})</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
-<div id="106580ff" class="cell" data-execution_count="15">
+<div id="51787ce6" class="cell" data-execution_count="15">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb15"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>({k: <span class="bu">round</span>(<span class="bu">float</span>(v), <span class="dv">4</span>) <span class="cf">for</span> k, v <span class="kw">in</span> R.summary(R.rolling()).items()})</span>
@@ -1740,7 +1747,7 @@ window.Quarto = {
 <span id="cb18-176"><a href="#cb18-176" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="dv">0</span><span class="op">;</span></span>
 <span id="cb18-177"><a href="#cb18-177" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
-<div id="3a486126" class="cell" data-execution_count="17">
+<div id="93b32d64" class="cell" data-execution_count="17">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb19"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb19-1"><a href="#cb19-1" aria-hidden="true" tabindex="-1"></a>out <span class="op">=</span> cpprun.run(EXE, <span class="st">"months</span><span class="ch">\n</span><span class="st">"</span>).splitlines()</span>

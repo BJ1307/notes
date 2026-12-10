@@ -744,7 +744,7 @@ window.Quarto = {
 <header id="title-block-header" class="quarto-title-block default"><nav class="quarto-page-breadcrumbs quarto-title-breadcrumbs d-none d-lg-block" aria-label="路径"><ol class="breadcrumb"><li class="breadcrumb-item">Headlands · 第一轮</li><li class="breadcrumb-item"><a href="../../problems/sum-matrix-product/index.html">50 · 优化 A @ B 所有元素之和</a></li></ol></nav>
 <div class="quarto-title">
 <h1 class="title">优化 A @ B 所有元素之和</h1>
-<p class="subtitle lead">所有元素之和是 1ᵀ(AB)1，按结合律改成 (1ᵀA)(B1)：A 的列和点乘 B 的行和。时间从 O(n³) 降到 O(n²)，额外空间从 O(n²) 降到 O(n)，按列遍历时甚至 O(1)。从”交换求和顺序”讲起，小例子逐项展开，给出证明和下界，实测 numpy 和 C++，讨论 O(1) 额外空间为什么反而更慢（缓存）、浮点精度、返回 Python float，以及迹、加权和、三个矩阵连乘等推广。Python 和 C++</p>
+<p class="subtitle lead">所有元素之和是 <span class="math inline">\mathbf 1^\top(AB)\mathbf 1</span>，按结合律改成 <span class="math inline">(\mathbf 1^\top A)(B\mathbf 1)</span>：<span class="math inline">A</span> 的列和点乘 <span class="math inline">B</span> 的行和，<code>float(A.sum(axis=0) @ B.sum(axis=1))</code>。时间 <span class="math inline">O(n^3)\to O(n^2)</span>，额外空间 <span class="math inline">O(n^2)\to O(n)</span>，按列遍历可做到 <span class="math inline">O(1)</span> 但缓存不友好、实测更慢；每个元素都要读，已是最优量级。小例子逐项展开，证明和下界，实测，精度，以及哪些量能这样算（线性函数）、哪些不能（最大值、平方和）。</p>
   <div class="quarto-categories">
     <div class="quarto-category">Headlands</div>
     <div class="quarto-category">第一轮</div>
@@ -820,15 +820,23 @@ window.Quarto = {
 <i class="callout-icon"></i>
 </div>
 <div class="callout-title-container flex-fill">
-<span class="screen-reader-only">提示</span>每一对 A_ik·B_kj 只出现一次，按中间的下标 k 归类
+<span class="screen-reader-only">提示</span>一句话：总和不在乎你按什么顺序加；按中间的下标归类，每一类恰好是”<span class="math inline">A</span> 的一列之和 × <span class="math inline">B</span> 的一行之和”
 </div>
 </div>
 <div class="callout-body-container callout-body">
+<p><strong>先想一个生活里的场景。</strong> 一家公司有几个门店、几种商品。表 <span class="math inline">A</span> 记录”每个门店每种商品卖了多少件”，表 <span class="math inline">B</span> 记录”每种商品在每个月的单价”。<span class="math inline">AB</span> 的每个格子是”某门店在某月的销售额”，你想知道所有门店、所有月份的销售额加起来是多少。</p>
+<p>笨办法：先把每个门店、每个月的销售额都算出来（算出整张 <span class="math inline">AB</span>），再加起来。聪明的办法：<strong>按商品汇总</strong>——每种商品一共卖了多少件（<span class="math inline">A</span> 的列和），乘以这种商品所有月份的单价之和（<span class="math inline">B</span> 的行和），再把各种商品加起来。结果一样，但不用算出那张大表。</p>
+<p><strong>用 2×2 的例子手算一遍。</strong> <span class="math inline">A = \begin{pmatrix}1&amp;2\\3&amp;4\end{pmatrix}</span>，<span class="math inline">B = \begin{pmatrix}5&amp;6\\7&amp;8\end{pmatrix}</span>。</p>
 <ul>
-<li><span class="math inline">AB</span> 的每个元素是一个点积：<span class="math inline">(AB)_{ij} = \sum_k A_{ik}B_{kj}</span>。把所有 <span class="math inline">(i, j)</span> 加起来，就是把所有三元组 <span class="math inline">(i, k, j)</span> 的 <span class="math inline">A_{ik}B_{kj}</span> 加起来。</li>
-<li>换个顺序加：先固定中间的 <span class="math inline">k</span>，把 <span class="math inline">i</span> 和 <span class="math inline">j</span> 都加完。<span class="math inline">A_{ik}</span> 只依赖 <span class="math inline">i</span>，<span class="math inline">B_{kj}</span> 只依赖 <span class="math inline">j</span>，所以 <span class="math inline">\sum_i\sum_j A_{ik}B_{kj} = (\sum_i A_{ik})(\sum_j B_{kj})</span>：<span class="math inline">A</span> 第 <span class="math inline">k</span> 列的和乘以 <span class="math inline">B</span> 第 <span class="math inline">k</span> 行的和。</li>
-<li>和第 48 题是同一个道理：<span class="math inline">\mathbf 1^\top A B\,\mathbf 1</span> 是一条矩阵连乘，两头都是向量，从两头往中间乘，永远不需要算出 <span class="math inline">n\times n</span> 的 <span class="math inline">AB</span>。</li>
+<li><strong>笨办法</strong>：<span class="math inline">AB = \begin{pmatrix}19&amp;22\\43&amp;50\end{pmatrix}</span>，元素之和 <span class="math inline">19 + 22 + 43 + 50 = 134</span>。算 <span class="math inline">AB</span> 用了 8 次乘法。</li>
+<li><strong>聪明办法</strong>：<span class="math inline">A</span> 的列和是 <span class="math inline">(1 + 3,\ 2 + 4) = (4, 6)</span>，<span class="math inline">B</span> 的行和是 <span class="math inline">(5 + 6,\ 7 + 8) = (11, 15)</span>，点积 <span class="math inline">4\times11 + 6\times15 = 44 + 90 = 134</span>。只用了 2 次乘法。</li>
 </ul>
+<p><strong>为什么相等？</strong> <span class="math inline">AB</span> 的每个元素是一个点积：<span class="math inline">(AB)_{ij} = \sum_kA_{ik}B_{kj}</span>。把所有 <span class="math inline">i, j</span> 加起来，就是把所有 <span class="math inline">A_{ik}B_{kj}</span> 加起来。换个顺序加：先固定中间的 <span class="math inline">k</span>，因为 <span class="math inline">A_{ik}</span> 只和 <span class="math inline">i</span> 有关、<span class="math inline">B_{kj}</span> 只和 <span class="math inline">j</span> 有关，所以</p>
+<p><span class="math display">\sum_i\sum_jA_{ik}B_{kj} = \Big(\sum_iA_{ik}\Big)\Big(\sum_jB_{kj}\Big).</span></p>
+<p>用矩阵写就是 <span class="math inline">\mathbf 1^\top(AB)\mathbf 1 = (\mathbf 1^\top A)(B\mathbf 1)</span>：一条两头都是向量的连乘，从两头往中间乘（第 48 题的道理）。</p>
+<p><strong>能快多少？</strong> 原来 <span class="math inline">n^3</span> 次乘法、一张 <span class="math inline">n\times n</span> 的临时表；现在约 <span class="math inline">2n^2</span> 次加法、两个长度为 <span class="math inline">n</span> 的向量。<span class="math inline">A</span>、<span class="math inline">B</span> 的每个元素都会影响结果，至少要读一遍，所以 <span class="math inline">O(n^2)</span> 已经是最优量级。</p>
+<p><strong>要小心的地方。</strong> 也可以不存列和、每次现算一列，做到 <span class="math inline">O(1)</span> 额外空间，但按列读矩阵对缓存不友好，实测反而更慢。这个技巧只对<strong>线性</strong>的量有效（总和、加权和、迹）；问 <span class="math inline">AB</span> 的最大元素或者所有元素的平方和，一般就绕不开算出 <span class="math inline">AB</span>。</p>
+<p><strong>记住这一句：</strong> <span class="math inline">\text{sum}(AB) = (A\text{ 的列和})\cdot(B\text{ 的行和})</span>，<code>float(A.sum(axis=0) @ B.sum(axis=1))</code>，<span class="math inline">O(n^2)</span> 时间、<span class="math inline">O(n)</span> 空间。</p>
 </div>
 </div>
 </section>
@@ -1019,41 +1027,41 @@ window.Quarto = {
 <tbody>
 <tr class="odd">
 <td style="text-align: left;">200</td>
-<td style="text-align: right;">0.68 ms</td>
-<td style="text-align: right;">0.020 ms</td>
-<td style="text-align: right;">34 倍</td>
+<td style="text-align: right;">0.49 ms</td>
+<td style="text-align: right;">0.022 ms</td>
+<td style="text-align: right;">22 倍</td>
 <td style="text-align: right;">-1191.542399</td>
 <td style="text-align: right;">-1191.542399</td>
 </tr>
 <tr class="even">
 <td style="text-align: left;">500</td>
-<td style="text-align: right;">6.80 ms</td>
-<td style="text-align: right;">0.155 ms</td>
-<td style="text-align: right;">44 倍</td>
+<td style="text-align: right;">6.84 ms</td>
+<td style="text-align: right;">0.148 ms</td>
+<td style="text-align: right;">46 倍</td>
 <td style="text-align: right;">-8602.563635</td>
 <td style="text-align: right;">-8602.563635</td>
 </tr>
 <tr class="odd">
 <td style="text-align: left;">1,000</td>
-<td style="text-align: right;">49.91 ms</td>
-<td style="text-align: right;">0.628 ms</td>
-<td style="text-align: right;">80 倍</td>
+<td style="text-align: right;">55.12 ms</td>
+<td style="text-align: right;">0.659 ms</td>
+<td style="text-align: right;">84 倍</td>
 <td style="text-align: right;">8052.112336</td>
 <td style="text-align: right;">8052.112336</td>
 </tr>
 <tr class="even">
 <td style="text-align: left;">2,000</td>
-<td style="text-align: right;">425.89 ms</td>
-<td style="text-align: right;">6.296 ms</td>
-<td style="text-align: right;">68 倍</td>
+<td style="text-align: right;">401.56 ms</td>
+<td style="text-align: right;">4.362 ms</td>
+<td style="text-align: right;">92 倍</td>
 <td style="text-align: right;">-117946.447553</td>
 <td style="text-align: right;">-117946.447553</td>
 </tr>
 <tr class="odd">
 <td style="text-align: left;">4,000</td>
-<td style="text-align: right;">3333.83 ms</td>
-<td style="text-align: right;">27.480 ms</td>
-<td style="text-align: right;">121 倍</td>
+<td style="text-align: right;">3323.15 ms</td>
+<td style="text-align: right;">27.090 ms</td>
+<td style="text-align: right;">123 倍</td>
 <td style="text-align: right;">45159.579838</td>
 <td style="text-align: right;">45159.579838</td>
 </tr>
@@ -1091,49 +1099,49 @@ window.Quarto = {
 <tbody>
 <tr class="odd">
 <td style="text-align: left;">200</td>
-<td style="text-align: right;">4.56 ms</td>
-<td style="text-align: right;">0.431 ms</td>
-<td style="text-align: right;">0.048 ms</td>
+<td style="text-align: right;">6.50 ms</td>
+<td style="text-align: right;">0.067 ms</td>
+<td style="text-align: right;">0.063 ms</td>
 <td style="text-align: right;">1019.3942454506</td>
 </tr>
 <tr class="even">
 <td style="text-align: left;">500</td>
-<td style="text-align: right;">66.32 ms</td>
+<td style="text-align: right;">70.23 ms</td>
 <td style="text-align: right;">0.487 ms</td>
-<td style="text-align: right;">0.489 ms</td>
+<td style="text-align: right;">0.468 ms</td>
 <td style="text-align: right;">-953.7262041499</td>
 </tr>
 <tr class="odd">
 <td style="text-align: left;">1,000</td>
-<td style="text-align: right;">573.01 ms</td>
-<td style="text-align: right;">2.372 ms</td>
-<td style="text-align: right;">2.512 ms</td>
+<td style="text-align: right;">547.83 ms</td>
+<td style="text-align: right;">1.923 ms</td>
+<td style="text-align: right;">2.022 ms</td>
 <td style="text-align: right;">15983.7422490326</td>
 </tr>
 <tr class="even">
 <td style="text-align: left;">2,000</td>
 <td style="text-align: right;">—</td>
-<td style="text-align: right;">9.847 ms</td>
-<td style="text-align: right;">47.371 ms</td>
+<td style="text-align: right;">11.568 ms</td>
+<td style="text-align: right;">21.923 ms</td>
 <td style="text-align: right;">30428.6864407987</td>
 </tr>
 <tr class="odd">
 <td style="text-align: left;">4,000</td>
 <td style="text-align: right;">—</td>
-<td style="text-align: right;">40.830 ms</td>
-<td style="text-align: right;">180.683 ms</td>
+<td style="text-align: right;">41.400 ms</td>
+<td style="text-align: right;">211.608 ms</td>
 <td style="text-align: right;">37374.2192179092</td>
 </tr>
 <tr class="even">
 <td style="text-align: left;">8,000</td>
 <td style="text-align: right;">—</td>
-<td style="text-align: right;">161.809 ms</td>
-<td style="text-align: right;">768.801 ms</td>
+<td style="text-align: right;">162.695 ms</td>
+<td style="text-align: right;">733.144 ms</td>
 <td style="text-align: right;">-209715.4512058023</td>
 </tr>
 </tbody>
 </table>
-<div id="453ae4d5" class="cell" data-execution_count="7">
+<div id="bb9cf2c1" class="cell" data-execution_count="7">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb8"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a>fig, ax <span class="op">=</span> ps.small((<span class="fl">6.6</span>, <span class="fl">3.4</span>))</span>
@@ -1336,7 +1344,7 @@ window.Quarto = {
 <span id="cb11-64"><a href="#cb11-64" aria-hidden="true" tabindex="-1"></a>        <span class="bu">print</span>(n, best_time(sum_matrix_product, A, B), best_time(sum_fast, A, B),</span>
 <span id="cb11-65"><a href="#cb11-65" aria-hidden="true" tabindex="-1"></a>              sum_matrix_product(A, B), sum_fast(A, B), sum_fsum(A, B))</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
-<div id="3d6c098e" class="cell" data-execution_count="10">
+<div id="c91cbf4f" class="cell" data-execution_count="10">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb12"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a>A_, B_ <span class="op">=</span> S.make(<span class="dv">300</span>, seed<span class="op">=</span><span class="dv">7</span>)</span>
@@ -1449,15 +1457,15 @@ window.Quarto = {
 <span id="cb15-89"><a href="#cb15-89" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="dv">0</span><span class="op">;</span></span>
 <span id="cb15-90"><a href="#cb15-90" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
-<div id="f454ce7b" class="cell" data-execution_count="12">
+<div id="162e3846" class="cell" data-execution_count="12">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb16"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb16-1"><a href="#cb16-1" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(cpprun.run(EXE, <span class="st">"bench 200 1000 4000</span><span class="ch">\n</span><span class="st">"</span>))</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
 <div class="cell-output cell-output-stdout">
-<pre><code>n 200 original_ms 5.434 on_ms 0.045 o1_ms 0.044 original 1019.3942454506 on 1019.3942454506 o1 1019.3942454506
-n 1000 original_ms 533.616 on_ms 2.031 o1_ms 2.009 original 15983.7422490335 on 15983.7422490326 o1 15983.7422490326
-n 4000 original_ms nan on_ms 40.004 o1_ms 181.788 original nan on 37374.2192179092 o1 37374.2192179092
+<pre><code>n 200 original_ms 4.272 on_ms 0.043 o1_ms 0.044 original 1019.3942454506 on 1019.3942454506 o1 1019.3942454506
+n 1000 original_ms 535.178 on_ms 1.882 o1_ms 1.825 original 15983.7422490335 on 15983.7422490326 o1 15983.7422490326
+n 4000 original_ms nan on_ms 40.233 o1_ms 170.421 original nan on 37374.2192179092 o1 37374.2192179092
 </code></pre>
 </div>
 </div>

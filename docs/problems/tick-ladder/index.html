@@ -750,7 +750,7 @@ window.Quarto = {
 <header id="title-block-header" class="quarto-title-block default"><nav class="quarto-page-breadcrumbs quarto-title-breadcrumbs d-none d-lg-block" aria-label="路径"><ol class="breadcrumb"><li class="breadcrumb-item">Headlands · on-site</li><li class="breadcrumb-item"><a href="../../problems/tick-ladder/index.html">32 · 可配置的价格阶梯</a></li></ol></nav>
 <div class="quarto-title">
 <h1 class="title">可配置的价格阶梯：走 n 个价位、数两个价格之间有几个价位</h1>
-<p class="subtitle lead">不同价格区间的最小变动价位不同（比如 10 元以下 0.01、10 元以上 0.02）。把每个合法价格编成一个整数序号，两个操作就都变成整数加减。用港交所式的价位表一步一步算，证明为什么对，以及这些在量化交易研究里用在哪里；Python 和 C++ 逐行注释</p>
+<p class="subtitle lead">不同价格区间的最小变动价位不同（比如 10 元以下 0.01、10 元以上 0.02）。给每个合法价格编一个整数序号（预先算出每个区间下限的序号），价格 ↔︎ 序号用二分查找换算：<code>move(p, n)</code> = 序号加 <span class="math inline">n</span> 再换回价格，<code>count(p, q)</code> = <span class="math inline">\lvert</span>序号差<span class="math inline">\rvert + 1</span>，每次 <span class="math inline">O(\log K)</span>。价格一律存成最小单位的整数，不用浮点数；区间边界上的价格只编一个号。用港交所式的价位表逐步算。</p>
   <div class="quarto-categories">
     <div class="quarto-category">Headlands</div>
     <div class="quarto-category">on-site</div>
@@ -800,17 +800,72 @@ window.Quarto = {
 <i class="callout-icon"></i>
 </div>
 <div class="callout-title-container flex-fill">
-<span class="screen-reader-only">提示</span>把价格阶梯拉直，变成一条整数数轴
+<span class="screen-reader-only">提示</span>一句话：把疏密不一的价格梯子拉直，给每一格编号；“走 <span class="math inline">n</span> 格”就是编号加 <span class="math inline">n</span>，“数格子”就是编号相减
 </div>
 </div>
 <div class="callout-body-container callout-body">
+<p><strong>先想一个生活里的场景。</strong> 一栋楼，下面几层每层 3 米高，上面几层每层 4 米高。问”从 5 楼往上走 3 层是几楼”，或者”5 楼到 12 楼一共几层”，答案和每层多高没有关系，只和<strong>楼层编号</strong>有关。麻烦只在于：别人告诉你的是”离地 17 米”这样的高度，你得先把高度换成楼层编号。</p>
+<p>价格阶梯就是这栋楼：每个合法价格是一层，不同价格区间的”层高”（最小变动价位，tick）不同。</p>
+<p><strong>用一个小阶梯手算一遍。</strong> 规则：10 元以下每格 0.01 元，10 元以上每格 0.02 元。从 9.95 开始编号：</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 10%">
+<col style="width: 10%">
+<col style="width: 10%">
+<col style="width: 10%">
+<col style="width: 10%">
+<col style="width: 10%">
+<col style="width: 10%">
+<col style="width: 10%">
+<col style="width: 10%">
+<col style="width: 10%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">价格</th>
+<th style="text-align: right;">9.95</th>
+<th style="text-align: right;">9.96</th>
+<th style="text-align: right;">9.97</th>
+<th style="text-align: right;">9.98</th>
+<th style="text-align: right;">9.99</th>
+<th style="text-align: right;">10.00</th>
+<th style="text-align: right;">10.02</th>
+<th style="text-align: right;">10.04</th>
+<th style="text-align: right;">10.06</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">编号</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: right;">3</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">5</td>
+<td style="text-align: right;">6</td>
+<td style="text-align: right;">7</td>
+<td style="text-align: right;">8</td>
+</tr>
+</tbody>
+</table>
 <ul>
-<li>想象一架梯子，每一格是一个合法价格。下面几段的格子密（价位小），上面几段的格子疏（价位大）。</li>
-<li>问”从这一格往上爬 5 格是哪一格”，或者”这两格之间有几格”，和每格的高度无关，只和<strong>格子的编号</strong>有关。</li>
-<li>所以先给每一格编号：第 0 格、第 1 格……这个编号和价格一一对应、一起变大。爬 <span class="math inline">n</span> 格就是编号加 <span class="math inline">n</span>；数格子就是编号相减再加 1。</li>
-<li>唯一要算的是”价格 ↔︎ 编号”的换算。每个区间内部格子是等距的，所以只要知道每个区间的起点是第几格就行。</li>
-<li><strong>边界上的价格</strong>（比如 10.00）同时是下面区间的最后一格和上面区间的第一格，只编一个号。从它往上走一格用上面的价位（10.02），往下走一格用下面的价位（9.99）。</li>
+<li><strong>从 9.98 往上走 3 格</strong>：9.98 是第 3 号，加 3 得第 6 号，换回价格是 <strong>10.02</strong>。注意第 3 步跨过了 10 元，步长从 0.01 变成了 0.02，编号的做法自动处理了这一点。</li>
+<li><strong>9.98 到 10.04 之间有几个合法价位（含两端）</strong>：编号 7 − 3 + 1 = <strong>5</strong> 个：9.98、9.99、10.00、10.02、10.04。</li>
 </ul>
+<p><strong>价格怎么换成编号？</strong> 每个区间内部的格子是等距的，所以只要预先算好”每个区间的起点是第几号”：</p>
+<ul>
+<li>10 元以下的区间从 9.95（第 0 号）开始，价格 <span class="math inline">p</span> 的编号是 <span class="math inline">(p - 9.95)/0.01</span>；</li>
+<li>10 元以上的区间从 10.00（第 5 号）开始，编号是 <span class="math inline">5 + (p - 10.00)/0.02</span>。</li>
+</ul>
+<p>区间多的时候，先用二分查找找到价格落在哪个区间，再套公式。反过来”编号 → 价格”也一样。每次查询 <span class="math inline">O(\log K)</span>，<span class="math inline">K</span> 是区间个数。</p>
+<p><strong>两个容易出错的细节。</strong></p>
+<ul>
+<li><strong>边界上的价格</strong>：10.00 既是下面区间的最后一格，也是上面区间的第一格，<strong>只编一个号</strong>。从它往上一格用上面的步长（10.02），往下一格用下面的步长（9.99）。</li>
+<li><strong>不要用浮点数</strong>：<span class="math inline">0.1 + 0.2</span> 在计算机里不等于 0.3，价格判等、做除法都会出问题。把价格换成最小单位的整数存（比如 0.001 元记作 1），全部用整数加减乘除。</li>
+</ul>
+<p><strong>这和交易有什么关系？</strong> 下单价格必须落在合法价位上；“往上挂 3 个价位”“买卖价差是几个 tick”这些量都要在价格阶梯上算。不同交易所、不同价格区间的规则不同，所以要做成可以配置的。</p>
+<p><strong>记住这一句：</strong> 价格 → 编号（二分找区间 + 区间内等距），走 <span class="math inline">n</span> 格是编号加 <span class="math inline">n</span>，数格子是编号差加 1；全程用整数。</p>
 </div>
 </div>
 </section>
@@ -1702,7 +1757,7 @@ V=\bigcup_{i}\{\ell_i+j\tau_i:\ 0\le j\le(\ell_{i+1}-\ell_i)/\tau_i\}.
 <span id="cb13-140"><a href="#cb13-140" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
 <p>把港交所价位表和第 3 节的几个查询喂给 C++：</p>
-<div id="c586c972" class="cell" data-execution_count="13">
+<div id="1146db71" class="cell" data-execution_count="13">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb14"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a>exe <span class="op">=</span> cpprun.compile_cpp(<span class="st">"code/ladder.cpp"</span>)</span>
