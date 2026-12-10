@@ -1,0 +1,280 @@
+---
+title: "特征全是类别（问卷投票）的样本怎么聚类"
+subtitle: '类别没有大小和距离，不能直接做 k-means。三条路：换距离（汉明距离 = 不同的题数，配 k-modes：中心取每题的众数）；换表示（独热编码后平方欧氏距离恰好是汉明距离的 2 倍，可以用 k-means / Ward，但中心是“比例”）；换成模型（潜在类别分析：多项分布的混合，EM 估计，给出每人属于每类的概率，用 BIC 选类数）。有序选项、缺失、混合类型要分别处理。'
+categories: [Headlands, 第一轮]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+from matplotlib.colors import ListedColormap
+import plotstyle as ps
+import nb
+import cpprun
+import catclust as CC
+
+EXE = cpprun.compile_cpp("code/kmodes.cpp")
+X, Z, FAV = CC.make_survey()
+LAB, CEN, COST, ITERS = CC.kmodes(X, 3)
+CMAP = ListedColormap([ps.BLUE, ps.ORANGE, ps.AQUA, ps.VIOLET])
+```
+
+## 0 题目
+
+> How would you cluster samples whose features are all categorical, e.g. votes in some survey?
+
+中文：如果样本的特征全是类别型的（例如某个问卷里每道题投了哪个选项），怎么做聚类？
+
+这一问不在之前那段 GPT 对话里（那段对话只有 on-site 的 1–6 题），放在 Headlands · 第一轮。
+
+**答案：**
+
+1. **先问清楚**：选项是无序的（投给 A/B/C/D）还是有序的（1–5 分的同意程度）？有没有缺失？要的是硬分组还是“属于每类的概率”？类数知不知道？
+2. **换距离：k-modes**（Huang 1998）。两个人的距离 = 答得不一样的题数（汉明距离）；每类的“中心”是每道题里最多人选的选项（众数）。流程和 k-means 一样：分配到最近的中心 → 更新中心 → 重复，代价函数单调下降。
+3. **换表示：独热编码**。每道题的每个选项变成一个 0/1 列。两个人独热向量的平方欧氏距离**恰好是汉明距离的 2 倍**，所以可以直接用 k-means 或 Ward 层次聚类；缺点是中心是小数（“40% 选 A”），维度变大，常见选项和罕见选项的权重不同。
+4. **换成模型：潜在类别分析**（LCA）。假设每个人属于 K 个隐藏的类之一，同一类的人各题独立地按该类的选项概率作答——多项分布的混合模型，用 EM 估计。它给出概率、能处理缺失、能用 BIC 选类数，是问卷数据的标准方法。
+5. **其他**：层次聚类配汉明 / Jaccard 距离（注意连接方式，本页里平均连接失败）；多重对应分析（MCA，类别数据的“主成分”）降维后再聚类；混合数值和类别时用 Gower 距离或 k-prototypes。
+6. **评估**：有真实标签时用调整兰德指数（ARI）；没有时看 BIC、代价随 K 的拐点、轮廓系数、各类的选项画像是否可解释、换种子是否稳定。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：类别之间只能说“一样”或“不一样”，所以距离就数有几题不一样；“平均”换成“最多人选的那个”
+
+**先想一个生活里的场景。** 一个班 40 个人填了一份 15 道单选题的问卷，你想把“想法相近”的人分成几组。两个人有多像？最自然的说法是“15 道题里有几道选得一样”。选 A 和选 B 之间没有“距离 1”，选 A 和选 D 之间也没有“距离 3”——选项只是名字。所以不能把 A/B/C/D 编成 1/2/3/4 再做 k-means（那样会认为 A 和 B 比 A 和 D 更像）。
+
+**用四个人、三道题手算一遍。** 甲 (A, A, B)，乙 (A, A, C)，丙 (B, C, C)，丁 (B, C, D)。
+
+- 汉明距离：甲乙差 1 题，丙丁差 1 题，甲丙差 3 题，乙丙差 2 题。
+- k-modes，K = 2，初始中心取甲和丙：甲、乙离甲近（0、1），丙、丁离丙近（0、1）。
+- 更新中心：第一组每题的众数 (A, A, B 或 C)——平局取编号小的 B，中心 (A, A, B)；第二组 (B, C, C 或 D) → (B, C, C)。分配不再变化，结束。总代价 = 0 + 1 + 0 + 1 = 2。
+
+**为什么独热编码之后 k-means 也能用？** 每道题在独热向量里占一段，这段里恰好有一个 1。两个人在某题上选得一样，这段完全相同（距离 0）；选得不一样，各有一个位置不同（平方距离 $1 + 1 = 2$）。所以平方欧氏距离 = 2 × 汉明距离。差别只在“中心”：k-means 的中心是比例，k-modes 的中心是众数。
+
+**这和题目有什么关系？** 题目问的就是这三步：类别数据的距离怎么定义、中心怎么定义、要不要换成概率模型。
+
+**要小心的地方。** 有序的选项（“非常不同意”到“非常同意”）丢掉顺序会浪费信息，可以当数值或者用有序模型；选项很多、很稀有时，汉明距离把“罕见的一致”和“常见的一致”看得一样重，可以按频率加权；类别不平衡时 k-modes 偏向大类。
+
+**记住这一句：** 距离数不同的题，中心取众数；想要概率和选类数，就用潜在类别模型。
+:::
+
+```{python}
+#| fig-cap: "800 个受访者、15 道 4 选 1 的题（颜色 = 选了哪个选项），真实情况是三个人群各有自己的偏好。左：按原始顺序排的 200 个人，看不出结构。右：同样这些人按 k-modes 找到的类排序，每一类内部的竖条纹就是这类人的“众数答案”，一目了然；白线分隔三类。"
+fig, axs = plt.subplots(1, 2, figsize=(8.6, 3.6), layout="constrained")
+idx = np.arange(200)
+axs[0].imshow(X[idx], aspect="auto", cmap=CMAP, interpolation="nearest", vmin=-0.5, vmax=3.5)
+axs[0].set_title("原始顺序", fontsize=10, color=ps.TEXT); axs[0].set_xlabel("题目"); axs[0].set_ylabel("受访者")
+order = idx[np.argsort(LAB[idx], kind="stable")]
+axs[1].imshow(X[order], aspect="auto", cmap=CMAP, interpolation="nearest", vmin=-0.5, vmax=3.5)
+cuts = np.cumsum(np.bincount(LAB[idx], minlength=3))[:-1]
+for c in cuts:
+    axs[1].axhline(c - 0.5, color=ps.TEXT, lw=2.2)
+axs[1].set_title("按 k-modes 的类排序", fontsize=10, color=ps.TEXT); axs[1].set_xlabel("题目")
+for ax in axs:
+    ax.grid(False)
+    ax.set_xticks(range(0, 15, 2)); ax.set_xticklabels(range(1, 16, 2))
+from matplotlib.patches import Patch
+fig.legend(handles=[Patch(color=c, label=l) for c, l in zip([ps.BLUE, ps.ORANGE, ps.AQUA, ps.VIOLET], "ABCD")],
+           loc="outside right center", frameon=False, fontsize=8, title="选项", title_fontsize=8)
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 类别变量和独热编码
+
+类别变量的取值只是名字（A/B/C/D），没有大小、没有间隔。**独热编码**把一道 $C$ 个选项的题变成 $C$ 个 0/1 列，选了哪个那列就是 1。$M$ 道题变成 $M\cdot C$ 列，每行恰好有 $M$ 个 1。
+
+### 2.2 汉明距离和 Jaccard 距离
+
+- **汉明距离**（简单匹配）：$d(x, y) = \#\{j: x_j \ne y_j\}$，就是不同的题数。
+- **Jaccard 距离**：用于“选了哪些”的多选/0-1 数据，$1 - \frac{|x\cap y|}{|x\cup y|}$，只看双方至少有一方选了的项，两人都没选的不算相似。
+
+### 2.3 k-modes（Huang 1998）
+
+目标：选 $K$ 个中心 $c_1..c_K$（每个也是一份“答卷”）和分配，最小化 $\sum_i d(x_i, c_{z_i})$。交替两步：
+
+1. **分配**：每个人分到汉明距离最近的中心；
+2. **更新**：每一类、每一道题，中心取该类里最多人选的选项（众数）。
+
+众数恰好让“这一类在这道题上的不一致人数”最小，所以每一步代价都不增加，有限步内停止（局部最优）。
+
+**参数**：
+
+| 参数 | 含义 | 本页取值 |
+|:---|:---|:---|
+| `n_clusters`（K） | 类数 | 3 |
+| `init` | 初始中心：随机挑行（Huang）、按频率和密度挑（Cao） | 随机挑不同的行 |
+| `n_init` | 重复几次不同的初始化，留代价最小的 | 10 |
+| `max_iter` | 最多迭代几轮 | 100 |
+| 距离 | 汉明（简单匹配）；也可以按选项频率加权 | 汉明 |
+| 平局规则 | 距离相同分到哪类、众数相同取哪个 | 都取编号小的 |
+
+### 2.4 潜在类别分析（LCA）
+
+模型：每个人先以概率 $\pi_k$ 属于第 $k$ 类；给定类别，各题独立作答，第 $k$ 类的人在第 $j$ 题选 $c$ 的概率是 $\theta_{kjc}$。一个人答卷的概率
+$$P(x_i) = \sum_{k=1}^K \pi_k\prod_{j=1}^M\theta_{k j x_{ij}}.$$
+**EM 算法**：E 步算每个人属于每类的后验概率 $r_{ik}\propto\pi_k\prod_j\theta_{kjx_{ij}}$；M 步用 $r_{ik}$ 当权重重新估计 $\pi_k = \frac1N\sum_ir_{ik}$、$\theta_{kjc} = \frac{\sum_ir_{ik}[x_{ij}=c] + \alpha}{\sum_ir_{ik} + \alpha C}$。对数似然每轮不减。
+
+**参数**：
+
+| 参数 | 含义 | 本页取值 |
+|:---|:---|:---|
+| K | 类数，用 BIC $= -2\log L + p\log N$ 选（$p = (K-1) + KM(C-1)$） | 1–5 里 BIC 最小 |
+| 初始化 | 随机的软分配（狄利克雷分布） | 5 次，留对数似然最大的 |
+| `max_iter`、`tol` | 迭代上限；对数似然增加小于 tol 就停 | 500、$10^{-8}$ |
+| α | 平滑（伪计数），防止概率为 0 | 1 |
+
+### 2.5 层次聚类和连接方式
+
+从每人一类开始，每次合并最近的两类。“两类之间多远”有几种定义：**单连接**（最近的一对）、**全连接**（最远的一对）、**平均连接**（所有对的平均）、**Ward**（合并后组内平方和增加最少，要求欧氏距离，所以配独热编码）。汉明距离只取 $0..M$ 的整数，大量平局让单/全/平均连接容易形成一个大类加零碎小类。
+
+### 2.6 调整兰德指数（ARI）
+
+比较两种分组有多一致：看所有“一对人”是否被两种分组同样地分在一起或分开，再减去随机分组的期望。1 是完全一致，0 相当于随机，和类的编号无关。
+
+## 3 一步一步
+
+数据长这样（前 5 个人，0–3 代表 A–D；最后一列是真实的人群，算法看不到）：
+
+```{python}
+#| output: asis
+nb.table(["受访者"] + [f"题{j + 1}" for j in range(15)] + ["真实人群"],
+         [[i] + [ "ABCD"[v] for v in X[i]] + [Z[i]] for i in range(5)])
+print(f"\n三个人群的人数：{np.bincount(Z).tolist()}；每题以 60% 的概率选本群体的偏好选项，其余三个各 13.3%。\n")
+```
+
+k-modes 找到的三个中心（众数答卷）和真实的偏好选项：
+
+```{python}
+#| output: asis
+rows = []
+for k in range(3):
+    match = [int((CEN[k] == FAV[g]).sum()) for g in range(3)]
+    rows.append([f"类 {k}（{int((LAB == k).sum())} 人）", "".join("ABCD"[v] for v in CEN[k]), f"人群 {int(np.argmax(match))}：{max(match)}/15 题一致"])
+for g in range(3):
+    rows.append([f"真实人群 {g}", "".join("ABCD"[v] for v in FAV[g]), ""])
+nb.table(["", "每题的众数 / 偏好选项", "对应"], rows)
+print(f"\nk-modes：{ITERS} 轮收敛，总代价（所有人到自己中心的不同题数之和）{COST}。\n")
+```
+
+## 4 证明
+
+**独热编码的平方距离 = 2 × 汉明距离。**第 $j$ 题在两个独热向量里各占一段，各有一个 1。选得一样：两段相同，贡献 0；不一样：一段在位置 $a$ 有 1，另一段在位置 $b \ne a$ 有 1，差的平方和是 $1 + 1 = 2$。对 $j$ 求和即得。$\blacksquare$
+
+**众数让一类的代价最小。**固定一类的成员，中心第 $j$ 题选 $c$ 时，这一题的代价是“这一类里没选 $c$ 的人数” $= n - \text{count}(c)$，选出现次数最多的 $c$ 时最小。各题互不影响，所以每题取众数就是整体最优。加上“分配到最近的中心”也不增加代价，k-modes 的代价单调不增；可能的分配只有有限种，所以有限步内停止。$\blacksquare$
+
+**k-modes 是 LCA 的一个“硬”特例。**如果每一类、每一题都是“以概率 $p$ 选偏好项、其余选项平分 $1-p$”，并且各类比例相同，那么 $\log P(x_i\mid k) = $ 常数 $- \;d(x_i, c_k)\cdot\log\frac{p(C-1)}{1-p}$：对数似然是汉明距离的线性递减函数。把 EM 里的软分配换成“取后验最大的那一类”（分类 EM），就是 k-modes。所以数据恰好是这种结构时，k-modes 很好；结构更复杂（各题区分度不同、类的大小差别大）时，LCA 更灵活。$\blacksquare$
+
+## 5 实测：几种方法比一比
+
+同样的 800 个人，各方法分成 3 类，和真实人群比较 ARI；最后一行是“知道真实参数”的贝叶斯最优分类，任何算法都不可能超过它（人群之间本来就有重叠）：
+
+```{python}
+#| output: asis
+res = CC.compare(X, Z, 3)
+rows = [[k, f"{v:.3f}"] for k, v in res.items()]
+rows.append(["（参照）知道真实参数的最优分类", f"{CC.ari(CC.oracle_labels(X, FAV), Z):.3f}"])
+nb.table(["方法", "ARI"], rows)
+```
+
+```{python}
+#| fig-cap: "左：潜在类别分析在 K = 1..5 时的 BIC，K = 3 最小，正好选对了类数。右：k-modes 的总代价随 K 的变化，K = 3 之后下降明显变慢（“肘部”）。"
+fig, axs = plt.subplots(1, 2, figsize=(8.6, 3.0), layout="constrained")
+Ks = range(1, 6)
+bic = [CC.lca_best(X, K)["bic"] for K in Ks]
+axs[0].plot(list(Ks), bic, marker="o", color=ps.BLUE, lw=1.8, ms=6, markeredgecolor=ps.BG)
+axs[0].scatter([3], [bic[2]], s=120, facecolor="none", edgecolor=ps.ORANGE, lw=2, zorder=4)
+axs[0].set_xlabel("类数 K"); axs[0].set_ylabel("BIC（越小越好）"); axs[0].set_xticks(list(Ks))
+cost = [CC.kmodes(X, K)[2] for K in Ks]
+axs[1].plot(list(Ks), cost, marker="o", color=ps.AQUA, lw=1.8, ms=6, markeredgecolor=ps.BG)
+axs[1].set_xlabel("类数 K"); axs[1].set_ylabel("k-modes 总代价"); axs[1].set_xticks(list(Ks))
+plt.show()
+```
+
+几点观察：
+
+- k-modes、独热 k-means、LCA 都接近最优；数据恰好是“每类一个偏好选项”的对称结构，所以 k-modes 略好（第 4 节最后一段）。
+- **汉明距离 + 平均连接的层次聚类失败**：汉明距离只有 16 种取值，大量平局，合并过程形成一个大类加几个小类。换成独热编码 + Ward 好很多。
+- LCA 还给出了每个人“属于每类的概率”——处在两类边界上的人可以单独标出来，而不是硬分。
+
+## 6 在高频交易和量化研究里的应用
+
+- **交易对手 / 客户分群**：做市商对客户的订单按类别特征（下单渠道、订单类型、时段、品种、是否撤单）分群，识别“有信息的”和“无信息的”流量，分别报价——这正是“类别特征聚类”。
+- **行业和主题分类**：用股票的类别属性（行业代码、交易所、指数成分、业务标签）聚类，得到自定义的同类组，用于中性化、配对或风险模型。
+- **市场状态（regime）的离散化**：把每天的状态编码成类别（波动高/中/低、趋势上/下、流动性好/差），聚类找出几种典型的“市场日”，再分状态评估策略。
+- **订单簿事件序列**：把事件类型（加单、撤单、成交、价位）当类别，聚类不同的下单行为模式，例如识别算法交易的“指纹”（类似第 5 题 TWAP 母单识别的思路）。
+- **问卷和另类数据**：分析师评级（买/持有/卖）、新闻标签、调查数据（如消费者信心问卷），都是类别数据；LCA 可以把一组评级概括成几个潜在的“观点类型”。
+- **注意**：聚出来的类要检验稳定性（换时间段、换种子）和可解释性，否则容易把噪声当结构。
+
+## 7 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/catclust.py")
+```
+
+## 8 C++ 代码（逐行注释）
+
+k-modes 用 C++ 实现（同样的初始中心、同样的平局规则），和 Python 逐步相同：
+
+```{python}
+#| output: asis
+nb.show_code("code/kmodes.cpp")
+```
+
+```{python}
+inp = "800 15 4 3 10 100\n" + "\n".join(" ".join(map(str, r)) for r in X) + "\n"
+print("$ ./kmodes < survey.txt")
+print(cpprun.run(EXE, inp))
+print(f"Python：cost {COST} iters {ITERS} sizes {' '.join(map(str, np.bincount(LAB, minlength=3)))}")
+for k in range(3):
+    print("center", " ".join(map(str, CEN[k])))
+```
+
+## 9 考场上最简洁的写法
+
+```python
+import numpy as np
+def kmodes(X, K, iters=100, seed=0):
+    rng = np.random.default_rng(seed)
+    cen = X[rng.choice(len(X), K, replace=False)].copy()
+    for _ in range(iters):
+        lab = (X[:, None, :] != cen[None]).sum(2).argmin(1)          # 汉明距离最近
+        new = np.array([[np.bincount(X[lab == k, j], minlength=X.max() + 1).argmax()
+                         for j in range(X.shape[1])] if (lab == k).any() else cen[k] for k in range(K)])
+        if (new == cen).all(): break
+        cen = new
+    return lab, cen
+```
+
+或者直接：`from kmodes.kmodes import KModes; KModes(n_clusters=3, init="Huang", n_init=10).fit_predict(X)`（第三方库 kmodes）。
+
+## 10 追问
+
+- **选项是有序的（1–5 分）怎么办？**可以当数值用 k-means，或者用有序的距离（$|a-b|/(C-1)$）、有序的潜在类别模型；完全当无序会浪费顺序信息。
+- **数值和类别混在一起？**Gower 距离（数值部分按范围归一化的绝对差，类别部分 0/1 不匹配，再平均）配 PAM / 层次聚类；或者 k-prototypes（数值用欧氏、类别用汉明，加一个权重 γ）。
+- **有缺失的答案？**LCA 可以直接在似然里跳过缺失的题；k-modes 可以只在双方都回答的题上算距离并按题数归一化。
+- **怎么选 K？**LCA 用 BIC；k-modes 看代价的“肘部”、轮廓系数；还要看各类的画像是否有意义、换初始化是否稳定。
+- **选项很多、很稀疏（比如 100 个品牌）？**汉明距离会让所有人都差不多远；先合并稀有选项，或者用 MCA 降维，或者按逆频率加权（“都选了冷门选项”比“都选了热门选项”更说明相似）。
+- **k-modes 会不会卡在局部最优？**会，所以要多次初始化（`n_init`），或者用 Cao 的初始化（挑频率高又彼此远的行）。
+
+## 11 面试时一分钟
+
+::: {.oneliner}
+类别没有大小和距离，所以不能把选项编号成数字直接做 k-means。我会先问选项有没有顺序、有没有缺失、要不要概率和类数。最直接的做法是 k-modes：两个人的距离就是答得不一样的题数，也就是汉明距离，每类的中心取每道题里最多人选的选项，交替分配和更新，代价单调下降，和 k-means 一样，要多次初始化。也可以先独热编码，这时平方欧氏距离恰好是汉明距离的两倍，所以 k-means 或 Ward 层次聚类都能用，只是中心变成了比例。问卷数据我更倾向用潜在类别分析：假设每人属于一个隐藏的类、同类的人各题独立按该类的选项概率作答，用 EM 估计，它给出每人属于每类的概率、能处理缺失，还能用 BIC 选类数；k-modes 其实是它在对称结构下的硬分配特例。要注意的是汉明距离取值很少、平局很多，平均连接的层次聚类容易失败；有序选项不要丢掉顺序；数值和类别混合时用 Gower 距离或 k-prototypes。最后用 ARI、稳定性和各类画像的可解释性来评估。量化里比如按订单的类别特征给客户流量分群、离散化市场状态再聚类，都是这类问题。
+:::
+
+**English version:** “Categories have no magnitude or distance, so I wouldn't encode options as numbers and run k-means. I'd first ask whether options are ordered, whether there are missing answers, and whether we want probabilities and a principled choice of K. The direct method is k-modes: distance is the number of questions answered differently — Hamming distance — and each cluster's center takes the most common answer per question; alternate assignment and update, the cost never increases, and use multiple initializations. Alternatively one-hot encode: squared Euclidean distance is then exactly twice the Hamming distance, so k-means or Ward clustering work, though centers become proportions. For survey data I'd prefer latent class analysis: each person belongs to a hidden class, and within a class questions are answered independently with class-specific option probabilities; fit by EM, it gives membership probabilities, handles missing answers, and picks K by BIC — k-modes is its hard-assignment special case under a symmetric structure. Caveats: Hamming distance takes few values with many ties, so average-linkage hierarchical clustering can fail; don't discard ordering for ordinal answers; for mixed types use Gower distance or k-prototypes. Evaluate with ARI, stability and interpretable cluster profiles. In quant work this looks like segmenting client order flow by categorical features or clustering discretized market regimes.”
+
+## 参考资料
+
+- Z. Huang (1998), *Extensions to the k-Means Algorithm for Clustering Large Data Sets with Categorical Values*, Data Mining and Knowledge Discovery 2(3)（k-modes 和 k-prototypes）. <https://doi.org/10.1023/A:1009769707641>
+- D. Linzer, J. Lewis (2011), *poLCA: An R Package for Polytomous Variable Latent Class Analysis*, Journal of Statistical Software 42(10)（潜在类别分析的模型和 EM）. <https://www.jstatsoft.org/article/view/v042i10>
+- J. Gower (1971), *A General Coefficient of Similarity and Some of Its Properties*, Biometrics 27(4)（混合类型数据的距离）. <https://doi.org/10.2307/2528823>
+- L. Hubert, P. Arabie (1985), *Comparing Partitions*, Journal of Classification 2（调整兰德指数）. <https://doi.org/10.1007/BF01908075>
+- scikit-learn 文档，*Clustering*（k-means、层次聚类的参数）. <https://scikit-learn.org/stable/modules/clustering.html>
+- 相关的题：第 5 题（TWAP 母单识别）、第 74 题（模型参数的讲法）。

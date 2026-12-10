@@ -92,6 +92,13 @@ problems/
   house-robber/         第 71 题：LeetCode 198 打家劫舍（index，code/ tests/）
   merge-intervals/      第 72 题：LeetCode 56 合并区间（index，code/ tests/）
   model-evaluation/     第 73 题：怎么判断假设好不好；R² 的问题（index，code/ tests/）
+  beyond-linear-regression/ 第 74 题：线性回归之外的回归模型（index，code/ tests/）
+  sample-from-data/     第 75 题：按一组数的分布随机生成（index，code/ tests/）
+  microstructure-signals/第 76 题：微观结构信号；单资产订单数据（index，code/ tests/）
+  orthogonal-regression/第 77 题：OLS 的依据；何时用垂直距离（index，code/ tests/）
+  selection-correlation/第 78 题：只看大学生时 IQ 与 EQ 的相关（index，code/ tests/）
+  categorical-clustering/第 79 题：类别特征的聚类（index，code/ tests/）
+  poly-reciprocal/      第 82 题：多项式在 1..100 上等于 1/n，求 p(101)（index，code/ tests/）
 docs/                  生成好的网站（不要手改）
 _freeze/               代码块的运行结果缓存（不要手改）
 ```
@@ -101,10 +108,11 @@ _freeze/               代码块的运行结果缓存（不要手改）
 | 公司 · 轮次 | 题目 |
 |---|---|
 | Headlands · on-site | 1 均匀重采样，2 依赖排序，14 主观题，15 改参数后回测变好，16 15 分钟 alpha 交易多少，17 主观题（交易 vs AI；改 Python），18 数逆序对，19 最近 k 个数的方差，20 丢了登机牌的乘客，21 用成交量构造 alpha，22 推特帖子变成收益信号，23 市场 beta 和行业 beta，24 R² 更高为什么赚得更少，25 验证日频信号要多少数据，26 同样 p 值不同样本量，27 用 OLS 做岭回归，28 单车道车队数，29 乘客看到的上座率，31 乱序消息的键值表，32 可配置的价格阶梯，33 C++ 调试：任务分配给最少的机器，34 数 abc 子序列，35 岭回归相对 OLS 的变化，36 岭回归惩罚与约束形式，37 加入自变量后 ŷ_old 与 Δŷ 的相关，38 合并 R² 的上下界，39 100 枚硬币多于 60 个正面，40 加入 X2 后系数变号，41 无盖鱼缸面积最小，42 两个有序数组的中位数，43 回测好实盘不赚钱，44 夏普相同的 HFT 与 MFT |
-| Headlands · 第一轮 | 3 随机子空间投影，45 回归的 confidence 与样本量，46 滚动训练的标准差时序图，47 Fibonacci 路径计数，48 优化 A @ B @ X，49 优化 A^k @ x，50 A @ B 元素之和，51 样本对平方距离之和，52 list 和 tuple，53 generator 和 list，54 OLS 的假设，55 A/B 测试，56 胜率置信区间的交易数，57 p 值，58 OLS 与损失函数，59 正则化，60 行情 500ms 延迟，61 说服同事改进有效，62 自动交易系统设计，63 C++ 和 Python，64 智能指针，65 按成交额取 top K，66 订单队列，67 内存池，68 无锁数据结构，69 带增量的栈，70 买卖股票 I/II，71 打家劫舍，72 合并区间，73 好的假设与 R² 的问题 |
+| Headlands · 第一轮 | 3 随机子空间投影，45 回归的 confidence 与样本量，46 滚动训练的标准差时序图，47 Fibonacci 路径计数，48 优化 A @ B @ X，49 优化 A^k @ x，50 A @ B 元素之和，51 样本对平方距离之和，52 list 和 tuple，53 generator 和 list，54 OLS 的假设，55 A/B 测试，56 胜率置信区间的交易数，57 p 值，58 OLS 与损失函数，59 正则化，60 行情 500ms 延迟，61 说服同事改进有效，62 自动交易系统设计，63 C++ 和 Python，64 智能指针，65 按成交额取 top K，66 订单队列，67 内存池，68 无锁数据结构，69 带增量的栈，70 买卖股票 I/II，71 打家劫舍，72 合并区间，73 好的假设与 R² 的问题，74 线性回归之外的模型，75 按数据分布随机生成，76 微观结构信号，77 正交回归，78 选择偏差与相关，79 类别特征聚类 |
 | Three Red Partners | 4 订单簿 code test，5 TWAP 母单识别 |
 | Arrowstreet · on-site | 6 风险资产与现金，7 两项风险资产，8 自相关与反向回归，9 交互项与衰减偏差，30 两个 Sharpe 组合的最大 Sharpe |
 | HRT · 第一轮 | 10 岛屿与飞地，11 骰子游戏，12 判断正方形，13 交换恢复 a² = b |
+| 杂题 | 82 多项式 p(n) = 1/n 求 p(101) |
 
 第 10–13 题的 Python 以练习 notebook 里的代码为金标准（原样保留函数体），C++ 一一对应；测试会编译 C++，在随机输入上和 Python、以及独立的暴力解逐项比较。
 

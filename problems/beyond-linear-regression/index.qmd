@@ -1,0 +1,323 @@
+---
+title: "除了线性回归，还会考虑哪些回归模型"
+subtitle: '按问题挑模型：$y$ 是 0/1 → 逻辑回归 $P=\sigma(x^\top\beta)$；$y$ 是计数 → 泊松回归 $E[y]=e^{x^\top\beta}$；误差厚尾 → Huber 回归；要的是分位数（风险）→ 分位数回归 $\min\sum\rho_\tau(r)$；关系非线性、有交互 → 树模型（随机森林、梯度提升）、k 近邻、样条、神经网络；变量多 → 正则化；关系随时间变 → 卡尔曼滤波。前四个本页从零实现，和 statsmodels 一致到 $10^{-8}$。'
+categories: [Headlands, 第一轮]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import glm as G
+
+EXE = cpprun.compile_cpp("code/glm.cpp")
+```
+
+## 0 题目
+
+> Besides linear regression, what other regression models would you consider?
+
+中文：除了线性回归，你还会考虑什么回归模型？
+
+这一问不在之前那段 GPT 对话里（那段对话只有 on-site 的 1–6 题），放在 Headlands · 第一轮。线性回归本身见第 58 题，它的假设见第 54 题，正则化（Ridge、Lasso）见第 59 题，垂直距离的回归见第 77 题。
+
+**答案：按“要预测什么、误差长什么样、关系长什么样”来选。**
+
+| 情况 | 模型 | 量化里的例子 |
+|:---|:---|:---|
+| $y$ 只有 0 和 1 | 逻辑回归（logistic） | 挂单会不会成交、下一次价格变动是涨是跌 |
+| $y$ 是非负整数（计数） | 泊松回归；方差大于均值时用负二项回归 | 一分钟内的成交笔数、订单到达数 |
+| $y$ 是正的、右偏的 | Gamma 回归、对数线性 | 波动率、成交间隔时间 |
+| 误差厚尾、有离群点 | Huber 回归、最小绝对偏差（LAD） | 收益率回归（beta 估计） |
+| 关心分位数而不是均值 | 分位数回归 | 风险价值（VaR）、价差的上分位 |
+| 变量很多、相关 | Ridge、Lasso、Elastic Net、主成分回归、偏最小二乘 | 几百个因子合成一个信号 |
+| 关系非线性、有交互 | 多项式 / 样条（GAM）、k 近邻、核回归、高斯过程、随机森林、梯度提升树、神经网络 | 信号和收益的非线性关系、条件效应 |
+| 误差方差不同、相关 | 加权最小二乘、广义最小二乘 | 不同流动性的股票放在一起回归 |
+| $x$ 也有测量误差 | 总体最小二乘、工具变量 | 两个价格互相对冲（第 77 题） |
+| 关系随时间变 | 滚动回归、卡尔曼滤波（状态空间） | 时变 beta、对冲比例 |
+| $y$ 自己有时间结构 | AR / ARMA、GARCH | 收益的自相关、波动率聚集 |
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：线性回归是工具箱里的锤子——很好用，但螺丝要用螺丝刀；先看清楚“要预测的是什么样的东西”，再挑工具
+
+**先想一个生活里的场景。** 你想预测三件事：明天会不会下雨（是 / 否）、明天咖啡店来多少客人（0、1、2……）、明天的气温（一个数）。用同一把“画直线”的尺子去预测这三件事，会出现荒唐的结果：下雨的“概率”算出来是 1.3，客人数算出来是 −2 人。不是直线画错了，是工具不对。
+
+**用逻辑回归手算一遍。** 预测一笔挂单会不会成交，$x$ 是“我前面排队的量”（标准化后）。逻辑回归说：
+
+$$P(\text{成交}) = \frac{1}{1 + e^{-(0.5 - 1.5x)}} .$$
+
+- 排在很前面（$x = -2$）：$0.5 + 3 = 3.5$，$P = 1/(1 + e^{-3.5}) \approx 0.97$；
+- 排在中间（$x = 0$）：$P = 1/(1 + e^{-0.5}) \approx 0.62$；
+- 排在很后面（$x = 2$）：$0.5 - 3 = -2.5$，$P \approx 0.08$。
+
+无论 $x$ 多极端，结果都在 0 和 1 之间。如果硬用直线 $P = 0.6 - 0.3x$，$x = -2$ 时就是 1.2——不是一个概率。
+
+**为什么不能都用直线 + 修补？** 每种模型其实都对应一个关于“数据怎么产生”的假设。线性回归假设 $y$ = 直线 + 对称、方差相同的噪声。0/1 的数据、计数数据、厚尾的数据、方差随 $x$ 变的数据都不满足这个假设：估计出来的系数可能还凑合，但预测和误差条都会错。
+
+**这和题目有什么关系？** 面试官想看你是否能“按问题挑模型”，并且对每个模型说出它解决了线性回归的哪个毛病、代价是什么（例如树模型能抓非线性但容易过拟合、不好解释）。
+
+**要小心的地方。** 更复杂的模型不一定更好。金融数据噪声极大，线性模型（加正则化）常常已经很难被超越；用复杂模型时一定要看样本外（第 73 题）。
+
+**记住这一句：** 先看 $y$ 的类型、误差的形状、关系的形状，再挑模型；复杂模型必须在样本外赢了才算数。
+:::
+
+```{python}
+#| fig-cap: "四种数据，直线（灰色虚线）都出了问题。左上：挂单是否成交（点是按 x 分组的成交比例），直线会超出 [0, 1]，逻辑回归（蓝）不会。右上：每分钟成交笔数，直线在左边预测出负数，泊松回归（蓝）的预测永远为正、并且随 x 指数增长。左下：厚尾噪声加 2% 的离群点（图外很高的地方），OLS 被拉高，Huber 回归（蓝）几乎不受影响。右下：噪声随 x 变大，10%、50%、90% 三条分位数回归线（橙、蓝、橙）斜率不同，一条均值回归线说明不了风险。"
+fig, axs = plt.subplots(2, 2, figsize=(8.6, 5.6), layout="constrained")
+ax = axs[0, 0]
+X, y = G.data_fill(5000, 1)
+x = X[:, 1]
+edges = np.linspace(-3, 3, 21)
+mid = (edges[1:] + edges[:-1]) / 2
+freq = [y[(x >= a) & (x < b)].mean() if np.sum((x >= a) & (x < b)) > 10 else np.nan for a, b in zip(edges[:-1], edges[1:])]
+ax.plot(mid, freq, "o", color=ps.TEXT2, ms=4)
+xs = np.linspace(-3.2, 3.2, 200)
+bl = G.logistic(X, y); bo = np.linalg.lstsq(X, y, rcond=None)[0]
+ax.plot(xs, G.sigmoid(bl[0] + bl[1] * xs), color=ps.BLUE, lw=2, label="逻辑回归")
+ax.plot(xs, bo[0] + bo[1] * xs, color=ps.MUTED, lw=1.6, ls="--", label="直线")
+ax.axhspan(1, 1.5, color="#E5484D", alpha=0.12); ax.axhspan(-0.5, 0, color="#E5484D", alpha=0.12)
+ax.set_ylim(-0.35, 1.35); ax.set_title("成交与否（0/1）", fontsize=9.5); ax.legend(loc="upper right", frameon=False, fontsize=8)
+ax = axs[0, 1]
+X, y = G.data_counts(3000, 2)
+x = X[:, 1]
+ax.scatter(x, y, s=3, color=ps.TEXT2, alpha=0.35)
+bp = G.poisson(X, y); bo = np.linalg.lstsq(X, y, rcond=None)[0]
+ax.plot(xs, np.exp(bp[0] + bp[1] * xs), color=ps.BLUE, lw=2, label="泊松回归")
+ax.plot(xs, bo[0] + bo[1] * xs, color=ps.MUTED, lw=1.6, ls="--", label="直线")
+ax.axhspan(-6, 0, color="#E5484D", alpha=0.12)
+ax.set_ylim(-6, 40); ax.set_title("每分钟成交笔数（计数）", fontsize=9.5); ax.legend(loc="upper left", frameon=False, fontsize=8)
+ax = axs[1, 0]
+X, y = G.data_heavy(2000, 3)
+x = X[:, 1]
+ax.scatter(x, y, s=3, color=ps.TEXT2, alpha=0.35)
+bh = G.huber(X, y); bo = np.linalg.lstsq(X, y, rcond=None)[0]
+ax.plot(xs, bh[0] + bh[1] * xs, color=ps.BLUE, lw=2, label=f"Huber：截距 {bh[0]:.2f}")
+ax.plot(xs, bo[0] + bo[1] * xs, color=ps.MUTED, lw=1.6, ls="--", label=f"OLS：截距 {bo[0]:.2f}（真值 1）")
+ax.set_ylim(-10, 14); ax.set_title("厚尾 + 离群点", fontsize=9.5); ax.legend(loc="upper left", frameon=False, fontsize=8)
+ax = axs[1, 1]
+X, y = G.data_hetero(3000, 4)
+x = X[:, 1]
+ax.scatter(x, y, s=3, color=ps.TEXT2, alpha=0.35)
+xs2 = np.linspace(0, 3, 50)
+for tau, c in [(0.1, ps.ORANGE), (0.5, ps.BLUE), (0.9, ps.ORANGE)]:
+    bq = G.quantile(X, y, tau)
+    ax.plot(xs2, bq[0] + bq[1] * xs2, color=c, lw=2)
+    ax.text(3.05, bq[0] + bq[1] * 3, f"{int(tau * 100)}%", color=c, fontsize=8.5, va="center")
+ax.set_xlim(0, 3.4); ax.set_title("噪声随 x 变大：分位数回归", fontsize=9.5)
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 最大似然
+
+给定一个“数据怎么产生”的模型（带参数 $\beta$），一组观测出现的概率叫似然 $L(\beta)$。最大似然估计选让观测“最可能出现”的 $\beta$。线性回归在正态误差下就是最大似然（第 58 题）。
+
+### 2.2 广义线性模型（GLM）
+
+三个零件：$y$ 的分布（伯努利、泊松、Gamma……）、线性部分 $\eta = x^\top\beta$、连接函数 $g(E[y]) = \eta$。逻辑回归用 $g = \log\frac{p}{1-p}$（对数几率），泊松回归用 $g = \log\mu$。连接函数保证预测落在合法的范围里（概率在 0–1，计数为正）。
+
+### 2.3 牛顿法和 IRLS
+
+对数似然 $\ell(\beta)$ 的最大值点满足梯度为 0。牛顿法：$\beta \leftarrow \beta - H^{-1}\nabla\ell$，$H$ 是二阶导（海森矩阵）。对 GLM，每一步恰好是一个加权最小二乘，所以叫迭代重加权最小二乘（IRLS）。逻辑回归：$\nabla\ell = X^\top(y - p)$，$H = -X^\top WX$，$W = \text{diag}(p(1-p))$。
+
+### 2.4 稳健的损失函数
+
+平方损失让大残差的影响按平方放大。Huber 损失：
+
+$$\rho_c(u) = \begin{cases} u^2/2, & |u|\le c \\ c|u| - c^2/2, & |u| > c\end{cases}$$
+
+小残差像最小二乘，大残差像绝对值。$c = 1.345$（残差以尺度为单位）时，误差真是正态的情况下效率仍有 95%。
+
+### 2.5 分位数和“打勾损失”
+
+$\tau$ 分位数 $q$ 满足 $P(y\le q) = \tau$。它是 $\min_q E[\rho_\tau(y - q)]$ 的解，$\rho_\tau(u) = u(\tau - \mathbb 1\{u < 0\})$：低估一个单位罚 $\tau$，高估一个单位罚 $1-\tau$。对 $q$ 求导：$-\tau P(y > q) + (1-\tau)P(y < q) = 0$，正好是 $P(y < q) = \tau$。把 $q$ 换成 $x^\top\beta$ 就是分位数回归。
+
+### 2.6 决策树和集成
+
+决策树把 $x$ 的空间切成一块块的长方形，每块预测一个常数；切分规则是“让切开后的平方误差下降最多”。单棵树方差大，所以：
+
+- **随机森林**：在自助抽样的数据上种很多棵深树，每次切分只看随机一部分变量，最后取平均——降低方差；
+- **梯度提升**：一棵接一棵种浅树，每棵树去拟合前面所有树的残差（损失函数的负梯度），每次只走一小步（学习率）——降低偏差。
+
+## 3 每个模型：原理和参数
+
+### 3.1 逻辑回归
+
+$P(y = 1\mid x) = \sigma(x^\top\beta)$，$\sigma(z) = 1/(1+e^{-z})$；$\beta_j$ 的含义：$x_j$ 增加 1，对数几率增加 $\beta_j$。
+
+| 参数（scikit-learn `LogisticRegression`） | 作用 |
+|:---|:---|
+| `penalty`、`C` | 正则化的类型（l1、l2、elasticnet 或不加）和强度，`C` 越小罚得越重（$C = 1/\lambda$） |
+| `class_weight` | 类别不平衡时给少数类更大的权重 |
+| `solver` | 求解方法（lbfgs、newton-cg、liblinear、saga），影响速度和支持的罚款 |
+| `fit_intercept` | 是否带截距 |
+| `max_iter`、`tol` | 迭代次数上限和收敛标准 |
+
+### 3.2 泊松回归和负二项回归
+
+$y\sim\text{Poisson}(\mu)$，$\log\mu = x^\top\beta$，$e^{\beta_j}$ 是 $x_j$ 增加 1 时期望计数的倍数。泊松要求方差 = 均值；实际计数数据常常方差更大（过度离散），这时用负二项回归（多一个离散参数），或者只用泊松的点估计、标准误改用稳健的。
+
+| 参数（`PoissonRegressor` / statsmodels `GLM`） | 作用 |
+|:---|:---|
+| `alpha` | L2 正则强度 |
+| `family`、`link` | 分布（泊松、负二项、Gamma……）和连接函数 |
+| `offset` / `exposure` | 观测时间长度不同时（1 分钟 vs 5 分钟），用 $\log(\text{时长})$ 作为系数固定为 1 的变量 |
+
+### 3.3 Huber 回归
+
+最小化 $\sum_i\rho_c(r_i/s)$，$s$ 是残差的尺度（用中位数绝对偏差 MAD 估计）。IRLS：权重 $w_i = \min(1, c/|r_i/s|)$，离群点的权重被压低。
+
+| 参数 | 作用 |
+|:---|:---|
+| $c$（sklearn 叫 `epsilon`） | 从“平方”切换到“绝对值”的门槛；越小越稳健、正常数据上效率越低；1.345 是常用值 |
+| 尺度估计 | MAD（statsmodels 默认）或者和系数一起估计（sklearn） |
+| `alpha` | sklearn 里的 L2 正则 |
+
+### 3.4 分位数回归
+
+最小化 $\sum_i\rho_\tau(y_i - x_i^\top\beta)$。精确解是一个线性规划；本页用平滑的 IRLS 迭代，和 statsmodels 的结果一致。系数 $\beta_j(\tau)$ 的含义：“$x_j$ 增加 1，$y$ 的 $\tau$ 分位数变化多少”。不同的 $\tau$ 斜率不同，说明 $x$ 不只影响均值，还影响分布的形状（右下图里 $x$ 越大，分布越宽）。
+
+| 参数 | 作用 |
+|:---|:---|
+| `quantile`（$\tau$） | 要估计哪个分位数 |
+| `alpha` | L1 正则（sklearn `QuantileRegressor`） |
+| `solver` | 线性规划的算法（highs 等） |
+
+### 3.5 k 近邻、随机森林、梯度提升
+
+| 模型 | 主要参数 | 作用 |
+|:---|:---|:---|
+| k 近邻 | `n_neighbors` | 用最近的 $k$ 个点的平均作预测；$k$ 小方差大，$k$ 大偏差大 |
+| | `weights` | 等权，或按距离加权 |
+| | `metric` | 距离的定义；变量要先标准化 |
+| 随机森林 | `n_estimators` | 树的棵数，越多越稳定（不会过拟合，只是更慢） |
+| | `max_depth`、`min_samples_leaf` | 每棵树多深、叶子至少几个样本——控制单棵树的复杂度 |
+| | `max_features` | 每次切分随机考虑几个变量——越少，树之间越不相关 |
+| | `bootstrap`、`max_samples` | 每棵树是否在自助抽样上训练、抽多少 |
+| 梯度提升 | `n_estimators` × `learning_rate` | 树的棵数和每棵的步长，两者一起决定拟合程度；步长小、棵数多通常更好 |
+| | `max_depth` | 每棵树的深度，通常 2–6；深度 $d$ 能表达 $d$ 阶交互 |
+| | `subsample` | 每棵树只用一部分样本（随机梯度提升），降低方差 |
+| | `min_samples_leaf`、正则项 | 控制叶子的大小，防止拟合噪声 |
+| | `loss` | 平方、绝对值、Huber、分位数——梯度提升可以搭配任意损失 |
+
+### 3.6 还有
+
+- **样条和广义加性模型（GAM）**：$y = \sum_j f_j(x_j)$，每个 $f_j$ 是光滑曲线，能看出每个变量的非线性形状，仍然好解释。
+- **核回归、高斯过程**：按距离加权平均邻近的点；高斯过程还给出预测的不确定性。
+- **神经网络**：大量数据、复杂交互时有优势；金融数据信噪比低，需要强正则和仔细的验证。
+- **卡尔曼滤波**：系数本身随时间随机游走（例如时变 beta），每来一个观测更新一次估计。
+
+## 4 非线性关系：几种模型比一比
+
+数据：$y = \sin(2x_1)\,x_2 + 0.3x_1^2 + 0.3\varepsilon$（有非线性也有交互），训练 2000 个、测试 5000 个。噪声方差是 0.09，任何模型的测试误差都不可能低于它：
+
+```{python}
+#| output: asis
+res = G.compare_nonlinear(2000, 5000, 7)
+nb.table(["模型", "训练集均方误差", "测试集均方误差"], [[k, f"{a:.3f}", f"{b:.3f}"] for k, (a, b) in res.items()])
+```
+
+- 线性回归和三次多项式抓不住 $\sin(2x_1)\cdot x_2$ 这种交互，误差很大；
+- k 近邻、随机森林、梯度提升都接近噪声下限；
+- 随机森林的训练误差低于噪声方差 0.09——它把一部分噪声也记住了，所以训练误差不能用来评估。
+
+在真实的金融数据上，差距往往小得多：信噪比低，非线性模型很容易拟合噪声，必须用前推的交叉验证、严格的样本外来比较。
+
+## 5 在高频交易和量化研究里的应用
+
+- **成交概率模型**：挂单在一定时间内成交的概率，用逻辑回归（变量：排队位置、盘口失衡、波动率、价差）。它决定挂单还是吃单、挂在哪个价位（第 66 题的排队位置）。
+- **到达强度**：每秒的订单到达数、成交笔数是计数，用泊松 / 负二项回归，或者更进一步的自激点过程（Hawkes）。
+- **稳健的 beta 和对冲比例**：收益率厚尾，用 Huber 回归估计 beta，几个极端日子不会把对冲比例拉偏。
+- **风险和执行**：分位数回归估计条件 VaR、冲击成本的上分位（“最坏 10% 的情况下滑点多大”）。
+- **截面收益预测**：几百个因子、非线性、交互——梯度提升树和神经网络在学术研究里（Gu–Kelly–Xiu）明显优于线性模型；业界常用 LightGBM 等。
+- **时变关系**：卡尔曼滤波估计配对交易里随时间变化的对冲比例。
+
+## 6 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/glm.py")
+```
+
+```{python}
+import statsmodels.api as sm
+X, y = G.data_fill(5000, 1); print("逻辑回归  从零实现:", G.logistic(X, y).round(6), " statsmodels:", sm.Logit(y, X).fit(disp=0).params.round(6))
+X, y = G.data_counts(5000, 2); print("泊松回归  从零实现:", G.poisson(X, y).round(6), " statsmodels:", sm.GLM(y, X, family=sm.families.Poisson()).fit().params.round(6))
+X, y = G.data_heavy(2000, 3); print("Huber    从零实现:", G.huber(X, y).round(4), " statsmodels:", sm.RLM(y, X, M=sm.robust.norms.HuberT()).fit().params.round(4))
+X, y = G.data_hetero(5000, 4); print("90% 分位数 从零实现:", G.quantile(X, y, 0.9).round(4), " statsmodels:", sm.QuantReg(y, X).fit(q=0.9).params.round(4))
+```
+
+## 7 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/glm.cpp")
+```
+
+```{python}
+for cmd in ["logistic 5000 1", "poisson 5000 2", "huber 2000 3", "ols_heavy 2000 3", "quantile 5000 4 0.1", "quantile 5000 4 0.9"]:
+    print(f"$ echo '{cmd}' | ./glm")
+    print(cpprun.run(EXE, cmd + "\n"))
+```
+
+和 Python 版、statsmodels 的结果一致。
+
+## 8 考场上最简洁的写法
+
+口头回答：按 $y$ 的类型、误差、关系三个维度各说一两个模型和一个量化例子（第 0 节的表）。
+
+几行代码：
+
+```python
+import statsmodels.api as sm
+sm.Logit(y, X).fit()                                        # 0/1
+sm.GLM(y, X, family=sm.families.Poisson()).fit()            # 计数
+sm.RLM(y, X, M=sm.robust.norms.HuberT()).fit()              # 厚尾
+sm.QuantReg(y, X).fit(q=0.9)                                # 90% 分位数
+from sklearn.ensemble import GradientBoostingRegressor
+GradientBoostingRegressor(n_estimators=300, learning_rate=0.05, max_depth=3, subsample=0.8).fit(X, y)
+```
+
+逻辑回归的牛顿法核心：
+
+```python
+for _ in range(50):
+    p = 1 / (1 + np.exp(-X @ b))
+    b += np.linalg.solve(X.T @ (X * (p * (1 - p))[:, None]), X.T @ (y - p))
+```
+
+## 9 追问
+
+- **逻辑回归为什么不用平方损失？**平方损失加 sigmoid 不是凸的，可能有多个局部最小；对数似然（交叉熵）是凸的，牛顿法几步就收敛。
+- **数据完全可分时逻辑回归会怎样？**系数趋向无穷（似然没有最大值），要加正则化。
+- **随机森林和梯度提升怎么选？**随机森林几乎不用调参、不容易过拟合；梯度提升通常更准，但要调学习率、深度、棵数，并用早停。
+- **树模型能外推吗？**不能：在训练数据范围之外，预测就是边界上叶子的常数。金融里遇到前所未有的行情时要小心。
+- **怎么解释树模型？**变量重要性（置换重要性比基于分裂的更可靠）、部分依赖图、SHAP 值。
+- **金融里为什么线性模型仍然很常用？**信噪比低、关系不稳定、样本有限，复杂模型的方差代价很大；线性模型好解释、好控制风险。常见做法是先用线性模型做基线，非线性模型必须在样本外显著胜出才用。
+
+## 10 面试时一分钟
+
+::: {.oneliner}
+我会按三个维度来选：要预测的变量是什么类型、误差长什么样、关系长什么样。如果 y 是 0 或 1，比如一笔挂单会不会成交，就用逻辑回归，它用对数几率连接，预测的概率永远在 0 和 1 之间，用牛顿法也就是迭代重加权最小二乘求解；如果 y 是计数，比如一分钟内的成交笔数，就用泊松回归，方差明显大于均值时用负二项；如果误差厚尾、有离群点，比如估计股票的 beta，就用 Huber 回归，小残差按平方、大残差按绝对值；如果关心的是分位数而不是均值，比如风险价值或滑点的上分位，就用分位数回归，最小化打勾损失。变量多而且相关，用 Ridge、Lasso；关系非线性、有交互，用样条、k 近邻、随机森林、梯度提升树或者神经网络；关系随时间变化，比如时变的对冲比例，用卡尔曼滤波；y 自身有时间结构，用 AR 或 GARCH。我从零实现过逻辑、泊松、Huber 和分位数回归，和 statsmodels 的结果一致。最后要强调，金融数据信噪比很低，复杂模型很容易拟合噪声，所以我会先用线性模型做基线，非线性模型必须在严格的样本外、前推交叉验证里明显胜出才用。
+:::
+
+**English version:** “I'd choose along three dimensions: what kind of target it is, what the errors look like, and what shape the relationship has. For a 0/1 target — will a resting order fill — logistic regression, whose log-odds link keeps predicted probabilities in [0, 1], fit by Newton's method, i.e. iteratively reweighted least squares. For counts — trades per minute — Poisson regression, or negative binomial when the variance clearly exceeds the mean. For fat-tailed errors with outliers — estimating a stock's beta — Huber regression, quadratic for small residuals and linear for large ones. When I care about a quantile rather than the mean — VaR or the upper tail of slippage — quantile regression with the check loss. Many correlated features call for ridge or lasso; nonlinear relationships with interactions for splines, k-nearest neighbors, random forests, gradient boosting or neural nets; relationships drifting over time, like a time-varying hedge ratio, for a Kalman filter; and a target with its own time structure for AR or GARCH models. I've implemented logistic, Poisson, Huber and quantile regression from scratch and they match statsmodels. The caveat is that financial data has a very low signal-to-noise ratio and complex models overfit easily, so I'd start from a linear baseline and only adopt a nonlinear model if it clearly wins in strict out-of-sample, walk-forward validation.”
+
+## 参考资料
+
+- T. Hastie, R. Tibshirani, J. Friedman, *The Elements of Statistical Learning*（逻辑回归、样条、可加模型、树、提升、随机森林）. <https://hastie.su.domains/ElemStatLearn/>
+- R. Koenker and G. Bassett (1978), *Regression Quantiles*, Econometrica 46(1)（分位数回归的原始论文）. <https://doi.org/10.2307/1913643>
+- P. Huber (1964), *Robust Estimation of a Location Parameter*, Annals of Mathematical Statistics 35(1)（Huber 损失）. <https://doi.org/10.1214/aoms/1177703732>
+- J. Friedman (2001), *Greedy Function Approximation: A Gradient Boosting Machine*, Annals of Statistics 29(5). <https://doi.org/10.1214/aos/1013203451>
+- L. Breiman (2001), *Random Forests*, Machine Learning 45. <https://doi.org/10.1023/A:1010933404324>
+- S. Gu, B. Kelly, D. Xiu (2020), *Empirical Asset Pricing via Machine Learning*, Review of Financial Studies 33(5)（树模型和神经网络在截面收益预测上优于线性模型）. <https://doi.org/10.1093/rfs/hhaa009>
+- statsmodels 文档, *Generalized Linear Models*. <https://www.statsmodels.org/stable/glm.html>
+- 相关的题：第 54、58、59、73、77 题。

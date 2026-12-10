@@ -1,0 +1,263 @@
+---
+title: "多项式在 1..100 上等于 1/n，求 p(101)"
+subtitle: '令 $q(x)=x\,p(x)-1$：它的次数不超过 100，而 $1,2,\dots,100$ 全是它的根，所以 $q(x)=C(x-1)\cdots(x-100)$；代入 $x=0$ 得 $C=-1/100!$，再代入 $x=101$ 得 $101\,p(101)-1=-1$，即 $p(101)=0$。一般地 $p_N(N+1)=\frac{1-(-1)^N}{N+1}$。另一种解法：100 阶差分把 99 次多项式消成 0。'
+categories: [杂题]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import math
+from fractions import Fraction
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import polyrec as R
+
+EXE = cpprun.compile_cpp("code/polyrec.cpp")
+```
+
+## 0 题目
+
+原题只留下了答案的截图，题目是从解法反推出来的（解法里令 $q(x) = xp(x) - 1$、说它“次数至多为 100”，所以 $p$ 的次数至多为 99）：
+
+> A polynomial $p(x)$ of degree at most 99 satisfies $p(n) = \dfrac1n$ for $n = 1, 2, \dots, 100$. Find $p(101)$.
+
+中文：多项式 $p(x)$ 的次数不超过 99，并且对 $n = 1, 2, \dots, 100$ 都有 $p(n) = 1/n$。求 $p(101)$。
+
+这道题不属于某家公司的某一轮，放在新开的“杂题”栏目里。
+
+**答案：$p(101) = 0$**（不是直觉上的 $1/101$）。
+
+**做法**：关键是把 $p(n) = 1/n$ 两边乘以 $n$，变成“$np(n) - 1 = 0$”，于是能构造一个有 100 个已知根的多项式。
+
+1. 令 $q(x) = x\,p(x) - 1$。$p$ 的次数不超过 99，所以 $q$ 的次数不超过 100。
+2. 对 $n = 1, \dots, 100$，$q(n) = n\cdot\frac1n - 1 = 0$：$q$ 有 100 个已知的根，所以 $q(x) = C(x-1)(x-2)\cdots(x-100)$。
+3. 代入 $x = 0$：左边 $q(0) = 0\cdot p(0) - 1 = -1$；右边 $C\cdot(-1)(-2)\cdots(-100) = C\cdot 100!$（100 个负号相乘为正）。所以 $C = -\dfrac{1}{100!}$。
+4. 代入 $x = 101$：$101\,p(101) - 1 = -\dfrac{100\cdot 99\cdots 1}{100!} = -1$，所以 $p(101) = 0$。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：“等于 1/n”不好用，“n·p(n) − 1 等于 0”就好用了——一个多项式的所有根都知道了，它就只剩一个常数没定
+
+**先想一个生活里的场景。** 你知道一条山路在 100 个路标处的海拔，想推断第 101 个路标处的海拔。如果你用一条“恰好穿过 100 个点”的光滑曲线（多项式）去连，它在已知的点之间可能还算合理，但一走出已知的范围就可能大起大落。这道题里，$1/x$ 本来是缓缓下降的，穿过它 100 个点的多项式在第 101 个点却恰好掉到 0。
+
+**用小一点的例子手算一遍。** 把 100 换成 2：直线 $p$ 满足 $p(1) = 1$、$p(2) = \frac12$。斜率 $-\frac12$，所以 $p(3) = \frac12 - \frac12 = 0$。用题目的方法：$q(x) = xp(x) - 1$ 次数不超过 2，根是 1 和 2，$q(x) = C(x-1)(x-2)$；$q(0) = -1 = 2C$，$C = -\frac12$；$q(3) = -\frac12\cdot2\cdot1 = -1$，所以 $3p(3) = 0$。再换成 3：抛物线过 $(1, 1), (2, \frac12), (3, \frac13)$，$q(x) = C(x-1)(x-2)(x-3)$，$q(0) = -6C = -1$，$C = \frac16$；$q(4) = \frac16\cdot 3\cdot2\cdot1 = 1$，所以 $4p(4) = 2$，$p(4) = \frac12$。点数是偶数时答案是 0，奇数时是 $\frac{2}{N+1}$。
+
+**为什么乘以 $x$ 这一步这么关键？** 条件“$p(n) = 1/n$”里，$1/n$ 每个点都不一样，没法直接用；乘以 $n$ 以后每个点的右边都变成同一个数 1，减掉 1 就全是 0——“在哪些点等于 0”正是多项式最好用的信息（因式定理）。代价是次数加了 1，但我们手里还有一个免费的点 $x = 0$：不管 $p(0)$ 是多少，$q(0)$ 一定是 $-1$。
+
+**这和题目有什么关系？** 这就是整个解法：100 个根定下了 $q$ 的形状，$x = 0$ 定下了常数 $C$，$q$ 就完全知道了，$p(101)$ 只是代入。
+
+**要小心的地方。** 不要用数值方法去“算”：100 个点的范德蒙德矩阵条件数大约是 $10^{208}$，用浮点数做插值，得到的 $p(101)$ 是一万亿量级的噪声（第 5 节）。要么用代数，要么用精确的分数或模素数运算。
+
+**记住这一句：** 把条件改写成“某个多项式在这些点等于 0”，用根写出它，再用一个额外的点定常数。
+:::
+
+```{python}
+#| fig-cap: "左：N = 4 和 N = 5 个点时，过点 (n, 1/n) 的插值多项式（实线）和 1/x（虚线）。在已知的点上两者重合；走出去一步，N = 4 的多项式掉到 0，N = 5 的掉到 1/3，都和 1/x 差得很远。右：N = 4 时的辅助多项式 q(x) = x·p(x) − 1 = −(x−1)(x−2)(x−3)(x−4)/24：在 1..4 上为 0，在 x = 0 和 x = 5 上都等于 −1，所以 5·p(5) − 1 = −1，p(5) = 0。"
+fig, axs = plt.subplots(1, 2, figsize=(8.6, 3.4), layout="constrained")
+ax = axs[0]
+g = np.linspace(0.35, 6.6, 400)
+ax.plot(g, 1 / g, color=ps.MUTED, lw=1.4, ls="--", label="1/x")
+for N, c in [(4, ps.BLUE), (5, ps.ORANGE)]:
+    vals = [float(R.closed_form(N, Fraction(v).limit_denominator(10 ** 6))) for v in g]
+    ax.plot(g, vals, color=c, lw=2, label=f"N = {N} 的插值多项式")
+    ax.scatter([N + 1], [float(R.answer(N))], s=60, color=c, zorder=4, edgecolor=ps.BG, linewidth=1.5)
+    ax.annotate(f"p({N + 1}) = {R.answer(N)}", (N + 1, float(R.answer(N))), xytext=(N + 1 - 1.9, float(R.answer(N)) + (-0.42 if N == 4 else 0.32)),
+                color=c, fontsize=9, arrowprops=dict(arrowstyle="-", color=c, lw=1))
+ax.scatter(np.arange(1, 6), 1 / np.arange(1, 6), s=30, color=ps.TEXT, zorder=5)
+ax.set_xlim(0.3, 6.6); ax.set_ylim(-0.8, 2.2); ax.set_xlabel("x"); ax.set_ylabel("y")
+ax.legend(loc="upper right", frameon=False, fontsize=8)
+ax = axs[1]
+g2 = np.linspace(-0.3, 5.3, 300)
+qv = -(g2 - 1) * (g2 - 2) * (g2 - 3) * (g2 - 4) / 24
+ax.plot(g2, qv, color=ps.BLUE, lw=2, label="q(x) = x·p(x) − 1")
+ax.axhline(0, color=ps.MUTED, lw=1)
+ax.scatter(np.arange(1, 5), np.zeros(4), s=40, color=ps.TEXT, zorder=4, label="已知的根 1, 2, 3, 4")
+ax.scatter([0, 5], [-1, -1], s=60, color=ps.ORANGE, zorder=4, edgecolor=ps.BG, linewidth=1.5, label="q(0) = −1，q(5) = −1")
+ax.set_xlabel("x"); ax.set_ylabel("q(x)"); ax.set_ylim(-1.5, 0.6)
+ax.legend(loc="lower center", frameon=False, fontsize=8)
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 多项式的次数和根
+
+$a_dx^d + \dots + a_1x + a_0$（$a_d \ne 0$）的次数是 $d$。**因式定理**：$r$ 是 $f$ 的根（$f(r) = 0$）当且仅当 $(x - r)$ 整除 $f$。推论：次数为 $d$ 的非零多项式**最多有 $d$ 个根**。所以一个次数不超过 100 的多项式如果有 100 个不同的根 $r_1..r_{100}$，它只能是 $C(x - r_1)\cdots(x - r_{100})$，只剩一个常数 $C$ 没定。
+
+### 2.2 插值多项式唯一
+
+过 $N$ 个横坐标不同的点、次数不超过 $N-1$ 的多项式**恰好有一个**。存在性：拉格朗日公式
+$$p(x) = \sum_{k=1}^{N} y_k\,L_k(x),\qquad L_k(x) = \prod_{j\ne k}\frac{x - j}{k - j},$$
+$L_k$ 在第 $k$ 个点等于 1、在其他点等于 0。唯一性：两个这样的多项式相减，次数不超过 $N-1$ 却有 $N$ 个根，只能是 0。所以题目里的 $p$ 是确定的，问 $p(101)$ 有意义。
+
+### 2.3 有限差分
+
+$\Delta f(x) = f(x+1) - f(x)$。对多项式求一次差分，次数降 1（$x^d$ 的差分里 $x^d$ 抵消了）。所以次数不超过 $d$ 的多项式，$d+1$ 阶差分恒为 0：
+$$\Delta^{m}f(1) = \sum_{j=0}^{m}(-1)^{m-j}\binom{m}{j}f(1+j).$$
+这给出第二种解法（第 4 节）。
+
+### 2.4 模素数的精确运算
+
+$100!$ 有 158 位，计算机的整数和浮点数都装不下。在模一个素数 $P$ 下计算：加减乘照常取余，除以 $b$ 就乘以 $b^{P-2}$（费马小定理：$b\cdot b^{P-2} \equiv 1$）。如果真正的答案是有理数 $a/b$，模 $P$ 下的结果就是 $a\cdot b^{-1} \bmod P$；答案是 0，结果就是 0。C++ 版用的就是这个。
+
+## 3 一步一步
+
+把题目的四步对应到数字上（$N = 100$ 时）：
+
+```{python}
+#| output: asis
+N = 100
+rows = [
+    ["$q(x) = xp(x) - 1$ 的次数", "≤ 100"],
+    ["$q(1), \\dots, q(100)$", "全是 0"],
+    ["$q(0)$", "$-1$"],
+    ["$(0-1)(0-2)\\cdots(0-100)$", f"$+100!$（{len(str(math.factorial(100)))} 位数）"],
+    ["$C$", "$-1/100!$"],
+    ["$(101-1)(101-2)\\cdots(101-100)$", "$100!$"],
+    ["$q(101) = C\\cdot100!$", "$-1$"],
+    ["$p(101) = (q(101) + 1)/101$", f"${R.lagrange_exact(100, 101)}$"],
+]
+nb.table(["量", "值"], rows)
+```
+
+再看几个别的点（用精确的分数）：在已知的点之间，$p$ 和 $1/x$ 很接近；一走出去就完全不对了。
+
+```{python}
+#| output: asis
+rows = []
+for x in [Fraction(1, 2), Fraction(3, 2), Fraction(199, 2), 100, Fraction(201, 2), 101, 102, 103, 0]:
+    v = R.closed_form(100, x)
+    rows.append([f"{x}", f"{float(v):.6g}" if v.denominator > 1000 else f"{v}", f"{float(1 / x):.6g}" if x != 0 else "∞"])
+nb.table(["x", "p(x)", "1/x"], rows)
+```
+
+公式 $p(x) = \dfrac{1 - \prod_{k=1}^{100}(1 - x/k)}{x}$ 说明：当 $x$ 在 1 到 100 之间时，乘积很小，$p(x) \approx 1/x$；$x = 101$ 时乘积恰好是 $\prod\frac{k - 101}{k} = \frac{(-100)\cdots(-1)}{100!} = 1$，分子变成 0。$x \to 0$ 时 $p(0) = 1 + \frac12 + \dots + \frac1{100}$（调和数，约 5.19）。
+
+## 4 证明
+
+**解法一（辅助多项式）。**见第 0 节，一般的 $N$：$q(x) = xp(x) - 1 = C\prod_{k=1}^N(x - k)$，$q(0) = -1 = C(-1)^N N!$，所以 $C = (-1)^{N+1}/N!$；$q(N+1) = C\cdot N! = (-1)^{N+1}$，
+$$p(N+1) = \frac{1 + (-1)^{N+1}}{N+1} = \frac{1 - (-1)^N}{N+1}.$$
+$N = 100$ 是偶数，$p(101) = 0$。顺便：$p$ 的首项系数等于 $C \ne 0$，所以 $p$ 的次数恰好是 $N - 1 = 99$。$\blacksquare$
+
+**解法二（有限差分）。**$p$ 的次数不超过 99，所以 100 阶差分为 0：
+$$\sum_{j=0}^{100}(-1)^{100-j}\binom{100}{j}p(1+j) = 0.$$
+$j = 100$ 的项是 $p(101)$，其余 $p(1+j) = \frac1{1+j}$。利用 $\frac{1}{j+1}\binom{100}{j} = \frac{1}{101}\binom{101}{j+1}$：
+$$p(101) = -\sum_{j=0}^{99}(-1)^{j}\frac{\binom{101}{j+1}}{101} = \frac{1}{101}\sum_{i=1}^{100}(-1)^{i}\binom{101}{i} = \frac1{101}\Big[(1-1)^{101} - 1 - (-1)^{101}\Big] = 0.$$
+$\blacksquare$
+
+```{python}
+print("解法一（拉格朗日，精确分数）：", R.lagrange_exact(100, 101))
+print("解法二（100 阶差分）：         ", R.by_differences(100))
+print("一般公式，N = 1..10：", [str(R.answer(N)) for N in range(1, 11)])
+print("逐个检查 N = 1..10：  ", [str(R.lagrange_exact(N, N + 1)) for N in range(1, 11)])
+```
+
+## 5 用浮点数算会怎样
+
+```{python}
+#| output: asis
+terms = R.float_lagrange_terms(100, 101)
+nb.table(["方法", "算出的 p(101)"], [
+    ["精确分数 / 模素数", "0"],
+    ["拉格朗日公式，double", f"{R.float_lagrange(100, 101):.4g}"],
+    ["numpy.polyfit（解范德蒙德方程组）", f"{R.float_polyfit(100, 101):.4g}"],
+])
+print(f"\n拉格朗日公式的 100 项正负交替，最大的一项约 {np.abs(terms).max():.2g}，它们加起来应该恰好是 0；"
+      f"double 只有 16 位有效数字，每一项的舍入误差就有 $10^{{11}}$ 那么大。范德蒙德矩阵的条件数约 {R.vandermonde_cond(100):.1g}。\n")
+```
+
+```{python}
+#| fig-cap: "拉格朗日公式在 x = 101 处的 100 项（取绝对值，对数坐标）。中间的项大到 10^27，正负交替，真正的和却是 0：这就是浮点数算不出来的原因。"
+fig, ax = plt.subplots(figsize=(7.5, 2.8), layout="constrained")
+k = np.arange(1, 101)
+ax.bar(k[terms > 0], np.abs(terms[terms > 0]), color=ps.BLUE, width=0.8, label="正的项")
+ax.bar(k[terms < 0], np.abs(terms[terms < 0]), color=ps.ORANGE, width=0.8, label="负的项")
+ax.set_yscale("log"); ax.set_xlabel("k（第 k 个节点的项 y_k·L_k(101)）"); ax.set_ylabel("绝对值")
+ax.legend(frameon=False, fontsize=8, loc="upper right")
+plt.show()
+```
+
+## 6 在高频交易和量化研究里的应用
+
+- **完美拟合不等于能预测**：100 个参数拟合 100 个点，样本内误差为 0，样本外第一个点就从 $\frac1{101}$ 变成 0，第二个点变成 $-\frac{50}{51}$。参数个数接近样本个数时，样本内的表现对样本外几乎没有信息——回测过拟合（第 15、43、73 题）是同一件事。
+- **曲线外推**：拟合波动率微笑、收益率曲线时，高次多项式在数据范围外（深度虚值的行权价、超长期限）会剧烈摆动，甚至产生套利；实务上用有结构的参数形式（例如 SVI）或者样条加线性外推。
+- **数值稳定性**：等距节点上的高次插值和范德蒙德矩阵极其病态；需要时用正交多项式（Chebyshev）、QR 分解，或者干脆用精确运算。
+- **差分去趋势**：$d+1$ 阶差分把 $d$ 次多项式趋势消成 0——时间序列里“差分一次去掉线性趋势”（ARIMA 里的 d）就是这个原理。
+- **面试的套路**：把条件改写成“某个多项式在已知点为 0”，是很多题的钥匙（例如已知 $p(k) = k/(k+1)$、$p(k) = 2^k$ 的变体）。
+
+## 7 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/polyrec.py")
+```
+
+## 8 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/polyrec.cpp")
+```
+
+```{python}
+P = 998244353
+def modp(fr):
+    return fr.numerator % P * pow(fr.denominator % P, P - 2, P) % P
+for N, X in [(100, 101), (99, 100), (100, 102), (10, 0)]:
+    out = cpprun.run(EXE, f"{N} {X}\n").strip()
+    exact = R.lagrange_exact(N, X)
+    print(f"$ echo '{N} {X}' | ./polyrec\n{out}\n   精确值 {exact}，它模 P 是 {modp(exact)}\n")
+```
+
+模素数的结果和精确分数完全对应（$-50/51$、$1/50$、$H_{10} = 7381/2520$ 都对），$p(101)$ 是 0；同样的公式用 double 算，得到的是 $10^{11}$ 到 $10^{14}$ 量级的噪声。
+
+## 9 考场上最简洁的写法
+
+口头/白板：
+
+$$q(x) = xp(x) - 1 = C\prod_{k=1}^{100}(x-k),\quad q(0) = -1 \Rightarrow C = -\tfrac{1}{100!},\quad q(101) = -1 \Rightarrow p(101) = 0.$$
+
+验证（Python，精确分数）：
+
+```python
+from fractions import Fraction as F
+def p(x, N=100):
+    return sum(F(1, k) * eval_basis(k, x, N) for k in range(1, N + 1))
+def eval_basis(k, x, N):
+    r = F(1)
+    for j in range(1, N + 1):
+        if j != k: r *= F(x - j, k - j)
+    return r
+print(p(101))   # 0
+```
+
+## 10 追问
+
+- **如果是 99 个点（$N = 99$，次数不超过 98）呢？**$N$ 是奇数，$p(100) = \frac{2}{100} = \frac1{50}$。
+- **$p(102)$ 是多少？**$\prod_{k=1}^{100}(1 - 102/k) = \frac{(-101)(-100)\cdots(-2)}{100!} = 101$，所以 $p(102) = \frac{1 - 101}{102} = -\frac{50}{51}$。
+- **$p(0)$ 是多少？**$p(x) = \frac{1 - \prod(1 - x/k)}{x}$，$x \to 0$ 时分子约为 $x\sum\frac1k$，所以 $p(0) = H_{100} = 1 + \frac12 + \dots + \frac1{100} \approx 5.187$。
+- **为什么 $q$ 的次数“至多” 100，而不是恰好？**题目只说 $p$ 的次数至多 99；但解出来首项系数 $C = -1/100! \ne 0$，所以 $p$ 的次数恰好是 99。
+- **变体：$p(k) = \frac{k}{k+1}$，$k = 0..n$，求 $p(n+1)$。**令 $q(x) = (x+1)p(x) - x$，根是 $0..n$，用 $x = -1$ 定常数：$q(-1) = 1 = C(-1)^{n+1}(n+1)!$，于是 $p(n+1) = \frac{n+1 + (-1)^{n+1}}{n+2}$。
+- **变体：$p(k) = 2^k$，$k = 0..n$，次数不超过 $n$。**用差分：$p(n+1) = 2^{n+1} - 1$（$2^x$ 的每一阶差分在 0 处都是 1，牛顿公式截掉最后一项）。
+
+## 11 面试时一分钟
+
+::: {.oneliner}
+答案是零。条件是 p 在 1 到 100 上等于 1/n，直接用不方便，因为右边每个点都不一样；两边乘以 n，就变成 n 乘 p(n) 减 1 等于零。所以我令 q(x) 等于 x 乘 p(x) 减 1，p 的次数至多 99，q 的次数至多 100，而 1 到 100 全是它的根，一百个根一个不少，所以 q 只能是一个常数 C 乘以 (x−1) 一直乘到 (x−100)。常数用一个额外的点来定：x 等于 0 时，不管 p(0) 是多少，q(0) 都是负一，右边是 C 乘以 100 的阶乘，所以 C 是负的 100 的阶乘分之一。再代入 101，右边是 C 乘以 100 的阶乘，等于负一，所以 101 乘 p(101) 减 1 等于负一，p(101) 等于零。一般地，N 个点时答案是 1 减负一的 N 次方、再除以 N 加 1，N 是偶数为零、奇数为 N 加 1 分之 2。也可以用有限差分验证：99 次多项式的 100 阶差分为零，用二项式定理求和也得到零。这个题的另一个教训是：一个完美穿过一百个点的多项式，在第 101 个点上和真实的 1/x 毫无关系，用浮点数去算还会得到一万亿量级的噪声。
+:::
+
+**English version:** “The answer is zero. The condition p(n) = 1/n is awkward because the right side differs at every point, so multiply by n: n·p(n) − 1 = 0. Let q(x) = x·p(x) − 1. Since p has degree at most 99, q has degree at most 100, and 1 through 100 are all roots, so q must be C·(x−1)(x−2)…(x−100). One extra point fixes the constant: at x = 0, q(0) = −1 whatever p(0) is, and the right side is C·100!, so C = −1/100!. Plugging in 101, the right side is C·100! = −1, so 101·p(101) − 1 = −1 and p(101) = 0. In general with N points the answer is (1 − (−1)^N)/(N + 1): zero for even N, 2/(N + 1) for odd N. A check by finite differences: the 100th difference of a degree-99 polynomial vanishes, and the binomial sum also gives zero. The broader lesson: a polynomial that passes exactly through a hundred points says nothing about the hundred-and-first, and computing it in floating point gives noise of order a trillion.”
+
+## 参考资料
+
+- Wikipedia, *Lagrange polynomial*（拉格朗日插值和唯一性）. <https://en.wikipedia.org/wiki/Lagrange_polynomial>
+- Wikipedia, *Polynomial remainder theorem*（因式定理）. <https://en.wikipedia.org/wiki/Polynomial_remainder_theorem>
+- Wikipedia, *Finite difference*（有限差分和牛顿前向差分公式）. <https://en.wikipedia.org/wiki/Finite_difference>
+- Wikipedia, *Runge's phenomenon*（等距节点高次插值的振荡）. <https://en.wikipedia.org/wiki/Runge%27s_phenomenon>
+- 相关的题：第 15 题（改参数后回测变好）、第 43 题（回测好实盘不赚钱）、第 73 题（R² 的问题）。

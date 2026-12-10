@@ -1,0 +1,208 @@
+---
+title: "全体人群里 IQ 和 EQ 不相关，只看大学生还是 0 吗"
+subtitle: '多半不是，而且多半是负的：如果录取看的是“总分”（一项弱可以用另一项补），被录取的人里两项就负相关——伯克森悖论（对撞因子偏差）。录取前 30% 时理论值 $\rho=\frac{k-1}{k+1}\approx-0.58$，$k$ 是截尾正态的方差。只按一项筛选、或者两项各自过线，独立的变量仍然不相关。同样的机制让“危机时期相关性变高”部分只是挑样本挑出来的。'
+categories: [Headlands, 第一轮]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import selection as S
+
+EXE = cpprun.compile_cpp("code/selection.cpp")
+IQ, EQ = S.population(200_000, 3)
+```
+
+## 0 题目
+
+> You have two metrics, IQ and EQ. On a large, sufficiently diverse sample of people you find their correlation is 0. If you compute the correlation on a sample consisting only of college students, do you think it is still 0?
+
+中文：你有 IQ 和 EQ 两个指标，在一个足够多样的大样本人群上发现它们的相关系数是 0；如果只在大学生样本上算相关性，你觉得还是 0 吗？
+
+这一问不在之前那段 GPT 对话里（那段对话只有 on-site 的 1–6 题），放在 Headlands · 第一轮。
+
+**答案：一般不是 0，取决于“怎么变成大学生”的。**
+
+- **录取看综合表现**（成绩、面试、课外活动……智商高可以弥补情商低，反过来也一样）：被录取的人里两者**负相关**。这叫伯克森悖论（Berkson's paradox），也叫对撞因子偏差（collider bias）：录取同时受两者影响，以“被录取”为条件，就在两者之间造出了关联。录取越挑剔，负相关越强；只录取总分前 30% 时，在正态假设下相关系数约为 $-0.58$。
+- **只按一项筛选**（比如只看考试分数，而考试只测智商）：独立的两个变量，按其中一个截断，另一个的分布不变，相关仍然是 0。
+- **两项各自都要过线**（“与”门槛）：独立时仍然是 0（矩形区域里独立性保持）。
+- **任一项突出就录取**（“或”门槛）：负相关。
+- **还要提醒**：全体人群里相关为 0 只说明没有线性关系，不等于独立；如果本来不独立，筛选可以造出任何方向的相关。另外，大学生可能还受到别的共同因素（家庭背景等）的影响。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：门槛是“两项加起来够高”，那么一项低的人能进来，一定是另一项特别高——在门里的人里，一高一低就绑在一起了
+
+**先想一个生活里的场景。** 一家餐馆，你觉得“好吃的餐馆服务都差”。真的吗？你只会去“要么好吃、要么服务好”的餐馆——又难吃服务又差的早就倒闭或者你根本不去。在你去过的餐馆里，难吃的一定服务好（否则你不会去），服务差的一定好吃。于是你看到了负相关，但这是“挑选”造出来的，所有餐馆里两者可能毫无关系。
+
+**用四个人手算一遍。** 智商、情商（标准化之后）分别是：甲 $(+1, +1)$、乙 $(+1, -1)$、丙 $(-1, +1)$、丁 $(-1, -1)$。四个人里两者的相关系数是 0。录取规则是“两项加起来 $\ge 0$”：甲（总分 2）、乙（0）、丙（0）被录取，丁（$-2$）落选。被录取的三个人：$(+1, +1), (+1, -1), (-1, +1)$，均值都是 $\frac13$，协方差 $\frac13\big[(\frac23)(\frac23) + (\frac23)(-\frac43) + (-\frac43)(\frac23)\big] = -\frac49$，方差都是 $\frac89$，相关系数 $= -\frac12$。去掉了“两项都低”的那个角，剩下的点就呈现出“此消彼长”。
+
+**为什么只按一项筛选不会造出相关？** 如果录取只看智商，那么被录取的人的情商分布和全体人群完全一样（独立），自然不相关。要造出相关，筛选必须**同时依赖两个变量**，并且依赖的方式不是“各管各”的（不能是矩形区域）。
+
+**这和题目有什么关系？** “大学生”就是一个被挑选过的样本。面试官想听到的是：先问挑选机制，然后判断方向——综合录取会造出负相关。
+
+**要小心的地方。** 反过来也成立：如果挑选的是“两项都低”的人（比如某个辅导项目），也会造出负相关；如果挑的是两项之差（比如“偏科的人”），会造出正相关。**相关系数是对样本说的，样本怎么来的决定了它是多少。**
+
+**记住这一句：** 以一个“两者共同的结果”为条件，就会在两者之间造出关联；样本是挑出来的，先问怎么挑的。
+:::
+
+```{python}
+#| fig-cap: "左：2,000 个人（灰点）的智商和情商相互独立。按“两项之和”录取前 30%（蓝点，斜线右上方）：全体人群里拟合的直线是平的，被录取的人里拟合的直线明显向下。右：被录取的人里两项的相关系数，横轴是录取比例。按总分录取（蓝）越挑剔负得越多，和公式 (k−1)/(k+1) 重合；“任一项突出”（橙）也是负的；只看智商（灰）和两项都过线（青）一直是 0。"
+fig, axs = plt.subplots(1, 2, figsize=(8.6, 3.6), layout="constrained")
+ax = axs[0]
+iq, eq = IQ[:2000], EQ[:2000]
+m = S.select(iq, eq, "sum", 0.3)
+ax.scatter(iq[~m], eq[~m], s=6, color=ps.MUTED, alpha=0.5, edgecolor="none", label="未录取")
+ax.scatter(iq[m], eq[m], s=8, color=ps.BLUE, alpha=0.8, edgecolor="none", label="录取（总分前 30%）")
+g = np.linspace(-3.5, 3.5, 50)
+b_all = np.polyfit(iq, eq, 1); b_sel = np.polyfit(iq[m], eq[m], 1)
+ax.plot(g, np.polyval(b_all, g), color=ps.TEXT2, lw=1.6, label=f"全体：相关 {S.corr(iq, eq):+.2f}")
+ax.plot(g, np.polyval(b_sel, g), color=ps.ORANGE, lw=2, label=f"录取者：相关 {S.corr(iq[m], eq[m]):+.2f}")
+ax.set_xlim(-3.5, 3.5); ax.set_ylim(-3.5, 3.5); ax.set_aspect("equal")
+ax.set_xlabel("智商（标准化）"); ax.set_ylabel("情商（标准化）")
+ax.legend(loc="lower left", frameon=False, fontsize=7.5)
+ax = axs[1]
+qs = np.linspace(0.05, 0.95, 19)
+ax.plot(qs, [S.theory_sum(q) for q in qs], color=ps.TEXT, lw=1, ls=":", label="公式 (k−1)/(k+1)")
+for rule, c, lab in [("sum", ps.BLUE, "按总分"), ("or", ps.ORANGE, "任一项突出"), ("iq", ps.MUTED, "只看智商"), ("and", ps.AQUA, "两项都过线")]:
+    ax.plot(qs, S.corr_vs_q(IQ, EQ, qs, rule), color=c, lw=1.8, marker="o", ms=3.5, label=lab)
+ax.axhline(0, color=ps.MUTED, lw=0.8)
+ax.set_xlabel("录取比例 q"); ax.set_ylabel("录取者里的相关系数"); ax.set_ylim(-1, 0.15)
+ax.legend(loc="lower right", frameon=False, fontsize=7.5)
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 相关系数
+
+$\rho = \dfrac{\operatorname{cov}(X, Y)}{\sigma_X\sigma_Y}$，只衡量**线性**关系，在 $[-1, 1]$ 之间。$\rho = 0$ 不等于独立（例如 $Y = X^2$，$X$ 对称时 $\rho = 0$）。
+
+### 2.2 截尾正态的方差
+
+标准正态只保留 $Z > a$ 的部分，剩下部分的均值是 $\lambda = \dfrac{\varphi(a)}{1 - \Phi(a)}$（逆米尔斯比），方差是
+$$k(a) = 1 + a\lambda - \lambda^2 < 1.$$
+截得越狠（$a$ 越大），方差越小。
+
+### 2.3 对撞因子
+
+用箭头表示“谁影响谁”：智商 → 录取 ← 情商。“录取”是两个箭头撞在一起的地方，叫**对撞因子**（collider）。因果图的规则：不控制对撞因子时，两个原因之间的路径是“堵死”的（不相关）；一旦以对撞因子为条件（只看录取的人、或者回归里加入录取作为控制变量），路径就被“打开”，两者之间出现虚假的关联。这和“控制混杂因子”正好相反：混杂因子要控制，对撞因子不能控制。
+
+### 2.4 伯克森悖论
+
+Berkson（1946）在医院数据里发现两种疾病负相关——因为住院的人要么有这种病、要么有那种病，以“住院”为条件就造出了负相关，而在全体人群里两种病无关。
+
+## 3 一步一步
+
+20 万个独立的“人”，录取比例都是 30%，各种规则下录取者里的相关系数：
+
+```{python}
+#| output: asis
+names = {"none": "不筛选（全体）", "iq": "只看智商", "and": "两项各自过线", "sum": "按总分", "or": "任一项突出", "soft": "按总分，但有运气（概率录取）"}
+nb.table(["录取规则", "录取比例", "录取者里的相关系数"], [[names[r], f"{p:.1%}", f"{c:+.3f}"] for r, p, c in S.table(IQ, EQ, 0.3)])
+print(f"\n按总分录取前 30% 的理论值：{S.theory_sum(0.3):+.4f}\n")
+```
+
+“有运气”的版本（录取概率随总分平滑上升，而不是硬门槛）效果弱一些，但方向一样。现实的录取更接近这种。
+
+## 4 证明
+
+**按总分截取。**设 $X, Y$ 独立标准正态。令 $S = X + Y$、$D = X - Y$：两者都是 $N(0, 2)$，并且**相互独立**（联合正态且协方差 $\operatorname{var}X - \operatorname{var}Y = 0$）。只按 $S$ 截取，$D$ 的分布不受影响：$\operatorname{var}(D) = 2$；$S/\sqrt2$ 是被截尾的标准正态，$\operatorname{var}(S) = 2k$。由 $X = \frac{S + D}2$、$Y = \frac{S - D}2$：
+$$\operatorname{cov}(X, Y) = \frac{\operatorname{var}S - \operatorname{var}D}{4} = \frac{k - 1}{2},\quad \operatorname{var}X = \operatorname{var}Y = \frac{k+1}{2},\quad \rho = \frac{k-1}{k+1} < 0.$$
+录取前 30% 时 $a = \Phi^{-1}(0.7) \approx 0.524$，$\lambda \approx 1.159$，$k \approx 0.264$，$\rho \approx -0.58$。$\blacksquare$
+
+**只按一项截取。**$X, Y$ 独立，事件 $\{X > a\}$ 只和 $X$ 有关，所以条件在它上面时 $Y$ 的分布不变、仍和 $X$ 独立。两项各自过线 $\{X > a\}\cap\{Y > b\}$ 时，联合密度在矩形里仍然能写成“只含 $x$ 的部分 × 只含 $y$ 的部分”，所以仍然独立。$\blacksquare$
+
+**原本相关时只按一项截取（范围限制）。**$Y = \rho X + \sqrt{1 - \rho^2}\,e$，只按 $X$ 截取，$X$ 的方差变成 $v$，$e$ 不变：
+$$\rho_{\text{截取后}} = \frac{\rho\sqrt v}{\sqrt{\rho^2 v + 1 - \rho^2}}.$$
+$v < 1$（截掉一端或中间）时相关变弱，$v > 1$（只留两端的极端值）时相关变强。这就是第 6 节“危机时期相关性变高”的来源。$\blacksquare$
+
+## 5 实测：挑极端值，相关会变高
+
+两个资产的日收益真实相关 0.3，并且永远不变。只看“第一个资产大涨大跌”（$|X| > a$）的日子，测出来的相关：
+
+```{python}
+#| output: asis
+rows = []
+for a in [0.0, 0.5, 1.0, 1.5, 2.0, 2.5]:
+    rows.append([f"{a}", f"{2 * (1 - S.Phi(a)):.1%}", f"{S.conditional_corr(0.3, a):.3f}", f"{S.conditional_corr_sim(0.3, a):.3f}"])
+nb.table(["|X| 超过", "这样的日子占比", "公式", "模拟（40 万天）"], rows)
+```
+
+真实相关从未改变，只因为挑了“波动大的日子”，测出来的相关就从 0.3 升到了 0.6 以上。
+
+## 6 在高频交易和量化研究里的应用
+
+- **“危机时相关性上升”要小心**：Boyer、Gibson、Loretan（1999）和 Forbes、Rigobon（2002）指出，按大幅波动挑样本，测出来的相关自然变高（第 5 节）；要先做波动率调整，再判断是不是真的“传染”。
+- **幸存者偏差**：只看活下来的基金、还在交易的股票，就是以“表现足够好”为条件——风险和收益之间、不同因子之间的关系都会被扭曲。
+- **回测里的挑选**：从很多策略里挑出夏普高的，再在被挑出的策略里研究“换手率和夏普的关系”，得到的往往是挑选造出来的（第 15、43 题）。
+- **成交是一个被挑选的样本**：限价单只在价格朝不利方向走的时候更容易成交（逆向选择）。只在“成交了的订单”上研究信号和后续收益，会得到偏差的结论——要连同没成交的订单一起看。
+- **股票池的筛选**：用流动性、市值过滤股票池时，如果过滤条件同时和信号、收益有关，信号在池子里的表现会被系统性地扭曲。
+- **回归里不要控制对撞因子**：比如研究“分析师覆盖和收益”时控制“是否被纳入指数”，而纳入指数同时取决于两者，就会造出虚假的关系。
+
+## 7 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/selection.py")
+```
+
+## 8 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/selection.cpp")
+```
+
+```{python}
+print("$ echo '200000 3 0.3' | ./selection")
+print(cpprun.run(EXE, "200000 3 0.3\n"))
+for r in ["none", "iq", "and", "sum", "or"]:
+    m = S.select(IQ, EQ, r, 0.3)
+    print(f"Python {r:5s} {int(m.sum()):6d} {S.corr(IQ[m], EQ[m]):+.10f}")
+```
+
+C++ 和 Python 用同一串随机数、同样的门槛，录取人数和相关系数逐位相同。
+
+## 9 考场上最简洁的写法
+
+```python
+import numpy as np
+rng = np.random.default_rng(0)
+iq, eq = rng.standard_normal((2, 1_000_000))
+s = iq + eq
+m = s > np.quantile(s, 0.7)                 # 按总分录取前 30%
+print(np.corrcoef(iq, eq)[0, 1], np.corrcoef(iq[m], eq[m])[0, 1])   # ≈ 0 和 ≈ −0.58
+```
+
+## 10 追问
+
+- **会不会变成正相关？**会，如果挑选的是“两项之差”小的人（两项接近的人），或者存在一个共同原因（例如家庭教育同时提高两者），在大学生里这个共同原因的作用被放大。
+- **怎么在数据里发现这种偏差？**看样本是怎么来的；比较筛选前后的分布；如果知道筛选规则，可以用 Heckman 两步法或者逆概率加权修正。
+- **为什么“控制变量越多越好”是错的？**控制混杂因子能去掉偏差，控制对撞因子会造出偏差；加控制变量之前要想清楚它在因果图里的位置。
+- **如果全体人群里相关为 0 但不独立呢？**比如 $Y = X^2 - 1$。只看 $X > 0$ 的人，两者强正相关。所以“相关为 0”本身就要先问是不是独立。
+- **样本量大能不能解决？**不能。这是偏差，不是噪声：样本再大，录取者里的相关也收敛到 $-0.58$。
+
+## 11 面试时一分钟
+
+::: {.oneliner}
+我觉得一般不是零，而且多半是负的，关键要看人是怎么变成大学生的。如果录取看综合表现，一项弱可以用另一项补，那么录取就是智商和情商的共同结果，也就是因果图里的对撞因子；以它为条件，就会在两个原本无关的变量之间造出负相关，这叫伯克森悖论：能进来的人里，情商低的一定是智商特别高，反过来也一样。在正态假设下可以精确算：两项之和截取前 30%，相关系数是 k 减 1 除以 k 加 1，k 是截尾正态的方差，大约是负 0.58，录取越挑剔越负。反过来，如果只按一项筛选，或者两项各自过线，独立的变量仍然不相关；任一项突出就录取，也是负相关。还要提醒全体人群里相关为零不等于独立。这在量化里很常见：只看危机时期的数据，相关系数会因为挑了大波动的日子而变高；只看活下来的基金、只看成交了的订单、从很多策略里挑出好的再研究，都是以一个共同结果为条件，会造出虚假的关系。
+:::
+
+**English version:** “Generally not zero, and most likely negative — it depends on how people became college students. If admission is based on overall merit, where weakness in one can be offset by strength in the other, then admission is a common effect of IQ and EQ — a collider. Conditioning on it creates a negative correlation between two unrelated variables: Berkson's paradox. Among those admitted, anyone with low EQ must have very high IQ and vice versa. Under normality it's exact: truncating the sum at the top 30% gives correlation (k − 1)/(k + 1), with k the variance of the truncated normal, about −0.58, and more negative the more selective. By contrast, selecting on one variable alone, or requiring both to clear separate cutoffs, keeps independent variables uncorrelated; admitting anyone strong in either also gives a negative correlation. And zero correlation in the population doesn't mean independence. This shows up constantly in quant work: conditioning on crisis periods inflates correlations because you picked high-volatility days; studying only surviving funds, only filled orders, or only the best strategies out of many all condition on a common outcome and create spurious relationships.”
+
+## 参考资料
+
+- J. Berkson (1946), *Limitations of the Application of Fourfold Table Analysis to Hospital Data*, Biometrics Bulletin 2(3)（伯克森悖论的原始论文）. <https://pubmed.ncbi.nlm.nih.gov/21001024/>
+- B. Boyer, M. Gibson, M. Loretan (1999), *Pitfalls in Tests for Changes in Correlations*, 美联储国际金融讨论稿 597（按市场状况挑样本造成“相关性崩溃”的假象）. <https://www.federalreserve.gov/econres/ifdp/pitfalls-in-tests-for-changes-in-correlations.htm>
+- K. Forbes, R. Rigobon (2002), *No Contagion, Only Interdependence: Measuring Stock Market Comovements*, Journal of Finance 57(5). <https://doi.org/10.1111/0022-1082.00494>
+- Wikipedia, *Berkson's paradox*. <https://en.wikipedia.org/wiki/Berkson%27s_paradox>
+- Wikipedia, *Collider (statistics)*. <https://en.wikipedia.org/wiki/Collider_(statistics)>
+- 相关的题：第 73 题（范围限制让 R² 变小）、第 15 题（挑参数）、第 43 题（回测与实盘）。
