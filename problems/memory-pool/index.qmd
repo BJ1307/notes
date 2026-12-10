@@ -1,0 +1,283 @@
+---
+title: "用户态内存池：分配和回收同样大小的元素"
+subtitle: '启动时一次要一大块内存，切成同样大小的格子；空格子用**空闲链表**串起来，链表的指针就存在空格子自己身上（零额外开销）。分配 = 取链表头，释放 = 挂回链表头，都是 $O(1)$，不搜索、不调系统、不产生碎片。用 placement new 在格子上构造对象；多线程时用每线程一个池，或者无锁的空闲链表（第 68 题）。'
+categories: [Headlands, 第一轮]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+from matplotlib.patches import FancyBboxPatch
+import plotstyle as ps
+import nb
+import cpprun
+import pool as P
+
+EXE = cpprun.compile_cpp("code/pool.cpp")
+BENCH = cpprun.run(EXE, "bench 1000000 100000\n")
+
+
+def parse_bench(txt):
+    out = {}
+    for ln in txt.strip().split("\n"):
+        f = ln.split()
+        out[f[1]] = {f[k]: float(f[k + 1]) for k in range(2, len(f), 2)}
+    return out
+
+
+B = parse_bench(BENCH)
+```
+
+## 0 题目
+
+> How do you implement a user space memory management pool to allocate and deallocate elements of the same size?
+
+中文：怎么实现一个用户态的内存池，用来分配和回收同样大小的元素？
+
+这道题不在之前那段 GPT 对话里（那段对话只有 on-site 的 1–6 题），放在 Headlands · 第一轮。它和第 68 题（无锁数据结构）是一对：第 68 题讲多线程下怎么把空闲链表做成无锁的。
+
+**答案：**
+
+1. **一次要一大块**：启动时（或不够时）向系统申请一大块内存，切成 $N$ 个同样大小的格子。格子大小 = $\max(\text{sizeof}(T), \text{sizeof}(\text{void}^*))$，按 `alignof(T)` 对齐。
+2. **空闲链表**：空格子串成单链表。格子空着的时候没有用，所以“下一个空格子”的指针直接存在格子里面（用 `union`），不需要额外的内存。
+3. **分配**：取链表头，链表头后移一格，$O(1)$。链表空了就再要一块（或者固定容量、返回失败）。
+4. **释放**：把格子挂回链表头，$O(1)$。后进先出：刚释放的格子马上被复用，它还在 CPU 缓存里。
+5. **对象的构造和析构**：分配得到的是一块原始内存，用 placement new `new (p) T(args...)` 在上面构造；释放前显式调用析构函数 `p->~T()`。
+6. **为什么快、为什么稳**：同样大小所以任何空格子都能用，不需要搜索、不会碎片化；不调用系统、不加全局锁；对象紧挨着存放。
+7. **多线程**：最简单是每个线程一个池；共享的池可以加锁，或者用无锁的空闲链表（CAS + 防 ABA 的版本号）。
+8. **调试**：重复释放、释放后继续使用是最常见的错误；调试模式下记录每个格子的状态，释放时把内容填成特殊值。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：一排一模一样的储物柜，空柜子的钥匙串成一串挂在门口——来人取最上面那把，还钥匙就挂回最上面
+
+**先想一个生活里的场景。** 健身房有 100 个一模一样的储物柜。如果每来一个人，管理员都要从 1 号柜开始一个个找空柜子，人多时就很慢。聪明的管理员这样做：把所有空柜子的钥匙**串成一串**挂在门口。来一个人，摘下最上面那把钥匙给他；有人离开，把钥匙挂回最上面。不需要找，一步就完成。
+
+更妙的是：钥匙串怎么“串”？每个空柜子里放一张纸条，写着“下一个空柜子是几号”。柜子空着的时候反正没用，纸条就放在柜子里，**不占任何额外的地方**。有人用柜子时，纸条被他的东西覆盖掉也没关系——那时这个柜子不在串上。
+
+**为什么必须“一模一样大”？** 因为任何一个空柜子都能给任何人用，所以拿最上面那个就行。如果柜子有大有小，就得为每个人找“大小合适的空柜子”，还会出现“空柜子很多，但都太小”的情况（碎片）。系统的 `malloc` 要应付各种大小，所以要做这些搜索和整理；内存池只服务一种大小，就把这些全省掉了。
+
+**用 4 个格子手算一遍。**
+
+1. 一开始全空，空闲链表：$0 \to 1 \to 2 \to 3$。
+2. 分配 a、b、c：依次拿到 0、1、2，链表剩 $3$。
+3. 释放 b：格子 1 挂回链表头，链表变成 $1 \to 3$。
+4. 再分配：拿到 1——正是 b 刚还的那个格子。
+
+每一步都只改链表头和一个格子里的纸条，和池子有多大无关。
+
+**这和题目有什么关系？** 交易系统里每秒要创建、销毁大量同样大小的小对象：订单、行情消息、事件。系统的 `new` / `delete` 平均已经很快，但它偶尔会加锁、整理内存、甚至向操作系统要新的内存页，造成延迟尖峰。内存池把这些不确定的事全部挪到启动的时候做，交易过程中每次分配都只是几条指令。
+
+**要小心的地方。** 内存池不检查你有没有把同一个格子还两次（重复释放），也不阻止你在还掉以后继续用它（悬空指针）——这两个错误会让两个对象共用一个格子，数据被悄悄改坏。调试模式要专门检查。
+
+**记住这一句：** 同样大小 → 任何空格子都能用 → 用链表串起来 → 取头、还头，$O(1)$。
+:::
+
+```{python}
+#| fig-cap: "左：一块 8 个格子的内存。橙色格子正在被使用（里面是订单对象），蓝色格子空着，里面存着“下一个空格子”的位置，从链表头开始串成一条链：6 → 1 → 3 → 7。分配取走 6，释放把格子挂到 6 前面。右：始终保持 10 万个活着的订单、随机地释放一个再分配一个，单次耗时（已经减去计时本身约几十纳秒的开销）。内存池的中位数和尾部都更低。"
+fig, axs = plt.subplots(1, 2, figsize=(8.8, 3.2), layout="constrained", gridspec_kw={"width_ratios": [1.35, 1]})
+ax = axs[0]
+ax.set_xlim(-0.5, 8.5); ax.set_ylim(-1.8, 3.2); ax.axis("off")
+used = {0, 2, 4, 5}
+chain = [6, 1, 3, 7]
+for i in range(8):
+    c = ps.ORANGE if i in used else ps.BLUE
+    ax.add_patch(FancyBboxPatch((i + 0.08, 0), 0.84, 1.2, boxstyle="round,pad=0.02,rounding_size=0.08", ec=c, fc=ps.FILL_SOFT, lw=1.6))
+    ax.text(i + 0.5, 1.45, f"格子 {i}", ha="center", fontsize=8, color=ps.TEXT2)
+    if i in used:
+        ax.text(i + 0.5, 0.6, "订单", ha="center", va="center", fontsize=8.5, color=ps.TEXT)
+    else:
+        nxt = chain[chain.index(i) + 1] if chain.index(i) + 1 < len(chain) else None
+        ax.text(i + 0.5, 0.6, f"下一个\n{nxt if nxt is not None else '无'}", ha="center", va="center", fontsize=7.5, color=ps.TEXT)
+for a, b in zip(chain[:-1], chain[1:]):
+    ax.annotate("", (b + 0.5, -0.05), (a + 0.5, -0.05), arrowprops=dict(arrowstyle="-|>", color=ps.BLUE, lw=1.3, connectionstyle=f"arc3,rad={0.35 if b > a else -0.35}"))
+ax.annotate("链表头", (6.5, 1.75), (6.5, 2.8), ha="center", fontsize=9, color=ps.AQUA, arrowprops=dict(arrowstyle="-|>", color=ps.AQUA))
+ax.text(4, -1.6, "橙：在用　　蓝：空着（格子里存着下一个空格子）", ha="center", fontsize=8.5, color=ps.TEXT2)
+ax = axs[1]
+co = B["clock_overhead"]["p50"]
+labels = ["中位数", "p99", "p99.9"]
+x = np.arange(3)
+for k, (name, key, c) in enumerate([("new / delete", "new_delete", ps.MUTED), ("内存池", "pool", ps.BLUE)]):
+    vals = [max(B[key][q] - co, 1) for q in ("p50", "p99", "p999")]
+    bars = ax.bar(x + (k - 0.5) * 0.36, vals, 0.34, color=c, label=name)
+    for bb, v in zip(bars, vals):
+        ax.text(bb.get_x() + bb.get_width() / 2, v * 1.08, f"{v:.0f}", ha="center", fontsize=8, color=ps.TEXT)
+ax.set_xticks(x); ax.set_xticklabels(labels); ax.set_yscale("log"); ax.set_ylim(4, 600)
+ax.set_ylabel("释放一个 + 分配一个（纳秒）"); ax.legend(loc="upper left", frameon=False, fontsize=9)
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 `malloc` / `new` 在做什么
+
+通用分配器要应付任意大小的请求：按大小分成很多档，每档维护空闲块；找不到合适的块时切分大块或合并相邻的空闲块；多线程时要加锁或者用线程缓存；手里的内存用完了，要通过系统调用（`brk`、`mmap`）向操作系统再要，新要来的页第一次被写入时还会触发缺页中断。平均很快，但偶尔会慢很多，而且慢在什么时候不可控。
+
+### 2.2 碎片
+
+内存总量够、但被切成许多小段，凑不出一块足够大的连续空间，叫外部碎片；分出去的块比请求的大、多余部分浪费，叫内部碎片。所有格子一样大时，两种碎片都不会出现（除了格子本身比对象略大的对齐部分）。
+
+### 2.3 对齐
+
+CPU 访问 8 字节的数时，地址最好是 8 的倍数，否则会变慢甚至出错。每个类型有自己的对齐要求 `alignof(T)`。格子要按 `alignof(T)` 对齐，格子大小也要是它的倍数，这样一整排格子都对齐。
+
+### 2.4 `union` 和侵入式链表
+
+`union` 的几个成员共用同一块内存。格子定义成 `union { Slot* next; alignas(T) unsigned char storage[sizeof(T)]; }`：空着时当链表节点用，用着时当对象的存储用。链表的指针“侵入”到元素自己身上，所以叫侵入式链表。
+
+### 2.5 placement new
+
+普通的 `new T(...)` 做两件事：分配内存、构造对象。placement new `new (p) T(...)` 只做第二件：在已经有的内存 `p` 上构造。对应地，销毁时显式调用析构函数 `p->~T()`，再把内存还给池子（不能 `delete p`，那会把内存还给系统的分配器）。
+
+## 3 一步一步：运行演示
+
+```{python}
+print(cpprun.run(EXE, "demo\n"))
+```
+
+C++ 版每块 8 个格子，打印的是格子编号。和第 1 节手算的一样：释放的格子马上被下一次分配复用；释放 a、c 后再分配，先拿到最后还回来的 c（格子 2），然后是 a（格子 0）。
+
+Python 的模型（用数组下标代替指针）把空闲链表打印出来：
+
+```{python}
+p = P.IndexPool(4)
+a, b, c = p.alloc(), p.alloc(), p.alloc()
+print("分配 a b c:", (a, b, c), " 空闲链表:", p.free_list())
+p.free(b); print("释放 b 后空闲链表:", p.free_list())
+print("再分配得到:", p.alloc(), " 空闲链表:", p.free_list())
+try:
+    p.free(3)
+except RuntimeError as e:
+    print("调试模式抓到错误:", e)
+```
+
+## 4 正确性和复杂度
+
+**不变式**：空闲链表上恰好是所有空着的格子，每个空格子只出现一次；在用的格子都不在链表上。
+
+- 一开始所有格子都空，链表把它们全部串起来，成立。
+- 分配：取走链表头，它从“空”变成“在用”，链表上少了它，成立。
+- 释放一个在用的格子：它变成“空”，挂到链表头，成立。
+- 扩容：新的一块里所有格子都空，把它们串好接到链表上，成立。
+
+所以同一个格子不会同时分给两个对象——前提是使用者不重复释放、不释放没分配过的格子（这两件事会直接破坏不变式，是调试模式要抓的）。
+
+**复杂度**：分配、释放都只改链表头和一个格子里的指针，$O(1)$；扩容一次 $O(\text{每块格子数})$，均摊 $O(1)$。**额外内存**：每个对象 0 字节（指针借用空格子），加上每块一个指针的记录。
+
+**随机压力测试**（C++，每个对象写上自己的编号和校验值，释放前检查有没有被别的对象改掉；也用 AddressSanitizer 跑过）：
+
+```{python}
+print(cpprun.run(EXE, "stress 1000000 3\n"))
+```
+
+## 5 实测：和 new / delete 比
+
+```{python}
+#| output: asis
+co = B["clock_overhead"]["p50"]
+rows = []
+for key, name in [("new_delete", "new / delete"), ("pool", "内存池")]:
+    d = B[key]
+    rows.append([name] + [f"{max(d[q] - co, 0):.0f}" for q in ("mean", "p50", "p99", "p999")] + [f"{d['max'] / 1000:.0f} µs"])
+nb.table(["", "平均", "中位数", "p99", "p99.9", "最大（含操作系统干扰）"], rows)
+print(f"\n（单位纳秒，已减去计时本身的开销 {co:.0f} ns。场景：始终保持 10 万个 32 字节的订单对象，每轮随机释放一个、再分配一个，共 100 万轮。）\n")
+```
+
+glibc 的 `malloc` 对小对象有线程缓存，平均已经不慢；内存池仍然快几倍，尾部也更稳。更重要的是确定性：内存池在交易时段不会调用操作系统、不会加锁、不会整理内存。最大值主要来自操作系统调度，两者都有。
+
+## 6 多线程
+
+| 做法 | 说明 | 代价 |
+|:---|:---|:---|
+| 一个池子 + 互斥锁 | 分配、释放时加锁 | 多线程争抢时慢，锁的持有者被调度走时其他线程全部等待 |
+| 每个线程一个池子 | `thread_local`，完全不需要同步 | 线程 A 分配、线程 B 释放的对象要还回 A 的池子：B 把它放进 A 的“归还队列”，A 定期收回 |
+| 无锁空闲链表 | 用 CAS（比较并交换）原子地改链表头 | 要处理 ABA 问题（第 68 题），实现复杂 |
+| 分层（tcmalloc 的做法） | 每线程缓存 + 全局中心池，批量交换 | 通用分配器的做法，代码量大 |
+
+交易系统里最常见的是第二种：热路径上的对象只在一个线程里创建和销毁（比如每个品种的订单簿归一个线程），跨线程传递的消息用预先分配好的环形队列（第 68 题）。
+
+## 7 在高频交易和量化研究里的应用
+
+- **订单和行情对象**：订单簿里的每一笔订单（第 66 题）、每条解析后的行情消息、每个内部事件，都是固定大小的小对象，用内存池分配。
+- **启动时预分配，交易时不分配**：低延迟系统的常见规则是“热路径上不调用 `malloc`”。启动时按最大可能的数量把池子建好，并且把每一页都写一遍（预先触发缺页），必要时用 `mlock` 锁住内存、用大页（huge pages）减少 TLB 未命中。
+- **用编号代替指针**：池子里的对象可以用“格子编号”（32 位整数）引用，比 64 位指针小一半，订单簿里的链表、哈希表更紧凑；编号还能直接用作数组下标存附加信息。
+- **对象复用和缓存**：后进先出让刚释放的对象马上被复用，它还在 L1/L2 缓存里。Bonwick 的 slab 分配器更进一步，连对象的初始化状态都保留下来。
+- **回测和研究**：大规模回放逐笔数据（第 66 题、Three Red Partners 第 4 题）时，每秒创建、销毁上千万个订单对象，用内存池能快很多，也更省内存。
+
+## 8 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/pool.py")
+```
+
+## 9 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/pool.cpp")
+```
+
+```{python}
+print("$ echo 'bench 1000000 100000' | ./pool")
+print(BENCH)
+```
+
+## 10 考场上最简洁的写法
+
+```cpp
+template <class T, size_t N = 4096>
+class Pool {
+    union Slot { Slot* next; alignas(T) unsigned char buf[sizeof(T)]; };
+    std::vector<std::unique_ptr<Slot[]>> chunks;
+    Slot* head = nullptr;
+    void grow() {
+        chunks.emplace_back(new Slot[N]);
+        Slot* c = chunks.back().get();
+        for (size_t i = 0; i + 1 < N; ++i) c[i].next = &c[i + 1];
+        c[N - 1].next = head; head = c;
+    }
+public:
+    template <class... A> T* create(A&&... a) {
+        if (!head) grow();
+        Slot* s = head; head = s->next;
+        return new (s->buf) T(std::forward<A>(a)...);       // placement new
+    }
+    void destroy(T* p) {
+        p->~T();
+        Slot* s = reinterpret_cast<Slot*>(p); s->next = head; head = s;
+    }
+};
+```
+
+口头一句话：一次要一大块切成等大的格子，空格子用存在格子里的指针串成链表，分配取头、释放挂回头，$O(1)$、零额外内存，用 placement new 构造、显式调用析构；多线程用每线程一个池或无锁链表。
+
+## 11 追问
+
+- **大小不一样的对象怎么办？**按大小分档（8、16、32、64……字节），每档一个固定大小的池子，请求按大小进最近的一档。这就是 slab 分配器、tcmalloc、jemalloc 的基本思想。
+- **C++17 有现成的吗？**`<memory_resource>`（第 81 题）：`std::pmr::unsynchronized_pool_resource`（单线程、按大小分档的池）、`synchronized_pool_resource`（线程安全）、`monotonic_buffer_resource`（只分配不释放，最后整体丢弃，最快）。容器可以直接用：`std::pmr::vector<Order> v(&pool);`。
+- **内存要不要还给操作系统？**交易系统通常不还：池子的大小按峰值准备，一直保留到进程结束。需要还的话，可以统计每块的使用数，整块全空时还掉。
+- **为什么不直接 `vector<T>` 加一个空闲下标的栈？**可以，这就是“用编号的池子”。但 `vector` 扩容会移动所有对象、使指针失效；按块分配就没有这个问题。
+- **怎么发现重复释放、释放后使用？**调试模式记录每个格子的状态；释放时把内容填成 `0xDEADBEEF` 之类的值（使用了就容易发现）；用 AddressSanitizer 的手动标记接口（`ASAN_POISON_MEMORY_REGION`）。
+- **对象有很高的对齐要求（比如按 64 字节对齐防止伪共享）？**格子按 `alignof(T)` 对齐；块用 `aligned_alloc` 或 C++17 的对齐 `new` 来申请。
+
+## 12 面试时一分钟
+
+::: {.oneliner}
+因为所有元素一样大，任何一个空格子都能给任何请求用，所以不需要通用分配器的搜索和合并。我会在启动时一次向系统要一大块内存，切成同样大小的格子，格子大小取对象大小和指针大小的较大值，并按对象的对齐要求对齐。空格子用一个空闲链表串起来，链表的“下一个”指针就存在空格子自己身上，用 union 实现，所以没有额外内存。分配就是取链表头、头往后移，释放就是把格子挂回链表头，都是 O(1)；后进先出还有个好处是刚释放的格子在 CPU 缓存里。拿到的是原始内存，用 placement new 构造对象，释放前显式调用析构函数。不够用时再要一整块接到链表上，均摊 O(1)。多线程的话，最简单是每个线程一个池子，跨线程释放的对象通过归还队列还给原来的池子；共享池可以加锁，或者用 CAS 实现无锁的空闲链表，那要用版本号防 ABA。调试模式里记录每个格子的状态来抓重复释放。在交易系统里，订单、行情消息这些小对象都用内存池，启动时预分配并预先触发缺页，交易时热路径上不调用 malloc，延迟又低又稳定。
+:::
+
+**English version:** “Because every element has the same size, any free slot can serve any request, so none of a general allocator's searching and coalescing is needed. At startup I grab one large block from the system and cut it into equal slots, each the larger of the object size and a pointer, aligned to the object's alignment. Free slots form a singly linked free list whose next pointers live inside the free slots themselves via a union, so there's no extra memory. Allocation pops the head and deallocation pushes the slot back on the head — both O(1) — and LIFO reuse means the slot just freed is still hot in cache. The pool hands out raw memory, so I construct with placement new and call the destructor explicitly before returning the slot. When it runs out I add another block to the list, amortized O(1). With multiple threads the simplest design is a pool per thread, with cross-thread frees sent back through a return queue; a shared pool can take a lock or use a CAS-based lock-free free list, which needs a version tag against ABA. A debug mode tracks slot state to catch double frees. In a trading system, orders and market-data messages come from pools that are preallocated and pre-faulted at startup, so the hot path never calls malloc and latency stays low and predictable.”
+
+## 参考资料
+
+- J. Bonwick (1994), *The Slab Allocator: An Object-Caching Kernel Memory Allocator*, USENIX Summer 1994（按大小分档的对象缓存、空闲链表、调试功能）. <https://www.usenix.org/conference/usenix-summer-1994-technical-conference/slab-allocator-object-caching-kernel>
+- glibc wiki, *Malloc Internals*（通用分配器的分档、线程缓存、向系统要内存的方式）. <https://sourceware.org/glibc/wiki/MallocInternals>
+- cppreference, *std::pmr::unsynchronized_pool_resource*（C++17 标准库里的池分配器）. <https://en.cppreference.com/w/cpp/memory/unsynchronized_pool_resource>
+- cppreference, *new expression*（placement new）. <https://en.cppreference.com/w/cpp/language/new>
+- Wikipedia, *Memory pool*. <https://en.wikipedia.org/wiki/Memory_pool>
+- 相关的题：第 63 题（C++ 和 Python）、第 64 题（智能指针）、第 66 题（订单队列）、第 68 题（无锁数据结构）、第 81 题（C++17）。

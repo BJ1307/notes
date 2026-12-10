@@ -1,0 +1,217 @@
+---
+title: "LeetCode 198：打家劫舍（以及选互不重叠的交易）"
+subtitle: '$f_i=\max(f_{i-1},\ f_{i-2}+a_i)$：走到第 $i$ 家时只有两种选择——不偷（和前一家的最好结果一样），或者偷（加上隔一家之前的最好结果）。只用两个变量，$O(n)$ 时间、$O(1)$ 空间。推广到“每个机会占一段时间、互相不能重叠”，就是带权区间调度：按结束时间排序，$f_j=\max(f_{j-1},\ w_j+f_{p(j)})$，$O(n\log n)$。'
+categories: [Headlands, 第一轮]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import robber as R
+
+EXE = cpprun.compile_cpp("code/robber.cpp")
+```
+
+## 0 题目
+
+> (Onsite) [LeetCode 198. House Robber](https://leetcode.com/problems/house-robber/). You are a robber planning to rob houses along a street. Each house has a certain amount of money; adjacent houses have security systems connected, which will alert the police if two adjacent houses are broken into on the same night. Given an array `nums` of the money in each house, return the maximum amount you can rob without alerting the police.
+
+中文：一条街上的房子各有一些钱，相邻的两家不能在同一晚都被偷（会报警），求最多能偷多少钱。例：$[1,2,3,1]$ → 4（偷第 1、3 家）；$[2,7,9,3,1]$ → 12（偷 2、9、1）。
+
+这道题是 onsite 一轮的编程题（同一轮还有无锁数据结构设计，见第 68 题）。不在之前那段 GPT 对话里（那段对话只有 on-site 的 1–6 题），按你的要求放在 Headlands · 第一轮。
+
+**答案：**
+
+- 设 $f_i$ = 只考虑前 $i$ 家时能偷到的最多钱。看第 $i$ 家：不偷，$f_i = f_{i-1}$；偷，第 $i-1$ 家就不能偷，$f_i = f_{i-2} + a_i$。所以 $f_i = \max(f_{i-1}, f_{i-2} + a_i)$，$f_0 = 0$，$f_{-1} = 0$。
+- 只依赖前两个值，用两个变量滚动：时间 $O(n)$，空间 $O(1)$。
+- 要知道偷了哪几家：保留整个 $f$ 数组，倒着看，$f_i = f_{i-1}$ 说明第 $i$ 家没偷，否则偷了并跳到 $i-2$。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：每走到一家门口只问一个问题——“偷它，加上隔一家以前的最好成绩；不偷，就沿用上一家的最好成绩”，两者取大
+
+**先想一个生活里的场景。** 你从街头走到街尾，手里有一张记分卡，只记两个数：“到上一家为止最多能拿多少”和“到上上家为止最多能拿多少”。走到一家门口：
+
+- 如果偷这家，就不能偷上一家，所以能拿到的是“到上上家为止的最多” + 这家的钱；
+- 如果不偷，能拿到的就是“到上一家为止的最多”。
+
+两者取大，更新记分卡，走向下一家。走到街尾，记分卡上的数就是答案。
+
+**为什么不能贪心地“挑钱最多的偷”？** 例如 $[2, 7, 9, 3, 1]$：先挑最多的 9，旁边的 7 和 3 就不能偷了，再挑 2 和 1，一共 12——这次碰巧对了。但 $[5, 6, 5]$：贪心挑 6，旁边的两个 5 都不能偷，只有 6；正确答案是 $5 + 5 = 10$。局部最好不一定全局最好，所以要动态规划。
+
+**用 $[2, 7, 9, 3, 1]$ 手算一遍。**
+
+| 第几家 | 钱 | 偷：上上家的最好 + 这家 | 不偷：上一家的最好 | 到这家为止的最好 $f_i$ |
+|:---:|---:|---:|---:|---:|
+| 1 | 2 | 0 + 2 = 2 | 0 | 2 |
+| 2 | 7 | 0 + 7 = 7 | 2 | 7 |
+| 3 | 9 | 2 + 9 = 11 | 7 | 11 |
+| 4 | 3 | 7 + 3 = 10 | 11 | 11 |
+| 5 | 1 | 11 + 1 = 12 | 11 | **12** |
+
+倒着找：第 5 家的 12 ≠ 11（上一家），所以偷了第 5 家，跳到第 3 家；11 ≠ 7，偷了第 3 家，跳到第 1 家；2 ≠ 0，偷了第 1 家。答案：偷 2、9、1。
+
+**这和题目有什么关系？** 这是最简单的“带约束的选择”动态规划：选了一个，就不能选和它冲突的。量化里很多决策正是这样——**交易机会互相占用时间（持仓期重叠）、资金或风险额度**，你要在冲突的机会里挑出总收益最大的一组（第 5 节）。
+
+**要小心的地方。** 初始条件：空街道答案是 0，只有一家时就是这一家；钱都是非负的（如果有负数，“不偷”自然会选上）。
+
+**记住这一句：** 每一步只比较两个选择：偷（接上上一个不冲突的最好结果），不偷（沿用上一个最好结果）。
+:::
+
+```{python}
+#| fig-cap: "左：[2, 7, 9, 3, 1] 的每一家（柱子），橙色是最优方案偷的那几家；白线是“到这家为止的最好成绩” f。右：推广到交易机会——每个机会占一段时间（横条），收益写在旁边，持仓期不能重叠。按结束时间扫一遍，选出橙色的三个，总收益 14；只看单个收益最大的那个（6）反而更少。"
+fig, axs = plt.subplots(1, 2, figsize=(8.6, 3.1), layout="constrained")
+ax = axs[0]
+a = [2, 7, 9, 3, 1]
+v, picked, f = R.rob_choice(a)
+cols = [ps.ORANGE if i in picked else ps.MUTED for i in range(len(a))]
+ax.bar(range(1, 6), a, color=cols, width=0.6)
+ax.plot(range(1, 6), f[1:], "o-", color=ps.TEXT, lw=1.6, label="到这家为止的最好 f")
+for i, (x, y) in enumerate(zip(range(1, 6), f[1:])):
+    ax.text(x, y + 0.5, f"{y}", ha="center", fontsize=8.5, color=ps.TEXT)
+ax.set_xlabel("第几家"); ax.set_ylabel("钱"); ax.set_ylim(0, 14.5)
+ax.legend(loc="upper left", frameon=False, fontsize=8.5)
+ax = axs[1]
+jobs = [(0, 3, 5), (1, 4, 1), (3, 5, 4), (4, 7, 6), (5, 9, 5)]
+w, chosen = R.weighted_intervals(jobs)
+for k, (s, e, wt) in enumerate(jobs):
+    c = ps.ORANGE if k in chosen else ps.MUTED
+    ax.plot([s, e], [k, k], color=c, lw=8, solid_capstyle="butt")
+    ax.text(e + 0.15, k, f"收益 {wt}", va="center", fontsize=8.5, color=c)
+ax.set_yticks(range(len(jobs))); ax.set_yticklabels([f"机会 {k}" for k in range(len(jobs))])
+ax.set_xlabel("时间"); ax.set_xlim(-0.3, 11); ax.invert_yaxis()
+ax.set_title(f"选中的总收益 {w}", fontsize=10)
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 动态规划的三步
+
+1. **定义状态**：$f_i$ = 只考虑前 $i$ 家的最优值；
+2. **找转移**：按最后一个决定（第 $i$ 家偷不偷）分情况，每种情况都归结为更小的子问题；
+3. **初始条件和顺序**：$f_0 = 0$，从小到大算。
+
+能这样做的前提是“最优子结构”：整体最优方案去掉最后一个决定后，剩下的部分也是对应子问题的最优方案。
+
+### 2.2 滚动变量
+
+$f_i$ 只用到 $f_{i-1}$ 和 $f_{i-2}$，所以不需要整个数组，两个变量轮流更新即可（要输出方案时才保留数组）。
+
+### 2.3 二分查找
+
+在有序数组里找“最后一个 ≤ x 的位置”，$O(\log n)$。带权区间调度里用它找“结束时间不晚于当前开始时间的最后一个机会”。
+
+## 3 证明
+
+**最优子结构。**设前 $i$ 家的最优方案为 $S$。若 $S$ 不含第 $i$ 家，$S$ 也是前 $i-1$ 家的一个合法方案，且一定是最优的（否则换成更好的，前 $i$ 家也更好，矛盾），所以值为 $f_{i-1}$。若 $S$ 含第 $i$ 家，就不含第 $i-1$ 家，$S$ 去掉第 $i$ 家是前 $i-2$ 家的合法方案，同理最优，值为 $f_{i-2} + a_i$。两种情况取大就是 $f_i$。$\blacksquare$
+
+**带权区间调度**同理：按结束时间排好序后，最优方案要么不含机会 $j$（值 $f_{j-1}$），要么含 $j$，这时其余选中的机会都必须在 $j$ 开始之前结束，也就是只能来自前 $p(j)$ 个（结束时间 ≤ $s_j$ 的那些），值 $w_j + f_{p(j)}$。$\blacksquare$
+
+## 4 一步一步：程序的输出
+
+```{python}
+for arr in ([1, 2, 3, 1], [2, 7, 9, 3, 1], [5, 6, 5], [2, 1, 1, 2]):
+    v, picked, f = R.rob_choice(arr)
+    print(f"{arr}: 最多 {v}，偷第 {[i + 1 for i in picked]} 家，f = {f}")
+print("带权区间调度:", R.weighted_intervals([(0, 3, 5), (1, 4, 1), (3, 5, 4), (4, 7, 6), (5, 9, 5)]))
+```
+
+$[2, 1, 1, 2]$ 是一个容易出错的例子：最优是偷第 1 和第 4 家（不相邻），而不是“隔一家偷一家”。
+
+## 5 在高频交易和量化研究里的应用
+
+**选互不冲突的交易机会。**一个信号在不同时刻给出交易机会，每个机会如果做，会占用一段持仓期（或者一份风险额度），持仓期重叠的机会不能同时做。每个机会有一个预期收益（预测的 alpha 减去成本），问题就是带权区间调度：
+
+- 按结束时间排序，$f_j = \max(f_{j-1}, w_j + f_{p(j)})$，$O(n\log n)$；
+- 打家劫舍是它的特例：每个机会占一个单位时间，并且相邻的机会冲突（例如“平仓后要冷却一个周期才能再开仓”）。
+
+**事后的上限和标签。**和第 70 题一样，用真实的未来收益做权重，算出“完全预知时最多能赚多少”，可以衡量策略离上限还有多远，或者作为训练模型的目标（只能做目标，不能做特征）。
+
+**限制换手的选择。**“相邻两期不能都调仓”（降低换手、满足监管或成本约束）就是打家劫舍：每期调仓的收益是 $a_i$，相邻不能同时选。
+
+**其他相似结构：**交易所的撮合时间段分配、回测时把计算任务分配到不重叠的时间窗口，都可以写成“选不冲突的项目使总价值最大”。
+
+## 6 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/robber.py")
+```
+
+```{python}
+import random
+r = random.Random(1)
+bad = 0
+for _ in range(400):
+    n = r.randint(0, 13)
+    arr = [r.randint(0, 30) for _ in range(n)]
+    bad += not (R.rob(arr) == R.rob_brute(arr) == R.rob_choice(arr)[0])
+    m = r.randint(0, 10)
+    jb = []
+    for _ in range(m):
+        s = r.randint(0, 20); jb.append((s, s + r.randint(1, 6), r.randint(1, 20)))
+    bad += R.weighted_intervals(jb)[0] != R.weighted_brute(jb)
+print("400 组随机输入，和暴力枚举不一致的次数:", bad)
+```
+
+## 7 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/robber.cpp")
+```
+
+```{python}
+print("$ printf 'rob 5 2 7 9 3 1\\nrob 4 2 1 1 2\\njobs 5 0 3 5 1 4 1 3 5 4 4 7 6 5 9 5\\n' | ./robber")
+print(cpprun.run(EXE, "rob 5 2 7 9 3 1\nrob 4 2 1 1 2\njobs 5 0 3 5 1 4 1 3 5 4 4 7 6 5 9 5\n"))
+```
+
+## 8 考场上最简洁的写法
+
+```cpp
+int rob(const vector<int>& nums) {
+    int prev2 = 0, prev1 = 0;            // f[i-2], f[i-1]
+    for (int x : nums) { int cur = max(prev1, prev2 + x); prev2 = prev1; prev1 = cur; }
+    return prev1;
+}
+```
+
+```python
+def rob(nums):
+    a, b = 0, 0                          # f[i-2], f[i-1]
+    for x in nums:
+        a, b = b, max(b, a + x)
+    return b
+```
+
+## 9 追问
+
+- **房子围成一圈（LeetCode 213）？**第一家和最后一家相邻。分两种情况：不偷第一家（对 $a_2..a_n$ 做一遍），不偷最后一家（对 $a_1..a_{n-1}$ 做一遍），取大。
+- **房子在一棵树上（LeetCode 337）？**每个节点两个状态：偷 / 不偷，后序遍历，偷的话孩子都不能偷，不偷的话孩子各取较大的。
+- **相邻 $k$ 家内只能偷一家？**$f_i = \max(f_{i-1}, f_{i-k} + a_i)$。
+- **能不能用贪心？**不能（$[5, 6, 5]$ 是反例）。带权区间调度也不能贪心；只有每个机会权重都相同时（选最多的不重叠区间），“按结束时间贪心”才是最优的。
+- **钱可能是负的？**DP 不变，“不偷”自然会跳过负数。
+- **和第 70 题的关系？**都是“状态 + 转移”的一维 DP。股票题的状态是“持仓 / 空仓”，打家劫舍的状态是“上一家偷没偷”。
+
+## 10 面试时一分钟
+
+::: {.oneliner}
+我定义 f[i] 为只考虑前 i 家时能偷到的最多钱。看第 i 家：如果不偷，结果和前 i − 1 家一样，是 f[i − 1]；如果偷，第 i − 1 家就不能偷，结果是 f[i − 2] 加上这家的钱。两者取大，f[i] = max(f[i − 1], f[i − 2] + a[i])，初始 f[0] 为零。它只依赖前两个值，所以用两个变量滚动，O(n) 时间、O(1) 空间。正确性来自最优子结构：最优方案去掉最后一家的决定后，剩下的一定是对应更小问题的最优方案。如果要输出偷了哪几家，就保留数组倒着找：f[i] 等于 f[i − 1] 说明第 i 家没偷，否则偷了并跳到 i − 2。贪心不行，比如 5、6、5，贪心挑 6 只有 6，正确答案是 10。在量化里，这对应在互相冲突的交易机会里挑总收益最大的一组：每个机会占一段持仓期、持仓期不能重叠，就是带权区间调度，按结束时间排序后 f[j] 等于 f[j − 1] 和这个机会的收益加上“结束不晚于它开始的最后一个机会”的 f 中的较大者，用二分查找，O(n log n)；打家劫舍是每个机会只占一个单位时间的特例。
+:::
+
+**English version:** “Let f[i] be the most I can take from the first i houses. For house i, either I skip it and get f[i − 1], or I rob it, so house i − 1 is off-limits and I get f[i − 2] plus its money. So f[i] = max(f[i − 1], f[i − 2] + a[i]) with f[0] = 0. It only depends on the previous two values, so two rolling variables give O(n) time and O(1) space. Correctness comes from optimal substructure: remove the last decision from an optimal plan and what's left must be optimal for the smaller problem. To recover which houses were robbed I keep the array and walk backwards: if f[i] equals f[i − 1] house i was skipped, otherwise it was robbed and I jump to i − 2. Greedy fails — on 5, 6, 5 greedy takes 6 but the answer is 10. In quant terms this is choosing the most profitable set of conflicting trade opportunities: if each occupies a holding period and periods can't overlap, it's weighted interval scheduling — sort by end time, f[j] is the max of f[j − 1] and this opportunity's value plus f of the last opportunity ending before it starts, found by binary search, O(n log n); house robber is the special case where each opportunity takes one time unit.”
+
+## 参考资料
+
+- LeetCode 198, *House Robber*. <https://leetcode.com/problems/house-robber/>
+- LeetCode 213, *House Robber II*（围成一圈）. <https://leetcode.com/problems/house-robber-ii/>
+- Wikipedia, *Interval scheduling*（带权区间调度的动态规划）. <https://en.wikipedia.org/wiki/Interval_scheduling>
+- 相关的题：第 70 题（买卖股票，两状态 DP）、第 72 题（合并区间）。

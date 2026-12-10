@@ -1,0 +1,2088 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="zh-Hans" xml:lang="zh-Hans"><head>
+
+<meta charset="utf-8">
+<meta name="generator" content="quarto-1.11.9">
+
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+
+
+<title>用户态内存池：分配和回收同样大小的元素 – 面试题笔记</title>
+<style>
+/* Default styles provided by pandoc.
+** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
+*/
+span.smallcaps{font-variant: small-caps;}
+div.columns{display: flex; gap: 1.5em;}
+div.column{flex: auto;}
+@media screen {
+div.columns{gap: min(4vw, 1.5em);}
+div.column{overflow-x: auto;}
+}
+div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+ul.task-list{list-style: none;}
+ul.task-list li input[type="checkbox"] {
+  width: 0.8em;
+  margin: 0 0.8em 0.2em -1em; /* quarto-specific, see https://github.com/quarto-dev/quarto-cli/issues/4556 */ 
+  vertical-align: middle;
+}
+/* CSS for syntax highlighting */
+html { -webkit-text-size-adjust: 100%; }
+pre > code.sourceCode { white-space: pre; position: relative; }
+pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+pre > code.sourceCode > span:empty { height: 1.2em; }
+.sourceCode { overflow: visible; }
+code.sourceCode > span { color: inherit; text-decoration: inherit; }
+div.sourceCode { margin: 1em 0; }
+pre.sourceCode { margin: 0; }
+@media screen {
+div.sourceCode { overflow: auto; }
+}
+@media print {
+pre > code.sourceCode { white-space: pre-wrap; }
+pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+}
+pre.numberSource code
+  { counter-reset: source-line 0; }
+pre.numberSource code > span
+  { position: relative; left: -4em; counter-increment: source-line; }
+pre.numberSource code > span > a:first-child::before
+  { content: counter(source-line);
+    position: relative; left: -1em; text-align: right; vertical-align: baseline;
+    border: none; display: inline-block;
+    -webkit-touch-callout: none; -webkit-user-select: none;
+    -khtml-user-select: none; -moz-user-select: none;
+    -ms-user-select: none; user-select: none;
+    padding: 0 4px; width: 4em;
+  }
+pre.numberSource { margin-left: 3em;  padding-left: 4px; }
+div.sourceCode
+  {   }
+@media screen {
+pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+}
+</style>
+
+
+<script src="../../site_libs/quarto-nav/quarto-nav.js"></script>
+<script src="../../site_libs/quarto-nav/headroom.min.js"></script>
+<script src="../../site_libs/clipboard/clipboard.min.js"></script>
+<script src="../../site_libs/quarto-search/autocomplete.umd.js"></script>
+<script src="../../site_libs/quarto-search/fuse.min.js"></script>
+<script src="../../site_libs/quarto-search/quarto-search.js"></script>
+<meta name="quarto:offset" content="../../">
+<link href="../../problems/lockfree-design/index.html" rel="next">
+<link href="../../problems/order-queue-position/index.html" rel="prev">
+<script src="../../site_libs/quarto-html/quarto.js" type="module"></script>
+<script src="../../site_libs/quarto-html/tabsets/tabsets.js" type="module"></script>
+<script src="../../site_libs/quarto-html/scrollable-regions/scrollable-regions.js" type="module"></script>
+<script src="../../site_libs/quarto-html/popper.min.js"></script>
+<script src="../../site_libs/quarto-html/tippy.umd.min.js"></script>
+<script src="../../site_libs/quarto-html/anchor.min.js"></script>
+<link href="../../site_libs/quarto-html/tippy.css" rel="stylesheet">
+<link href="../../site_libs/quarto-html/quarto-syntax-highlighting-dark-083d3c9366fabcc23016a89727a8a832.css" rel="stylesheet" id="quarto-text-highlighting-styles">
+<script src="../../site_libs/bootstrap/bootstrap.min.js"></script>
+<link href="../../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
+<link href="../../site_libs/bootstrap/bootstrap-20d6928137f4fe2d0e3b7a179dd8c14b.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="dark">
+<script id="quarto-search-options" type="application/json">{
+  "location": "sidebar",
+  "copy-button": false,
+  "collapse-after": 3,
+  "panel-placement": "start",
+  "type": "textbox",
+  "limit": 50,
+  "keyboard-shortcut": [
+    "f",
+    "/",
+    "s"
+  ],
+  "show-item-context": false,
+  "language": {
+    "search-no-results-text": "没有结果",
+    "search-matching-documents-text": "匹配的文档",
+    "search-copy-link-title": "复制搜索链接",
+    "search-hide-matches-text": "隐藏其它匹配结果",
+    "search-more-match-text": "更多匹配结果",
+    "search-more-matches-text": "更多匹配结果",
+    "search-clear-button-title": "清除",
+    "search-text-placeholder": "",
+    "search-detached-cancel-button-title": "取消",
+    "search-submit-button-title": "提交",
+    "search-label": "搜索"
+  }
+}</script>
+<style>html{ scroll-behavior: smooth; }</style>
+
+  <script>window.backupDefine = window.define; window.define = undefined;</script><script src="../../assets/katex/katex.min.js"></script>
+  <script>document.addEventListener("DOMContentLoaded", function () {
+ var mathElements = document.getElementsByClassName("math");
+ var macros = [];
+ for (var i = 0; i < mathElements.length; i++) {
+  var texText = mathElements[i].firstChild;
+  if (mathElements[i].tagName == "SPAN") {
+   katex.render(texText.data, mathElements[i], {
+    displayMode: mathElements[i].classList.contains('display'),
+    throwOnError: false,
+    macros: macros,
+    fleqn: false
+   });
+}}});
+  </script>
+  <script>window.define = window.backupDefine; window.backupDefine = undefined;</script><link rel="stylesheet" href="../../assets/katex/katex.min.css">
+
+<script type="text/javascript">
+const typesetMath = (el) => {
+  if (window.MathJax) {
+    // MathJax Typeset
+    window.MathJax.typeset([el]);
+  } else if (window.katex) {
+    // KaTeX Render
+    var mathElements = el.getElementsByClassName("math");
+    var macros = [];
+    for (var i = 0; i < mathElements.length; i++) {
+      var texText = mathElements[i].firstChild;
+      if (mathElements[i].tagName == "SPAN" && texText && texText.data) {
+        window.katex.render(texText.data, mathElements[i], {
+          displayMode: mathElements[i].classList.contains('display'),
+          throwOnError: false,
+          macros: macros,
+          fleqn: false
+        });
+      }
+    }
+  }
+}
+window.Quarto = {
+  typesetMath
+};
+</script>
+
+<link rel="stylesheet" href="../../styles.css">
+</head>
+
+<body class="nav-sidebar docked quarto-light"><a id="quarto-skip-link" class="visually-hidden-focusable" href="#quarto-document-content">跳至主要内容</a>
+
+<div id="quarto-search-results"></div>
+  <header id="quarto-header" class="headroom fixed-top">
+  <nav class="quarto-secondary-nav" aria-label="工具栏">
+    <div class="container-fluid d-flex">
+      <button type="button" class="quarto-btn-toggle btn" data-bs-toggle="collapse" role="button" data-bs-target=".quarto-sidebar-collapse-item" aria-controls="quarto-sidebar" aria-expanded="false" aria-label="展开或折叠侧边栏导航" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">
+        <i class="bi bi-layout-text-sidebar-reverse"></i>
+      </button>
+        <nav class="quarto-page-breadcrumbs" aria-label="路径"><ol class="breadcrumb"><li class="breadcrumb-item">Headlands · 第一轮</li><li class="breadcrumb-item"><a href="../../problems/memory-pool/index.html">67 · 固定大小的内存池</a></li></ol></nav>
+        <a class="flex-grow-1" data-bs-toggle="collapse" data-bs-target=".quarto-sidebar-collapse-item" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">      
+        </a>
+      <button type="button" class="btn quarto-search-button" aria-label="搜索" onclick="window.quartoOpenSearch();">
+        <i class="bi bi-search"></i>
+      </button>
+    </div>
+  </nav>
+</header>
+<!-- content -->
+<div id="quarto-content" class="quarto-container page-columns page-rows-contents page-layout-article">
+<!-- sidebar -->
+  <nav id="quarto-sidebar" class="sidebar collapse collapse-horizontal quarto-sidebar-collapse-item sidebar-navigation docked overflow-auto" aria-label="网站">
+    <div class="pt-lg-2 mt-2 text-left sidebar-header">
+    <div class="sidebar-title mb-0 py-0">
+      <a href="../../">面试题笔记</a> 
+    </div>
+      </div>
+        <div class="mt-2 flex-shrink-0 align-items-center">
+        <div class="sidebar-search">
+        <div id="quarto-search" class="" title="搜索"></div>
+        </div>
+        </div>
+    <div class="sidebar-menu-container"> 
+    <ul class="list-unstyled mt-1">
+        <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">首页</span></a>
+  </div>
+</li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-1" aria-controls="quarto-sidebar-section-1" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-1-label">Headlands · on-site</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-1" aria-labelledby="quarto-sidebar-section-1-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-2" aria-controls="quarto-sidebar-section-2" aria-expanded="false">
+ <span class="menu-text" id="quarto-sidebar-section-2-label">1 · 均匀重采样</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-2" aria-labelledby="quarto-sidebar-section-2-label" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/uniform-resampler/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">主讲义</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/uniform-resampler/followups.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">追问与实际用途</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/uniform-resampler/engineering.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">代码与工程</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/uniform-resampler/faq.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">疑难问答与自测</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-3" aria-controls="quarto-sidebar-section-3" aria-expanded="false">
+ <span class="menu-text" id="quarto-sidebar-section-3-label">2 · 依赖排序</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-3" aria-labelledby="quarto-sidebar-section-3-label" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/topo-sort/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">主讲义</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/topo-sort/followups.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">追问与实际用途</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/topo-sort/engineering.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">代码、工程与自测</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/subjective-code-alpha/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">14 · 主观题：好代码、代码库、判断 alpha</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/param-change-backtest/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">15 · 改参数后回测变好：真的吗</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/optimal-trade-size/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">16 · 15 分钟 alpha 交易多少</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/subjective-trading-python/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">17 · 主观题：交易 vs AI；改 Python</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/count-inversions/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">18 · 数逆序对 O(N log N)</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/sliding-variance/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">19 · 最近 k 个数的方差</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/lost-boarding-pass/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">20 · 丢了登机牌的乘客</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/volume-alpha/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">21 · 用成交量构造 alpha</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/twitter-signal/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">22 · 推特帖子变成收益信号</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/market-industry-beta/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">23 · 市场 beta 和行业 beta</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/r2-vs-profit/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">24 · R² 更高为什么赚得更少</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/validate-predictor/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">25 · 验证日频信号要多少数据</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/pvalue-sample-size/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">26 · 同样的 p 值、不同的样本量</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/ridge-via-ols/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">27 · 用 OLS 求解器做岭回归</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/car-groups/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">28 · 单车道车队数 H_n</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/flight-occupancy/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">29 · 乘客看到的上座率 2/3</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/ooo-kv-store/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">31 · 乱序消息的键值表</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/tick-ladder/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">32 · 可配置的价格阶梯</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/machine-allocation-debug/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">33 · C++ 调试：任务分配给最少的机器</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/abc-subsequences/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">34 · 数 abc 子序列：一次扫描常数空间</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/ridge-relative-change/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">35 · 岭回归相对 OLS 的变化与量纲</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/ridge-penalty-constraint/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">36 · 岭回归：惩罚形式与约束形式</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/added-predictor-corr/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">37 · 加入自变量后 ŷ_old 与 Δŷ 不相关</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/pooled-r2-bounds/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">38 · 四组合并后 R² 的上下界</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/coin-100-tail/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">39 · 100 枚硬币多于 60 个正面</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/coefficient-sign-flip/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">40 · 加入 X2 后 X1 的系数变号</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/open-tank-min-area/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">41 · 体积为 1 的无盖鱼缸，面积最小</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/median-two-sorted/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">42 · 两个有序数组的中位数（二分）</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/backtest-vs-live/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">43 · 回测好、实盘不赚钱：原因与排查</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/hft-vs-mft/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">44 · 夏普相同的 HFT 与 MFT 怎么选</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-4" aria-controls="quarto-sidebar-section-4" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-4-label">Headlands · 第一轮</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-4" aria-labelledby="quarto-sidebar-section-4-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-5" aria-controls="quarto-sidebar-section-5" aria-expanded="false">
+ <span class="menu-text" id="quarto-sidebar-section-5-label">3 · 随机子空间投影</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-5" aria-labelledby="quarto-sidebar-section-5-label" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/random-subspace/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">主讲义</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/random-subspace/followups.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">追问与实际用途</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/random-subspace/engineering.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">代码、工程与自测</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/regression-confidence/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">45 · 回归的 confidence 指标与样本量</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/rolling-std-plot/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">46 · 滚动训练：目标与预测的标准差</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/fibonacci-paths/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">47 · 有向图里的 Fibonacci 路径计数</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/matrix-chain-abx/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">48 · 优化 A @ B @ X</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/matrix-power-vector/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">49 · 优化 A^k @ x（矩阵幂乘向量）</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/sum-matrix-product/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">50 · 优化 A @ B 所有元素之和</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/pairwise-sq-dist/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">51 · 所有样本对的平方距离之和</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/list-vs-tuple/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">52 · list 和 tuple；tuple 何时可变</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/generator-vs-list/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">53 · generator 和 list</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/ols-assumptions/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">54 · OLS 的假设</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/ab-test-proportions/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">55 · A/B 测试：p_A = p_B 吗</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/winrate-ci/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">56 · 胜率 ±2% 要多少笔交易</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/pvalue-definition/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">57 · 什么是 p 值</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/ols-basics/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">58 · OLS 两句话 + 损失函数</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/regularization/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">59 · 正则化；Ridge 对 OLS，Lasso 对 Ridge</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/feed-delay-500ms/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">60 · 行情固定 500ms 延迟怎么办</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/convince-improvement/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">61 · 怎么说服同事改进有效</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/trading-system-design/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">62 · 自动交易系统怎么拆</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/cpp-vs-python/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">63 · C++ 和 Python 的区别</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/cpp-smart-pointers/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">64 · C++ 智能指针</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/top-k-notional/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">65 · 按成交额取 top K（ticker 取最大）</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/order-queue-position/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">66 · 订单队列：前面有几笔、多少量</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/memory-pool/index.html" class="sidebar-item-text sidebar-link active">
+ <span class="menu-text">67 · 固定大小的内存池</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/lockfree-design/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">68 · 无锁数据结构：SPSC 队列与 ABA</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/stack-increment/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">69 · LeetCode 1381 带增量的栈</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/stock-buy-sell/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">70 · LeetCode 121/122 买卖股票</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/house-robber/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">71 · LeetCode 198 打家劫舍</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/merge-intervals/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">72 · LeetCode 56 合并区间</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-6" aria-controls="quarto-sidebar-section-6" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-6-label">Three Red Partners</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-6" aria-labelledby="quarto-sidebar-section-6-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-7" aria-controls="quarto-sidebar-section-7" aria-expanded="false">
+ <span class="menu-text" id="quarto-sidebar-section-7-label">4 · 订单簿 code test</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-7" aria-labelledby="quarto-sidebar-section-7-label" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/lob-code-test/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">题目与总览</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/lob-code-test/eda.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">数据全貌（EDA）</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/lob-code-test/part1.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Part 1：C++ 重建订单簿</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/lob-code-test/part2.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Part 2：面试官想要的做法</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-8" aria-controls="quarto-sidebar-section-8" aria-expanded="false">
+ <span class="menu-text" id="quarto-sidebar-section-8-label">5 · TWAP 母单识别</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-8" aria-labelledby="quarto-sidebar-section-8-label" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/twap/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">主讲义</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/twap/followups.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">追问与实际用途</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/twap/engineering.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">代码、工程与自测</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-9" aria-controls="quarto-sidebar-section-9" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-9-label">Arrowstreet · on-site</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-9" aria-labelledby="quarto-sidebar-section-9-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/portfolio-cash/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">6 · 风险资产与现金</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/two-assets/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">7 · 两项风险资产</span></a>
+  </div>
+</li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-10" aria-controls="quarto-sidebar-section-10" aria-expanded="false">
+ <span class="menu-text" id="quarto-sidebar-section-10-label">8 · 自相关与反向回归</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-10" aria-labelledby="quarto-sidebar-section-10-label" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/autocorr-regression/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">A：自相关下的样本方差</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/autocorr-regression/reverse.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">B：反向回归</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/interaction-attenuation/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">9 · 交互项与衰减偏差</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/max-sharpe-two/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">30 · 两个 Sharpe 组合的最大 Sharpe</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-11" aria-controls="quarto-sidebar-section-11" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-11-label">HRT · 第一轮</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-11" aria-labelledby="quarto-sidebar-section-11-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/islands/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">10 · 岛屿与飞地</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/dice-game/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">11 · 骰子游戏</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/is-square/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">12 · 判断正方形</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/swap-square/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">13 · 交换恢复 a² = b</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+    </ul>
+    </div>
+</nav>
+<div id="quarto-sidebar-glass" class="quarto-sidebar-collapse-item" data-bs-toggle="collapse" data-bs-target=".quarto-sidebar-collapse-item"></div>
+<!-- margin-sidebar -->
+    <div id="quarto-margin-sidebar" class="sidebar margin-sidebar">
+        <nav id="TOC" role="doc-toc" aria-labelledby="toc-title" class="toc-active">
+    <h2 id="toc-title">本页目录</h2>
+   
+  <ul>
+  <li><a href="#题目" id="toc-题目" class="nav-link active" data-scroll-target="#题目">0 题目</a></li>
+  <li><a href="#先看直觉" id="toc-先看直觉" class="nav-link" data-scroll-target="#先看直觉">1 先看直觉</a></li>
+  <li><a href="#工具箱从零讲起" id="toc-工具箱从零讲起" class="nav-link" data-scroll-target="#工具箱从零讲起">2 工具箱：从零讲起</a>
+  <ul class="collapse">
+  <li><a href="#malloc-new-在做什么" id="toc-malloc-new-在做什么" class="nav-link" data-scroll-target="#malloc-new-在做什么">2.1 <code>malloc</code> / <code>new</code> 在做什么</a></li>
+  <li><a href="#碎片" id="toc-碎片" class="nav-link" data-scroll-target="#碎片">2.2 碎片</a></li>
+  <li><a href="#对齐" id="toc-对齐" class="nav-link" data-scroll-target="#对齐">2.3 对齐</a></li>
+  <li><a href="#union-和侵入式链表" id="toc-union-和侵入式链表" class="nav-link" data-scroll-target="#union-和侵入式链表">2.4 <code>union</code> 和侵入式链表</a></li>
+  <li><a href="#placement-new" id="toc-placement-new" class="nav-link" data-scroll-target="#placement-new">2.5 placement new</a></li>
+  </ul></li>
+  <li><a href="#一步一步运行演示" id="toc-一步一步运行演示" class="nav-link" data-scroll-target="#一步一步运行演示">3 一步一步：运行演示</a></li>
+  <li><a href="#正确性和复杂度" id="toc-正确性和复杂度" class="nav-link" data-scroll-target="#正确性和复杂度">4 正确性和复杂度</a></li>
+  <li><a href="#实测和-new-delete-比" id="toc-实测和-new-delete-比" class="nav-link" data-scroll-target="#实测和-new-delete-比">5 实测：和 new / delete 比</a></li>
+  <li><a href="#多线程" id="toc-多线程" class="nav-link" data-scroll-target="#多线程">6 多线程</a></li>
+  <li><a href="#在高频交易和量化研究里的应用" id="toc-在高频交易和量化研究里的应用" class="nav-link" data-scroll-target="#在高频交易和量化研究里的应用">7 在高频交易和量化研究里的应用</a></li>
+  <li><a href="#python-代码逐行注释" id="toc-python-代码逐行注释" class="nav-link" data-scroll-target="#python-代码逐行注释">8 Python 代码（逐行注释）</a></li>
+  <li><a href="#c-代码逐行注释" id="toc-c-代码逐行注释" class="nav-link" data-scroll-target="#c-代码逐行注释">9 C++ 代码（逐行注释）</a></li>
+  <li><a href="#考场上最简洁的写法" id="toc-考场上最简洁的写法" class="nav-link" data-scroll-target="#考场上最简洁的写法">10 考场上最简洁的写法</a></li>
+  <li><a href="#追问" id="toc-追问" class="nav-link" data-scroll-target="#追问">11 追问</a></li>
+  <li><a href="#面试时一分钟" id="toc-面试时一分钟" class="nav-link" data-scroll-target="#面试时一分钟">12 面试时一分钟</a></li>
+  <li><a href="#参考资料" id="toc-参考资料" class="nav-link" data-scroll-target="#参考资料">参考资料</a></li>
+  </ul>
+</nav>
+    </div>
+<!-- main -->
+<main class="content" id="quarto-document-content" tabindex="-1">
+
+<header id="title-block-header" class="quarto-title-block default"><nav class="quarto-page-breadcrumbs quarto-title-breadcrumbs d-none d-lg-block" aria-label="路径"><ol class="breadcrumb"><li class="breadcrumb-item">Headlands · 第一轮</li><li class="breadcrumb-item"><a href="../../problems/memory-pool/index.html">67 · 固定大小的内存池</a></li></ol></nav>
+<div class="quarto-title">
+<h1 class="title">用户态内存池：分配和回收同样大小的元素</h1>
+<p class="subtitle lead">启动时一次要一大块内存，切成同样大小的格子；空格子用<strong>空闲链表</strong>串起来，链表的指针就存在空格子自己身上（零额外开销）。分配 = 取链表头，释放 = 挂回链表头，都是 <span class="math inline">O(1)</span>，不搜索、不调系统、不产生碎片。用 placement new 在格子上构造对象；多线程时用每线程一个池，或者无锁的空闲链表（第 68 题）。</p>
+  <div class="quarto-categories">
+    <div class="quarto-category">Headlands</div>
+    <div class="quarto-category">第一轮</div>
+  </div>
+  </div>
+
+
+
+<div class="quarto-title-meta">
+
+    
+  
+    
+  </div>
+  
+
+
+</header>
+
+
+<section id="题目" class="level2">
+<h2 class="anchored" data-anchor-id="题目">0 题目</h2>
+<blockquote class="blockquote">
+<p>How do you implement a user space memory management pool to allocate and deallocate elements of the same size?</p>
+</blockquote>
+<p>中文：怎么实现一个用户态的内存池，用来分配和回收同样大小的元素？</p>
+<p>这道题不在之前那段 GPT 对话里（那段对话只有 on-site 的 1–6 题），放在 Headlands · 第一轮。它和第 68 题（无锁数据结构）是一对：第 68 题讲多线程下怎么把空闲链表做成无锁的。</p>
+<p><strong>答案：</strong></p>
+<ol type="1">
+<li><strong>一次要一大块</strong>：启动时（或不够时）向系统申请一大块内存，切成 <span class="math inline">N</span> 个同样大小的格子。格子大小 = <span class="math inline">\max(\text{sizeof}(T), \text{sizeof}(\text{void}^*))</span>，按 <code>alignof(T)</code> 对齐。</li>
+<li><strong>空闲链表</strong>：空格子串成单链表。格子空着的时候没有用，所以“下一个空格子”的指针直接存在格子里面（用 <code>union</code>），不需要额外的内存。</li>
+<li><strong>分配</strong>：取链表头，链表头后移一格，<span class="math inline">O(1)</span>。链表空了就再要一块（或者固定容量、返回失败）。</li>
+<li><strong>释放</strong>：把格子挂回链表头，<span class="math inline">O(1)</span>。后进先出：刚释放的格子马上被复用，它还在 CPU 缓存里。</li>
+<li><strong>对象的构造和析构</strong>：分配得到的是一块原始内存，用 placement new <code>new (p) T(args...)</code> 在上面构造；释放前显式调用析构函数 <code>p-&gt;~T()</code>。</li>
+<li><strong>为什么快、为什么稳</strong>：同样大小所以任何空格子都能用，不需要搜索、不会碎片化；不调用系统、不加全局锁；对象紧挨着存放。</li>
+<li><strong>多线程</strong>：最简单是每个线程一个池；共享的池可以加锁，或者用无锁的空闲链表（CAS + 防 ABA 的版本号）。</li>
+<li><strong>调试</strong>：重复释放、释放后继续使用是最常见的错误；调试模式下记录每个格子的状态，释放时把内容填成特殊值。</li>
+</ol>
+</section>
+<section id="先看直觉" class="level2">
+<h2 class="anchored" data-anchor-id="先看直觉">1 先看直觉</h2>
+<div class="callout callout-style-default callout-tip callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">提示</span>一句话：一排一模一样的储物柜，空柜子的钥匙串成一串挂在门口——来人取最上面那把，还钥匙就挂回最上面
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p><strong>先想一个生活里的场景。</strong> 健身房有 100 个一模一样的储物柜。如果每来一个人，管理员都要从 1 号柜开始一个个找空柜子，人多时就很慢。聪明的管理员这样做：把所有空柜子的钥匙<strong>串成一串</strong>挂在门口。来一个人，摘下最上面那把钥匙给他；有人离开，把钥匙挂回最上面。不需要找，一步就完成。</p>
+<p>更妙的是：钥匙串怎么“串”？每个空柜子里放一张纸条，写着“下一个空柜子是几号”。柜子空着的时候反正没用，纸条就放在柜子里，<strong>不占任何额外的地方</strong>。有人用柜子时，纸条被他的东西覆盖掉也没关系——那时这个柜子不在串上。</p>
+<p><strong>为什么必须“一模一样大”？</strong> 因为任何一个空柜子都能给任何人用，所以拿最上面那个就行。如果柜子有大有小，就得为每个人找“大小合适的空柜子”，还会出现“空柜子很多，但都太小”的情况（碎片）。系统的 <code>malloc</code> 要应付各种大小，所以要做这些搜索和整理；内存池只服务一种大小，就把这些全省掉了。</p>
+<p><strong>用 4 个格子手算一遍。</strong></p>
+<ol type="1">
+<li>一开始全空，空闲链表：<span class="math inline">0 \to 1 \to 2 \to 3</span>。</li>
+<li>分配 a、b、c：依次拿到 0、1、2，链表剩 <span class="math inline">3</span>。</li>
+<li>释放 b：格子 1 挂回链表头，链表变成 <span class="math inline">1 \to 3</span>。</li>
+<li>再分配：拿到 1——正是 b 刚还的那个格子。</li>
+</ol>
+<p>每一步都只改链表头和一个格子里的纸条，和池子有多大无关。</p>
+<p><strong>这和题目有什么关系？</strong> 交易系统里每秒要创建、销毁大量同样大小的小对象：订单、行情消息、事件。系统的 <code>new</code> / <code>delete</code> 平均已经很快，但它偶尔会加锁、整理内存、甚至向操作系统要新的内存页，造成延迟尖峰。内存池把这些不确定的事全部挪到启动的时候做，交易过程中每次分配都只是几条指令。</p>
+<p><strong>要小心的地方。</strong> 内存池不检查你有没有把同一个格子还两次（重复释放），也不阻止你在还掉以后继续用它（悬空指针）——这两个错误会让两个对象共用一个格子，数据被悄悄改坏。调试模式要专门检查。</p>
+<p><strong>记住这一句：</strong> 同样大小 → 任何空格子都能用 → 用链表串起来 → 取头、还头，<span class="math inline">O(1)</span>。</p>
+</div>
+</div>
+<div id="a93bdf72" class="cell" data-execution_count="2">
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb1"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a>fig, axs <span class="op">=</span> plt.subplots(<span class="dv">1</span>, <span class="dv">2</span>, figsize<span class="op">=</span>(<span class="fl">8.8</span>, <span class="fl">3.2</span>), layout<span class="op">=</span><span class="st">"constrained"</span>, gridspec_kw<span class="op">=</span>{<span class="st">"width_ratios"</span>: [<span class="fl">1.35</span>, <span class="dv">1</span>]})</span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a>ax <span class="op">=</span> axs[<span class="dv">0</span>]</span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a>ax.set_xlim(<span class="op">-</span><span class="fl">0.5</span>, <span class="fl">8.5</span>)<span class="op">;</span> ax.set_ylim(<span class="op">-</span><span class="fl">1.8</span>, <span class="fl">3.2</span>)<span class="op">;</span> ax.axis(<span class="st">"off"</span>)</span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a>used <span class="op">=</span> {<span class="dv">0</span>, <span class="dv">2</span>, <span class="dv">4</span>, <span class="dv">5</span>}</span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a>chain <span class="op">=</span> [<span class="dv">6</span>, <span class="dv">1</span>, <span class="dv">3</span>, <span class="dv">7</span>]</span>
+<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> i <span class="kw">in</span> <span class="bu">range</span>(<span class="dv">8</span>):</span>
+<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a>    c <span class="op">=</span> ps.ORANGE <span class="cf">if</span> i <span class="kw">in</span> used <span class="cf">else</span> ps.BLUE</span>
+<span id="cb1-8"><a href="#cb1-8" aria-hidden="true" tabindex="-1"></a>    ax.add_patch(FancyBboxPatch((i <span class="op">+</span> <span class="fl">0.08</span>, <span class="dv">0</span>), <span class="fl">0.84</span>, <span class="fl">1.2</span>, boxstyle<span class="op">=</span><span class="st">"round,pad=0.02,rounding_size=0.08"</span>, ec<span class="op">=</span>c, fc<span class="op">=</span>ps.FILL_SOFT, lw<span class="op">=</span><span class="fl">1.6</span>))</span>
+<span id="cb1-9"><a href="#cb1-9" aria-hidden="true" tabindex="-1"></a>    ax.text(i <span class="op">+</span> <span class="fl">0.5</span>, <span class="fl">1.45</span>, <span class="ss">f"格子 </span><span class="sc">{</span>i<span class="sc">}</span><span class="ss">"</span>, ha<span class="op">=</span><span class="st">"center"</span>, fontsize<span class="op">=</span><span class="dv">8</span>, color<span class="op">=</span>ps.TEXT2)</span>
+<span id="cb1-10"><a href="#cb1-10" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> i <span class="kw">in</span> used:</span>
+<span id="cb1-11"><a href="#cb1-11" aria-hidden="true" tabindex="-1"></a>        ax.text(i <span class="op">+</span> <span class="fl">0.5</span>, <span class="fl">0.6</span>, <span class="st">"订单"</span>, ha<span class="op">=</span><span class="st">"center"</span>, va<span class="op">=</span><span class="st">"center"</span>, fontsize<span class="op">=</span><span class="fl">8.5</span>, color<span class="op">=</span>ps.TEXT)</span>
+<span id="cb1-12"><a href="#cb1-12" aria-hidden="true" tabindex="-1"></a>    <span class="cf">else</span>:</span>
+<span id="cb1-13"><a href="#cb1-13" aria-hidden="true" tabindex="-1"></a>        nxt <span class="op">=</span> chain[chain.index(i) <span class="op">+</span> <span class="dv">1</span>] <span class="cf">if</span> chain.index(i) <span class="op">+</span> <span class="dv">1</span> <span class="op">&lt;</span> <span class="bu">len</span>(chain) <span class="cf">else</span> <span class="va">None</span></span>
+<span id="cb1-14"><a href="#cb1-14" aria-hidden="true" tabindex="-1"></a>        ax.text(i <span class="op">+</span> <span class="fl">0.5</span>, <span class="fl">0.6</span>, <span class="ss">f"下一个</span><span class="ch">\n</span><span class="sc">{</span>nxt <span class="cf">if</span> nxt <span class="kw">is</span> <span class="kw">not</span> <span class="va">None</span> <span class="cf">else</span> <span class="st">'无'</span><span class="sc">}</span><span class="ss">"</span>, ha<span class="op">=</span><span class="st">"center"</span>, va<span class="op">=</span><span class="st">"center"</span>, fontsize<span class="op">=</span><span class="fl">7.5</span>, color<span class="op">=</span>ps.TEXT)</span>
+<span id="cb1-15"><a href="#cb1-15" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> a, b <span class="kw">in</span> <span class="bu">zip</span>(chain[:<span class="op">-</span><span class="dv">1</span>], chain[<span class="dv">1</span>:]):</span>
+<span id="cb1-16"><a href="#cb1-16" aria-hidden="true" tabindex="-1"></a>    ax.annotate(<span class="st">""</span>, (b <span class="op">+</span> <span class="fl">0.5</span>, <span class="op">-</span><span class="fl">0.05</span>), (a <span class="op">+</span> <span class="fl">0.5</span>, <span class="op">-</span><span class="fl">0.05</span>), arrowprops<span class="op">=</span><span class="bu">dict</span>(arrowstyle<span class="op">=</span><span class="st">"-|&gt;"</span>, color<span class="op">=</span>ps.BLUE, lw<span class="op">=</span><span class="fl">1.3</span>, connectionstyle<span class="op">=</span><span class="ss">f"arc3,rad=</span><span class="sc">{</span><span class="fl">0.35</span> <span class="cf">if</span> b <span class="op">&gt;</span> a <span class="cf">else</span> <span class="op">-</span><span class="fl">0.35</span><span class="sc">}</span><span class="ss">"</span>))</span>
+<span id="cb1-17"><a href="#cb1-17" aria-hidden="true" tabindex="-1"></a>ax.annotate(<span class="st">"链表头"</span>, (<span class="fl">6.5</span>, <span class="fl">1.75</span>), (<span class="fl">6.5</span>, <span class="fl">2.8</span>), ha<span class="op">=</span><span class="st">"center"</span>, fontsize<span class="op">=</span><span class="dv">9</span>, color<span class="op">=</span>ps.AQUA, arrowprops<span class="op">=</span><span class="bu">dict</span>(arrowstyle<span class="op">=</span><span class="st">"-|&gt;"</span>, color<span class="op">=</span>ps.AQUA))</span>
+<span id="cb1-18"><a href="#cb1-18" aria-hidden="true" tabindex="-1"></a>ax.text(<span class="dv">4</span>, <span class="op">-</span><span class="fl">1.6</span>, <span class="st">"橙：在用　　蓝：空着（格子里存着下一个空格子）"</span>, ha<span class="op">=</span><span class="st">"center"</span>, fontsize<span class="op">=</span><span class="fl">8.5</span>, color<span class="op">=</span>ps.TEXT2)</span>
+<span id="cb1-19"><a href="#cb1-19" aria-hidden="true" tabindex="-1"></a>ax <span class="op">=</span> axs[<span class="dv">1</span>]</span>
+<span id="cb1-20"><a href="#cb1-20" aria-hidden="true" tabindex="-1"></a>co <span class="op">=</span> B[<span class="st">"clock_overhead"</span>][<span class="st">"p50"</span>]</span>
+<span id="cb1-21"><a href="#cb1-21" aria-hidden="true" tabindex="-1"></a>labels <span class="op">=</span> [<span class="st">"中位数"</span>, <span class="st">"p99"</span>, <span class="st">"p99.9"</span>]</span>
+<span id="cb1-22"><a href="#cb1-22" aria-hidden="true" tabindex="-1"></a>x <span class="op">=</span> np.arange(<span class="dv">3</span>)</span>
+<span id="cb1-23"><a href="#cb1-23" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> k, (name, key, c) <span class="kw">in</span> <span class="bu">enumerate</span>([(<span class="st">"new / delete"</span>, <span class="st">"new_delete"</span>, ps.MUTED), (<span class="st">"内存池"</span>, <span class="st">"pool"</span>, ps.BLUE)]):</span>
+<span id="cb1-24"><a href="#cb1-24" aria-hidden="true" tabindex="-1"></a>    vals <span class="op">=</span> [<span class="bu">max</span>(B[key][q] <span class="op">-</span> co, <span class="dv">1</span>) <span class="cf">for</span> q <span class="kw">in</span> (<span class="st">"p50"</span>, <span class="st">"p99"</span>, <span class="st">"p999"</span>)]</span>
+<span id="cb1-25"><a href="#cb1-25" aria-hidden="true" tabindex="-1"></a>    bars <span class="op">=</span> ax.bar(x <span class="op">+</span> (k <span class="op">-</span> <span class="fl">0.5</span>) <span class="op">*</span> <span class="fl">0.36</span>, vals, <span class="fl">0.34</span>, color<span class="op">=</span>c, label<span class="op">=</span>name)</span>
+<span id="cb1-26"><a href="#cb1-26" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> bb, v <span class="kw">in</span> <span class="bu">zip</span>(bars, vals):</span>
+<span id="cb1-27"><a href="#cb1-27" aria-hidden="true" tabindex="-1"></a>        ax.text(bb.get_x() <span class="op">+</span> bb.get_width() <span class="op">/</span> <span class="dv">2</span>, v <span class="op">*</span> <span class="fl">1.08</span>, <span class="ss">f"</span><span class="sc">{</span>v<span class="sc">:.0f}</span><span class="ss">"</span>, ha<span class="op">=</span><span class="st">"center"</span>, fontsize<span class="op">=</span><span class="dv">8</span>, color<span class="op">=</span>ps.TEXT)</span>
+<span id="cb1-28"><a href="#cb1-28" aria-hidden="true" tabindex="-1"></a>ax.set_xticks(x)<span class="op">;</span> ax.set_xticklabels(labels)<span class="op">;</span> ax.set_yscale(<span class="st">"log"</span>)<span class="op">;</span> ax.set_ylim(<span class="dv">4</span>, <span class="dv">600</span>)</span>
+<span id="cb1-29"><a href="#cb1-29" aria-hidden="true" tabindex="-1"></a>ax.set_ylabel(<span class="st">"释放一个 + 分配一个（纳秒）"</span>)<span class="op">;</span> ax.legend(loc<span class="op">=</span><span class="st">"upper left"</span>, frameon<span class="op">=</span><span class="va">False</span>, fontsize<span class="op">=</span><span class="dv">9</span>)</span>
+<span id="cb1-30"><a href="#cb1-30" aria-hidden="true" tabindex="-1"></a>plt.show()</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="cell-output cell-output-display">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><img src="index_files/figure-html/cell-3-output-1.png" width="980" height="364" class="figure-img"></p>
+<figcaption>左：一块 8 个格子的内存。橙色格子正在被使用（里面是订单对象），蓝色格子空着，里面存着“下一个空格子”的位置，从链表头开始串成一条链：6 → 1 → 3 → 7。分配取走 6，释放把格子挂到 6 前面。右：始终保持 10 万个活着的订单、随机地释放一个再分配一个，单次耗时（已经减去计时本身约几十纳秒的开销）。内存池的中位数和尾部都更低。</figcaption>
+</figure>
+</div>
+</div>
+</div>
+</section>
+<section id="工具箱从零讲起" class="level2">
+<h2 class="anchored" data-anchor-id="工具箱从零讲起">2 工具箱：从零讲起</h2>
+<section id="malloc-new-在做什么" class="level3">
+<h3 class="anchored" data-anchor-id="malloc-new-在做什么">2.1 <code>malloc</code> / <code>new</code> 在做什么</h3>
+<p>通用分配器要应付任意大小的请求：按大小分成很多档，每档维护空闲块；找不到合适的块时切分大块或合并相邻的空闲块；多线程时要加锁或者用线程缓存；手里的内存用完了，要通过系统调用（<code>brk</code>、<code>mmap</code>）向操作系统再要，新要来的页第一次被写入时还会触发缺页中断。平均很快，但偶尔会慢很多，而且慢在什么时候不可控。</p>
+</section>
+<section id="碎片" class="level3">
+<h3 class="anchored" data-anchor-id="碎片">2.2 碎片</h3>
+<p>内存总量够、但被切成许多小段，凑不出一块足够大的连续空间，叫外部碎片；分出去的块比请求的大、多余部分浪费，叫内部碎片。所有格子一样大时，两种碎片都不会出现（除了格子本身比对象略大的对齐部分）。</p>
+</section>
+<section id="对齐" class="level3">
+<h3 class="anchored" data-anchor-id="对齐">2.3 对齐</h3>
+<p>CPU 访问 8 字节的数时，地址最好是 8 的倍数，否则会变慢甚至出错。每个类型有自己的对齐要求 <code>alignof(T)</code>。格子要按 <code>alignof(T)</code> 对齐，格子大小也要是它的倍数，这样一整排格子都对齐。</p>
+</section>
+<section id="union-和侵入式链表" class="level3">
+<h3 class="anchored" data-anchor-id="union-和侵入式链表">2.4 <code>union</code> 和侵入式链表</h3>
+<p><code>union</code> 的几个成员共用同一块内存。格子定义成 <code>union { Slot* next; alignas(T) unsigned char storage[sizeof(T)]; }</code>：空着时当链表节点用，用着时当对象的存储用。链表的指针“侵入”到元素自己身上，所以叫侵入式链表。</p>
+</section>
+<section id="placement-new" class="level3">
+<h3 class="anchored" data-anchor-id="placement-new">2.5 placement new</h3>
+<p>普通的 <code>new T(...)</code> 做两件事：分配内存、构造对象。placement new <code>new (p) T(...)</code> 只做第二件：在已经有的内存 <code>p</code> 上构造。对应地，销毁时显式调用析构函数 <code>p-&gt;~T()</code>，再把内存还给池子（不能 <code>delete p</code>，那会把内存还给系统的分配器）。</p>
+</section>
+</section>
+<section id="一步一步运行演示" class="level2">
+<h2 class="anchored" data-anchor-id="一步一步运行演示">3 一步一步：运行演示</h2>
+<div id="34b1a904" class="cell" data-execution_count="3">
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb2"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(cpprun.run(EXE, <span class="st">"demo</span><span class="ch">\n</span><span class="st">"</span>))</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="cell-output cell-output-stdout">
+<pre><code>sizeof(Order) = 32 字节；每个格子也是这么大
+分配 a、b、c：格子 0、1、2
+释放 b：格子 1 回到空闲链表的头上
+再分配 d：拿到格子 1（就是 b 刚还回来的那个）
+释放 a、c 后再分配 e、f：格子 2、0（后进先出：先拿到最后还的 c）
+活着 3 个，容量 8 个
+</code></pre>
+</div>
+</div>
+<p>C++ 版每块 8 个格子，打印的是格子编号。和第 1 节手算的一样：释放的格子马上被下一次分配复用；释放 a、c 后再分配，先拿到最后还回来的 c（格子 2），然后是 a（格子 0）。</p>
+<p>Python 的模型（用数组下标代替指针）把空闲链表打印出来：</p>
+<div id="8049160c" class="cell" data-execution_count="4">
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb4"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a>p <span class="op">=</span> P.IndexPool(<span class="dv">4</span>)</span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a>a, b, c <span class="op">=</span> p.alloc(), p.alloc(), p.alloc()</span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="st">"分配 a b c:"</span>, (a, b, c), <span class="st">" 空闲链表:"</span>, p.free_list())</span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a>p.free(b)<span class="op">;</span> <span class="bu">print</span>(<span class="st">"释放 b 后空闲链表:"</span>, p.free_list())</span>
+<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="st">"再分配得到:"</span>, p.alloc(), <span class="st">" 空闲链表:"</span>, p.free_list())</span>
+<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a><span class="cf">try</span>:</span>
+<span id="cb4-7"><a href="#cb4-7" aria-hidden="true" tabindex="-1"></a>    p.free(<span class="dv">3</span>)</span>
+<span id="cb4-8"><a href="#cb4-8" aria-hidden="true" tabindex="-1"></a><span class="cf">except</span> <span class="pp">RuntimeError</span> <span class="im">as</span> e:</span>
+<span id="cb4-9"><a href="#cb4-9" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(<span class="st">"调试模式抓到错误:"</span>, e)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="cell-output cell-output-stdout">
+<pre><code>分配 a b c: (0, 1, 2)  空闲链表: [3]
+释放 b 后空闲链表: [1, 3]
+再分配得到: 1  空闲链表: [3]
+调试模式抓到错误: 格子 3 没有被分配，不能释放（重复释放？）</code></pre>
+</div>
+</div>
+</section>
+<section id="正确性和复杂度" class="level2">
+<h2 class="anchored" data-anchor-id="正确性和复杂度">4 正确性和复杂度</h2>
+<p><strong>不变式</strong>：空闲链表上恰好是所有空着的格子，每个空格子只出现一次；在用的格子都不在链表上。</p>
+<ul>
+<li>一开始所有格子都空，链表把它们全部串起来，成立。</li>
+<li>分配：取走链表头，它从“空”变成“在用”，链表上少了它，成立。</li>
+<li>释放一个在用的格子：它变成“空”，挂到链表头，成立。</li>
+<li>扩容：新的一块里所有格子都空，把它们串好接到链表上，成立。</li>
+</ul>
+<p>所以同一个格子不会同时分给两个对象——前提是使用者不重复释放、不释放没分配过的格子（这两件事会直接破坏不变式，是调试模式要抓的）。</p>
+<p><strong>复杂度</strong>：分配、释放都只改链表头和一个格子里的指针，<span class="math inline">O(1)</span>；扩容一次 <span class="math inline">O(\text{每块格子数})</span>，均摊 <span class="math inline">O(1)</span>。<strong>额外内存</strong>：每个对象 0 字节（指针借用空格子），加上每块一个指针的记录。</p>
+<p><strong>随机压力测试</strong>（C++，每个对象写上自己的编号和校验值，释放前检查有没有被别的对象改掉；也用 AddressSanitizer 跑过）：</p>
+<div id="78e48ff5" class="cell" data-execution_count="5">
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb6"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(cpprun.run(EXE, <span class="st">"stress 1000000 3</span><span class="ch">\n</span><span class="st">"</span>))</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="cell-output cell-output-stdout">
+<pre><code>stress ops 1000000 peak_live 99835 capacity 102400 corrupted 0 live_after 0
+</code></pre>
+</div>
+</div>
+</section>
+<section id="实测和-new-delete-比" class="level2">
+<h2 class="anchored" data-anchor-id="实测和-new-delete-比">5 实测：和 new / delete 比</h2>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb8"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a>co <span class="op">=</span> B[<span class="st">"clock_overhead"</span>][<span class="st">"p50"</span>]</span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a>rows <span class="op">=</span> []</span>
+<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> key, name <span class="kw">in</span> [(<span class="st">"new_delete"</span>, <span class="st">"new / delete"</span>), (<span class="st">"pool"</span>, <span class="st">"内存池"</span>)]:</span>
+<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a>    d <span class="op">=</span> B[key]</span>
+<span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a>    rows.append([name] <span class="op">+</span> [<span class="ss">f"</span><span class="sc">{</span><span class="bu">max</span>(d[q] <span class="op">-</span> co, <span class="dv">0</span>)<span class="sc">:.0f}</span><span class="ss">"</span> <span class="cf">for</span> q <span class="kw">in</span> (<span class="st">"mean"</span>, <span class="st">"p50"</span>, <span class="st">"p99"</span>, <span class="st">"p999"</span>)] <span class="op">+</span> [<span class="ss">f"</span><span class="sc">{</span>d[<span class="st">'max'</span>] <span class="op">/</span> <span class="dv">1000</span><span class="sc">:.0f}</span><span class="ss"> µs"</span>])</span>
+<span id="cb8-6"><a href="#cb8-6" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">""</span>, <span class="st">"平均"</span>, <span class="st">"中位数"</span>, <span class="st">"p99"</span>, <span class="st">"p99.9"</span>, <span class="st">"最大（含操作系统干扰）"</span>], rows)</span>
+<span id="cb8-7"><a href="#cb8-7" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"</span><span class="ch">\n</span><span class="ss">（单位纳秒，已减去计时本身的开销 </span><span class="sc">{</span>co<span class="sc">:.0f}</span><span class="ss"> ns。场景：始终保持 10 万个 32 字节的订单对象，每轮随机释放一个、再分配一个，共 100 万轮。）</span><span class="ch">\n</span><span class="ss">"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: left;"></th>
+<th style="text-align: right;">平均</th>
+<th style="text-align: right;">中位数</th>
+<th style="text-align: right;">p99</th>
+<th style="text-align: right;">p99.9</th>
+<th style="text-align: right;">最大（含操作系统干扰）</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">new / delete</td>
+<td style="text-align: right;">56</td>
+<td style="text-align: right;">51</td>
+<td style="text-align: right;">134</td>
+<td style="text-align: right;">311</td>
+<td style="text-align: right;">33 µs</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">内存池</td>
+<td style="text-align: right;">18</td>
+<td style="text-align: right;">11</td>
+<td style="text-align: right;">48</td>
+<td style="text-align: right;">115</td>
+<td style="text-align: right;">68 µs</td>
+</tr>
+</tbody>
+</table>
+<p>（单位纳秒，已减去计时本身的开销 29 ns。场景：始终保持 10 万个 32 字节的订单对象，每轮随机释放一个、再分配一个，共 100 万轮。）</p>
+<p>glibc 的 <code>malloc</code> 对小对象有线程缓存，平均已经不慢；内存池仍然快几倍，尾部也更稳。更重要的是确定性：内存池在交易时段不会调用操作系统、不会加锁、不会整理内存。最大值主要来自操作系统调度，两者都有。</p>
+</section>
+<section id="多线程" class="level2">
+<h2 class="anchored" data-anchor-id="多线程">6 多线程</h2>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">做法</th>
+<th style="text-align: left;">说明</th>
+<th style="text-align: left;">代价</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">一个池子 + 互斥锁</td>
+<td style="text-align: left;">分配、释放时加锁</td>
+<td style="text-align: left;">多线程争抢时慢，锁的持有者被调度走时其他线程全部等待</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">每个线程一个池子</td>
+<td style="text-align: left;"><code>thread_local</code>，完全不需要同步</td>
+<td style="text-align: left;">线程 A 分配、线程 B 释放的对象要还回 A 的池子：B 把它放进 A 的“归还队列”，A 定期收回</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">无锁空闲链表</td>
+<td style="text-align: left;">用 CAS（比较并交换）原子地改链表头</td>
+<td style="text-align: left;">要处理 ABA 问题（第 68 题），实现复杂</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">分层（tcmalloc 的做法）</td>
+<td style="text-align: left;">每线程缓存 + 全局中心池，批量交换</td>
+<td style="text-align: left;">通用分配器的做法，代码量大</td>
+</tr>
+</tbody>
+</table>
+<p>交易系统里最常见的是第二种：热路径上的对象只在一个线程里创建和销毁（比如每个品种的订单簿归一个线程），跨线程传递的消息用预先分配好的环形队列（第 68 题）。</p>
+</section>
+<section id="在高频交易和量化研究里的应用" class="level2">
+<h2 class="anchored" data-anchor-id="在高频交易和量化研究里的应用">7 在高频交易和量化研究里的应用</h2>
+<ul>
+<li><strong>订单和行情对象</strong>：订单簿里的每一笔订单（第 66 题）、每条解析后的行情消息、每个内部事件，都是固定大小的小对象，用内存池分配。</li>
+<li><strong>启动时预分配，交易时不分配</strong>：低延迟系统的常见规则是“热路径上不调用 <code>malloc</code>”。启动时按最大可能的数量把池子建好，并且把每一页都写一遍（预先触发缺页），必要时用 <code>mlock</code> 锁住内存、用大页（huge pages）减少 TLB 未命中。</li>
+<li><strong>用编号代替指针</strong>：池子里的对象可以用“格子编号”（32 位整数）引用，比 64 位指针小一半，订单簿里的链表、哈希表更紧凑；编号还能直接用作数组下标存附加信息。</li>
+<li><strong>对象复用和缓存</strong>：后进先出让刚释放的对象马上被复用，它还在 L1/L2 缓存里。Bonwick 的 slab 分配器更进一步，连对象的初始化状态都保留下来。</li>
+<li><strong>回测和研究</strong>：大规模回放逐笔数据（第 66 题、Three Red Partners 第 4 题）时，每秒创建、销毁上千万个订单对象，用内存池能快很多，也更省内存。</li>
+</ul>
+</section>
+<section id="python-代码逐行注释" class="level2">
+<h2 class="anchored" data-anchor-id="python-代码逐行注释">8 Python 代码（逐行注释）</h2>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb9"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a>nb.show_code(<span class="st">"code/pool.py"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="code-with-filename">
+<div class="code-with-filename-file">
+<pre><strong>pool.py</strong></pre>
+</div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb10" data-filename="pool.py"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="co">"""第 67 题：内存池的原理，用 Python 的数组下标来模拟（Python 不能直接管理内存，但链表的逻辑完全一样）。</span></span>
+<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a><span class="co">一块容量为 capacity 的"内存"被切成同样大小的格子，格子编号 0 … capacity−1。</span></span>
+<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a><span class="co">空着的格子用空闲链表串起来：next[i] 是"格子 i 后面的空格子"，head 是链表头，−1 表示链表空了。</span></span>
+<span id="cb10-5"><a href="#cb10-5" aria-hidden="true" tabindex="-1"></a><span class="co">分配：取 head；释放：把格子挂回 head。都是 O(1)，不需要搜索。</span></span>
+<span id="cb10-6"><a href="#cb10-6" aria-hidden="true" tabindex="-1"></a><span class="co">debug=True 时多记一个状态数组，用来抓"重复释放"和"释放没分配过的格子"这两种最常见的错误。</span></span>
+<span id="cb10-7"><a href="#cb10-7" aria-hidden="true" tabindex="-1"></a><span class="co">"""</span></span>
+<span id="cb10-8"><a href="#cb10-8" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-9"><a href="#cb10-9" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-10"><a href="#cb10-10" aria-hidden="true" tabindex="-1"></a><span class="kw">class</span> IndexPool:</span>
+<span id="cb10-11"><a href="#cb10-11" aria-hidden="true" tabindex="-1"></a>    <span class="kw">def</span> <span class="fu">__init__</span>(<span class="va">self</span>, capacity, debug<span class="op">=</span><span class="va">True</span>, grow<span class="op">=</span><span class="va">True</span>):</span>
+<span id="cb10-12"><a href="#cb10-12" aria-hidden="true" tabindex="-1"></a>        <span class="va">self</span>.<span class="bu">next</span> <span class="op">=</span> <span class="bu">list</span>(<span class="bu">range</span>(<span class="dv">1</span>, capacity)) <span class="op">+</span> [<span class="op">-</span><span class="dv">1</span>]   <span class="co"># 一开始所有格子都空：0 → 1 → 2 → … → −1</span></span>
+<span id="cb10-13"><a href="#cb10-13" aria-hidden="true" tabindex="-1"></a>        <span class="va">self</span>.head <span class="op">=</span> <span class="dv">0</span> <span class="cf">if</span> capacity <span class="op">&gt;</span> <span class="dv">0</span> <span class="cf">else</span> <span class="op">-</span><span class="dv">1</span></span>
+<span id="cb10-14"><a href="#cb10-14" aria-hidden="true" tabindex="-1"></a>        <span class="va">self</span>.used <span class="op">=</span> [<span class="va">False</span>] <span class="op">*</span> capacity</span>
+<span id="cb10-15"><a href="#cb10-15" aria-hidden="true" tabindex="-1"></a>        <span class="va">self</span>.debug, <span class="va">self</span>.grow <span class="op">=</span> debug, grow</span>
+<span id="cb10-16"><a href="#cb10-16" aria-hidden="true" tabindex="-1"></a>        <span class="va">self</span>.live <span class="op">=</span> <span class="dv">0</span></span>
+<span id="cb10-17"><a href="#cb10-17" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-18"><a href="#cb10-18" aria-hidden="true" tabindex="-1"></a>    <span class="kw">def</span> _grow(<span class="va">self</span>):</span>
+<span id="cb10-19"><a href="#cb10-19" aria-hidden="true" tabindex="-1"></a>        <span class="co">"""池子满了：容量翻倍，新格子串成一条链挂到空闲链表上（C++ 版是再向系统要一整块）。"""</span></span>
+<span id="cb10-20"><a href="#cb10-20" aria-hidden="true" tabindex="-1"></a>        old <span class="op">=</span> <span class="bu">len</span>(<span class="va">self</span>.<span class="bu">next</span>)</span>
+<span id="cb10-21"><a href="#cb10-21" aria-hidden="true" tabindex="-1"></a>        new <span class="op">=</span> <span class="bu">max</span>(<span class="dv">1</span>, old)</span>
+<span id="cb10-22"><a href="#cb10-22" aria-hidden="true" tabindex="-1"></a>        <span class="va">self</span>.<span class="bu">next</span> <span class="op">+=</span> <span class="bu">list</span>(<span class="bu">range</span>(old <span class="op">+</span> <span class="dv">1</span>, old <span class="op">+</span> new)) <span class="op">+</span> [<span class="op">-</span><span class="dv">1</span>]</span>
+<span id="cb10-23"><a href="#cb10-23" aria-hidden="true" tabindex="-1"></a>        <span class="va">self</span>.used <span class="op">+=</span> [<span class="va">False</span>] <span class="op">*</span> new</span>
+<span id="cb10-24"><a href="#cb10-24" aria-hidden="true" tabindex="-1"></a>        <span class="va">self</span>.head <span class="op">=</span> old</span>
+<span id="cb10-25"><a href="#cb10-25" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-26"><a href="#cb10-26" aria-hidden="true" tabindex="-1"></a>    <span class="kw">def</span> alloc(<span class="va">self</span>):</span>
+<span id="cb10-27"><a href="#cb10-27" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="va">self</span>.head <span class="op">==</span> <span class="op">-</span><span class="dv">1</span>:</span>
+<span id="cb10-28"><a href="#cb10-28" aria-hidden="true" tabindex="-1"></a>            <span class="cf">if</span> <span class="kw">not</span> <span class="va">self</span>.grow:</span>
+<span id="cb10-29"><a href="#cb10-29" aria-hidden="true" tabindex="-1"></a>                <span class="cf">raise</span> <span class="pp">MemoryError</span>(<span class="st">"池子满了"</span>)</span>
+<span id="cb10-30"><a href="#cb10-30" aria-hidden="true" tabindex="-1"></a>            <span class="va">self</span>._grow()</span>
+<span id="cb10-31"><a href="#cb10-31" aria-hidden="true" tabindex="-1"></a>        i <span class="op">=</span> <span class="va">self</span>.head</span>
+<span id="cb10-32"><a href="#cb10-32" aria-hidden="true" tabindex="-1"></a>        <span class="va">self</span>.head <span class="op">=</span> <span class="va">self</span>.<span class="bu">next</span>[i]                       <span class="co"># 链表头往后挪一格</span></span>
+<span id="cb10-33"><a href="#cb10-33" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="va">self</span>.debug:</span>
+<span id="cb10-34"><a href="#cb10-34" aria-hidden="true" tabindex="-1"></a>            <span class="va">self</span>.used[i] <span class="op">=</span> <span class="va">True</span></span>
+<span id="cb10-35"><a href="#cb10-35" aria-hidden="true" tabindex="-1"></a>        <span class="va">self</span>.live <span class="op">+=</span> <span class="dv">1</span></span>
+<span id="cb10-36"><a href="#cb10-36" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> i</span>
+<span id="cb10-37"><a href="#cb10-37" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-38"><a href="#cb10-38" aria-hidden="true" tabindex="-1"></a>    <span class="kw">def</span> free(<span class="va">self</span>, i):</span>
+<span id="cb10-39"><a href="#cb10-39" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="va">self</span>.debug <span class="kw">and</span> <span class="kw">not</span> <span class="va">self</span>.used[i]:</span>
+<span id="cb10-40"><a href="#cb10-40" aria-hidden="true" tabindex="-1"></a>            <span class="cf">raise</span> <span class="pp">RuntimeError</span>(<span class="ss">f"格子 </span><span class="sc">{</span>i<span class="sc">}</span><span class="ss"> 没有被分配，不能释放（重复释放？）"</span>)</span>
+<span id="cb10-41"><a href="#cb10-41" aria-hidden="true" tabindex="-1"></a>        <span class="va">self</span>.<span class="bu">next</span>[i] <span class="op">=</span> <span class="va">self</span>.head                       <span class="co"># 挂回链表头</span></span>
+<span id="cb10-42"><a href="#cb10-42" aria-hidden="true" tabindex="-1"></a>        <span class="va">self</span>.head <span class="op">=</span> i</span>
+<span id="cb10-43"><a href="#cb10-43" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="va">self</span>.debug:</span>
+<span id="cb10-44"><a href="#cb10-44" aria-hidden="true" tabindex="-1"></a>            <span class="va">self</span>.used[i] <span class="op">=</span> <span class="va">False</span></span>
+<span id="cb10-45"><a href="#cb10-45" aria-hidden="true" tabindex="-1"></a>        <span class="va">self</span>.live <span class="op">-=</span> <span class="dv">1</span></span>
+<span id="cb10-46"><a href="#cb10-46" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-47"><a href="#cb10-47" aria-hidden="true" tabindex="-1"></a>    <span class="kw">def</span> free_list(<span class="va">self</span>):</span>
+<span id="cb10-48"><a href="#cb10-48" aria-hidden="true" tabindex="-1"></a>        <span class="co">"""从头沿着链表走一遍，返回所有空格子（演示用，O(空格子数)）。"""</span></span>
+<span id="cb10-49"><a href="#cb10-49" aria-hidden="true" tabindex="-1"></a>        out, i <span class="op">=</span> [], <span class="va">self</span>.head</span>
+<span id="cb10-50"><a href="#cb10-50" aria-hidden="true" tabindex="-1"></a>        <span class="cf">while</span> i <span class="op">!=</span> <span class="op">-</span><span class="dv">1</span>:</span>
+<span id="cb10-51"><a href="#cb10-51" aria-hidden="true" tabindex="-1"></a>            out.append(i)</span>
+<span id="cb10-52"><a href="#cb10-52" aria-hidden="true" tabindex="-1"></a>            i <span class="op">=</span> <span class="va">self</span>.<span class="bu">next</span>[i]</span>
+<span id="cb10-53"><a href="#cb10-53" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> out</span>
+<span id="cb10-54"><a href="#cb10-54" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-55"><a href="#cb10-55" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-56"><a href="#cb10-56" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> random_trace(n, capacity, seed):</span>
+<span id="cb10-57"><a href="#cb10-57" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""随机地分配和释放，检查：同一个格子不会同时给两个人；活着的 + 空着的 = 容量。"""</span></span>
+<span id="cb10-58"><a href="#cb10-58" aria-hidden="true" tabindex="-1"></a>    <span class="im">import</span> random</span>
+<span id="cb10-59"><a href="#cb10-59" aria-hidden="true" tabindex="-1"></a>    rng <span class="op">=</span> random.Random(seed)</span>
+<span id="cb10-60"><a href="#cb10-60" aria-hidden="true" tabindex="-1"></a>    p <span class="op">=</span> IndexPool(capacity)</span>
+<span id="cb10-61"><a href="#cb10-61" aria-hidden="true" tabindex="-1"></a>    owner <span class="op">=</span> {}</span>
+<span id="cb10-62"><a href="#cb10-62" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> k <span class="kw">in</span> <span class="bu">range</span>(n):</span>
+<span id="cb10-63"><a href="#cb10-63" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="kw">not</span> owner <span class="kw">or</span> rng.random() <span class="op">&lt;</span> <span class="fl">0.55</span>:</span>
+<span id="cb10-64"><a href="#cb10-64" aria-hidden="true" tabindex="-1"></a>            i <span class="op">=</span> p.alloc()</span>
+<span id="cb10-65"><a href="#cb10-65" aria-hidden="true" tabindex="-1"></a>            <span class="cf">assert</span> i <span class="kw">not</span> <span class="kw">in</span> owner</span>
+<span id="cb10-66"><a href="#cb10-66" aria-hidden="true" tabindex="-1"></a>            owner[i] <span class="op">=</span> k</span>
+<span id="cb10-67"><a href="#cb10-67" aria-hidden="true" tabindex="-1"></a>        <span class="cf">else</span>:</span>
+<span id="cb10-68"><a href="#cb10-68" aria-hidden="true" tabindex="-1"></a>            i <span class="op">=</span> rng.choice(<span class="bu">list</span>(owner))</span>
+<span id="cb10-69"><a href="#cb10-69" aria-hidden="true" tabindex="-1"></a>            p.free(i)</span>
+<span id="cb10-70"><a href="#cb10-70" aria-hidden="true" tabindex="-1"></a>            <span class="kw">del</span> owner[i]</span>
+<span id="cb10-71"><a href="#cb10-71" aria-hidden="true" tabindex="-1"></a>        <span class="cf">assert</span> <span class="bu">len</span>(owner) <span class="op">+</span> <span class="bu">len</span>(p.free_list()) <span class="op">==</span> <span class="bu">len</span>(p.<span class="bu">next</span>)</span>
+<span id="cb10-72"><a href="#cb10-72" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> p</span>
+<span id="cb10-73"><a href="#cb10-73" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-74"><a href="#cb10-74" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-75"><a href="#cb10-75" aria-hidden="true" tabindex="-1"></a><span class="cf">if</span> <span class="va">__name__</span> <span class="op">==</span> <span class="st">"__main__"</span>:</span>
+<span id="cb10-76"><a href="#cb10-76" aria-hidden="true" tabindex="-1"></a>    p <span class="op">=</span> IndexPool(<span class="dv">4</span>)</span>
+<span id="cb10-77"><a href="#cb10-77" aria-hidden="true" tabindex="-1"></a>    a, b, c <span class="op">=</span> p.alloc(), p.alloc(), p.alloc()</span>
+<span id="cb10-78"><a href="#cb10-78" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(<span class="st">"分配 a b c:"</span>, a, b, c, <span class="st">" 空闲链表:"</span>, p.free_list())</span>
+<span id="cb10-79"><a href="#cb10-79" aria-hidden="true" tabindex="-1"></a>    p.free(b)</span>
+<span id="cb10-80"><a href="#cb10-80" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(<span class="st">"释放 b 后空闲链表:"</span>, p.free_list())</span>
+<span id="cb10-81"><a href="#cb10-81" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(<span class="st">"再分配得到:"</span>, p.alloc())</span>
+<span id="cb10-82"><a href="#cb10-82" aria-hidden="true" tabindex="-1"></a>    <span class="cf">try</span>:</span>
+<span id="cb10-83"><a href="#cb10-83" aria-hidden="true" tabindex="-1"></a>        p.free(b)<span class="op">;</span> p.free(b)</span>
+<span id="cb10-84"><a href="#cb10-84" aria-hidden="true" tabindex="-1"></a>    <span class="cf">except</span> <span class="pp">RuntimeError</span> <span class="im">as</span> e:</span>
+<span id="cb10-85"><a href="#cb10-85" aria-hidden="true" tabindex="-1"></a>        <span class="bu">print</span>(<span class="st">"抓到错误:"</span>, e)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</div>
+</section>
+<section id="c-代码逐行注释" class="level2">
+<h2 class="anchored" data-anchor-id="c-代码逐行注释">9 C++ 代码（逐行注释）</h2>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb11"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a>nb.show_code(<span class="st">"code/pool.cpp"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="code-with-filename">
+<div class="code-with-filename-file">
+<pre><strong>pool.cpp</strong></pre>
+</div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb12" data-filename="pool.cpp"><pre class="sourceCode cpp code-with-copy"><code class="sourceCode cpp"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a><span class="co">// 第 67 题：用户态的固定大小内存池（C++17，只用标准库）。</span></span>
+<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a><span class="co">// 思路：一次向系统要一大块内存（chunk），切成同样大小的格子（slot）；空着的格子用"空闲链表"串起来——</span></span>
+<span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a><span class="co">// 链表的指针就存在空格子自己身上（侵入式），不需要额外内存。分配 = 取链表头，释放 = 挂回链表头，都是 O(1)。</span></span>
+<span id="cb12-4"><a href="#cb12-4" aria-hidden="true" tabindex="-1"></a><span class="co">// 用法（stdin 一行）：</span></span>
+<span id="cb12-5"><a href="#cb12-5" aria-hidden="true" tabindex="-1"></a><span class="co">//   demo                 打印分配、释放、再分配时用到的格子编号，看空闲链表怎么工作</span></span>
+<span id="cb12-6"><a href="#cb12-6" aria-hidden="true" tabindex="-1"></a><span class="co">//   stress N SEED        随机分配 / 释放 N 次，每个对象写上自己的编号，释放前检查没被别人改过</span></span>
+<span id="cb12-7"><a href="#cb12-7" aria-hidden="true" tabindex="-1"></a><span class="co">//   bench N LIVE         始终保持 LIVE 个活着的对象，每轮释放一个、分配一个，比较 new/delete 和内存池的单次耗时</span></span>
+<span id="cb12-8"><a href="#cb12-8" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;algorithm&gt;</span></span>
+<span id="cb12-9"><a href="#cb12-9" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;chrono&gt;</span></span>
+<span id="cb12-10"><a href="#cb12-10" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;cstddef&gt;</span></span>
+<span id="cb12-11"><a href="#cb12-11" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;cstdint&gt;</span></span>
+<span id="cb12-12"><a href="#cb12-12" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;cstdio&gt;</span></span>
+<span id="cb12-13"><a href="#cb12-13" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;iostream&gt;</span></span>
+<span id="cb12-14"><a href="#cb12-14" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;memory&gt;</span></span>
+<span id="cb12-15"><a href="#cb12-15" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;new&gt;</span></span>
+<span id="cb12-16"><a href="#cb12-16" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;string&gt;</span></span>
+<span id="cb12-17"><a href="#cb12-17" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;utility&gt;</span></span>
+<span id="cb12-18"><a href="#cb12-18" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;vector&gt;</span></span>
+<span id="cb12-19"><a href="#cb12-19" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb12-20"><a href="#cb12-20" aria-hidden="true" tabindex="-1"></a><span class="kw">template</span> <span class="op">&lt;</span><span class="kw">class</span> T<span class="op">,</span> <span class="dt">size_t</span> SlotsPerChunk <span class="op">=</span> <span class="dv">4096</span><span class="op">&gt;</span></span>
+<span id="cb12-21"><a href="#cb12-21" aria-hidden="true" tabindex="-1"></a><span class="kw">class</span> FixedPool <span class="op">{</span></span>
+<span id="cb12-22"><a href="#cb12-22" aria-hidden="true" tabindex="-1"></a>    <span class="kw">union</span> Slot <span class="op">{</span>                                     <span class="co">// 一个格子：空着时存"下一个空格子"，被用时存 T</span></span>
+<span id="cb12-23"><a href="#cb12-23" aria-hidden="true" tabindex="-1"></a>        Slot<span class="op">*</span> next<span class="op">;</span></span>
+<span id="cb12-24"><a href="#cb12-24" aria-hidden="true" tabindex="-1"></a>        <span class="kw">alignas</span><span class="op">(</span>T<span class="op">)</span> <span class="dt">unsigned</span> <span class="dt">char</span> storage<span class="op">[</span><span class="kw">sizeof</span><span class="op">(</span>T<span class="op">)];</span></span>
+<span id="cb12-25"><a href="#cb12-25" aria-hidden="true" tabindex="-1"></a>    <span class="op">};</span></span>
+<span id="cb12-26"><a href="#cb12-26" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="bu">std::</span>unique_ptr<span class="op">&lt;</span>Slot<span class="op">[]&gt;&gt;</span> <span class="va">chunks_</span><span class="op">;</span>   <span class="co">// 向系统要来的大块，池子析构时一起归还</span></span>
+<span id="cb12-27"><a href="#cb12-27" aria-hidden="true" tabindex="-1"></a>    Slot<span class="op">*</span> <span class="va">free_</span> <span class="op">=</span> <span class="kw">nullptr</span><span class="op">;</span>                          <span class="co">// 空闲链表的头</span></span>
+<span id="cb12-28"><a href="#cb12-28" aria-hidden="true" tabindex="-1"></a>    <span class="dt">size_t</span> <span class="va">live_</span> <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb12-29"><a href="#cb12-29" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb12-30"><a href="#cb12-30" aria-hidden="true" tabindex="-1"></a>    <span class="dt">void</span> grow<span class="op">()</span> <span class="op">{</span>                                   <span class="co">// 空闲链表空了：再要一块，把它的格子串进链表</span></span>
+<span id="cb12-31"><a href="#cb12-31" aria-hidden="true" tabindex="-1"></a>        <span class="va">chunks_</span><span class="op">.</span>emplace_back<span class="op">(</span><span class="kw">new</span> Slot<span class="op">[</span>SlotsPerChunk<span class="op">]);</span></span>
+<span id="cb12-32"><a href="#cb12-32" aria-hidden="true" tabindex="-1"></a>        Slot<span class="op">*</span> c <span class="op">=</span> <span class="va">chunks_</span><span class="op">.</span>back<span class="op">().</span>get<span class="op">();</span></span>
+<span id="cb12-33"><a href="#cb12-33" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">+</span> <span class="dv">1</span> <span class="op">&lt;</span> SlotsPerChunk<span class="op">;</span> <span class="op">++</span>i<span class="op">)</span> c<span class="op">[</span>i<span class="op">].</span>next <span class="op">=</span> <span class="op">&amp;</span>c<span class="op">[</span>i <span class="op">+</span> <span class="dv">1</span><span class="op">];</span></span>
+<span id="cb12-34"><a href="#cb12-34" aria-hidden="true" tabindex="-1"></a>        c<span class="op">[</span>SlotsPerChunk <span class="op">-</span> <span class="dv">1</span><span class="op">].</span>next <span class="op">=</span> <span class="va">free_</span><span class="op">;</span></span>
+<span id="cb12-35"><a href="#cb12-35" aria-hidden="true" tabindex="-1"></a>        <span class="va">free_</span> <span class="op">=</span> c<span class="op">;</span></span>
+<span id="cb12-36"><a href="#cb12-36" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb12-37"><a href="#cb12-37" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb12-38"><a href="#cb12-38" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span><span class="op">:</span></span>
+<span id="cb12-39"><a href="#cb12-39" aria-hidden="true" tabindex="-1"></a>    FixedPool<span class="op">()</span> <span class="op">=</span> <span class="cf">default</span><span class="op">;</span></span>
+<span id="cb12-40"><a href="#cb12-40" aria-hidden="true" tabindex="-1"></a>    FixedPool<span class="op">(</span><span class="at">const</span> FixedPool<span class="op">&amp;)</span> <span class="op">=</span> <span class="kw">delete</span><span class="op">;</span>            <span class="co">// 池子不能复制（复制后两个池子会管同一块内存）</span></span>
+<span id="cb12-41"><a href="#cb12-41" aria-hidden="true" tabindex="-1"></a>    FixedPool<span class="op">&amp;</span> <span class="kw">operator</span><span class="op">=(</span><span class="at">const</span> FixedPool<span class="op">&amp;)</span> <span class="op">=</span> <span class="kw">delete</span><span class="op">;</span></span>
+<span id="cb12-42"><a href="#cb12-42" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb12-43"><a href="#cb12-43" aria-hidden="true" tabindex="-1"></a>    <span class="dt">void</span><span class="op">*</span> allocate<span class="op">()</span> <span class="op">{</span>                              <span class="co">// O(1)：取链表头</span></span>
+<span id="cb12-44"><a href="#cb12-44" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(!</span><span class="va">free_</span><span class="op">)</span> grow<span class="op">();</span></span>
+<span id="cb12-45"><a href="#cb12-45" aria-hidden="true" tabindex="-1"></a>        Slot<span class="op">*</span> s <span class="op">=</span> <span class="va">free_</span><span class="op">;</span></span>
+<span id="cb12-46"><a href="#cb12-46" aria-hidden="true" tabindex="-1"></a>        <span class="va">free_</span> <span class="op">=</span> s<span class="op">-&gt;</span>next<span class="op">;</span></span>
+<span id="cb12-47"><a href="#cb12-47" aria-hidden="true" tabindex="-1"></a>        <span class="op">++</span><span class="va">live_</span><span class="op">;</span></span>
+<span id="cb12-48"><a href="#cb12-48" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> s<span class="op">-&gt;</span>storage<span class="op">;</span></span>
+<span id="cb12-49"><a href="#cb12-49" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb12-50"><a href="#cb12-50" aria-hidden="true" tabindex="-1"></a>    <span class="dt">void</span> deallocate<span class="op">(</span><span class="dt">void</span><span class="op">*</span> p<span class="op">)</span> <span class="kw">noexcept</span> <span class="op">{</span>             <span class="co">// O(1)：挂回链表头（后进先出，刚释放的格子还在缓存里）</span></span>
+<span id="cb12-51"><a href="#cb12-51" aria-hidden="true" tabindex="-1"></a>        Slot<span class="op">*</span> s <span class="op">=</span> <span class="kw">reinterpret_cast</span><span class="op">&lt;</span>Slot<span class="op">*&gt;(</span>p<span class="op">);</span></span>
+<span id="cb12-52"><a href="#cb12-52" aria-hidden="true" tabindex="-1"></a>        s<span class="op">-&gt;</span>next <span class="op">=</span> <span class="va">free_</span><span class="op">;</span></span>
+<span id="cb12-53"><a href="#cb12-53" aria-hidden="true" tabindex="-1"></a>        <span class="va">free_</span> <span class="op">=</span> s<span class="op">;</span></span>
+<span id="cb12-54"><a href="#cb12-54" aria-hidden="true" tabindex="-1"></a>        <span class="op">--</span><span class="va">live_</span><span class="op">;</span></span>
+<span id="cb12-55"><a href="#cb12-55" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb12-56"><a href="#cb12-56" aria-hidden="true" tabindex="-1"></a>    <span class="kw">template</span> <span class="op">&lt;</span><span class="kw">class</span><span class="op">...</span> Args<span class="op">&gt;</span></span>
+<span id="cb12-57"><a href="#cb12-57" aria-hidden="true" tabindex="-1"></a>    T<span class="op">*</span> create<span class="op">(</span>Args<span class="op">&amp;&amp;...</span> args<span class="op">)</span> <span class="op">{</span>                     <span class="co">// 分配 + 在这块内存上构造对象（placement new）</span></span>
+<span id="cb12-58"><a href="#cb12-58" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> <span class="kw">new</span> <span class="op">(</span>allocate<span class="op">())</span> T<span class="op">(</span><span class="bu">std::</span>forward<span class="op">&lt;</span>Args<span class="op">&gt;(</span>args<span class="op">)...);</span></span>
+<span id="cb12-59"><a href="#cb12-59" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb12-60"><a href="#cb12-60" aria-hidden="true" tabindex="-1"></a>    <span class="dt">void</span> destroy<span class="op">(</span>T<span class="op">*</span> p<span class="op">)</span> <span class="kw">noexcept</span> <span class="op">{</span>                   <span class="co">// 调用析构函数 + 归还格子</span></span>
+<span id="cb12-61"><a href="#cb12-61" aria-hidden="true" tabindex="-1"></a>        p<span class="op">-&gt;~</span>T<span class="op">();</span></span>
+<span id="cb12-62"><a href="#cb12-62" aria-hidden="true" tabindex="-1"></a>        deallocate<span class="op">(</span>p<span class="op">);</span></span>
+<span id="cb12-63"><a href="#cb12-63" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb12-64"><a href="#cb12-64" aria-hidden="true" tabindex="-1"></a>    <span class="dt">size_t</span> live<span class="op">()</span> <span class="at">const</span> <span class="op">{</span> <span class="cf">return</span> <span class="va">live_</span><span class="op">;</span> <span class="op">}</span></span>
+<span id="cb12-65"><a href="#cb12-65" aria-hidden="true" tabindex="-1"></a>    <span class="dt">size_t</span> capacity<span class="op">()</span> <span class="at">const</span> <span class="op">{</span> <span class="cf">return</span> <span class="va">chunks_</span><span class="op">.</span>size<span class="op">()</span> <span class="op">*</span> SlotsPerChunk<span class="op">;</span> <span class="op">}</span></span>
+<span id="cb12-66"><a href="#cb12-66" aria-hidden="true" tabindex="-1"></a>    <span class="co">// 给演示用：一个指针在第一块里是第几个格子</span></span>
+<span id="cb12-67"><a href="#cb12-67" aria-hidden="true" tabindex="-1"></a>    <span class="dt">long</span> slot_index<span class="op">(</span><span class="at">const</span> <span class="dt">void</span><span class="op">*</span> p<span class="op">)</span> <span class="at">const</span> <span class="op">{</span></span>
+<span id="cb12-68"><a href="#cb12-68" aria-hidden="true" tabindex="-1"></a>        <span class="at">const</span> Slot<span class="op">*</span> base <span class="op">=</span> <span class="va">chunks_</span><span class="op">.</span>empty<span class="op">()</span> <span class="op">?</span> <span class="kw">nullptr</span> <span class="op">:</span> <span class="va">chunks_</span><span class="op">.</span>front<span class="op">().</span>get<span class="op">();</span></span>
+<span id="cb12-69"><a href="#cb12-69" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> <span class="kw">static_cast</span><span class="op">&lt;</span><span class="dt">long</span><span class="op">&gt;(</span><span class="kw">reinterpret_cast</span><span class="op">&lt;</span><span class="at">const</span> Slot<span class="op">*&gt;(</span>p<span class="op">)</span> <span class="op">-</span> base<span class="op">);</span></span>
+<span id="cb12-70"><a href="#cb12-70" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb12-71"><a href="#cb12-71" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span>
+<span id="cb12-72"><a href="#cb12-72" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb12-73"><a href="#cb12-73" aria-hidden="true" tabindex="-1"></a><span class="kw">struct</span> Order <span class="op">{</span>                                       <span class="co">// 交易系统里典型的小对象</span></span>
+<span id="cb12-74"><a href="#cb12-74" aria-hidden="true" tabindex="-1"></a>    <span class="dt">uint64_t</span> id<span class="op">;</span></span>
+<span id="cb12-75"><a href="#cb12-75" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int64_t</span> price<span class="op">;</span></span>
+<span id="cb12-76"><a href="#cb12-76" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int32_t</span> qty<span class="op">;</span></span>
+<span id="cb12-77"><a href="#cb12-77" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int32_t</span> side<span class="op">;</span></span>
+<span id="cb12-78"><a href="#cb12-78" aria-hidden="true" tabindex="-1"></a>    <span class="dt">uint64_t</span> check<span class="op">;</span>                                  <span class="co">// 测试用：等于 id * 31</span></span>
+<span id="cb12-79"><a href="#cb12-79" aria-hidden="true" tabindex="-1"></a>    Order<span class="op">(</span><span class="dt">uint64_t</span> i<span class="op">,</span> <span class="dt">int64_t</span> p<span class="op">,</span> <span class="dt">int32_t</span> q<span class="op">,</span> <span class="dt">int32_t</span> s<span class="op">)</span> <span class="op">:</span> id<span class="op">(</span>i<span class="op">),</span> price<span class="op">(</span>p<span class="op">),</span> qty<span class="op">(</span>q<span class="op">),</span> side<span class="op">(</span>s<span class="op">),</span> check<span class="op">(</span>i <span class="op">*</span> <span class="dv">31</span><span class="op">)</span> <span class="op">{}</span></span>
+<span id="cb12-80"><a href="#cb12-80" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span>
+<span id="cb12-81"><a href="#cb12-81" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb12-82"><a href="#cb12-82" aria-hidden="true" tabindex="-1"></a><span class="dt">uint64_t</span> <span class="va">g_state</span><span class="op">;</span></span>
+<span id="cb12-83"><a href="#cb12-83" aria-hidden="true" tabindex="-1"></a><span class="dt">uint64_t</span> next_rand<span class="op">()</span> <span class="op">{</span>                               <span class="co">// splitmix64</span></span>
+<span id="cb12-84"><a href="#cb12-84" aria-hidden="true" tabindex="-1"></a>    <span class="dt">uint64_t</span> z <span class="op">=</span> <span class="op">(</span><span class="va">g_state</span> <span class="op">+=</span> <span class="bn">0x9E3779B97F4A7C15</span><span class="bu">ULL</span><span class="op">);</span></span>
+<span id="cb12-85"><a href="#cb12-85" aria-hidden="true" tabindex="-1"></a>    z <span class="op">=</span> <span class="op">(</span>z <span class="op">^</span> <span class="op">(</span>z <span class="op">&gt;&gt;</span> <span class="dv">30</span><span class="op">))</span> <span class="op">*</span> <span class="bn">0xBF58476D1CE4E5B9</span><span class="bu">ULL</span><span class="op">;</span></span>
+<span id="cb12-86"><a href="#cb12-86" aria-hidden="true" tabindex="-1"></a>    z <span class="op">=</span> <span class="op">(</span>z <span class="op">^</span> <span class="op">(</span>z <span class="op">&gt;&gt;</span> <span class="dv">27</span><span class="op">))</span> <span class="op">*</span> <span class="bn">0x94D049BB133111EB</span><span class="bu">ULL</span><span class="op">;</span></span>
+<span id="cb12-87"><a href="#cb12-87" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> z <span class="op">^</span> <span class="op">(</span>z <span class="op">&gt;&gt;</span> <span class="dv">31</span><span class="op">);</span></span>
+<span id="cb12-88"><a href="#cb12-88" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb12-89"><a href="#cb12-89" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb12-90"><a href="#cb12-90" aria-hidden="true" tabindex="-1"></a><span class="dt">void</span> demo<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb12-91"><a href="#cb12-91" aria-hidden="true" tabindex="-1"></a>    FixedPool<span class="op">&lt;</span>Order<span class="op">,</span> <span class="dv">8</span><span class="op">&gt;</span> pool<span class="op">;</span>                        <span class="co">// 每块 8 个格子，方便看</span></span>
+<span id="cb12-92"><a href="#cb12-92" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>printf<span class="op">(</span><span class="st">"sizeof(Order) = </span><span class="sc">%zu</span><span class="st"> 字节；每个格子也是这么大</span><span class="sc">\n</span><span class="st">"</span><span class="op">,</span> <span class="kw">sizeof</span><span class="op">(</span>Order<span class="op">));</span></span>
+<span id="cb12-93"><a href="#cb12-93" aria-hidden="true" tabindex="-1"></a>    Order<span class="op">*</span> a <span class="op">=</span> pool<span class="op">.</span>create<span class="op">(</span><span class="dv">1</span><span class="op">,</span> <span class="dv">100</span><span class="op">,</span> <span class="dv">5</span><span class="op">,</span> <span class="dv">1</span><span class="op">);</span></span>
+<span id="cb12-94"><a href="#cb12-94" aria-hidden="true" tabindex="-1"></a>    Order<span class="op">*</span> b <span class="op">=</span> pool<span class="op">.</span>create<span class="op">(</span><span class="dv">2</span><span class="op">,</span> <span class="dv">101</span><span class="op">,</span> <span class="dv">3</span><span class="op">,</span> <span class="op">-</span><span class="dv">1</span><span class="op">);</span></span>
+<span id="cb12-95"><a href="#cb12-95" aria-hidden="true" tabindex="-1"></a>    Order<span class="op">*</span> c <span class="op">=</span> pool<span class="op">.</span>create<span class="op">(</span><span class="dv">3</span><span class="op">,</span> <span class="dv">102</span><span class="op">,</span> <span class="dv">7</span><span class="op">,</span> <span class="dv">1</span><span class="op">);</span></span>
+<span id="cb12-96"><a href="#cb12-96" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>printf<span class="op">(</span><span class="st">"分配 a、b、c：格子 </span><span class="sc">%ld</span><span class="st">、</span><span class="sc">%ld</span><span class="st">、</span><span class="sc">%ld\n</span><span class="st">"</span><span class="op">,</span> pool<span class="op">.</span>slot_index<span class="op">(</span>a<span class="op">),</span> pool<span class="op">.</span>slot_index<span class="op">(</span>b<span class="op">),</span> pool<span class="op">.</span>slot_index<span class="op">(</span>c<span class="op">));</span></span>
+<span id="cb12-97"><a href="#cb12-97" aria-hidden="true" tabindex="-1"></a>    pool<span class="op">.</span>destroy<span class="op">(</span>b<span class="op">);</span></span>
+<span id="cb12-98"><a href="#cb12-98" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>printf<span class="op">(</span><span class="st">"释放 b：格子 </span><span class="sc">%ld</span><span class="st"> 回到空闲链表的头上</span><span class="sc">\n</span><span class="st">"</span><span class="op">,</span> pool<span class="op">.</span>slot_index<span class="op">(</span>b<span class="op">));</span></span>
+<span id="cb12-99"><a href="#cb12-99" aria-hidden="true" tabindex="-1"></a>    Order<span class="op">*</span> d <span class="op">=</span> pool<span class="op">.</span>create<span class="op">(</span><span class="dv">4</span><span class="op">,</span> <span class="dv">103</span><span class="op">,</span> <span class="dv">1</span><span class="op">,</span> <span class="dv">1</span><span class="op">);</span></span>
+<span id="cb12-100"><a href="#cb12-100" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>printf<span class="op">(</span><span class="st">"再分配 d：拿到格子 </span><span class="sc">%ld</span><span class="st">（就是 b 刚还回来的那个）</span><span class="sc">\n</span><span class="st">"</span><span class="op">,</span> pool<span class="op">.</span>slot_index<span class="op">(</span>d<span class="op">));</span></span>
+<span id="cb12-101"><a href="#cb12-101" aria-hidden="true" tabindex="-1"></a>    pool<span class="op">.</span>destroy<span class="op">(</span>a<span class="op">);</span></span>
+<span id="cb12-102"><a href="#cb12-102" aria-hidden="true" tabindex="-1"></a>    pool<span class="op">.</span>destroy<span class="op">(</span>c<span class="op">);</span></span>
+<span id="cb12-103"><a href="#cb12-103" aria-hidden="true" tabindex="-1"></a>    Order<span class="op">*</span> e <span class="op">=</span> pool<span class="op">.</span>create<span class="op">(</span><span class="dv">5</span><span class="op">,</span> <span class="dv">104</span><span class="op">,</span> <span class="dv">2</span><span class="op">,</span> <span class="op">-</span><span class="dv">1</span><span class="op">);</span></span>
+<span id="cb12-104"><a href="#cb12-104" aria-hidden="true" tabindex="-1"></a>    Order<span class="op">*</span> f <span class="op">=</span> pool<span class="op">.</span>create<span class="op">(</span><span class="dv">6</span><span class="op">,</span> <span class="dv">105</span><span class="op">,</span> <span class="dv">2</span><span class="op">,</span> <span class="op">-</span><span class="dv">1</span><span class="op">);</span></span>
+<span id="cb12-105"><a href="#cb12-105" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>printf<span class="op">(</span><span class="st">"释放 a、c 后再分配 e、f：格子 </span><span class="sc">%ld</span><span class="st">、</span><span class="sc">%ld</span><span class="st">（后进先出：先拿到最后还的 c）</span><span class="sc">\n</span><span class="st">"</span><span class="op">,</span> pool<span class="op">.</span>slot_index<span class="op">(</span>e<span class="op">),</span> pool<span class="op">.</span>slot_index<span class="op">(</span>f<span class="op">));</span></span>
+<span id="cb12-106"><a href="#cb12-106" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>printf<span class="op">(</span><span class="st">"活着 </span><span class="sc">%zu</span><span class="st"> 个，容量 </span><span class="sc">%zu</span><span class="st"> 个</span><span class="sc">\n</span><span class="st">"</span><span class="op">,</span> pool<span class="op">.</span>live<span class="op">(),</span> pool<span class="op">.</span>capacity<span class="op">());</span></span>
+<span id="cb12-107"><a href="#cb12-107" aria-hidden="true" tabindex="-1"></a>    pool<span class="op">.</span>destroy<span class="op">(</span>d<span class="op">);</span> pool<span class="op">.</span>destroy<span class="op">(</span>e<span class="op">);</span> pool<span class="op">.</span>destroy<span class="op">(</span>f<span class="op">);</span></span>
+<span id="cb12-108"><a href="#cb12-108" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb12-109"><a href="#cb12-109" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb12-110"><a href="#cb12-110" aria-hidden="true" tabindex="-1"></a><span class="dt">void</span> stress<span class="op">(</span><span class="dt">long</span> n<span class="op">,</span> <span class="dt">uint64_t</span> seed<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb12-111"><a href="#cb12-111" aria-hidden="true" tabindex="-1"></a>    <span class="va">g_state</span> <span class="op">=</span> seed<span class="op">;</span></span>
+<span id="cb12-112"><a href="#cb12-112" aria-hidden="true" tabindex="-1"></a>    FixedPool<span class="op">&lt;</span>Order<span class="op">&gt;</span> pool<span class="op">;</span></span>
+<span id="cb12-113"><a href="#cb12-113" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>vector<span class="op">&lt;</span>Order<span class="op">*&gt;</span> alive<span class="op">;</span></span>
+<span id="cb12-114"><a href="#cb12-114" aria-hidden="true" tabindex="-1"></a>    <span class="dt">uint64_t</span> next_id <span class="op">=</span> <span class="dv">1</span><span class="op">;</span></span>
+<span id="cb12-115"><a href="#cb12-115" aria-hidden="true" tabindex="-1"></a>    <span class="dt">long</span> bad <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb12-116"><a href="#cb12-116" aria-hidden="true" tabindex="-1"></a>    <span class="dt">size_t</span> peak <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb12-117"><a href="#cb12-117" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">long</span> k <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> k <span class="op">&lt;</span> n<span class="op">;</span> <span class="op">++</span>k<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb12-118"><a href="#cb12-118" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>alive<span class="op">.</span>empty<span class="op">()</span> <span class="op">||</span> next_rand<span class="op">()</span> <span class="op">%</span> <span class="dv">100</span> <span class="op">&lt;</span> <span class="dv">55</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb12-119"><a href="#cb12-119" aria-hidden="true" tabindex="-1"></a>            alive<span class="op">.</span>push_back<span class="op">(</span>pool<span class="op">.</span>create<span class="op">(</span>next_id<span class="op">,</span> <span class="dv">100</span><span class="op">,</span> <span class="dv">1</span><span class="op">,</span> <span class="dv">1</span><span class="op">));</span></span>
+<span id="cb12-120"><a href="#cb12-120" aria-hidden="true" tabindex="-1"></a>            <span class="op">++</span>next_id<span class="op">;</span></span>
+<span id="cb12-121"><a href="#cb12-121" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span> <span class="cf">else</span> <span class="op">{</span></span>
+<span id="cb12-122"><a href="#cb12-122" aria-hidden="true" tabindex="-1"></a>            <span class="at">const</span> <span class="dt">size_t</span> j <span class="op">=</span> next_rand<span class="op">()</span> <span class="op">%</span> alive<span class="op">.</span>size<span class="op">();</span></span>
+<span id="cb12-123"><a href="#cb12-123" aria-hidden="true" tabindex="-1"></a>            Order<span class="op">*</span> o <span class="op">=</span> alive<span class="op">[</span>j<span class="op">];</span></span>
+<span id="cb12-124"><a href="#cb12-124" aria-hidden="true" tabindex="-1"></a>            <span class="cf">if</span> <span class="op">(</span>o<span class="op">-&gt;</span>check <span class="op">!=</span> o<span class="op">-&gt;</span>id <span class="op">*</span> <span class="dv">31</span><span class="op">)</span> <span class="op">++</span>bad<span class="op">;</span>       <span class="co">// 如果两个对象共用了一个格子，这里会被改坏</span></span>
+<span id="cb12-125"><a href="#cb12-125" aria-hidden="true" tabindex="-1"></a>            pool<span class="op">.</span>destroy<span class="op">(</span>o<span class="op">);</span></span>
+<span id="cb12-126"><a href="#cb12-126" aria-hidden="true" tabindex="-1"></a>            alive<span class="op">[</span>j<span class="op">]</span> <span class="op">=</span> alive<span class="op">.</span>back<span class="op">();</span></span>
+<span id="cb12-127"><a href="#cb12-127" aria-hidden="true" tabindex="-1"></a>            alive<span class="op">.</span>pop_back<span class="op">();</span></span>
+<span id="cb12-128"><a href="#cb12-128" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb12-129"><a href="#cb12-129" aria-hidden="true" tabindex="-1"></a>        peak <span class="op">=</span> <span class="bu">std::</span>max<span class="op">(</span>peak<span class="op">,</span> alive<span class="op">.</span>size<span class="op">());</span></span>
+<span id="cb12-130"><a href="#cb12-130" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb12-131"><a href="#cb12-131" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span>Order<span class="op">*</span> o <span class="op">:</span> alive<span class="op">)</span> <span class="op">{</span> <span class="cf">if</span> <span class="op">(</span>o<span class="op">-&gt;</span>check <span class="op">!=</span> o<span class="op">-&gt;</span>id <span class="op">*</span> <span class="dv">31</span><span class="op">)</span> <span class="op">++</span>bad<span class="op">;</span> pool<span class="op">.</span>destroy<span class="op">(</span>o<span class="op">);</span> <span class="op">}</span></span>
+<span id="cb12-132"><a href="#cb12-132" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>printf<span class="op">(</span><span class="st">"stress ops </span><span class="sc">%ld</span><span class="st"> peak_live </span><span class="sc">%zu</span><span class="st"> capacity </span><span class="sc">%zu</span><span class="st"> corrupted </span><span class="sc">%ld</span><span class="st"> live_after </span><span class="sc">%zu\n</span><span class="st">"</span><span class="op">,</span> n<span class="op">,</span> peak<span class="op">,</span> pool<span class="op">.</span>capacity<span class="op">(),</span> bad<span class="op">,</span> pool<span class="op">.</span>live<span class="op">());</span></span>
+<span id="cb12-133"><a href="#cb12-133" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb12-134"><a href="#cb12-134" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb12-135"><a href="#cb12-135" aria-hidden="true" tabindex="-1"></a><span class="kw">template</span> <span class="op">&lt;</span><span class="kw">class</span> Alloc<span class="op">,</span> <span class="kw">class</span> Free<span class="op">&gt;</span></span>
+<span id="cb12-136"><a href="#cb12-136" aria-hidden="true" tabindex="-1"></a><span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;</span> run_bench<span class="op">(</span><span class="dt">long</span> n<span class="op">,</span> <span class="dt">size_t</span> live<span class="op">,</span> Alloc alloc<span class="op">,</span> Free release<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb12-137"><a href="#cb12-137" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>vector<span class="op">&lt;</span>Order<span class="op">*&gt;</span> ring<span class="op">(</span>live<span class="op">);</span></span>
+<span id="cb12-138"><a href="#cb12-138" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> live<span class="op">;</span> <span class="op">++</span>i<span class="op">)</span> ring<span class="op">[</span>i<span class="op">]</span> <span class="op">=</span> alloc<span class="op">(</span>i<span class="op">);</span></span>
+<span id="cb12-139"><a href="#cb12-139" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;</span> lat<span class="op">(</span><span class="kw">static_cast</span><span class="op">&lt;</span><span class="dt">size_t</span><span class="op">&gt;(</span>n<span class="op">));</span></span>
+<span id="cb12-140"><a href="#cb12-140" aria-hidden="true" tabindex="-1"></a>    <span class="va">g_state</span> <span class="op">=</span> <span class="dv">7</span><span class="op">;</span></span>
+<span id="cb12-141"><a href="#cb12-141" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">long</span> k <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> k <span class="op">&lt;</span> n<span class="op">;</span> <span class="op">++</span>k<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb12-142"><a href="#cb12-142" aria-hidden="true" tabindex="-1"></a>        <span class="at">const</span> <span class="dt">size_t</span> j <span class="op">=</span> next_rand<span class="op">()</span> <span class="op">%</span> live<span class="op">;</span>         <span class="co">// 随机释放一个、再分配一个（订单随机地被撤、被新的取代）</span></span>
+<span id="cb12-143"><a href="#cb12-143" aria-hidden="true" tabindex="-1"></a>        <span class="at">const</span> <span class="kw">auto</span> t0 <span class="op">=</span> <span class="bu">std::</span>chrono::steady_clock::now<span class="op">();</span></span>
+<span id="cb12-144"><a href="#cb12-144" aria-hidden="true" tabindex="-1"></a>        release<span class="op">(</span>ring<span class="op">[</span>j<span class="op">]);</span></span>
+<span id="cb12-145"><a href="#cb12-145" aria-hidden="true" tabindex="-1"></a>        ring<span class="op">[</span>j<span class="op">]</span> <span class="op">=</span> alloc<span class="op">(</span><span class="kw">static_cast</span><span class="op">&lt;</span><span class="dt">size_t</span><span class="op">&gt;(</span>k<span class="op">));</span></span>
+<span id="cb12-146"><a href="#cb12-146" aria-hidden="true" tabindex="-1"></a>        lat<span class="op">[</span><span class="kw">static_cast</span><span class="op">&lt;</span><span class="dt">size_t</span><span class="op">&gt;(</span>k<span class="op">)]</span> <span class="op">=</span> <span class="bu">std::</span>chrono::duration<span class="op">&lt;</span><span class="dt">double</span><span class="op">,</span> <span class="bu">std::</span>nano<span class="op">&gt;(</span><span class="bu">std::</span>chrono::steady_clock::now<span class="op">()</span> <span class="op">-</span> t0<span class="op">).</span>count<span class="op">();</span></span>
+<span id="cb12-147"><a href="#cb12-147" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb12-148"><a href="#cb12-148" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span>Order<span class="op">*</span> o <span class="op">:</span> ring<span class="op">)</span> release<span class="op">(</span>o<span class="op">);</span></span>
+<span id="cb12-149"><a href="#cb12-149" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>sort<span class="op">(</span>lat<span class="op">.</span>begin<span class="op">(),</span> lat<span class="op">.</span>end<span class="op">());</span></span>
+<span id="cb12-150"><a href="#cb12-150" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> lat<span class="op">;</span></span>
+<span id="cb12-151"><a href="#cb12-151" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb12-152"><a href="#cb12-152" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb12-153"><a href="#cb12-153" aria-hidden="true" tabindex="-1"></a><span class="dt">void</span> bench<span class="op">(</span><span class="dt">long</span> n<span class="op">,</span> <span class="dt">size_t</span> live<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb12-154"><a href="#cb12-154" aria-hidden="true" tabindex="-1"></a>    <span class="op">{</span>                                                <span class="co">// 先量一下计时本身要多久（两次读时钟之间什么也不做）</span></span>
+<span id="cb12-155"><a href="#cb12-155" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;</span> e<span class="op">(</span><span class="kw">static_cast</span><span class="op">&lt;</span><span class="dt">size_t</span><span class="op">&gt;(</span>n<span class="op">));</span></span>
+<span id="cb12-156"><a href="#cb12-156" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="kw">auto</span><span class="op">&amp;</span> v <span class="op">:</span> e<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb12-157"><a href="#cb12-157" aria-hidden="true" tabindex="-1"></a>            <span class="at">const</span> <span class="kw">auto</span> t0 <span class="op">=</span> <span class="bu">std::</span>chrono::steady_clock::now<span class="op">();</span></span>
+<span id="cb12-158"><a href="#cb12-158" aria-hidden="true" tabindex="-1"></a>            v <span class="op">=</span> <span class="bu">std::</span>chrono::duration<span class="op">&lt;</span><span class="dt">double</span><span class="op">,</span> <span class="bu">std::</span>nano<span class="op">&gt;(</span><span class="bu">std::</span>chrono::steady_clock::now<span class="op">()</span> <span class="op">-</span> t0<span class="op">).</span>count<span class="op">();</span></span>
+<span id="cb12-159"><a href="#cb12-159" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb12-160"><a href="#cb12-160" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>sort<span class="op">(</span>e<span class="op">.</span>begin<span class="op">(),</span> e<span class="op">.</span>end<span class="op">());</span></span>
+<span id="cb12-161"><a href="#cb12-161" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>printf<span class="op">(</span><span class="st">"bench clock_overhead p50 </span><span class="sc">%.0f\n</span><span class="st">"</span><span class="op">,</span> e<span class="op">[</span>e<span class="op">.</span>size<span class="op">()</span> <span class="op">/</span> <span class="dv">2</span><span class="op">]);</span></span>
+<span id="cb12-162"><a href="#cb12-162" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb12-163"><a href="#cb12-163" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> report <span class="op">=</span> <span class="op">[](</span><span class="at">const</span> <span class="dt">char</span><span class="op">*</span> name<span class="op">,</span> <span class="at">const</span> <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;&amp;</span> s<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb12-164"><a href="#cb12-164" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> q <span class="op">=</span> <span class="op">[&amp;</span>s<span class="op">](</span><span class="dt">double</span> p<span class="op">)</span> <span class="op">{</span> <span class="cf">return</span> s<span class="op">[</span><span class="kw">static_cast</span><span class="op">&lt;</span><span class="dt">size_t</span><span class="op">&gt;(</span>p <span class="op">*</span> <span class="kw">static_cast</span><span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;(</span>s<span class="op">.</span>size<span class="op">()</span> <span class="op">-</span> <span class="dv">1</span><span class="op">))];</span> <span class="op">};</span></span>
+<span id="cb12-165"><a href="#cb12-165" aria-hidden="true" tabindex="-1"></a>        <span class="dt">double</span> mean <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb12-166"><a href="#cb12-166" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="dt">double</span> v <span class="op">:</span> s<span class="op">)</span> mean <span class="op">+=</span> v<span class="op">;</span></span>
+<span id="cb12-167"><a href="#cb12-167" aria-hidden="true" tabindex="-1"></a>        mean <span class="op">/=</span> <span class="kw">static_cast</span><span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;(</span>s<span class="op">.</span>size<span class="op">());</span></span>
+<span id="cb12-168"><a href="#cb12-168" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>printf<span class="op">(</span><span class="st">"bench </span><span class="sc">%s</span><span class="st"> mean </span><span class="sc">%.1f</span><span class="st"> p50 </span><span class="sc">%.0f</span><span class="st"> p99 </span><span class="sc">%.0f</span><span class="st"> p999 </span><span class="sc">%.0f</span><span class="st"> max </span><span class="sc">%.0f\n</span><span class="st">"</span><span class="op">,</span> name<span class="op">,</span> mean<span class="op">,</span> q<span class="op">(</span><span class="fl">0.5</span><span class="op">),</span> q<span class="op">(</span><span class="fl">0.99</span><span class="op">),</span> q<span class="op">(</span><span class="fl">0.999</span><span class="op">),</span> s<span class="op">.</span>back<span class="op">());</span></span>
+<span id="cb12-169"><a href="#cb12-169" aria-hidden="true" tabindex="-1"></a>    <span class="op">};</span></span>
+<span id="cb12-170"><a href="#cb12-170" aria-hidden="true" tabindex="-1"></a>    report<span class="op">(</span><span class="st">"new_delete"</span><span class="op">,</span> run_bench<span class="op">(</span>n<span class="op">,</span> live<span class="op">,</span> <span class="op">[](</span><span class="dt">size_t</span> i<span class="op">)</span> <span class="op">{</span> <span class="cf">return</span> <span class="kw">new</span> Order<span class="op">(</span>i<span class="op">,</span> <span class="dv">100</span><span class="op">,</span> <span class="dv">1</span><span class="op">,</span> <span class="dv">1</span><span class="op">);</span> <span class="op">},</span> <span class="op">[](</span>Order<span class="op">*</span> o<span class="op">)</span> <span class="op">{</span> <span class="kw">delete</span> o<span class="op">;</span> <span class="op">}));</span></span>
+<span id="cb12-171"><a href="#cb12-171" aria-hidden="true" tabindex="-1"></a>    FixedPool<span class="op">&lt;</span>Order<span class="op">&gt;</span> pool<span class="op">;</span></span>
+<span id="cb12-172"><a href="#cb12-172" aria-hidden="true" tabindex="-1"></a>    report<span class="op">(</span><span class="st">"pool"</span><span class="op">,</span> run_bench<span class="op">(</span>n<span class="op">,</span> live<span class="op">,</span> <span class="op">[&amp;</span>pool<span class="op">](</span><span class="dt">size_t</span> i<span class="op">)</span> <span class="op">{</span> <span class="cf">return</span> pool<span class="op">.</span>create<span class="op">(</span>i<span class="op">,</span> <span class="dv">100</span><span class="op">,</span> <span class="dv">1</span><span class="op">,</span> <span class="dv">1</span><span class="op">);</span> <span class="op">},</span> <span class="op">[&amp;</span>pool<span class="op">](</span>Order<span class="op">*</span> o<span class="op">)</span> <span class="op">{</span> pool<span class="op">.</span>destroy<span class="op">(</span>o<span class="op">);</span> <span class="op">}));</span></span>
+<span id="cb12-173"><a href="#cb12-173" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb12-174"><a href="#cb12-174" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb12-175"><a href="#cb12-175" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> main<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb12-176"><a href="#cb12-176" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>string mode<span class="op">;</span></span>
+<span id="cb12-177"><a href="#cb12-177" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>cin <span class="op">&gt;&gt;</span> mode<span class="op">;</span></span>
+<span id="cb12-178"><a href="#cb12-178" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>mode <span class="op">==</span> <span class="st">"demo"</span><span class="op">)</span> demo<span class="op">();</span></span>
+<span id="cb12-179"><a href="#cb12-179" aria-hidden="true" tabindex="-1"></a>    <span class="cf">else</span> <span class="cf">if</span> <span class="op">(</span>mode <span class="op">==</span> <span class="st">"stress"</span><span class="op">)</span> <span class="op">{</span> <span class="dt">long</span> n<span class="op">;</span> <span class="dt">uint64_t</span> s<span class="op">;</span> <span class="bu">std::</span>cin <span class="op">&gt;&gt;</span> n <span class="op">&gt;&gt;</span> s<span class="op">;</span> stress<span class="op">(</span>n<span class="op">,</span> s<span class="op">);</span> <span class="op">}</span></span>
+<span id="cb12-180"><a href="#cb12-180" aria-hidden="true" tabindex="-1"></a>    <span class="cf">else</span> <span class="cf">if</span> <span class="op">(</span>mode <span class="op">==</span> <span class="st">"bench"</span><span class="op">)</span> <span class="op">{</span> <span class="dt">long</span> n<span class="op">;</span> <span class="dt">size_t</span> live<span class="op">;</span> <span class="bu">std::</span>cin <span class="op">&gt;&gt;</span> n <span class="op">&gt;&gt;</span> live<span class="op">;</span> bench<span class="op">(</span>n<span class="op">,</span> live<span class="op">);</span> <span class="op">}</span></span>
+<span id="cb12-181"><a href="#cb12-181" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb12-182"><a href="#cb12-182" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</div>
+<div id="d8cd184a" class="cell" data-execution_count="9">
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb13"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="st">"$ echo 'bench 1000000 100000' | ./pool"</span>)</span>
+<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(BENCH)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="cell-output cell-output-stdout">
+<pre><code>$ echo 'bench 1000000 100000' | ./pool
+bench clock_overhead p50 29
+bench new_delete mean 84.7 p50 80 p99 163 p999 340 max 32607
+bench pool mean 46.7 p50 40 p99 77 p999 144 max 68266
+</code></pre>
+</div>
+</div>
+</section>
+<section id="考场上最简洁的写法" class="level2">
+<h2 class="anchored" data-anchor-id="考场上最简洁的写法">10 考场上最简洁的写法</h2>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb15"><pre class="sourceCode cpp code-with-copy"><code class="sourceCode cpp"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a><span class="kw">template</span> <span class="op">&lt;</span><span class="kw">class</span> T<span class="op">,</span> <span class="dt">size_t</span> N <span class="op">=</span> <span class="dv">4096</span><span class="op">&gt;</span></span>
+<span id="cb15-2"><a href="#cb15-2" aria-hidden="true" tabindex="-1"></a><span class="kw">class</span> Pool <span class="op">{</span></span>
+<span id="cb15-3"><a href="#cb15-3" aria-hidden="true" tabindex="-1"></a>    <span class="kw">union</span> Slot <span class="op">{</span> Slot<span class="op">*</span> next<span class="op">;</span> <span class="kw">alignas</span><span class="op">(</span>T<span class="op">)</span> <span class="dt">unsigned</span> <span class="dt">char</span> buf<span class="op">[</span><span class="kw">sizeof</span><span class="op">(</span>T<span class="op">)];</span> <span class="op">};</span></span>
+<span id="cb15-4"><a href="#cb15-4" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="bu">std::</span>unique_ptr<span class="op">&lt;</span>Slot<span class="op">[]&gt;&gt;</span> chunks<span class="op">;</span></span>
+<span id="cb15-5"><a href="#cb15-5" aria-hidden="true" tabindex="-1"></a>    Slot<span class="op">*</span> head <span class="op">=</span> <span class="kw">nullptr</span><span class="op">;</span></span>
+<span id="cb15-6"><a href="#cb15-6" aria-hidden="true" tabindex="-1"></a>    <span class="dt">void</span> grow<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb15-7"><a href="#cb15-7" aria-hidden="true" tabindex="-1"></a>        chunks<span class="op">.</span>emplace_back<span class="op">(</span><span class="kw">new</span> Slot<span class="op">[</span>N<span class="op">]);</span></span>
+<span id="cb15-8"><a href="#cb15-8" aria-hidden="true" tabindex="-1"></a>        Slot<span class="op">*</span> c <span class="op">=</span> chunks<span class="op">.</span>back<span class="op">().</span>get<span class="op">();</span></span>
+<span id="cb15-9"><a href="#cb15-9" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">+</span> <span class="dv">1</span> <span class="op">&lt;</span> N<span class="op">;</span> <span class="op">++</span>i<span class="op">)</span> c<span class="op">[</span>i<span class="op">].</span>next <span class="op">=</span> <span class="op">&amp;</span>c<span class="op">[</span>i <span class="op">+</span> <span class="dv">1</span><span class="op">];</span></span>
+<span id="cb15-10"><a href="#cb15-10" aria-hidden="true" tabindex="-1"></a>        c<span class="op">[</span>N <span class="op">-</span> <span class="dv">1</span><span class="op">].</span>next <span class="op">=</span> head<span class="op">;</span> head <span class="op">=</span> c<span class="op">;</span></span>
+<span id="cb15-11"><a href="#cb15-11" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb15-12"><a href="#cb15-12" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span><span class="op">:</span></span>
+<span id="cb15-13"><a href="#cb15-13" aria-hidden="true" tabindex="-1"></a>    <span class="kw">template</span> <span class="op">&lt;</span><span class="kw">class</span><span class="op">...</span> A<span class="op">&gt;</span> T<span class="op">*</span> create<span class="op">(</span>A<span class="op">&amp;&amp;...</span> a<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb15-14"><a href="#cb15-14" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(!</span>head<span class="op">)</span> grow<span class="op">();</span></span>
+<span id="cb15-15"><a href="#cb15-15" aria-hidden="true" tabindex="-1"></a>        Slot<span class="op">*</span> s <span class="op">=</span> head<span class="op">;</span> head <span class="op">=</span> s<span class="op">-&gt;</span>next<span class="op">;</span></span>
+<span id="cb15-16"><a href="#cb15-16" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> <span class="kw">new</span> <span class="op">(</span>s<span class="op">-&gt;</span>buf<span class="op">)</span> T<span class="op">(</span><span class="bu">std::</span>forward<span class="op">&lt;</span>A<span class="op">&gt;(</span>a<span class="op">)...);</span>       <span class="co">// placement new</span></span>
+<span id="cb15-17"><a href="#cb15-17" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb15-18"><a href="#cb15-18" aria-hidden="true" tabindex="-1"></a>    <span class="dt">void</span> destroy<span class="op">(</span>T<span class="op">*</span> p<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb15-19"><a href="#cb15-19" aria-hidden="true" tabindex="-1"></a>        p<span class="op">-&gt;~</span>T<span class="op">();</span></span>
+<span id="cb15-20"><a href="#cb15-20" aria-hidden="true" tabindex="-1"></a>        Slot<span class="op">*</span> s <span class="op">=</span> <span class="kw">reinterpret_cast</span><span class="op">&lt;</span>Slot<span class="op">*&gt;(</span>p<span class="op">);</span> s<span class="op">-&gt;</span>next <span class="op">=</span> head<span class="op">;</span> head <span class="op">=</span> s<span class="op">;</span></span>
+<span id="cb15-21"><a href="#cb15-21" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb15-22"><a href="#cb15-22" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+<p>口头一句话：一次要一大块切成等大的格子，空格子用存在格子里的指针串成链表，分配取头、释放挂回头，<span class="math inline">O(1)</span>、零额外内存，用 placement new 构造、显式调用析构；多线程用每线程一个池或无锁链表。</p>
+</section>
+<section id="追问" class="level2">
+<h2 class="anchored" data-anchor-id="追问">11 追问</h2>
+<ul>
+<li><strong>大小不一样的对象怎么办？</strong>按大小分档（8、16、32、64……字节），每档一个固定大小的池子，请求按大小进最近的一档。这就是 slab 分配器、tcmalloc、jemalloc 的基本思想。</li>
+<li><strong>C++17 有现成的吗？</strong><code>&lt;memory_resource&gt;</code>（第 81 题）：<code>std::pmr::unsynchronized_pool_resource</code>（单线程、按大小分档的池）、<code>synchronized_pool_resource</code>（线程安全）、<code>monotonic_buffer_resource</code>（只分配不释放，最后整体丢弃，最快）。容器可以直接用：<code>std::pmr::vector&lt;Order&gt; v(&amp;pool);</code>。</li>
+<li><strong>内存要不要还给操作系统？</strong>交易系统通常不还：池子的大小按峰值准备，一直保留到进程结束。需要还的话，可以统计每块的使用数，整块全空时还掉。</li>
+<li><strong>为什么不直接 <code>vector&lt;T&gt;</code> 加一个空闲下标的栈？</strong>可以，这就是“用编号的池子”。但 <code>vector</code> 扩容会移动所有对象、使指针失效；按块分配就没有这个问题。</li>
+<li><strong>怎么发现重复释放、释放后使用？</strong>调试模式记录每个格子的状态；释放时把内容填成 <code>0xDEADBEEF</code> 之类的值（使用了就容易发现）；用 AddressSanitizer 的手动标记接口（<code>ASAN_POISON_MEMORY_REGION</code>）。</li>
+<li><strong>对象有很高的对齐要求（比如按 64 字节对齐防止伪共享）？</strong>格子按 <code>alignof(T)</code> 对齐；块用 <code>aligned_alloc</code> 或 C++17 的对齐 <code>new</code> 来申请。</li>
+</ul>
+</section>
+<section id="面试时一分钟" class="level2">
+<h2 class="anchored" data-anchor-id="面试时一分钟">12 面试时一分钟</h2>
+<div class="oneliner">
+<p>因为所有元素一样大，任何一个空格子都能给任何请求用，所以不需要通用分配器的搜索和合并。我会在启动时一次向系统要一大块内存，切成同样大小的格子，格子大小取对象大小和指针大小的较大值，并按对象的对齐要求对齐。空格子用一个空闲链表串起来，链表的“下一个”指针就存在空格子自己身上，用 union 实现，所以没有额外内存。分配就是取链表头、头往后移，释放就是把格子挂回链表头，都是 O(1)；后进先出还有个好处是刚释放的格子在 CPU 缓存里。拿到的是原始内存，用 placement new 构造对象，释放前显式调用析构函数。不够用时再要一整块接到链表上，均摊 O(1)。多线程的话，最简单是每个线程一个池子，跨线程释放的对象通过归还队列还给原来的池子；共享池可以加锁，或者用 CAS 实现无锁的空闲链表，那要用版本号防 ABA。调试模式里记录每个格子的状态来抓重复释放。在交易系统里，订单、行情消息这些小对象都用内存池，启动时预分配并预先触发缺页，交易时热路径上不调用 malloc，延迟又低又稳定。</p>
+</div>
+<p><strong>English version:</strong> “Because every element has the same size, any free slot can serve any request, so none of a general allocator’s searching and coalescing is needed. At startup I grab one large block from the system and cut it into equal slots, each the larger of the object size and a pointer, aligned to the object’s alignment. Free slots form a singly linked free list whose next pointers live inside the free slots themselves via a union, so there’s no extra memory. Allocation pops the head and deallocation pushes the slot back on the head — both O(1) — and LIFO reuse means the slot just freed is still hot in cache. The pool hands out raw memory, so I construct with placement new and call the destructor explicitly before returning the slot. When it runs out I add another block to the list, amortized O(1). With multiple threads the simplest design is a pool per thread, with cross-thread frees sent back through a return queue; a shared pool can take a lock or use a CAS-based lock-free free list, which needs a version tag against ABA. A debug mode tracks slot state to catch double frees. In a trading system, orders and market-data messages come from pools that are preallocated and pre-faulted at startup, so the hot path never calls malloc and latency stays low and predictable.”</p>
+</section>
+<section id="参考资料" class="level2">
+<h2 class="anchored" data-anchor-id="参考资料">参考资料</h2>
+<ul>
+<li>J. Bonwick (1994), <em>The Slab Allocator: An Object-Caching Kernel Memory Allocator</em>, USENIX Summer 1994（按大小分档的对象缓存、空闲链表、调试功能）. <a href="https://www.usenix.org/conference/usenix-summer-1994-technical-conference/slab-allocator-object-caching-kernel" class="uri">https://www.usenix.org/conference/usenix-summer-1994-technical-conference/slab-allocator-object-caching-kernel</a></li>
+<li>glibc wiki, <em>Malloc Internals</em>（通用分配器的分档、线程缓存、向系统要内存的方式）. <a href="https://sourceware.org/glibc/wiki/MallocInternals" class="uri">https://sourceware.org/glibc/wiki/MallocInternals</a></li>
+<li>cppreference, <em>std::pmr::unsynchronized_pool_resource</em>（C++17 标准库里的池分配器）. <a href="https://en.cppreference.com/w/cpp/memory/unsynchronized_pool_resource" class="uri">https://en.cppreference.com/w/cpp/memory/unsynchronized_pool_resource</a></li>
+<li>cppreference, <em>new expression</em>（placement new）. <a href="https://en.cppreference.com/w/cpp/language/new" class="uri">https://en.cppreference.com/w/cpp/language/new</a></li>
+<li>Wikipedia, <em>Memory pool</em>. <a href="https://en.wikipedia.org/wiki/Memory_pool" class="uri">https://en.wikipedia.org/wiki/Memory_pool</a></li>
+<li>相关的题：第 63 题（C++ 和 Python）、第 64 题（智能指针）、第 66 题（订单队列）、第 68 题（无锁数据结构）、第 81 题（C++17）。</li>
+</ul>
+
+
+</section>
+
+</main> <!-- /main -->
+<script>
+/* 访问提醒：有人打开本站页面时，通过 Bark 推送到手机。
+   - 只在 bj1307.github.io 上运行（本地预览不推送）。
+   - 自己的设备打开一次任意页面并在网址后加 ?notrack ，这台设备以后不再推送；加 ?track 恢复。
+   - 同一次浏览里刷新同一页不重复推送；爬虫和自动化浏览器不推送。
+   - 大致位置和网络来自公开的 IP 查询服务（ipapi.co，失败时用 ipwho.is）。 */
+(function () {
+  try {
+    var host = location.hostname;
+    if (!/\.github\.io$/.test(host)) return;
+    var ls = window.localStorage, ss = window.sessionStorage;
+    var q = location.search;
+    if (/[?&]notrack\b/.test(q)) { ls.setItem("nt_off", "1"); return; }
+    if (/[?&]track\b/.test(q)) { ls.removeItem("nt_off"); }
+    if (ls.getItem("nt_off") === "1") return;
+    var ua = navigator.userAgent || "";
+    if (navigator.webdriver || /bot|crawl|spider|slurp|headless|lighthouse|preview|facebookexternalhit|inspectiontool|python|curl|wget/i.test(ua)) return;
+    var seenKey = "nt_seen:" + location.pathname;
+    if (ss.getItem(seenKey)) return;
+    ss.setItem(seenKey, "1");
+
+    var K = ["aAEyh9RT", "KBCptRz", "is2gDf3"].join("");          // Bark 设备 key
+
+    // 访客编号、第几次来、这次看到第几页
+    var vid = ls.getItem("nt_vid");
+    if (!vid) { vid = Math.random().toString(16).slice(2, 6); ls.setItem("nt_vid", vid); }
+    if (!ss.getItem("nt_session")) {
+      ss.setItem("nt_session", "1");
+      ls.setItem("nt_visits", String(Number(ls.getItem("nt_visits") || 0) + 1));
+    }
+    var visits = ls.getItem("nt_visits") || "1";
+    var pages = Number(ss.getItem("nt_pages") || 0) + 1;
+    ss.setItem("nt_pages", String(pages));
+
+    // 设备、系统、浏览器
+    var os = /iPhone/.test(ua) ? "iPhone" : /iPad/.test(ua) ? "iPad" : /Android/.test(ua) ? "Android" :
+             /Mac OS X/.test(ua) ? "Mac" : /Windows/.test(ua) ? "Windows" : /CrOS/.test(ua) ? "ChromeOS" : /Linux/.test(ua) ? "Linux" : "其他系统";
+    var br = /MicroMessenger/.test(ua) ? "微信" : /LinkedInApp/.test(ua) ? "LinkedIn App" : /Edg\//.test(ua) ? "Edge" :
+             /OPR\//.test(ua) ? "Opera" : /CriOS|Chrome\//.test(ua) ? "Chrome" : /FxiOS|Firefox\//.test(ua) ? "Firefox" :
+             /Safari\//.test(ua) ? "Safari" : "其他浏览器";
+    var tz = "", lang = navigator.language || "";
+    try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (e) {}
+
+    // 从哪来
+    var ref = document.referrer || "";
+    var from = "直接打开（书签、输入网址或聊天软件里点开）";
+    if (ref) {
+      try {
+        var r = new URL(ref);
+        from = r.hostname === host ? "站内：" + decodeURIComponent(r.pathname) : r.hostname + decodeURIComponent(r.pathname === "/" ? "" : r.pathname);
+      } catch (e) { from = ref; }
+    }
+
+    var page = (document.title || "").replace(/\s*[–-]\s*面试题笔记\s*$/, "") || location.pathname;
+
+    function timeout(ms) {
+      return new Promise(function (_, rej) { setTimeout(function () { rej(new Error("timeout")); }, ms); });
+    }
+    function getJSON(url) {
+      return Promise.race([fetch(url, { cache: "no-store" }).then(function (r) { return r.json(); }), timeout(3000)]);
+    }
+    function lookup() {
+      var cached = ss.getItem("nt_geo");
+      if (cached) return Promise.resolve(JSON.parse(cached));
+      return getJSON("https://ipapi.co/json/").then(function (j) {
+        if (!j || j.error || !j.ip) throw new Error("ipapi");
+        return { ip: j.ip, city: j.city, region: j.region, country: j.country_name, org: j.org };
+      }).catch(function () {
+        return getJSON("https://ipwho.is/").then(function (j) {
+          if (!j || j.success === false) throw new Error("ipwho");
+          var c = j.connection || {};
+          return { ip: j.ip, city: j.city, region: j.region, country: j.country, org: c.org || c.isp };
+        });
+      }).then(function (g) { ss.setItem("nt_geo", JSON.stringify(g)); return g; })
+        .catch(function () { return null; });
+    }
+
+    lookup().then(function (g) {
+      var where = g ? [g.city, g.region, g.country].filter(Boolean).join(", ") : "（IP 查询失败）";
+      var lines = [
+        "访客 #" + vid + "（第 " + visits + " 次来，这次第 " + pages + " 页）",
+        "位置：" + where,
+        "网络：" + (g && g.org ? g.org : "未知"),
+        "IP：" + (g && g.ip ? g.ip : "未知"),
+        "来源：" + from,
+        "设备：" + os + " · " + br + "；语言 " + lang + "；时区 " + tz + "；屏幕 " + screen.width + "×" + screen.height
+      ];
+      var url = "https://api.day.app/" + K + "/" + encodeURIComponent("笔记网站：" + page) + "/" +
+                encodeURIComponent(lines.join("\n")) +
+                "?group=" + encodeURIComponent("笔记网站") + "&isArchive=1&url=" + encodeURIComponent(location.href);
+      try { fetch(url, { mode: "no-cors", keepalive: true }); }
+      catch (e) { new Image().src = url; }
+    });
+  } catch (e) {}
+})();
+</script>
+<script id="quarto-html-after-body" type="application/javascript">
+  window.document.addEventListener("DOMContentLoaded", function (event) {
+    const icon = "";
+    const anchorJS = new window.AnchorJS();
+    anchorJS.options = {
+      placement: 'right',
+      icon: icon
+    };
+    anchorJS.add('.anchored');
+    const isCodeAnnotation = (el) => {
+      for (const clz of el.classList) {
+        if (clz.startsWith('code-annotation-')) {                     
+          return true;
+        }
+      }
+      return false;
+    }
+    const onCopySuccess = function(e) {
+      // button target
+      const button = e.trigger;
+      // don't keep focus
+      button.blur();
+      // flash "checked"
+      button.classList.add('code-copy-button-checked');
+      var currentTitle = button.getAttribute("title");
+      button.setAttribute("title", "已复制");
+      let tooltip;
+      if (window.bootstrap) {
+        button.setAttribute("data-bs-toggle", "tooltip");
+        button.setAttribute("data-bs-placement", "left");
+        button.setAttribute("data-bs-title", "已复制");
+        tooltip = new bootstrap.Tooltip(button, 
+          { trigger: "manual", 
+            customClass: "code-copy-button-tooltip",
+            offset: [0, -8]});
+        tooltip.show();    
+      }
+      setTimeout(function() {
+        if (tooltip) {
+          tooltip.hide();
+          button.removeAttribute("data-bs-title");
+          button.removeAttribute("data-bs-toggle");
+          button.removeAttribute("data-bs-placement");
+        }
+        button.setAttribute("title", currentTitle);
+        button.classList.remove('code-copy-button-checked');
+      }, 1000);
+      // clear code selection
+      e.clearSelection();
+    }
+    const getTextToCopy = function(trigger) {
+      const outerScaffold = trigger.parentElement.cloneNode(true);
+      const codeEl = outerScaffold.querySelector('code');
+      for (const childEl of codeEl.children) {
+        if (isCodeAnnotation(childEl)) {
+          childEl.remove();
+        }
+      }
+      return codeEl.innerText;
+    }
+    const clipboard = new window.ClipboardJS('.code-copy-button:not([data-in-quarto-modal])', {
+      text: getTextToCopy
+    });
+    clipboard.on('success', onCopySuccess);
+    if (window.document.getElementById('quarto-embedded-source-code-modal')) {
+      const clipboardModal = new window.ClipboardJS('.code-copy-button[data-in-quarto-modal]', {
+        text: getTextToCopy,
+        container: window.document.getElementById('quarto-embedded-source-code-modal')
+      });
+      clipboardModal.on('success', onCopySuccess);
+    }
+      var localhostRegex = new RegExp(/^(?:http|https):\/\/localhost\:?[0-9]*\//);
+      var mailtoRegex = new RegExp(/^mailto:/);
+        var filterRegex = new RegExp('/' + window.location.host + '/');
+      var isInternal = (href) => {
+          return filterRegex.test(href) || localhostRegex.test(href) || mailtoRegex.test(href);
+      }
+      // Inspect non-navigation links and adorn them if external
+      window.quartoDecorateExternalLinks = function (root) {
+     var links = (root || window.document).querySelectorAll('a[href]:not(.nav-link):not(.navbar-brand):not(.toc-action):not(.sidebar-link):not(.sidebar-item-toggle):not(.pagination-link):not(.no-external):not([aria-hidden]):not(.dropdown-item):not(.quarto-navigation-tool):not(.about-link)');
+      for (var i=0; i<links.length; i++) {
+        const link = links[i];
+        if (!isInternal(link.href)) {
+          // undo the damage that might have been done by quarto-nav.js in the case of
+          // links that we want to consider external
+          if (link.dataset.originalHref !== undefined) {
+            link.href = link.dataset.originalHref;
+          }
+          if (!link.classList.contains('no-external-icon')) {
+          }
+        }
+      }
+      };
+      window.quartoDecorateExternalLinks(window.document);
+    // Esc closes the popup (WCAG 1.4.13) and focus leaving both trigger and
+    // popup closes it (WCAG 2.4.11); tippy handles neither for interactive popups.
+    const hideOnEscAndFocusOut = {
+      name: 'hideOnEscAndFocusOut',
+      defaultValue: true,
+      fn(instance) {
+        const dismiss = () => {
+          // A show scheduled by the trigger delay would otherwise reopen it
+          instance.clearDelayTimeouts();
+          instance.hide();
+        };
+        const onKeyDown = (event) => {
+          if (event.key !== 'Escape') {
+            return;
+          }
+          // Keep Esc from also reaching page handlers (e.g. reveal.js overview),
+          // except an open reveal.js slide menu, which Esc should close too.
+          // The menu handles keys only when its keyboard option is on.
+          const menuHandlesEsc = window.Reveal?.getPlugin?.('menu')?.isOpen() &&
+            window.Reveal.getConfig().menu?.keyboard !== false;
+          if (!menuHandlesEsc) {
+            event.stopPropagation();
+          }
+          if (instance.popper.contains(window.document.activeElement)) {
+            // Disabled while refocusing so the focus trigger does not reopen it
+            instance.disable();
+            instance.reference.focus();
+            instance.enable();
+          }
+          dismiss();
+        };
+        const onFocusOut = (event) => {
+          const target = event.relatedTarget;
+          if (target && !instance.reference.contains(target) &&
+              !instance.popper.contains(target)) {
+            dismiss();
+          }
+        };
+        // On the trigger too: a click trigger (code-annotations: select) has no
+        // blur handling. Attached for the instance's lifetime so leaving the
+        // trigger also cancels a show still pending on the trigger delay.
+        instance.reference.addEventListener('focusout', onFocusOut);
+        return {
+          onShow() {
+            window.document.addEventListener('keydown', onKeyDown, true);
+            instance.popper.addEventListener('focusout', onFocusOut);
+          },
+          onHide() {
+            window.document.removeEventListener('keydown', onKeyDown, true);
+            instance.popper.removeEventListener('focusout', onFocusOut);
+          },
+          onDestroy() {
+            instance.reference.removeEventListener('focusout', onFocusOut);
+          },
+        };
+      },
+    };
+    function tippyHover(el, contentFn, onTriggerFn, onUntriggerFn) {
+      const config = {
+        allowHTML: true,
+        maxWidth: 500,
+        delay: 100,
+        arrow: false,
+        appendTo: function(el) {
+            return el.parentElement;
+        },
+        interactive: true,
+        interactiveBorder: 10,
+        theme: 'quarto',
+        placement: 'bottom-start',
+        plugins: [hideOnEscAndFocusOut],
+      };
+      if (contentFn) {
+        config.content = contentFn;
+      }
+      if (onTriggerFn) {
+        config.onTrigger = onTriggerFn;
+      }
+      if (onUntriggerFn) {
+        config.onUntrigger = onUntriggerFn;
+      }
+      window.tippy(el, config); 
+    }
+    const noterefs = window.document.querySelectorAll('a[role="doc-noteref"]');
+    for (var i=0; i<noterefs.length; i++) {
+      const ref = noterefs[i];
+      tippyHover(ref, function() {
+        // use id or data attribute instead here
+        let href = ref.getAttribute('data-footnote-href') || ref.getAttribute('href');
+        try { href = new URL(href).hash; } catch {}
+        const id = href.replace(/^#\/?/, "");
+        const note = window.document.getElementById(id);
+        if (note) {
+          return note.innerHTML;
+        } else {
+          return "";
+        }
+      });
+    }
+    const xrefs = window.document.querySelectorAll('a.quarto-xref');
+    const processXRef = (id, note) => {
+      // Strip column container classes
+      const stripColumnClz = (el) => {
+        el.classList.remove("page-full", "page-columns");
+        if (el.children) {
+          for (const child of el.children) {
+            stripColumnClz(child);
+          }
+        }
+      }
+      stripColumnClz(note)
+      if (id === null || id.startsWith('sec-')) {
+        // Special case sections, only their first couple elements
+        const container = document.createElement("div");
+        if (note.children && note.children.length > 2) {
+          container.appendChild(note.children[0].cloneNode(true));
+          for (let i = 1; i < note.children.length; i++) {
+            const child = note.children[i];
+            if (child.tagName === "P" && child.innerText === "") {
+              continue;
+            } else {
+              container.appendChild(child.cloneNode(true));
+              break;
+            }
+          }
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(container);
+          }
+          return container.innerHTML
+        } else {
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(note);
+          }
+          return note.innerHTML;
+        }
+      } else {
+        // Remove any anchor links if they are present
+        const anchorLink = note.querySelector('a.anchorjs-link');
+        if (anchorLink) {
+          anchorLink.remove();
+        }
+        if (window.Quarto?.typesetMath) {
+          window.Quarto.typesetMath(note);
+        }
+        if (note.classList.contains("callout")) {
+          return note.outerHTML;
+        } else {
+          return note.innerHTML;
+        }
+      }
+    }
+    for (var i=0; i<xrefs.length; i++) {
+      const xref = xrefs[i];
+      tippyHover(xref, undefined, function(instance) {
+        instance.disable();
+        let url = xref.getAttribute('href');
+        let hash = undefined; 
+        if (url.startsWith('#')) {
+          hash = url;
+        } else {
+          try { hash = new URL(url).hash; } catch {}
+        }
+        if (hash) {
+          const id = hash.replace(/^#\/?/, "");
+          const note = window.document.getElementById(id);
+          if (note !== null) {
+            try {
+              const html = processXRef(id, note.cloneNode(true));
+              instance.setContent(html);
+            } finally {
+              instance.enable();
+              instance.show();
+            }
+          } else {
+            // See if we can fetch this
+            fetch(url.split('#')[0])
+            .then(res => res.text())
+            .then(html => {
+              const parser = new DOMParser();
+              const htmlDoc = parser.parseFromString(html, "text/html");
+              const note = htmlDoc.getElementById(id);
+              if (note !== null) {
+                const html = processXRef(id, note);
+                instance.setContent(html);
+              } 
+            }).finally(() => {
+              instance.enable();
+              instance.show();
+            });
+          }
+        } else {
+          // See if we can fetch a full url (with no hash to target)
+          // This is a special case and we should probably do some content thinning / targeting
+          fetch(url)
+          .then(res => res.text())
+          .then(html => {
+            const parser = new DOMParser();
+            const htmlDoc = parser.parseFromString(html, "text/html");
+            const note = htmlDoc.querySelector('main.content');
+            if (note !== null) {
+              // This should only happen for chapter cross references
+              // (since there is no id in the URL)
+              // remove the first header
+              if (note.children.length > 0 && note.children[0].tagName === "HEADER") {
+                note.children[0].remove();
+              }
+              const html = processXRef(null, note);
+              instance.setContent(html);
+            } 
+          }).finally(() => {
+            instance.enable();
+            instance.show();
+          });
+        }
+      }, function(instance) {
+      });
+    }
+        let selectedAnnoteEl;
+        const selectorForAnnotation = ( cell, annotation) => {
+          let cellAttr = 'data-code-cell="' + cell + '"';
+          let lineAttr = 'data-code-annotation="' +  annotation + '"';
+          const selector = 'span[' + cellAttr + '][' + lineAttr + ']';
+          return selector;
+        }
+        const selectCodeLines = (annoteEl) => {
+          const doc = window.document;
+          const targetCell = annoteEl.getAttribute("data-target-cell");
+          const targetAnnotation = annoteEl.getAttribute("data-target-annotation");
+          const annoteSpan = window.document.querySelector(selectorForAnnotation(targetCell, targetAnnotation));
+          const lines = annoteSpan.getAttribute("data-code-lines").split(",");
+          const lineIds = lines.map((line) => {
+            return targetCell + "-" + line;
+          })
+          // Each band is positioned against its own containing block, which is
+          // not the offsetParent of the lines, so place it from client rects.
+          const placeBand = (band, firstEl, lastEl, codeBlock) => {
+            const container = band.offsetParent;
+            if (container === null) {
+              return;
+            }
+            const containerRect = container.getBoundingClientRect();
+            // Reveal.js scales slides with a transform, so convert client
+            // pixels back to the CSS pixels of the container.
+            const scale = containerRect.height / container.offsetHeight || 1;
+            const firstRect = firstEl.getBoundingClientRect();
+            const lastRect = lastEl.getBoundingClientRect();
+            const top = (firstRect.top - containerRect.top) / scale - container.clientTop + container.scrollTop;
+            const height = (lastRect.bottom - firstRect.top) / scale;
+            band.style.top = top - 2 + "px";
+            band.style.height = height + 4 + "px";
+            if (codeBlock) {
+              // Without the copy button wrapper, the containing block is wider
+              // than the code block, so span the code block explicitly.
+              const blockRect = codeBlock.getBoundingClientRect();
+              band.style.left = (blockRect.left - containerRect.left) / scale - container.clientLeft + container.scrollLeft + "px";
+              band.style.width = blockRect.width / scale + "px";
+            }
+          };
+          if (lineIds.length > 0) {
+            const el = window.document.getElementById(lineIds[0]);
+            const lastEl = window.document.getElementById(lineIds[lineIds.length - 1]);
+            const parent = el.parentElement.parentElement;
+            // cook up a div (if necessary) and position it
+            let div = window.document.getElementById("code-annotation-line-highlight");
+            if (div === null) {
+              div = window.document.createElement("div");
+              div.setAttribute("id", "code-annotation-line-highlight");
+              div.style.position = 'absolute';
+              parent.appendChild(div);
+            }
+            placeBand(div, el, lastEl, parent.closest("div.sourceCode") || parent);
+            let gutterDiv = window.document.getElementById("code-annotation-line-highlight-gutter");
+            if (gutterDiv === null) {
+              gutterDiv = window.document.createElement("div");
+              gutterDiv.setAttribute("id", "code-annotation-line-highlight-gutter");
+              gutterDiv.style.position = 'absolute';
+              const codeCell = window.document.getElementById(targetCell);
+              const gutter = codeCell.querySelector('.code-annotation-gutter');
+              gutter.appendChild(gutterDiv);
+            }
+            placeBand(gutterDiv, el, lastEl);
+            selectedAnnoteEl = annoteEl;
+          }
+        };
+        const unselectCodeLines = () => {
+          const elementsIds = ["code-annotation-line-highlight", "code-annotation-line-highlight-gutter"];
+          elementsIds.forEach((elId) => {
+            const div = window.document.getElementById(elId);
+            if (div) {
+              div.remove();
+            }
+          });
+          selectedAnnoteEl = undefined;
+        };
+          // Handle positioning of the toggle
+      window.addEventListener(
+        "resize",
+        throttle(() => {
+          elRect = undefined;
+          if (selectedAnnoteEl) {
+            selectCodeLines(selectedAnnoteEl);
+          }
+        }, 10)
+      );
+      function throttle(fn, ms) {
+      let throttle = false;
+      let timer;
+        return (...args) => {
+          if(!throttle) { // first call gets through
+              fn.apply(this, args);
+              throttle = true;
+          } else { // all the others get throttled
+              if(timer) clearTimeout(timer); // cancel #2
+              timer = setTimeout(() => {
+                fn.apply(this, args);
+                timer = throttle = false;
+              }, ms);
+          }
+        };
+      }
+        // Attach click handler to the DT
+        const annoteDls = window.document.querySelectorAll('dt[data-target-cell]');
+        for (const annoteDlNode of annoteDls) {
+          annoteDlNode.addEventListener('click', (event) => {
+            const clickedEl = event.target;
+            if (clickedEl !== selectedAnnoteEl) {
+              unselectCodeLines();
+              const activeEl = window.document.querySelector('dt[data-target-cell].code-annotation-active');
+              if (activeEl) {
+                activeEl.classList.remove('code-annotation-active');
+              }
+              selectCodeLines(clickedEl);
+              clickedEl.classList.add('code-annotation-active');
+            } else {
+              // Unselect the line
+              unselectCodeLines();
+              clickedEl.classList.remove('code-annotation-active');
+            }
+          });
+        }
+    const findCites = (el) => {
+      const parentEl = el.parentElement;
+      if (parentEl) {
+        const cites = parentEl.dataset.cites;
+        if (cites) {
+          return {
+            el,
+            cites: cites.split(' ')
+          };
+        } else {
+          return findCites(el.parentElement)
+        }
+      } else {
+        return undefined;
+      }
+    };
+    var bibliorefs = window.document.querySelectorAll('a[role="doc-biblioref"]');
+    for (var i=0; i<bibliorefs.length; i++) {
+      const ref = bibliorefs[i];
+      const citeInfo = findCites(ref);
+      if (citeInfo) {
+        tippyHover(citeInfo.el, function() {
+          var popup = window.document.createElement('div');
+          citeInfo.cites.forEach(function(cite) {
+            var citeDiv = window.document.createElement('div');
+            citeDiv.classList.add('hanging-indent');
+            citeDiv.classList.add('csl-entry');
+            var biblioDiv = window.document.getElementById('ref-' + cite);
+            if (biblioDiv) {
+              citeDiv.innerHTML = biblioDiv.innerHTML;
+            }
+            popup.appendChild(citeDiv);
+          });
+          return popup.innerHTML;
+        });
+      }
+    }
+  });
+  </script>
+  <script type="application/javascript">
+  window.quartoScrollableRegionsLabels = {"code":"可滚动的代码","output":"可滚动的输出"};
+  </script>
+<nav class="page-navigation" aria-label="页面">
+  <div class="nav-page nav-page-previous">
+      <a href="../../problems/order-queue-position/index.html" class="pagination-link" aria-label="66 · 订单队列：前面有几笔、多少量">
+        <i class="bi bi-arrow-left-short"></i> <span class="nav-page-text">66 · 订单队列：前面有几笔、多少量</span>
+      </a>          
+  </div>
+  <div class="nav-page nav-page-next">
+      <a href="../../problems/lockfree-design/index.html" class="pagination-link" aria-label="68 · 无锁数据结构：SPSC 队列与 ABA">
+        <span class="nav-page-text">68 · 无锁数据结构：SPSC 队列与 ABA</span> <i class="bi bi-arrow-right-short"></i>
+      </a>
+  </div>
+</nav>
+</div> <!-- /content -->
+
+
+
+
+<script src="../../site_libs/quarto-html/zenscroll-min.js"></script>
+</body></html>

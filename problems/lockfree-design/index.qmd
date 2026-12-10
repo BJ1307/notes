@@ -1,0 +1,264 @@
+---
+title: "无锁数据结构设计：单生产者单消费者环形队列、无锁栈与 ABA"
+subtitle: '交易系统里最常用的无锁结构是 SPSC 环形队列：生产者只写 tail、消费者只写 head，写数据后用 **release** 发布、读之前用 **acquire** 获取，不需要任何锁，也不需要 CAS。多个线程改同一个变量时用 CAS 循环（Treiber 栈）；下标“变回原样”会骗过 CAS（ABA），用版本号打包进同一个 64 位整数来解决。实测 SPSC 比互斥锁队列快一个数量级。'
+categories: [Headlands, 第一轮]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import aba
+
+EXE = cpprun.compile_cpp("code/lockfree.cpp")
+SPSC = cpprun.run(EXE, "spsc 20000000\n")
+STACK = cpprun.run(EXE, "stack 2000000 2\n")
+fs = SPSC.split()
+RING, LOCKED = float(fs[2]), float(fs[6])
+```
+
+## 0 题目
+
+> (Onsite) Lock-free data structure design.
+
+中文：设计一个无锁的数据结构。这是 onsite 一轮里和 LeetCode 198（第 71 题）一起考的设计题，题目本身很开放。
+
+这道题不在之前那段 GPT 对话里（那段对话只有 on-site 的 1–6 题），按你的要求放在 Headlands · 第一轮。它和第 67 题（内存池）是一对：本页的无锁栈就是线程安全的空闲链表。
+
+**答案（面试时可以这样展开）：**
+
+1. **先问清楚场景**：几个生产者、几个消费者？有界还是无界？要先进先出吗？元素多大？交易系统里最常见的是“一个线程收行情、另一个线程跑策略”，也就是**单生产者单消费者（SPSC）**，这时最简单、最快的设计是环形队列。
+2. **SPSC 环形队列**：容量取 2 的幂的数组；生产者只写 `tail`，消费者只写 `head`。生产者先写数据、再用 `release` 写 `tail`；消费者用 `acquire` 读 `tail`，看到新的 `tail` 时保证也能看到数据。满：`tail − head == N`；空：`head == tail`。没有锁，也不需要 CAS。`head` 和 `tail` 放在不同的缓存行上（避免伪共享），各自再缓存一份对方的值，减少跨核读。
+3. **多个线程写同一个变量时**：用 CAS（比较并交换）循环——读旧值、算新值、“如果还是旧值才写入”，失败就重试。例子是 Treiber 无锁栈。
+4. **ABA 问题**：线程 1 读到栈顶是 A，被暂停；线程 2 弹出 A、弹出 B、又把 A 压回去；线程 1 的 CAS 看到栈顶“还是 A”就成功了，把已经被拿走的 B 放回栈顶，栈被破坏。解决：栈顶存“（版本号，下标）”，每次修改版本号加一，打包成一个 64 位整数整体 CAS；或者用 hazard pointer / epoch 回收，保证节点在别人可能还拿着时不被复用。
+5. **多生产者多消费者**：有界的用 Vyukov 的每格带序号的环形队列；无界的用 Michael–Scott 队列（需要安全的内存回收）。
+6. **验证**：无锁代码很难靠读来证明，要用 ThreadSanitizer 跑压力测试，检查“一个不丢、一个不重、顺序正确”。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：无锁不是“不同步”，而是“不排队”——每个人只改自己的那一头，或者用“看一眼再写”的原子操作代替锁
+
+**先想一个生活里的场景。** 一条回转寿司的传送带：厨师只往空盘子位置放寿司，客人只从有寿司的位置拿。厨师只需要记“我下一个放到哪”（tail），客人只需要记“我下一个从哪拿”（head）。两个人从不改同一个数，所以**不需要排队拿锁**。唯一的规矩是：厨师必须**先把寿司放好，再挪动“已放到这里”的牌子**；客人必须**先看到牌子挪过来，再去拿寿司**。顺序反了，客人就会拿到一个空盘子。这就是 release（先写数据再发布）和 acquire（先看到发布再读数据）。
+
+**用容量 8 的环形队列手算一遍。** 下标一直往上加，取模 8 得到实际格子：
+
+1. 一开始 `head = tail = 0`：空。
+2. 厨师放了 5 份：写格子 0–4，`tail = 5`。队列里有 $5 - 0 = 5$ 份。
+3. 客人拿了 3 份：读格子 0–2，`head = 3`。剩 $5 - 3 = 2$ 份。
+4. 厨师再放 6 份：写格子 5, 6, 7, 0, 1, 2（转了一圈），`tail = 11`。现在 $11 - 3 = 8$ 份，满了——再放就会覆盖客人还没拿的格子 3，所以必须等。
+
+判断满和空只要比较两个计数器，计数器只增不减（64 位整数一辈子都加不满），取模用 `& (8 − 1)` 代替。
+
+**为什么多个人改同一个数就麻烦了？** 如果是一摞盘子（栈），好几个人都要从顶上拿或放，“顶上是哪个”就成了共享的数。这时用 CAS：我看了一眼顶上是 A，A 下面是 B；我只在“顶上仍然是 A”的情况下，原子地把顶改成 B。别人抢先改了，CAS 失败，我重新看一眼再试。
+
+**ABA：看起来没变，其实变过。** 你离开前看到桌上是一个红杯子，回来还是一个红杯子，就以为没人动过——其实有人拿走红杯子、拿走蓝杯子、又把红杯子放回来了，蓝杯子已经不在下面了。CAS 只比较“是不是同一个值”，被骗了。解决办法是给杯子贴一个“被动过几次”的计数：回来一看次数变了，就知道要重新检查。
+
+**这和题目有什么关系？** 交易系统里线程之间的消息传递（行情线程 → 策略线程 → 下单线程）就是这些结构。锁在争抢时会让线程睡眠、被操作系统调度，延迟从几十纳秒变成几十微秒；无锁结构让最坏情况也可控。
+
+**要小心的地方。** 无锁代码的错误往往在百万次里才出现一次，测试很难覆盖。能用 SPSC 就不要用更复杂的；能让一个线程独占数据就不要共享。
+
+**记住这一句：** SPSC 靠“各写各的 + release/acquire”；多写者靠 CAS；CAS 怕 ABA，加版本号。
+:::
+
+```{python}
+#| fig-cap: "左：容量 8 的环形队列，第 1 节手算的第 4 步。消费者的 head = 3（下一个从格子 3 读），生产者的 tail = 11（下一个写格子 11 mod 8 = 3），中间 8 格都有数据，队列满了。两个计数器只增不减，各自只由一个线程写。右：一个线程放 2000 万个数、另一个线程取，每秒能传多少百万条消息。无锁环形队列比“互斥锁 + deque”快一个数量级。"
+fig, axs = plt.subplots(1, 2, figsize=(8.4, 3.4), layout="constrained", gridspec_kw={"width_ratios": [1, 1.1]})
+ax = axs[0]
+ax.set_aspect("equal"); ax.axis("off"); ax.set_xlim(-1.6, 1.6); ax.set_ylim(-1.5, 1.6)
+for k in range(8):
+    a0 = np.pi / 2 - k * 2 * np.pi / 8
+    th = np.linspace(a0, a0 - 2 * np.pi / 8, 30)
+    r1, r2 = 0.62, 1.12
+    xs = np.concatenate([r2 * np.cos(th), r1 * np.cos(th[::-1])]); ys = np.concatenate([r2 * np.sin(th), r1 * np.sin(th[::-1])])
+    ax.fill(xs, ys, color=ps.ORANGE, alpha=0.55, lw=1.2, ec=ps.BG)
+    mid = a0 - np.pi / 8
+    ax.text(0.87 * np.cos(mid), 0.87 * np.sin(mid), f"{k}", ha="center", va="center", fontsize=9, color=ps.TEXT)
+mid3 = np.pi / 2 - 3 * 2 * np.pi / 8 - np.pi / 8
+ax.annotate("head = 3\n（消费者读这里）", (1.15 * np.cos(mid3), 1.15 * np.sin(mid3)), (0.55, -1.45), fontsize=8.5, color=ps.AQUA, ha="left",
+            arrowprops=dict(arrowstyle="-|>", color=ps.AQUA))
+ax.annotate("tail = 11\n（11 mod 8 = 3，满了）", (0.6 * np.cos(mid3), 0.6 * np.sin(mid3)), (-1.55, -1.45), fontsize=8.5, color=ps.BLUE, ha="left",
+            arrowprops=dict(arrowstyle="-|>", color=ps.BLUE))
+ax.text(0, 0, "tail − head\n= 8", ha="center", va="center", fontsize=9, color=ps.TEXT)
+ax = axs[1]
+bars = ax.bar(["互斥锁 + deque", "无锁 SPSC 环形队列"], [LOCKED, RING], color=[ps.MUTED, ps.BLUE], width=0.55)
+for b, v in zip(bars, [LOCKED, RING]):
+    ax.text(b.get_x() + b.get_width() / 2, v * 1.03, f"{v:.1f}", ha="center", fontsize=10, color=ps.TEXT)
+ax.set_ylabel("百万条消息 / 秒"); ax.set_ylim(0, RING * 1.18)
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 为什么锁慢、为什么锁“危险”
+
+互斥锁在没人抢时很快（几十纳秒）。一旦有人抢，拿不到锁的线程要么空转、要么让操作系统把它挂起，之后再被唤醒——几微秒到几十微秒。更糟的是：持有锁的线程如果被操作系统换下去（时间片用完、缺页），所有等这把锁的线程都卡住。交易系统最怕这种不可控的停顿。
+
+### 2.2 原子操作
+
+`std::atomic<T>` 上的读、写、加、交换都是**不可分割**的：别的线程要么看到操作之前的值，要么看到之后的值，看不到“写了一半”。对 64 位整数，现代 CPU 直接用一条指令完成（`is_always_lock_free` 为真）。
+
+### 2.3 CAS（比较并交换）
+
+`x.compare_exchange_weak(expected, desired)`：如果 `x == expected`，就把 `x` 改成 `desired` 并返回成功；否则把 `x` 的当前值写进 `expected` 并返回失败。整个过程是原子的。无锁算法的典型写法是循环：读旧值 → 算新值 → CAS，失败就用刷新后的旧值重算。`weak` 版本允许偶尔无故失败（某些 CPU 上更快），放在循环里正好。
+
+### 2.4 内存顺序
+
+为了快，编译器和 CPU 会重排内存操作的顺序（只要单线程看不出区别）。多线程时就需要约束：
+
+- `memory_order_release`（写）：这次写之前的所有读写，都不能被挪到它后面；
+- `memory_order_acquire`（读）：这次读之后的所有读写，都不能被挪到它前面；
+- 一个线程的 release 写和另一个线程读到这个值的 acquire 读配成一对：写之前发生的一切，在读之后都看得见。
+- `memory_order_relaxed`：只保证这个变量本身的原子性，不约束别的操作的顺序。
+- 默认的 `seq_cst` 最强也最慢。
+
+### 2.5 伪共享
+
+CPU 缓存以 64 字节的缓存行为单位。两个线程各自频繁写的变量如果在同一条缓存行上，这条缓存行就会在两个核之间来回传，虽然它们写的是不同的变量。所以 `head` 和 `tail` 用 `alignas(64)` 放在不同的缓存行。
+
+### 2.6 lock-free 和 wait-free
+
+- **阻塞**：一个线程停住，别的线程可能永远等下去（锁）。
+- **lock-free**：任何时候总有某个线程能在有限步内完成操作（CAS 循环里失败的人，是因为别人成功了）。
+- **wait-free**：每个线程都能在有限步内完成。SPSC 环形队列的 push/pop 是 wait-free 的（不重试）。
+
+## 3 一步一步：SPSC 环形队列为什么正确
+
+**只有一个写者**：`tail` 只有生产者写，`head` 只有消费者写。所以每个线程读自己写的计数器时用 `relaxed` 就够了。
+
+**数据可见**：生产者的顺序是“写格子 $t$ → release 写 `tail = t + 1`”。消费者 acquire 读到 `tail ≥ t + 1` 时，release 之前的写（格子 $t$ 的内容）一定已经可见。反过来，消费者“读格子 $h$ → release 写 `head = h + 1`”，生产者 acquire 读到新的 `head` 后才会覆盖格子 $h$，所以不会覆盖还没读的数据。
+
+**满和空**：计数器只增不减，$0\le\text{tail}-\text{head}\le N$。生产者只在 $\text{tail}-\text{head}<N$ 时写，消费者只在 $\text{tail}-\text{head}>0$ 时读。生产者看到的 `head` 可能是旧的（偏小），只会让它更保守地认为满了，不会出错；消费者看到的 `tail` 偏小，只会认为数据更少，也不会出错。这就是可以缓存对方计数器的原因：缓存值只会“偏保守”。
+
+## 4 一步一步：无锁栈和 ABA
+
+把两个线程的执行顺序一步步排出来（Python 模拟，见第 8 节）：
+
+```{python}
+for tagged in (False, True):
+    print("== 带版本号" if tagged else "== 不带版本号（只比较下标）")
+    log, bad = aba.aba_scenario(tagged)
+    print("\n".join(log))
+    print("结果：", "栈被破坏" if bad else "正确")
+    print()
+```
+
+不带版本号时，线程 1 的 CAS 只检查“栈顶是不是 A”，被骗成功，把正在被线程 2 使用的 B 重新放回栈里——两个人会拿到同一个节点。带版本号时，栈顶从（A, 3）变成了（A, 6），CAS 失败，线程 1 重读后正常弹出。
+
+**C++ 里怎么做**：节点放在固定数组里（第 67 题的内存池），用 32 位下标代替指针，栈顶是一个 64 位原子整数 = 版本号 << 32 | 下标，一次 CAS 同时比较两者。用下标还有一个好处：节点内存永远不会还给系统，所以“读一个已经被弹出的节点的 next”不会访问到已释放的内存。
+
+**压力测试**：2 个线程各做 200 万次“弹出 → 检查有没有别人同时拿着这个节点 → 压回去”，节点只有 64 个，争抢很激烈：
+
+```{python}
+print(STACK)
+```
+
+64 个节点全部回来、没有重复、没有任何两个线程同时拿着同一个节点。（`lock_free yes` 表示这台机器上 64 位原子整数的操作是真正的硬件原子指令，不是用锁模拟的。）
+
+## 5 多生产者、多消费者怎么办
+
+| 场景 | 常用设计 | 要点 |
+|:---|:---|:---|
+| 1 写 1 读 | SPSC 环形队列（本页） | 最快、wait-free，交易系统首选 |
+| 多写 1 读 | 每个写者一条 SPSC 队列，读者轮询；或 MPSC 链表队列 | 尽量拆成多条 SPSC |
+| 多写多读，有界 | Vyukov 的 MPMC 环形队列：每个格子带一个序号，写者 / 读者用 CAS 抢占下标，再用格子序号确认格子可写 / 可读 | 不需要回收内存 |
+| 多写多读，无界 | Michael–Scott 链表队列 | 需要安全的内存回收（hazard pointer、epoch），或者用不归还的节点池 |
+| 一写多读，广播 | 序列锁（seqlock），或 LMAX Disruptor 那样每个读者自己记进度 | 读者不阻塞写者 |
+
+**安全回收内存**是无锁链表结构最难的部分：一个线程弹出节点后想释放它，但另一个线程可能刚读到这个指针、还没来得及用。hazard pointer 让每个线程公布“我正在用的指针”，释放前检查；epoch 回收则等所有线程都离开当前“纪元”后再统一释放。
+
+## 6 在高频交易和量化研究里的应用
+
+- **线程之间的流水线**：行情解析线程 → 策略线程 → 下单线程，之间用 SPSC 环形队列传消息，每个线程绑定一个 CPU 核、忙等不睡眠。LMAX 交易所的 Disruptor 就是为这种场景设计的环形缓冲区。
+- **日志和监控**：热路径线程不能做磁盘 I/O，把日志消息放进 SPSC 队列，由后台线程写盘。
+- **共享的只读数据**：配置、参考数据由一个线程更新、多个线程读取，用原子指针发布不可变的快照（第 64 题），或者用 seqlock。
+- **内存池的线程安全版本**：第 67 题的空闲链表换成本页的带版本号无锁栈。
+- **订单簿**：通常让每个品种的订单簿只归一个线程所有（单写者），这样订单簿本身不需要任何同步——设计上避免共享，比任何无锁算法都快。
+- **研究里的并行回测**：多个工作线程从一个无锁任务队列里取任务（按日期或品种切分），结果写进各自的缓冲区再合并。
+
+## 7 Python 能做吗
+
+CPython 有 GIL（第 63 题），同一时刻只有一个线程执行字节码，没有真正的并行，也没有内存顺序可以控制，所以无法实现有意义的无锁结构。本页用 Python 做的是“把线程的执行顺序一步步摆出来”的模拟，用来理解 ABA；真实的无锁代码用 C++。
+
+## 8 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/aba.py")
+```
+
+## 9 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/lockfree.cpp")
+```
+
+```{python}
+print("$ echo 'spsc 20000000' | ./lockfree")
+print(SPSC)
+print("$ echo 'stack 2000000 2' | ./lockfree")
+print(STACK)
+```
+
+这两段代码都用 ThreadSanitizer（`-fsanitize=thread`）跑过压力测试，没有报告数据竞争。
+
+## 10 考场上最简洁的写法
+
+```cpp
+template <class T, size_t N>                     // N 是 2 的幂
+class SpscQueue {
+    alignas(64) std::atomic<size_t> head{0};     // 只有消费者写
+    alignas(64) std::atomic<size_t> tail{0};     // 只有生产者写
+    T buf[N];
+public:
+    bool push(const T& v) {
+        size_t t = tail.load(std::memory_order_relaxed);
+        if (t - head.load(std::memory_order_acquire) == N) return false;   // 满
+        buf[t & (N - 1)] = v;
+        tail.store(t + 1, std::memory_order_release);                       // 先写数据再发布
+        return true;
+    }
+    bool pop(T& v) {
+        size_t h = head.load(std::memory_order_relaxed);
+        if (h == tail.load(std::memory_order_acquire)) return false;        // 空
+        v = buf[h & (N - 1)];
+        head.store(h + 1, std::memory_order_release);
+        return true;
+    }
+};
+```
+
+口头一句话：先问几个生产者几个消费者；SPSC 用环形数组，各写各的计数器，release/acquire 保证数据可见，缓存行分开；多写者用 CAS 循环，栈顶加版本号防 ABA，内存回收用节点池或 hazard pointer；最后用 ThreadSanitizer 做压力测试。
+
+## 11 追问
+
+- **`volatile` 能代替 atomic 吗？**不能。`volatile` 只阻止编译器优化掉读写，不保证原子性，也不约束 CPU 的重排。
+- **为什么容量取 2 的幂？**取模可以写成按位与，一条指令；而且计数器溢出回绕时（$2^{64}$ 次以后）取模结果仍然连续。
+- **满的时候怎么办？**生产者可以忙等、丢掉（行情可以丢旧的只保留最新）、或者报警。交易系统通常把队列开得足够大，满了就是异常。
+- **消费者没数据时忙等浪费 CPU？**低延迟系统就是用一个专门的核忙等，换取最低的唤醒延迟；不那么敏感的场景可以先自旋一会儿，再退到条件变量睡眠。
+- **x86 上 acquire/release 是不是免费的？**x86 是强内存模型，普通的读写本身就有 acquire/release 语义，所以这两种顺序在 x86 上不生成额外的屏障指令，只限制编译器重排；`seq_cst` 的写会多一条带锁前缀的指令。在 ARM 上则需要专门的指令。
+- **怎么测试无锁代码？**ThreadSanitizer、大量随机压力测试（检查不丢、不重、顺序）、在不同核数的机器上跑，以及用模型检查工具（如 CDSChecker、Relacy）枚举交错。
+
+## 12 面试时一分钟
+
+::: {.oneliner}
+我会先问清楚有几个生产者和消费者、是否有界、要不要先进先出。交易系统里最常见的是一个线程收行情、另一个线程跑策略，也就是单生产者单消费者，这时我用环形队列：容量取 2 的幂，生产者只写 tail，消费者只写 head，两个计数器只增不减，相减就是元素个数，满是 tail 减 head 等于容量，空是两者相等。生产者先写数据，再用 release 写 tail；消费者用 acquire 读 tail，这样看到新 tail 时一定看得到数据；消费者读完用 release 写 head，告诉生产者格子可以复用。不需要锁也不需要 CAS，是 wait-free 的。head 和 tail 放在不同的缓存行上避免伪共享，各自缓存一份对方的值减少跨核读。我测过，这比互斥锁加 deque 快一个数量级。如果多个线程要改同一个变量，比如无锁栈，就用 CAS 循环：读栈顶、算新值、只有栈顶没变才写入，失败就重试。这里有 ABA 问题：栈顶从 A 变成别的又变回 A，CAS 会误以为没变，把已经被拿走的节点放回去。解决办法是把版本号和下标打包进一个 64 位整数一起 CAS，每次修改版本号加一，节点用不归还的内存池管理；指针结构则要用 hazard pointer 或 epoch 回收。最后要用 ThreadSanitizer 和压力测试验证不丢、不重、顺序正确。
+:::
+
+**English version:** “First I'd ask how many producers and consumers there are, whether it's bounded, and whether it needs FIFO. The most common case in a trading system is one thread handling market data and another running the strategy — single producer, single consumer — and for that I'd use a ring buffer with power-of-two capacity. The producer only writes tail and the consumer only writes head; both counters only increase, so their difference is the size — full when tail minus head equals capacity, empty when they're equal. The producer writes the data, then stores tail with release; the consumer loads tail with acquire, so seeing the new tail guarantees seeing the data; after reading, the consumer stores head with release so the producer can reuse the slot. No locks and no CAS — it's wait-free. head and tail sit on separate cache lines to avoid false sharing, and each side caches the other's counter. In my test this was an order of magnitude faster than a mutex plus deque. When several threads update the same variable, like a lock-free stack, I use a CAS loop: read the top, compute the new value, write only if the top is unchanged, otherwise retry. That has the ABA problem — the top changes away from A and back, and the CAS wrongly succeeds, putting back a node someone else has taken. The fix is to pack a version counter with the index into one 64-bit word and bump it on every update, with nodes kept in a pool that never returns memory; pointer-based structures need hazard pointers or epoch reclamation. Finally I'd validate with ThreadSanitizer and stress tests checking nothing is lost, duplicated or reordered.”
+
+## 参考资料
+
+- M. Michael and M. Scott (1996), *Simple, Fast, and Practical Non-Blocking and Blocking Concurrent Queue Algorithms*, PODC 1996（无锁链表队列；用“指针 + 计数”防 ABA）. <https://doi.org/10.1145/248052.248106>
+- M. Thompson 等, *Disruptor: High performance alternative to bounded queues for exchanging data between concurrent threads*（LMAX 交易所的环形缓冲区设计）. <https://lmax-exchange.github.io/disruptor/disruptor.html>
+- D. Vyukov, *Bounded MPMC queue*（每个格子带序号的多生产者多消费者环形队列）. <https://www.1024cores.net/home/lock-free-algorithms/queues/bounded-mpmc-queue>
+- cppreference, *std::memory_order*（acquire / release / seq_cst 的精确定义）. <https://en.cppreference.com/w/cpp/atomic/memory_order>
+- cppreference, *std::atomic::compare_exchange*（weak 与 strong 的区别）. <https://en.cppreference.com/w/cpp/atomic/atomic/compare_exchange>
+- Wikipedia, *ABA problem*. <https://en.wikipedia.org/wiki/ABA_problem>
+- 相关的题：第 63 题（GIL）、第 64 题（配置快照）、第 67 题（内存池）、第 62 题（交易系统设计）。

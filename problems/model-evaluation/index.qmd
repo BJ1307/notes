@@ -1,0 +1,285 @@
+---
+title: "怎么判断一个模型的假设好不好；用 R² 当评估准则有什么问题"
+subtitle: '好的假设：有机制（为什么能赚、谁在对面）、能被证伪（预言了符号、大小、在哪里更强）、在没碰过的数据上成立、扣成本后有经济意义、不是已有因子换了个说法，并且交代了试过多少个。R² 的问题：样本内只增不减（加 50 个噪声变量从 0.09 涨到 0.55，样本外变成 −0.98）；受样本范围影响；趋势序列会制造伪回归；被离群点支配；和赚钱不是一回事——日频 R² 1% 就值年化夏普 1.6。'
+categories: [Headlands, 第一轮]
+---
+
+```{python}
+#| include: false
+import sys
+from math import sqrt
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import r2eval as E
+
+EXE = cpprun.compile_cpp("code/r2eval.cpp")
+```
+
+## 0 题目
+
+> 1. Judging whether a model's hypothesis is good — what can you think of?
+> 2. What are the problems with using R² as the criterion for evaluating a model?
+
+中文：（1）判断一个模型的假设好不好，关于这点你能想到什么？（2）用 R² 作为模型评估的准则有什么问题？
+
+这两问不在之前那段 GPT 对话里（那段对话只有 on-site 的 1–6 题），合成一页，放在 Headlands · 第一轮。相关的题：第 24 题（R² 更高为什么赚得更少）、第 25 题（验证信号要多少数据）、第 57 题（p 值）、第 61 题（说服同事改进有效）。
+
+**答案一：好的假设长什么样**
+
+1. **有机制**：为什么这个规律存在？谁在亏钱给你（风险补偿、行为偏差、流动性需求、制度约束）？为什么还没被套利掉？
+2. **能被证伪、预言具体**：不只是“X 能预测收益”，而是符号、大小、在什么时候 / 哪些股票上更强、多长时间衰减。预言越具体，碰巧对上的可能越小。
+3. **事前提出、交代试了多少次**：先有假设再看数据；试过的版本越多，显著性门槛越高（第 57 题：$t > 3$）。
+4. **样本外成立**：在开发时没碰过的时间段、市场、品种上复现；效果在不同子样本里方向一致、大小稳定。
+5. **有经济意义**：扣除交易成本后仍然赚钱，有足够的容量；看信息系数、夏普、换手，而不只是 $t$ 值。
+6. **有新信息**：对已知因子（市场、规模、价值、动量……）回归后还剩显著的部分。
+7. **数据和实现干净**：没有前视偏差、幸存者偏差，时间戳对齐（第 43、60 题）。
+
+**答案二：R² 作为准则的问题**
+
+1. **样本内 R² 只增不减**：加任何变量（包括纯噪声）都不会让它下降，所以奖励过拟合。调整 R² 有一点帮助，真正该看的是样本外 R²（可以是负的）。
+2. **依赖样本中 $x$ 的范围**：同一个关系，$x$ 变化范围小的样本 R² 就低，和模型好坏无关。
+3. **伪回归**：两条互相独立的趋势序列（随机游走）回归，R² 经常很高、$t$ 远超 2。要对平稳的量（收益、差分）建模。
+4. **被离群点支配**：平方误差让一个极端点就能制造或毁掉 R²。
+5. **不比较不同的 $y$**：价格水平和收益、对数和原值、日频和月频的 R² 不能直接比。
+6. **和赚钱不是一回事**：金融预测的 R² 天然很小，日频 1% 已经非常有价值（年化夏普约 1.6）；R² 高的模型可能预测的是交易不了的部分，或者大小对了方向错了（第 24 题）。更该看信息系数、按预测交易的夏普、扣成本后的收益。
+7. **不说明因果和设定是否正确**：R² 高不代表关系是因果的、函数形式是对的、误差满足假设。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：好的假设像一个敢下具体赌注的预言家；R² 像只看考试分数——分数能刷，背答案也能高分，而真正要问的是“换一张卷子还能不能考好、能不能换成钱”
+
+**先想一个生活里的场景。** 两个“股神”来应聘。第一个说：“明年有些股票会涨。”——这句话永远不会错，所以也毫无价值。第二个说：“营收超预期的小盘股，在财报后 20 个交易日内平均会多涨 1%，效果在流动性差的股票上更强，原因是分析师覆盖少、消息传得慢。”——这句话很容易被证明是错的，所以一旦在新数据上被证实，就非常有说服力。**好的假设就是第二种：有机制、预言具体、敢被检验。**
+
+**R² 为什么会骗人：手算一个例子。** 你有 100 天的数据，想预测第二天的收益。
+
+- 只用一个真正有用的变量：样本内 R² 约 0.09，样本外也约 0.08——说明这个变量是真的。
+- 再加 50 个随机生成的、毫无意义的变量：样本内 R² 涨到 0.55！但样本外 R² 变成 −0.98，比“每天都预测历史平均值”差了将近一倍。
+
+为什么？因为每多一个变量，模型就多一个“旋钮”去贴合样本里的噪声。100 个数据点、51 个旋钮，能贴合掉一半的噪声；但这些噪声在新数据里不会重复，贴合得越多、到新数据上错得越离谱。这就像背答案：练习卷分数越来越高，换一张卷子就不行了。
+
+**R² 小就没用吗？** 恰恰相反。股票的日收益里绝大部分是噪声，一个能解释 1% 方差（R² = 0.01，相关系数 0.1）的预测，如果每天按它下注，年化夏普大约 $0.1\times\sqrt{252}\approx1.6$——这已经是一个很好的策略了。
+
+**这和题目有什么关系？** 面试官想听到两件事：（1）你知道“好”不只是统计显著，还要有机制、可证伪、样本外、扣成本；（2）你知道 R² 的几个具体陷阱，并且知道该用什么代替（样本外 R²、信息系数、按预测交易的夏普）。
+
+**要小心的地方。** 不要说“R² 越高越好”，也不要说“R² 没用”。R² 是一个描述“线性拟合程度”的数，问题在于把它当成唯一的、样本内的准则。
+
+**记住这一句：** 假设要有机制、敢下具体的赌注、在新数据上兑现；R² 要看样本外的，而且最终要换算成钱。
+:::
+
+```{python}
+#| fig-cap: "左：100 个训练样本，一个有用的变量加上 k 个纯噪声变量（每个 k 重复 200 次取平均）。样本内 R²（橙）随 k 一路上涨，调整 R²（灰）基本不变，样本外 R²（蓝）一路下跌到负数。右：两条互相独立的随机游走（500 步），把一条对另一条做回归，R² 0.6、t 值几十——这是伪回归；改用每天的变化量做回归，关系就消失了。"
+ks = [0, 5, 10, 20, 30, 40, 50, 60, 70]
+res = np.array([E.noise_regressors(100, k, 200, 1) for k in ks])
+fig, axs = plt.subplots(1, 2, figsize=(8.6, 3.2), layout="constrained")
+ax = axs[0]
+ax.plot(ks, res[:, 0], "o-", color=ps.ORANGE, lw=2, label="样本内 R²")
+ax.plot(ks, res[:, 1], "o-", color=ps.MUTED, lw=2, label="调整 R²")
+ax.plot(ks, res[:, 2], "o-", color=ps.BLUE, lw=2, label="样本外 R²")
+ax.axhline(0, color=ps.EDGE, lw=1)
+ax.set_xlabel("加入的纯噪声变量个数 k"); ax.set_ylabel("R²"); ax.legend(loc="lower left", frameon=False, fontsize=9)
+ax = axs[1]
+best = None
+for r in range(200):
+    z = E.normals(3 + r, 1000).reshape(2, 500)
+    X, Y = np.cumsum(z[0]), np.cumsum(z[1])
+    r2 = E.ols_fit(X[:, None], Y)[1]
+    if 0.55 < r2 < 0.7:
+        best = (X, Y, r2); break
+X, Y, r2 = best
+b = E.ols_fit(X[:, None], Y)[0]
+ax.scatter(X, Y, s=5, color=ps.TEXT2, alpha=0.7)
+xs = np.array([X.min(), X.max()])
+ax.plot(xs, b[0] + b[1] * xs, color=ps.ORANGE, lw=2)
+t = E.t_stat_slope(X, Y)
+ax.text(0.03, 0.95, f"两条独立的随机游走\nR² = {r2:.2f}，t = {t:.0f}", transform=ax.transAxes, va="top", fontsize=9, color=ps.ORANGE)
+ax.set_xlabel("随机游走 X"); ax.set_ylabel("随机游走 Y")
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 R² 的定义
+
+$$R^2 = 1 - \frac{\sum_i(y_i - \hat y_i)^2}{\sum_i(y_i - \bar y)^2} = 1 - \frac{\text{SSE}}{\text{SST}} .$$
+
+分母是“每次都猜平均值”的误差，分子是模型的误差。R² 是“模型比只猜平均值少了多少比例的误差”。带截距的 OLS 在样本内 $0\le R^2\le1$，一元回归时 $R^2 = r^2$（相关系数的平方）。
+
+### 2.2 调整 R² 和样本外 R²
+
+- 调整 R²：$\bar R^2 = 1 - (1 - R^2)\frac{n-1}{n-p-1}$，对变量个数 $p$ 做惩罚，但仍然是样本内的。
+- 样本外 R²：在没用于拟合的数据上，$1 - \frac{\sum(y - \hat y)^2}{\sum(y - \bar y_{\text{train}})^2}$，基准是“用训练集的平均值预测”。预测比基准还差时是负数。Campbell–Thompson 用它评价股票收益的可预测性。
+
+### 2.3 平稳和随机游走
+
+平稳序列的均值、方差不随时间变（例如日收益）。随机游走 $X_t = X_{t-1} + \varepsilon_t$ 不平稳：方差随时间增长，会长时间“漂”在一个方向上。两条独立的随机游走各自漂移，看起来就像相关。
+
+### 2.4 信息系数和“基本定律”
+
+信息系数（IC）是预测值和实际收益的相关系数，$R^2\approx\text{IC}^2$。按预测值成比例下注，每期的夏普约为 $\text{IC}/\sqrt{1+\text{IC}^2}\approx\text{IC}$；独立下注 $N$ 次，夏普乘 $\sqrt N$（Grinold 的“主动管理基本定律”：$\text{IR}\approx\text{IC}\sqrt{\text{breadth}}$）。
+
+### 2.5 可证伪
+
+一个假设如果没有任何可能的数据能证明它错，它也就没有告诉我们任何东西（波普尔）。好的假设给出具体的、有风险的预言。
+
+## 3 好假设的检查表（附例子）
+
+| 检查 | 好的样子 | 坏的样子 |
+|:---|:---|:---|
+| 机制 | “指数调仓前被动基金必须买入，造成可预测的价格压力” | “数据里有这个规律” |
+| 对面是谁 | 被迫交易的基金、过度反应的散户、需要流动性的人 | 说不出来 |
+| 具体预言 | 符号、大小、衰减时间、在哪类股票 / 时段更强 | 只说“有预测力” |
+| 事前 / 事后 | 先写下假设和检验方法，再看数据 | 先挖数据，再编故事 |
+| 试了多少次 | 报告所有尝试，门槛随之提高 | 只报告成功的那个 |
+| 样本外 | 不同年份、不同市场、不同品种都成立，方向一致 | 只在某一段时间有效 |
+| 稳健性 | 参数小幅变化、换一种度量方式，结论不变 | 换一个参数就消失 |
+| 经济意义 | 扣成本后夏普、容量、换手都合理 | 只有 $t$ 值 |
+| 新信息 | 控制已知因子后仍然显著 | 其实就是动量换了个名字 |
+| 数据 | 时间戳对齐、包含退市股票、没有用到未来数据 | 回测用了当天收盘价决定当天交易 |
+
+**用“机制的预言”来检验。**如果机制说“效应来自流动性差的股票”，就把样本按流动性分组：效应应该在流动性差的组明显更强。这种“有方向的切片检验”比整体 $t$ 值有说服力得多，因为碰巧的噪声不会正好在机制预言的地方更强。
+
+## 4 R² 的陷阱，逐个看
+
+**陷阱 1：样本内只增不减（第 1 节左图）。**
+
+```{python}
+#| output: asis
+rows = [[k] + [f"{v:.3f}" for v in E.noise_regressors(100, k, 200, 1)] for k in (0, 10, 30, 50)]
+nb.table(["噪声变量个数", "样本内 R²", "调整 R²", "样本外 R²"], rows)
+```
+
+原因：OLS 在更大的模型里选系数，至少可以把新变量的系数设成 0，回到小模型，所以样本内误差只会减少（第 58 题的投影：列空间变大，投影离 $y$ 只会更近）。
+
+**陷阱 2：样本范围。**同一个关系 $y = x + \varepsilon$（$x$、$\varepsilon$ 都是标准正态），只看 $|x| < 0.5$ 的样本：
+
+```{python}
+#| output: asis
+(b1, r1, n1), (b2, r2_, n2) = E.range_restriction(2000, 2)
+nb.table(["样本", "个数", "斜率", "R²"], [["全部", n1, f"{b1:.2f}", f"{r1:.2f}"], ["只看 |x| < 0.5", n2, f"{b2:.2f}", f"{r2_:.2f}"]])
+```
+
+斜率没变（关系没变），R² 从约 0.5 掉到约 0.09。因为 R² 是“$x$ 能解释的方差占总方差的比例”，$x$ 的变化范围小了，它能解释的部分就小了。所以不同样本、不同时期的 R² 不能简单比较。
+
+**陷阱 3：伪回归。**两条独立的随机游走，300 次模拟：
+
+```{python}
+#| output: asis
+lr, lt, dr, dt = E.spurious(500, 300, 3)
+nb.table(["回归", "平均 R²", "|t| > 2 的比例（应该是 5%）"], [["价格水平（随机游走）", f"{lr:.3f}", f"{lt:.0%}"], ["每天的变化（差分）", f"{dr:.4f}", f"{dt:.0%}"]])
+```
+
+用水平值回归，84% 的情况下“显著”；用差分，回到 5% 左右。Granger 和 Newbold 1974 年就指出了这个问题。在金融里，用价格对价格回归、用累计收益对累计收益回归，都会掉进这个陷阱；协整关系要用专门的检验。
+
+**陷阱 4：离群点。**
+
+```{python}
+#| output: asis
+r0, r1 = E.outlier_effect(50, 5)
+print(f"50 个互不相关的点，R² = {r0:.2f}；加上一个离群点 (10, 10)，R² 变成 {r1:.2f}。\n")
+```
+
+一个点决定了整个结论。金融数据厚尾，常见的做法是截尾、用稳健回归，或者用秩相关（Spearman）。
+
+**陷阱 5：R² 和赚钱不是一回事。**预测和收益的相关系数为 $\rho$（$R^2 = \rho^2$），每天按预测值下注：
+
+```{python}
+#| output: asis
+rows = []
+for rho in (0.02, 0.05, 0.1, 0.2):
+    sim, th = E.timing_sharpe(rho, 252 * 40, 4)
+    rows.append([f"{rho ** 2:.2%}", f"{rho:.2f}", f"{th:.2f}", f"{sim:.2f}"])
+nb.table(["R²", "相关系数（IC）", "年化夏普（公式 ρ/√(1+ρ²)·√252）", "模拟（40 年）"], rows)
+```
+
+日频 R² 只有 0.25% 的预测，年化夏普也有约 0.8。反过来，R² 很高的模型可能毫无用处：预测的是交易不了的部分（比如明天的大盘涨跌，而你只能交易个股的相对收益），或者预测对了大小、方向却经常错（第 24 题）。**评估交易模型，最终要看按它交易的结果。**
+
+## 5 用什么代替 R²
+
+| 目的 | 指标 |
+|:---|:---|
+| 预测得准不准（新数据上） | 样本外 R²、样本外的均方误差，和简单基准（历史均值、上一期值）比较 |
+| 排序对不对（截面选股） | 信息系数（Pearson 或 Spearman 秩相关），按日计算再看均值和 $t$ |
+| 方向对不对 | 命中率，配合盈亏比 |
+| 能不能赚钱 | 按预测构造组合的夏普、扣成本后的收益、换手、回撤 |
+| 概率预测 | 对数似然、Brier 分数、校准曲线 |
+| 模型比较 | 交叉验证（时间序列要用前推的分块）、信息准则 AIC / BIC |
+
+## 6 在高频交易和量化研究里的应用
+
+- **信号研究的标准流程**：先写下假设和机制，确定检验方式和样本划分，再看数据（第 61 题）；用样本外 R² 或 IC 评估，用前推交叉验证选参数。
+- **短周期信号的 R² 天然很小**：订单簿失衡对下一笔价格变动的 R² 可能只有几个百分点，但每天成千上万次独立下注，夏普可以非常高（基本定律）。看到“R² 只有 2%”不要失望，要看换算成夏普后、扣成本后还剩多少。
+- **价格水平回归是常见错误**：配对交易、统计套利里用两只股票的价格做回归找对冲比例时，必须检验协整，否则可能是伪回归。
+- **组合层面**：一个信号单独的 R² 低，但如果和已有信号相关性低，加入组合后的边际贡献可能很大——要看增量的夏普，而不是单独的 R²。
+
+## 7 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/r2eval.py")
+```
+
+## 8 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/r2eval.cpp")
+```
+
+```{python}
+for cmd in ["noise 100 0 200 1", "noise 100 50 200 1", "spurious 500 300 3", "timing 0.1 10080 4"]:
+    print(f"$ echo '{cmd}' | ./r2eval")
+    print(cpprun.run(EXE, cmd + "\n"))
+```
+
+和 Python 版的结果相同（第 4 节的表）。
+
+## 9 考场上最简洁的写法
+
+开放题，口头回答。假设：
+
+> 我会看六点：有没有经济机制，能说清是谁在对面、为什么没被套利掉；预言够不够具体，包括符号、大小、在哪里更强、多久衰减，越具体越可证伪；是不是事前提出的，试过多少版本，按多重检验提高门槛；在没碰过的时间段、市场、品种上能不能复现，各个子样本方向是否一致；扣成本后有没有经济意义和容量；控制已知因子后还有没有新信息。另外检查数据有没有前视和幸存者偏差。
+
+R²：
+
+> 样本内 R² 加变量只增不减，奖励过拟合，要看样本外 R²；它依赖样本里 x 的范围，不同样本不能比；趋势序列会产生伪回归；容易被离群点支配；不同的 y 不能比较；而且和赚钱不是一回事——日频 R² 1% 就对应年化夏普 1.6 左右，R² 高的也可能预测的是交易不了的部分。所以我会用样本外 R²、信息系数和按预测交易的夏普来评估。
+
+检查过拟合的几行代码：
+
+```python
+from sklearn.linear_model import LinearRegression
+m = LinearRegression().fit(X_train, y_train)
+r2_in = m.score(X_train, y_train)
+r2_oos = 1 - ((y_test - m.predict(X_test)) ** 2).sum() / ((y_test - y_train.mean()) ** 2).sum()
+ic = np.corrcoef(m.predict(X_test), y_test)[0, 1]
+```
+
+## 10 追问
+
+- **调整 R² 够不够？**不够。它只按变量个数惩罚，不知道你试过多少个模型、选过多少次变量；选择过程本身就是过拟合。
+- **为什么样本外 R² 的基准用训练集均值？**因为测试时你不知道测试集的均值；用测试集均值会让基准偷看未来。
+- **R² 为负意味着什么？**样本外：预测还不如常数。样本内：只有不带截距或者非线性模型才会出现。
+- **R² 和相关系数的关系？**一元带截距时 $R^2 = r^2$；多元时 $R^2$ 是 $y$ 和 $\hat y$ 相关系数的平方。
+- **什么时候 R² 是好的准则？**物理实验、工程拟合等噪声小、关系稳定、样本范围固定的场景；或者在同一个数据集上比较嵌套模型（配合检验）。
+- **怎么防止“先挖数据再编故事”？**事前登记假设、保留从不碰的留出数据、记录所有尝试、让别人独立复现（第 61 题）。
+
+## 11 面试时一分钟
+
+::: {.oneliner}
+判断一个假设好不好，我会看几点：第一，有没有经济机制，能说清是谁在亏钱给我、为什么还没被套利掉；第二，预言是否具体、可证伪，比如符号、大小、在哪类股票或哪个时段更强、多久衰减，然后按机制预言的方向去切样本检验；第三，是不是事前提出的、试过多少个版本，按多重检验提高门槛；第四，在没碰过的时间段、市场和品种上能否复现，子样本方向是否一致，参数小幅变化是否稳健；第五，扣掉成本后有没有经济意义和容量；第六，控制已知因子之后还有没有新的信息；另外检查数据有没有前视偏差和幸存者偏差。R² 作为准则有几个问题：样本内 R² 加变量只增不减，我模拟过加五十个纯噪声变量，样本内从 0.09 涨到 0.55，样本外却变成负的；它依赖样本里自变量的范围，不同样本不能比；两条独立的随机游走回归经常得到很高的 R²，是伪回归；它容易被一个离群点支配；不同的因变量之间不能比较；最重要的是它和赚钱不是一回事，日频 R² 只有 1% 的预测按它下注年化夏普就有 1.6 左右。所以我会用样本外 R²、信息系数和按预测交易、扣成本后的夏普来评估。
+:::
+
+**English version:** “To judge a hypothesis I'd ask: is there an economic mechanism — who is losing money to me and why hasn't it been arbitraged away; is the prediction specific and falsifiable — sign, size, where and when it should be stronger, how fast it decays — and does it hold when I slice the data the way the mechanism predicts; was it stated before looking at the data and how many variants were tried, with the bar raised for multiple testing; does it replicate on periods, markets and instruments I never touched, consistently across subsamples and robust to small parameter changes; is it economically significant after costs with enough capacity; and does it survive controlling for known factors. I'd also check for look-ahead and survivorship bias. R² has several problems as a criterion: in-sample it never falls when you add variables — in a simulation, adding fifty pure-noise regressors pushed in-sample R² from 0.09 to 0.55 while out-of-sample went negative; it depends on the range of x in the sample, so samples aren't comparable; regressing one independent random walk on another often gives a high R², the spurious regression problem; a single outlier can dominate it; it can't compare different dependent variables; and above all it isn't profit — a daily forecast with only 1% R² is worth an annualized Sharpe of about 1.6 if you trade on it. So I'd evaluate with out-of-sample R², information coefficients and the after-cost Sharpe of trading the forecast.”
+
+## 参考资料
+
+- C. Granger and P. Newbold (1974), *Spurious Regressions in Econometrics*, Journal of Econometrics 2(2)（独立的随机游走之间的回归给出虚假的高 R² 和显著 t 值）. <https://doi.org/10.1016/0304-4076(74)90034-7>
+- J. Campbell and S. Thompson (2008), *Predicting Excess Stock Returns Out of Sample: Can Anything Beat the Historical Average?*, Review of Financial Studies 21(4)（样本外 R² 的定义；很小的 R² 也有经济价值）. <https://doi.org/10.1093/rfs/hhm055>
+- C. Harvey, Y. Liu, H. Zhu (2016), *… and the Cross-Section of Expected Returns*, Review of Financial Studies 29(1)（多重检验下的门槛）. <https://doi.org/10.1093/rfs/hhv059>
+- Stanford Encyclopedia of Philosophy, *Karl Popper*（可证伪性）. <https://plato.stanford.edu/entries/popper/>
+- Wikipedia, *Coefficient of determination*（R² 的定义、调整 R² 和局限）. <https://en.wikipedia.org/wiki/Coefficient_of_determination>
+- 相关的题：第 24、25、43、54、57、58、61 题。

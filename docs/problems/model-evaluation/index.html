@@ -1,0 +1,2233 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="zh-Hans" xml:lang="zh-Hans"><head>
+
+<meta charset="utf-8">
+<meta name="generator" content="quarto-1.11.9">
+
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+
+
+<title>怎么判断一个模型的假设好不好；用 R² 当评估准则有什么问题 – 面试题笔记</title>
+<style>
+/* Default styles provided by pandoc.
+** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
+*/
+span.smallcaps{font-variant: small-caps;}
+div.columns{display: flex; gap: 1.5em;}
+div.column{flex: auto;}
+@media screen {
+div.columns{gap: min(4vw, 1.5em);}
+div.column{overflow-x: auto;}
+}
+div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+ul.task-list{list-style: none;}
+ul.task-list li input[type="checkbox"] {
+  width: 0.8em;
+  margin: 0 0.8em 0.2em -1em; /* quarto-specific, see https://github.com/quarto-dev/quarto-cli/issues/4556 */ 
+  vertical-align: middle;
+}
+/* CSS for syntax highlighting */
+html { -webkit-text-size-adjust: 100%; }
+pre > code.sourceCode { white-space: pre; position: relative; }
+pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+pre > code.sourceCode > span:empty { height: 1.2em; }
+.sourceCode { overflow: visible; }
+code.sourceCode > span { color: inherit; text-decoration: inherit; }
+div.sourceCode { margin: 1em 0; }
+pre.sourceCode { margin: 0; }
+@media screen {
+div.sourceCode { overflow: auto; }
+}
+@media print {
+pre > code.sourceCode { white-space: pre-wrap; }
+pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+}
+pre.numberSource code
+  { counter-reset: source-line 0; }
+pre.numberSource code > span
+  { position: relative; left: -4em; counter-increment: source-line; }
+pre.numberSource code > span > a:first-child::before
+  { content: counter(source-line);
+    position: relative; left: -1em; text-align: right; vertical-align: baseline;
+    border: none; display: inline-block;
+    -webkit-touch-callout: none; -webkit-user-select: none;
+    -khtml-user-select: none; -moz-user-select: none;
+    -ms-user-select: none; user-select: none;
+    padding: 0 4px; width: 4em;
+  }
+pre.numberSource { margin-left: 3em;  padding-left: 4px; }
+div.sourceCode
+  {   }
+@media screen {
+pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+}
+</style>
+
+
+<script src="../../site_libs/quarto-nav/quarto-nav.js"></script>
+<script src="../../site_libs/quarto-nav/headroom.min.js"></script>
+<script src="../../site_libs/clipboard/clipboard.min.js"></script>
+<script src="../../site_libs/quarto-search/autocomplete.umd.js"></script>
+<script src="../../site_libs/quarto-search/fuse.min.js"></script>
+<script src="../../site_libs/quarto-search/quarto-search.js"></script>
+<meta name="quarto:offset" content="../../">
+<link href="../../problems/lob-code-test/index.html" rel="next">
+<link href="../../problems/merge-intervals/index.html" rel="prev">
+<script src="../../site_libs/quarto-html/quarto.js" type="module"></script>
+<script src="../../site_libs/quarto-html/tabsets/tabsets.js" type="module"></script>
+<script src="../../site_libs/quarto-html/scrollable-regions/scrollable-regions.js" type="module"></script>
+<script src="../../site_libs/quarto-html/popper.min.js"></script>
+<script src="../../site_libs/quarto-html/tippy.umd.min.js"></script>
+<script src="../../site_libs/quarto-html/anchor.min.js"></script>
+<link href="../../site_libs/quarto-html/tippy.css" rel="stylesheet">
+<link href="../../site_libs/quarto-html/quarto-syntax-highlighting-dark-083d3c9366fabcc23016a89727a8a832.css" rel="stylesheet" id="quarto-text-highlighting-styles">
+<script src="../../site_libs/bootstrap/bootstrap.min.js"></script>
+<link href="../../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
+<link href="../../site_libs/bootstrap/bootstrap-20d6928137f4fe2d0e3b7a179dd8c14b.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="dark">
+<script id="quarto-search-options" type="application/json">{
+  "location": "sidebar",
+  "copy-button": false,
+  "collapse-after": 3,
+  "panel-placement": "start",
+  "type": "textbox",
+  "limit": 50,
+  "keyboard-shortcut": [
+    "f",
+    "/",
+    "s"
+  ],
+  "show-item-context": false,
+  "language": {
+    "search-no-results-text": "没有结果",
+    "search-matching-documents-text": "匹配的文档",
+    "search-copy-link-title": "复制搜索链接",
+    "search-hide-matches-text": "隐藏其它匹配结果",
+    "search-more-match-text": "更多匹配结果",
+    "search-more-matches-text": "更多匹配结果",
+    "search-clear-button-title": "清除",
+    "search-text-placeholder": "",
+    "search-detached-cancel-button-title": "取消",
+    "search-submit-button-title": "提交",
+    "search-label": "搜索"
+  }
+}</script>
+<style>html{ scroll-behavior: smooth; }</style>
+
+  <script>window.backupDefine = window.define; window.define = undefined;</script><script src="../../assets/katex/katex.min.js"></script>
+  <script>document.addEventListener("DOMContentLoaded", function () {
+ var mathElements = document.getElementsByClassName("math");
+ var macros = [];
+ for (var i = 0; i < mathElements.length; i++) {
+  var texText = mathElements[i].firstChild;
+  if (mathElements[i].tagName == "SPAN") {
+   katex.render(texText.data, mathElements[i], {
+    displayMode: mathElements[i].classList.contains('display'),
+    throwOnError: false,
+    macros: macros,
+    fleqn: false
+   });
+}}});
+  </script>
+  <script>window.define = window.backupDefine; window.backupDefine = undefined;</script><link rel="stylesheet" href="../../assets/katex/katex.min.css">
+
+<script type="text/javascript">
+const typesetMath = (el) => {
+  if (window.MathJax) {
+    // MathJax Typeset
+    window.MathJax.typeset([el]);
+  } else if (window.katex) {
+    // KaTeX Render
+    var mathElements = el.getElementsByClassName("math");
+    var macros = [];
+    for (var i = 0; i < mathElements.length; i++) {
+      var texText = mathElements[i].firstChild;
+      if (mathElements[i].tagName == "SPAN" && texText && texText.data) {
+        window.katex.render(texText.data, mathElements[i], {
+          displayMode: mathElements[i].classList.contains('display'),
+          throwOnError: false,
+          macros: macros,
+          fleqn: false
+        });
+      }
+    }
+  }
+}
+window.Quarto = {
+  typesetMath
+};
+</script>
+
+<link rel="stylesheet" href="../../styles.css">
+</head>
+
+<body class="nav-sidebar docked quarto-light"><a id="quarto-skip-link" class="visually-hidden-focusable" href="#quarto-document-content">跳至主要内容</a>
+
+<div id="quarto-search-results"></div>
+  <header id="quarto-header" class="headroom fixed-top">
+  <nav class="quarto-secondary-nav" aria-label="工具栏">
+    <div class="container-fluid d-flex">
+      <button type="button" class="quarto-btn-toggle btn" data-bs-toggle="collapse" role="button" data-bs-target=".quarto-sidebar-collapse-item" aria-controls="quarto-sidebar" aria-expanded="false" aria-label="展开或折叠侧边栏导航" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">
+        <i class="bi bi-layout-text-sidebar-reverse"></i>
+      </button>
+        <nav class="quarto-page-breadcrumbs" aria-label="路径"><ol class="breadcrumb"><li class="breadcrumb-item">Headlands · 第一轮</li><li class="breadcrumb-item"><a href="../../problems/model-evaluation/index.html">73 · 好的假设；R² 当准则的问题</a></li></ol></nav>
+        <a class="flex-grow-1" data-bs-toggle="collapse" data-bs-target=".quarto-sidebar-collapse-item" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">      
+        </a>
+      <button type="button" class="btn quarto-search-button" aria-label="搜索" onclick="window.quartoOpenSearch();">
+        <i class="bi bi-search"></i>
+      </button>
+    </div>
+  </nav>
+</header>
+<!-- content -->
+<div id="quarto-content" class="quarto-container page-columns page-rows-contents page-layout-article">
+<!-- sidebar -->
+  <nav id="quarto-sidebar" class="sidebar collapse collapse-horizontal quarto-sidebar-collapse-item sidebar-navigation docked overflow-auto" aria-label="网站">
+    <div class="pt-lg-2 mt-2 text-left sidebar-header">
+    <div class="sidebar-title mb-0 py-0">
+      <a href="../../">面试题笔记</a> 
+    </div>
+      </div>
+        <div class="mt-2 flex-shrink-0 align-items-center">
+        <div class="sidebar-search">
+        <div id="quarto-search" class="" title="搜索"></div>
+        </div>
+        </div>
+    <div class="sidebar-menu-container"> 
+    <ul class="list-unstyled mt-1">
+        <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">首页</span></a>
+  </div>
+</li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-1" aria-controls="quarto-sidebar-section-1" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-1-label">Headlands · on-site</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-1" aria-labelledby="quarto-sidebar-section-1-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-2" aria-controls="quarto-sidebar-section-2" aria-expanded="false">
+ <span class="menu-text" id="quarto-sidebar-section-2-label">1 · 均匀重采样</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-2" aria-labelledby="quarto-sidebar-section-2-label" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/uniform-resampler/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">主讲义</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/uniform-resampler/followups.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">追问与实际用途</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/uniform-resampler/engineering.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">代码与工程</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/uniform-resampler/faq.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">疑难问答与自测</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-3" aria-controls="quarto-sidebar-section-3" aria-expanded="false">
+ <span class="menu-text" id="quarto-sidebar-section-3-label">2 · 依赖排序</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-3" aria-labelledby="quarto-sidebar-section-3-label" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/topo-sort/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">主讲义</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/topo-sort/followups.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">追问与实际用途</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/topo-sort/engineering.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">代码、工程与自测</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/subjective-code-alpha/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">14 · 主观题：好代码、代码库、判断 alpha</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/param-change-backtest/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">15 · 改参数后回测变好：真的吗</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/optimal-trade-size/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">16 · 15 分钟 alpha 交易多少</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/subjective-trading-python/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">17 · 主观题：交易 vs AI；改 Python</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/count-inversions/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">18 · 数逆序对 O(N log N)</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/sliding-variance/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">19 · 最近 k 个数的方差</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/lost-boarding-pass/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">20 · 丢了登机牌的乘客</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/volume-alpha/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">21 · 用成交量构造 alpha</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/twitter-signal/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">22 · 推特帖子变成收益信号</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/market-industry-beta/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">23 · 市场 beta 和行业 beta</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/r2-vs-profit/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">24 · R² 更高为什么赚得更少</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/validate-predictor/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">25 · 验证日频信号要多少数据</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/pvalue-sample-size/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">26 · 同样的 p 值、不同的样本量</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/ridge-via-ols/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">27 · 用 OLS 求解器做岭回归</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/car-groups/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">28 · 单车道车队数 H_n</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/flight-occupancy/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">29 · 乘客看到的上座率 2/3</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/ooo-kv-store/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">31 · 乱序消息的键值表</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/tick-ladder/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">32 · 可配置的价格阶梯</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/machine-allocation-debug/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">33 · C++ 调试：任务分配给最少的机器</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/abc-subsequences/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">34 · 数 abc 子序列：一次扫描常数空间</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/ridge-relative-change/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">35 · 岭回归相对 OLS 的变化与量纲</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/ridge-penalty-constraint/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">36 · 岭回归：惩罚形式与约束形式</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/added-predictor-corr/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">37 · 加入自变量后 ŷ_old 与 Δŷ 不相关</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/pooled-r2-bounds/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">38 · 四组合并后 R² 的上下界</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/coin-100-tail/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">39 · 100 枚硬币多于 60 个正面</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/coefficient-sign-flip/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">40 · 加入 X2 后 X1 的系数变号</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/open-tank-min-area/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">41 · 体积为 1 的无盖鱼缸，面积最小</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/median-two-sorted/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">42 · 两个有序数组的中位数（二分）</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/backtest-vs-live/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">43 · 回测好、实盘不赚钱：原因与排查</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/hft-vs-mft/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">44 · 夏普相同的 HFT 与 MFT 怎么选</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-4" aria-controls="quarto-sidebar-section-4" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-4-label">Headlands · 第一轮</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-4" aria-labelledby="quarto-sidebar-section-4-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-5" aria-controls="quarto-sidebar-section-5" aria-expanded="false">
+ <span class="menu-text" id="quarto-sidebar-section-5-label">3 · 随机子空间投影</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-5" aria-labelledby="quarto-sidebar-section-5-label" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/random-subspace/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">主讲义</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/random-subspace/followups.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">追问与实际用途</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/random-subspace/engineering.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">代码、工程与自测</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/regression-confidence/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">45 · 回归的 confidence 指标与样本量</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/rolling-std-plot/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">46 · 滚动训练：目标与预测的标准差</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/fibonacci-paths/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">47 · 有向图里的 Fibonacci 路径计数</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/matrix-chain-abx/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">48 · 优化 A @ B @ X</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/matrix-power-vector/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">49 · 优化 A^k @ x（矩阵幂乘向量）</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/sum-matrix-product/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">50 · 优化 A @ B 所有元素之和</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/pairwise-sq-dist/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">51 · 所有样本对的平方距离之和</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/list-vs-tuple/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">52 · list 和 tuple；tuple 何时可变</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/generator-vs-list/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">53 · generator 和 list</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/ols-assumptions/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">54 · OLS 的假设</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/ab-test-proportions/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">55 · A/B 测试：p_A = p_B 吗</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/winrate-ci/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">56 · 胜率 ±2% 要多少笔交易</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/pvalue-definition/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">57 · 什么是 p 值</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/ols-basics/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">58 · OLS 两句话 + 损失函数</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/regularization/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">59 · 正则化；Ridge 对 OLS，Lasso 对 Ridge</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/feed-delay-500ms/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">60 · 行情固定 500ms 延迟怎么办</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/convince-improvement/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">61 · 怎么说服同事改进有效</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/trading-system-design/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">62 · 自动交易系统怎么拆</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/cpp-vs-python/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">63 · C++ 和 Python 的区别</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/cpp-smart-pointers/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">64 · C++ 智能指针</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/top-k-notional/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">65 · 按成交额取 top K（ticker 取最大）</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/order-queue-position/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">66 · 订单队列：前面有几笔、多少量</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/memory-pool/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">67 · 固定大小的内存池</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/lockfree-design/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">68 · 无锁数据结构：SPSC 队列与 ABA</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/stack-increment/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">69 · LeetCode 1381 带增量的栈</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/stock-buy-sell/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">70 · LeetCode 121/122 买卖股票</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/house-robber/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">71 · LeetCode 198 打家劫舍</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/merge-intervals/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">72 · LeetCode 56 合并区间</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/model-evaluation/index.html" class="sidebar-item-text sidebar-link active">
+ <span class="menu-text">73 · 好的假设；R² 当准则的问题</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-6" aria-controls="quarto-sidebar-section-6" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-6-label">Three Red Partners</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-6" aria-labelledby="quarto-sidebar-section-6-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-7" aria-controls="quarto-sidebar-section-7" aria-expanded="false">
+ <span class="menu-text" id="quarto-sidebar-section-7-label">4 · 订单簿 code test</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-7" aria-labelledby="quarto-sidebar-section-7-label" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/lob-code-test/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">题目与总览</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/lob-code-test/eda.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">数据全貌（EDA）</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/lob-code-test/part1.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Part 1：C++ 重建订单簿</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/lob-code-test/part2.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Part 2：面试官想要的做法</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-8" aria-controls="quarto-sidebar-section-8" aria-expanded="false">
+ <span class="menu-text" id="quarto-sidebar-section-8-label">5 · TWAP 母单识别</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-8" aria-labelledby="quarto-sidebar-section-8-label" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/twap/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">主讲义</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/twap/followups.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">追问与实际用途</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/twap/engineering.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">代码、工程与自测</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-9" aria-controls="quarto-sidebar-section-9" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-9-label">Arrowstreet · on-site</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-9" aria-labelledby="quarto-sidebar-section-9-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/portfolio-cash/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">6 · 风险资产与现金</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/two-assets/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">7 · 两项风险资产</span></a>
+  </div>
+</li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-10" aria-controls="quarto-sidebar-section-10" aria-expanded="false">
+ <span class="menu-text" id="quarto-sidebar-section-10-label">8 · 自相关与反向回归</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-10" aria-labelledby="quarto-sidebar-section-10-label" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/autocorr-regression/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">A：自相关下的样本方差</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/autocorr-regression/reverse.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">B：反向回归</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/interaction-attenuation/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">9 · 交互项与衰减偏差</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/max-sharpe-two/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">30 · 两个 Sharpe 组合的最大 Sharpe</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-11" aria-controls="quarto-sidebar-section-11" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-11-label">HRT · 第一轮</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-11" aria-labelledby="quarto-sidebar-section-11-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/islands/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">10 · 岛屿与飞地</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/dice-game/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">11 · 骰子游戏</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/is-square/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">12 · 判断正方形</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/swap-square/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">13 · 交换恢复 a² = b</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+    </ul>
+    </div>
+</nav>
+<div id="quarto-sidebar-glass" class="quarto-sidebar-collapse-item" data-bs-toggle="collapse" data-bs-target=".quarto-sidebar-collapse-item"></div>
+<!-- margin-sidebar -->
+    <div id="quarto-margin-sidebar" class="sidebar margin-sidebar">
+        <nav id="TOC" role="doc-toc" aria-labelledby="toc-title" class="toc-active">
+    <h2 id="toc-title">本页目录</h2>
+   
+  <ul>
+  <li><a href="#题目" id="toc-题目" class="nav-link active" data-scroll-target="#题目">0 题目</a></li>
+  <li><a href="#先看直觉" id="toc-先看直觉" class="nav-link" data-scroll-target="#先看直觉">1 先看直觉</a></li>
+  <li><a href="#工具箱从零讲起" id="toc-工具箱从零讲起" class="nav-link" data-scroll-target="#工具箱从零讲起">2 工具箱：从零讲起</a>
+  <ul class="collapse">
+  <li><a href="#r²-的定义" id="toc-r²-的定义" class="nav-link" data-scroll-target="#r²-的定义">2.1 R² 的定义</a></li>
+  <li><a href="#调整-r²-和样本外-r²" id="toc-调整-r²-和样本外-r²" class="nav-link" data-scroll-target="#调整-r²-和样本外-r²">2.2 调整 R² 和样本外 R²</a></li>
+  <li><a href="#平稳和随机游走" id="toc-平稳和随机游走" class="nav-link" data-scroll-target="#平稳和随机游走">2.3 平稳和随机游走</a></li>
+  <li><a href="#信息系数和基本定律" id="toc-信息系数和基本定律" class="nav-link" data-scroll-target="#信息系数和基本定律">2.4 信息系数和“基本定律”</a></li>
+  <li><a href="#可证伪" id="toc-可证伪" class="nav-link" data-scroll-target="#可证伪">2.5 可证伪</a></li>
+  </ul></li>
+  <li><a href="#好假设的检查表附例子" id="toc-好假设的检查表附例子" class="nav-link" data-scroll-target="#好假设的检查表附例子">3 好假设的检查表（附例子）</a></li>
+  <li><a href="#r²-的陷阱逐个看" id="toc-r²-的陷阱逐个看" class="nav-link" data-scroll-target="#r²-的陷阱逐个看">4 R² 的陷阱，逐个看</a></li>
+  <li><a href="#用什么代替-r²" id="toc-用什么代替-r²" class="nav-link" data-scroll-target="#用什么代替-r²">5 用什么代替 R²</a></li>
+  <li><a href="#在高频交易和量化研究里的应用" id="toc-在高频交易和量化研究里的应用" class="nav-link" data-scroll-target="#在高频交易和量化研究里的应用">6 在高频交易和量化研究里的应用</a></li>
+  <li><a href="#python-代码逐行注释" id="toc-python-代码逐行注释" class="nav-link" data-scroll-target="#python-代码逐行注释">7 Python 代码（逐行注释）</a></li>
+  <li><a href="#c-代码逐行注释" id="toc-c-代码逐行注释" class="nav-link" data-scroll-target="#c-代码逐行注释">8 C++ 代码（逐行注释）</a></li>
+  <li><a href="#考场上最简洁的写法" id="toc-考场上最简洁的写法" class="nav-link" data-scroll-target="#考场上最简洁的写法">9 考场上最简洁的写法</a></li>
+  <li><a href="#追问" id="toc-追问" class="nav-link" data-scroll-target="#追问">10 追问</a></li>
+  <li><a href="#面试时一分钟" id="toc-面试时一分钟" class="nav-link" data-scroll-target="#面试时一分钟">11 面试时一分钟</a></li>
+  <li><a href="#参考资料" id="toc-参考资料" class="nav-link" data-scroll-target="#参考资料">参考资料</a></li>
+  </ul>
+</nav>
+    </div>
+<!-- main -->
+<main class="content" id="quarto-document-content" tabindex="-1">
+
+<header id="title-block-header" class="quarto-title-block default"><nav class="quarto-page-breadcrumbs quarto-title-breadcrumbs d-none d-lg-block" aria-label="路径"><ol class="breadcrumb"><li class="breadcrumb-item">Headlands · 第一轮</li><li class="breadcrumb-item"><a href="../../problems/model-evaluation/index.html">73 · 好的假设；R² 当准则的问题</a></li></ol></nav>
+<div class="quarto-title">
+<h1 class="title">怎么判断一个模型的假设好不好；用 R² 当评估准则有什么问题</h1>
+<p class="subtitle lead">好的假设：有机制（为什么能赚、谁在对面）、能被证伪（预言了符号、大小、在哪里更强）、在没碰过的数据上成立、扣成本后有经济意义、不是已有因子换了个说法，并且交代了试过多少个。R² 的问题：样本内只增不减（加 50 个噪声变量从 0.09 涨到 0.55，样本外变成 −0.98）；受样本范围影响；趋势序列会制造伪回归；被离群点支配；和赚钱不是一回事——日频 R² 1% 就值年化夏普 1.6。</p>
+  <div class="quarto-categories">
+    <div class="quarto-category">Headlands</div>
+    <div class="quarto-category">第一轮</div>
+  </div>
+  </div>
+
+
+
+<div class="quarto-title-meta">
+
+    
+  
+    
+  </div>
+  
+
+
+</header>
+
+
+<section id="题目" class="level2">
+<h2 class="anchored" data-anchor-id="题目">0 题目</h2>
+<blockquote class="blockquote">
+<ol type="1">
+<li>Judging whether a model’s hypothesis is good — what can you think of?</li>
+<li>What are the problems with using R² as the criterion for evaluating a model?</li>
+</ol>
+</blockquote>
+<p>中文：（1）判断一个模型的假设好不好，关于这点你能想到什么？（2）用 R² 作为模型评估的准则有什么问题？</p>
+<p>这两问不在之前那段 GPT 对话里（那段对话只有 on-site 的 1–6 题），合成一页，放在 Headlands · 第一轮。相关的题：第 24 题（R² 更高为什么赚得更少）、第 25 题（验证信号要多少数据）、第 57 题（p 值）、第 61 题（说服同事改进有效）。</p>
+<p><strong>答案一：好的假设长什么样</strong></p>
+<ol type="1">
+<li><strong>有机制</strong>：为什么这个规律存在？谁在亏钱给你（风险补偿、行为偏差、流动性需求、制度约束）？为什么还没被套利掉？</li>
+<li><strong>能被证伪、预言具体</strong>：不只是“X 能预测收益”，而是符号、大小、在什么时候 / 哪些股票上更强、多长时间衰减。预言越具体，碰巧对上的可能越小。</li>
+<li><strong>事前提出、交代试了多少次</strong>：先有假设再看数据；试过的版本越多，显著性门槛越高（第 57 题：<span class="math inline">t &gt; 3</span>）。</li>
+<li><strong>样本外成立</strong>：在开发时没碰过的时间段、市场、品种上复现；效果在不同子样本里方向一致、大小稳定。</li>
+<li><strong>有经济意义</strong>：扣除交易成本后仍然赚钱，有足够的容量；看信息系数、夏普、换手，而不只是 <span class="math inline">t</span> 值。</li>
+<li><strong>有新信息</strong>：对已知因子（市场、规模、价值、动量……）回归后还剩显著的部分。</li>
+<li><strong>数据和实现干净</strong>：没有前视偏差、幸存者偏差，时间戳对齐（第 43、60 题）。</li>
+</ol>
+<p><strong>答案二：R² 作为准则的问题</strong></p>
+<ol type="1">
+<li><strong>样本内 R² 只增不减</strong>：加任何变量（包括纯噪声）都不会让它下降，所以奖励过拟合。调整 R² 有一点帮助，真正该看的是样本外 R²（可以是负的）。</li>
+<li><strong>依赖样本中 <span class="math inline">x</span> 的范围</strong>：同一个关系，<span class="math inline">x</span> 变化范围小的样本 R² 就低，和模型好坏无关。</li>
+<li><strong>伪回归</strong>：两条互相独立的趋势序列（随机游走）回归，R² 经常很高、<span class="math inline">t</span> 远超 2。要对平稳的量（收益、差分）建模。</li>
+<li><strong>被离群点支配</strong>：平方误差让一个极端点就能制造或毁掉 R²。</li>
+<li><strong>不比较不同的 <span class="math inline">y</span></strong>：价格水平和收益、对数和原值、日频和月频的 R² 不能直接比。</li>
+<li><strong>和赚钱不是一回事</strong>：金融预测的 R² 天然很小，日频 1% 已经非常有价值（年化夏普约 1.6）；R² 高的模型可能预测的是交易不了的部分，或者大小对了方向错了（第 24 题）。更该看信息系数、按预测交易的夏普、扣成本后的收益。</li>
+<li><strong>不说明因果和设定是否正确</strong>：R² 高不代表关系是因果的、函数形式是对的、误差满足假设。</li>
+</ol>
+</section>
+<section id="先看直觉" class="level2">
+<h2 class="anchored" data-anchor-id="先看直觉">1 先看直觉</h2>
+<div class="callout callout-style-default callout-tip callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">提示</span>一句话：好的假设像一个敢下具体赌注的预言家；R² 像只看考试分数——分数能刷，背答案也能高分，而真正要问的是“换一张卷子还能不能考好、能不能换成钱”
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p><strong>先想一个生活里的场景。</strong> 两个“股神”来应聘。第一个说：“明年有些股票会涨。”——这句话永远不会错，所以也毫无价值。第二个说：“营收超预期的小盘股，在财报后 20 个交易日内平均会多涨 1%，效果在流动性差的股票上更强，原因是分析师覆盖少、消息传得慢。”——这句话很容易被证明是错的，所以一旦在新数据上被证实，就非常有说服力。<strong>好的假设就是第二种：有机制、预言具体、敢被检验。</strong></p>
+<p><strong>R² 为什么会骗人：手算一个例子。</strong> 你有 100 天的数据，想预测第二天的收益。</p>
+<ul>
+<li>只用一个真正有用的变量：样本内 R² 约 0.09，样本外也约 0.08——说明这个变量是真的。</li>
+<li>再加 50 个随机生成的、毫无意义的变量：样本内 R² 涨到 0.55！但样本外 R² 变成 −0.98，比“每天都预测历史平均值”差了将近一倍。</li>
+</ul>
+<p>为什么？因为每多一个变量，模型就多一个“旋钮”去贴合样本里的噪声。100 个数据点、51 个旋钮，能贴合掉一半的噪声；但这些噪声在新数据里不会重复，贴合得越多、到新数据上错得越离谱。这就像背答案：练习卷分数越来越高，换一张卷子就不行了。</p>
+<p><strong>R² 小就没用吗？</strong> 恰恰相反。股票的日收益里绝大部分是噪声，一个能解释 1% 方差（R² = 0.01，相关系数 0.1）的预测，如果每天按它下注，年化夏普大约 <span class="math inline">0.1\times\sqrt{252}\approx1.6</span>——这已经是一个很好的策略了。</p>
+<p><strong>这和题目有什么关系？</strong> 面试官想听到两件事：（1）你知道“好”不只是统计显著，还要有机制、可证伪、样本外、扣成本；（2）你知道 R² 的几个具体陷阱，并且知道该用什么代替（样本外 R²、信息系数、按预测交易的夏普）。</p>
+<p><strong>要小心的地方。</strong> 不要说“R² 越高越好”，也不要说“R² 没用”。R² 是一个描述“线性拟合程度”的数，问题在于把它当成唯一的、样本内的准则。</p>
+<p><strong>记住这一句：</strong> 假设要有机制、敢下具体的赌注、在新数据上兑现；R² 要看样本外的，而且最终要换算成钱。</p>
+</div>
+</div>
+<div id="48c47e12" class="cell" data-execution_count="2">
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb1"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a>ks <span class="op">=</span> [<span class="dv">0</span>, <span class="dv">5</span>, <span class="dv">10</span>, <span class="dv">20</span>, <span class="dv">30</span>, <span class="dv">40</span>, <span class="dv">50</span>, <span class="dv">60</span>, <span class="dv">70</span>]</span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a>res <span class="op">=</span> np.array([E.noise_regressors(<span class="dv">100</span>, k, <span class="dv">200</span>, <span class="dv">1</span>) <span class="cf">for</span> k <span class="kw">in</span> ks])</span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a>fig, axs <span class="op">=</span> plt.subplots(<span class="dv">1</span>, <span class="dv">2</span>, figsize<span class="op">=</span>(<span class="fl">8.6</span>, <span class="fl">3.2</span>), layout<span class="op">=</span><span class="st">"constrained"</span>)</span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a>ax <span class="op">=</span> axs[<span class="dv">0</span>]</span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a>ax.plot(ks, res[:, <span class="dv">0</span>], <span class="st">"o-"</span>, color<span class="op">=</span>ps.ORANGE, lw<span class="op">=</span><span class="dv">2</span>, label<span class="op">=</span><span class="st">"样本内 R²"</span>)</span>
+<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a>ax.plot(ks, res[:, <span class="dv">1</span>], <span class="st">"o-"</span>, color<span class="op">=</span>ps.MUTED, lw<span class="op">=</span><span class="dv">2</span>, label<span class="op">=</span><span class="st">"调整 R²"</span>)</span>
+<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a>ax.plot(ks, res[:, <span class="dv">2</span>], <span class="st">"o-"</span>, color<span class="op">=</span>ps.BLUE, lw<span class="op">=</span><span class="dv">2</span>, label<span class="op">=</span><span class="st">"样本外 R²"</span>)</span>
+<span id="cb1-8"><a href="#cb1-8" aria-hidden="true" tabindex="-1"></a>ax.axhline(<span class="dv">0</span>, color<span class="op">=</span>ps.EDGE, lw<span class="op">=</span><span class="dv">1</span>)</span>
+<span id="cb1-9"><a href="#cb1-9" aria-hidden="true" tabindex="-1"></a>ax.set_xlabel(<span class="st">"加入的纯噪声变量个数 k"</span>)<span class="op">;</span> ax.set_ylabel(<span class="st">"R²"</span>)<span class="op">;</span> ax.legend(loc<span class="op">=</span><span class="st">"lower left"</span>, frameon<span class="op">=</span><span class="va">False</span>, fontsize<span class="op">=</span><span class="dv">9</span>)</span>
+<span id="cb1-10"><a href="#cb1-10" aria-hidden="true" tabindex="-1"></a>ax <span class="op">=</span> axs[<span class="dv">1</span>]</span>
+<span id="cb1-11"><a href="#cb1-11" aria-hidden="true" tabindex="-1"></a>best <span class="op">=</span> <span class="va">None</span></span>
+<span id="cb1-12"><a href="#cb1-12" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> r <span class="kw">in</span> <span class="bu">range</span>(<span class="dv">200</span>):</span>
+<span id="cb1-13"><a href="#cb1-13" aria-hidden="true" tabindex="-1"></a>    z <span class="op">=</span> E.normals(<span class="dv">3</span> <span class="op">+</span> r, <span class="dv">1000</span>).reshape(<span class="dv">2</span>, <span class="dv">500</span>)</span>
+<span id="cb1-14"><a href="#cb1-14" aria-hidden="true" tabindex="-1"></a>    X, Y <span class="op">=</span> np.cumsum(z[<span class="dv">0</span>]), np.cumsum(z[<span class="dv">1</span>])</span>
+<span id="cb1-15"><a href="#cb1-15" aria-hidden="true" tabindex="-1"></a>    r2 <span class="op">=</span> E.ols_fit(X[:, <span class="va">None</span>], Y)[<span class="dv">1</span>]</span>
+<span id="cb1-16"><a href="#cb1-16" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="fl">0.55</span> <span class="op">&lt;</span> r2 <span class="op">&lt;</span> <span class="fl">0.7</span>:</span>
+<span id="cb1-17"><a href="#cb1-17" aria-hidden="true" tabindex="-1"></a>        best <span class="op">=</span> (X, Y, r2)<span class="op">;</span> <span class="cf">break</span></span>
+<span id="cb1-18"><a href="#cb1-18" aria-hidden="true" tabindex="-1"></a>X, Y, r2 <span class="op">=</span> best</span>
+<span id="cb1-19"><a href="#cb1-19" aria-hidden="true" tabindex="-1"></a>b <span class="op">=</span> E.ols_fit(X[:, <span class="va">None</span>], Y)[<span class="dv">0</span>]</span>
+<span id="cb1-20"><a href="#cb1-20" aria-hidden="true" tabindex="-1"></a>ax.scatter(X, Y, s<span class="op">=</span><span class="dv">5</span>, color<span class="op">=</span>ps.TEXT2, alpha<span class="op">=</span><span class="fl">0.7</span>)</span>
+<span id="cb1-21"><a href="#cb1-21" aria-hidden="true" tabindex="-1"></a>xs <span class="op">=</span> np.array([X.<span class="bu">min</span>(), X.<span class="bu">max</span>()])</span>
+<span id="cb1-22"><a href="#cb1-22" aria-hidden="true" tabindex="-1"></a>ax.plot(xs, b[<span class="dv">0</span>] <span class="op">+</span> b[<span class="dv">1</span>] <span class="op">*</span> xs, color<span class="op">=</span>ps.ORANGE, lw<span class="op">=</span><span class="dv">2</span>)</span>
+<span id="cb1-23"><a href="#cb1-23" aria-hidden="true" tabindex="-1"></a>t <span class="op">=</span> E.t_stat_slope(X, Y)</span>
+<span id="cb1-24"><a href="#cb1-24" aria-hidden="true" tabindex="-1"></a>ax.text(<span class="fl">0.03</span>, <span class="fl">0.95</span>, <span class="ss">f"两条独立的随机游走</span><span class="ch">\n</span><span class="ss">R² = </span><span class="sc">{</span>r2<span class="sc">:.2f}</span><span class="ss">，t = </span><span class="sc">{</span>t<span class="sc">:.0f}</span><span class="ss">"</span>, transform<span class="op">=</span>ax.transAxes, va<span class="op">=</span><span class="st">"top"</span>, fontsize<span class="op">=</span><span class="dv">9</span>, color<span class="op">=</span>ps.ORANGE)</span>
+<span id="cb1-25"><a href="#cb1-25" aria-hidden="true" tabindex="-1"></a>ax.set_xlabel(<span class="st">"随机游走 X"</span>)<span class="op">;</span> ax.set_ylabel(<span class="st">"随机游走 Y"</span>)</span>
+<span id="cb1-26"><a href="#cb1-26" aria-hidden="true" tabindex="-1"></a>plt.show()</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="cell-output cell-output-display">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><img src="index_files/figure-html/cell-3-output-1.png" width="958" height="364" class="figure-img"></p>
+<figcaption>左：100 个训练样本，一个有用的变量加上 k 个纯噪声变量（每个 k 重复 200 次取平均）。样本内 R²（橙）随 k 一路上涨，调整 R²（灰）基本不变，样本外 R²（蓝）一路下跌到负数。右：两条互相独立的随机游走（500 步），把一条对另一条做回归，R² 0.6、t 值几十——这是伪回归；改用每天的变化量做回归，关系就消失了。</figcaption>
+</figure>
+</div>
+</div>
+</div>
+</section>
+<section id="工具箱从零讲起" class="level2">
+<h2 class="anchored" data-anchor-id="工具箱从零讲起">2 工具箱：从零讲起</h2>
+<section id="r²-的定义" class="level3">
+<h3 class="anchored" data-anchor-id="r²-的定义">2.1 R² 的定义</h3>
+<p><span class="math display">R^2 = 1 - \frac{\sum_i(y_i - \hat y_i)^2}{\sum_i(y_i - \bar y)^2} = 1 - \frac{\text{SSE}}{\text{SST}} .</span></p>
+<p>分母是“每次都猜平均值”的误差，分子是模型的误差。R² 是“模型比只猜平均值少了多少比例的误差”。带截距的 OLS 在样本内 <span class="math inline">0\le R^2\le1</span>，一元回归时 <span class="math inline">R^2 = r^2</span>（相关系数的平方）。</p>
+</section>
+<section id="调整-r²-和样本外-r²" class="level3">
+<h3 class="anchored" data-anchor-id="调整-r²-和样本外-r²">2.2 调整 R² 和样本外 R²</h3>
+<ul>
+<li>调整 R²：<span class="math inline">\bar R^2 = 1 - (1 - R^2)\frac{n-1}{n-p-1}</span>，对变量个数 <span class="math inline">p</span> 做惩罚，但仍然是样本内的。</li>
+<li>样本外 R²：在没用于拟合的数据上，<span class="math inline">1 - \frac{\sum(y - \hat y)^2}{\sum(y - \bar y_{\text{train}})^2}</span>，基准是“用训练集的平均值预测”。预测比基准还差时是负数。Campbell–Thompson 用它评价股票收益的可预测性。</li>
+</ul>
+</section>
+<section id="平稳和随机游走" class="level3">
+<h3 class="anchored" data-anchor-id="平稳和随机游走">2.3 平稳和随机游走</h3>
+<p>平稳序列的均值、方差不随时间变（例如日收益）。随机游走 <span class="math inline">X_t = X_{t-1} + \varepsilon_t</span> 不平稳：方差随时间增长，会长时间“漂”在一个方向上。两条独立的随机游走各自漂移，看起来就像相关。</p>
+</section>
+<section id="信息系数和基本定律" class="level3">
+<h3 class="anchored" data-anchor-id="信息系数和基本定律">2.4 信息系数和“基本定律”</h3>
+<p>信息系数（IC）是预测值和实际收益的相关系数，<span class="math inline">R^2\approx\text{IC}^2</span>。按预测值成比例下注，每期的夏普约为 <span class="math inline">\text{IC}/\sqrt{1+\text{IC}^2}\approx\text{IC}</span>；独立下注 <span class="math inline">N</span> 次，夏普乘 <span class="math inline">\sqrt N</span>（Grinold 的“主动管理基本定律”：<span class="math inline">\text{IR}\approx\text{IC}\sqrt{\text{breadth}}</span>）。</p>
+</section>
+<section id="可证伪" class="level3">
+<h3 class="anchored" data-anchor-id="可证伪">2.5 可证伪</h3>
+<p>一个假设如果没有任何可能的数据能证明它错，它也就没有告诉我们任何东西（波普尔）。好的假设给出具体的、有风险的预言。</p>
+</section>
+</section>
+<section id="好假设的检查表附例子" class="level2">
+<h2 class="anchored" data-anchor-id="好假设的检查表附例子">3 好假设的检查表（附例子）</h2>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">检查</th>
+<th style="text-align: left;">好的样子</th>
+<th style="text-align: left;">坏的样子</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">机制</td>
+<td style="text-align: left;">“指数调仓前被动基金必须买入，造成可预测的价格压力”</td>
+<td style="text-align: left;">“数据里有这个规律”</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">对面是谁</td>
+<td style="text-align: left;">被迫交易的基金、过度反应的散户、需要流动性的人</td>
+<td style="text-align: left;">说不出来</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">具体预言</td>
+<td style="text-align: left;">符号、大小、衰减时间、在哪类股票 / 时段更强</td>
+<td style="text-align: left;">只说“有预测力”</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">事前 / 事后</td>
+<td style="text-align: left;">先写下假设和检验方法，再看数据</td>
+<td style="text-align: left;">先挖数据，再编故事</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">试了多少次</td>
+<td style="text-align: left;">报告所有尝试，门槛随之提高</td>
+<td style="text-align: left;">只报告成功的那个</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">样本外</td>
+<td style="text-align: left;">不同年份、不同市场、不同品种都成立，方向一致</td>
+<td style="text-align: left;">只在某一段时间有效</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">稳健性</td>
+<td style="text-align: left;">参数小幅变化、换一种度量方式，结论不变</td>
+<td style="text-align: left;">换一个参数就消失</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">经济意义</td>
+<td style="text-align: left;">扣成本后夏普、容量、换手都合理</td>
+<td style="text-align: left;">只有 <span class="math inline">t</span> 值</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">新信息</td>
+<td style="text-align: left;">控制已知因子后仍然显著</td>
+<td style="text-align: left;">其实就是动量换了个名字</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">数据</td>
+<td style="text-align: left;">时间戳对齐、包含退市股票、没有用到未来数据</td>
+<td style="text-align: left;">回测用了当天收盘价决定当天交易</td>
+</tr>
+</tbody>
+</table>
+<p><strong>用“机制的预言”来检验。</strong>如果机制说“效应来自流动性差的股票”，就把样本按流动性分组：效应应该在流动性差的组明显更强。这种“有方向的切片检验”比整体 <span class="math inline">t</span> 值有说服力得多，因为碰巧的噪声不会正好在机制预言的地方更强。</p>
+</section>
+<section id="r²-的陷阱逐个看" class="level2">
+<h2 class="anchored" data-anchor-id="r²-的陷阱逐个看">4 R² 的陷阱，逐个看</h2>
+<p><strong>陷阱 1：样本内只增不减（第 1 节左图）。</strong></p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb2"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a>rows <span class="op">=</span> [[k] <span class="op">+</span> [<span class="ss">f"</span><span class="sc">{</span>v<span class="sc">:.3f}</span><span class="ss">"</span> <span class="cf">for</span> v <span class="kw">in</span> E.noise_regressors(<span class="dv">100</span>, k, <span class="dv">200</span>, <span class="dv">1</span>)] <span class="cf">for</span> k <span class="kw">in</span> (<span class="dv">0</span>, <span class="dv">10</span>, <span class="dv">30</span>, <span class="dv">50</span>)]</span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"噪声变量个数"</span>, <span class="st">"样本内 R²"</span>, <span class="st">"调整 R²"</span>, <span class="st">"样本外 R²"</span>], rows)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: left;">噪声变量个数</th>
+<th style="text-align: right;">样本内 R²</th>
+<th style="text-align: right;">调整 R²</th>
+<th style="text-align: right;">样本外 R²</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">0</td>
+<td style="text-align: right;">0.086</td>
+<td style="text-align: right;">0.077</td>
+<td style="text-align: right;">0.076</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">10</td>
+<td style="text-align: right;">0.186</td>
+<td style="text-align: right;">0.084</td>
+<td style="text-align: right;">-0.031</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">30</td>
+<td style="text-align: right;">0.363</td>
+<td style="text-align: right;">0.072</td>
+<td style="text-align: right;">-0.347</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">50</td>
+<td style="text-align: right;">0.549</td>
+<td style="text-align: right;">0.070</td>
+<td style="text-align: right;">-0.981</td>
+</tr>
+</tbody>
+</table>
+<p>原因：OLS 在更大的模型里选系数，至少可以把新变量的系数设成 0，回到小模型，所以样本内误差只会减少（第 58 题的投影：列空间变大，投影离 <span class="math inline">y</span> 只会更近）。</p>
+<p><strong>陷阱 2：样本范围。</strong>同一个关系 <span class="math inline">y = x + \varepsilon</span>（<span class="math inline">x</span>、<span class="math inline">\varepsilon</span> 都是标准正态），只看 <span class="math inline">|x| &lt; 0.5</span> 的样本：</p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb3"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a>(b1, r1, n1), (b2, r2_, n2) <span class="op">=</span> E.range_restriction(<span class="dv">2000</span>, <span class="dv">2</span>)</span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"样本"</span>, <span class="st">"个数"</span>, <span class="st">"斜率"</span>, <span class="st">"R²"</span>], [[<span class="st">"全部"</span>, n1, <span class="ss">f"</span><span class="sc">{</span>b1<span class="sc">:.2f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>r1<span class="sc">:.2f}</span><span class="ss">"</span>], [<span class="st">"只看 |x| &lt; 0.5"</span>, n2, <span class="ss">f"</span><span class="sc">{</span>b2<span class="sc">:.2f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>r2_<span class="sc">:.2f}</span><span class="ss">"</span>]])</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: left;">样本</th>
+<th style="text-align: right;">个数</th>
+<th style="text-align: right;">斜率</th>
+<th style="text-align: right;">R²</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">全部</td>
+<td style="text-align: right;">2000</td>
+<td style="text-align: right;">1.00</td>
+<td style="text-align: right;">0.50</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">只看</td>
+<td style="text-align: right;">x</td>
+<td style="text-align: right;">&lt; 0.5</td>
+<td style="text-align: right;">808</td>
+</tr>
+</tbody>
+</table>
+<p>斜率没变（关系没变），R² 从约 0.5 掉到约 0.09。因为 R² 是“<span class="math inline">x</span> 能解释的方差占总方差的比例”，<span class="math inline">x</span> 的变化范围小了，它能解释的部分就小了。所以不同样本、不同时期的 R² 不能简单比较。</p>
+<p><strong>陷阱 3：伪回归。</strong>两条独立的随机游走，300 次模拟：</p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb4"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a>lr, lt, dr, dt <span class="op">=</span> E.spurious(<span class="dv">500</span>, <span class="dv">300</span>, <span class="dv">3</span>)</span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"回归"</span>, <span class="st">"平均 R²"</span>, <span class="st">"|t| &gt; 2 的比例（应该是 5%）"</span>], [[<span class="st">"价格水平（随机游走）"</span>, <span class="ss">f"</span><span class="sc">{</span>lr<span class="sc">:.3f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>lt<span class="sc">:.0%}</span><span class="ss">"</span>], [<span class="st">"每天的变化（差分）"</span>, <span class="ss">f"</span><span class="sc">{</span>dr<span class="sc">:.4f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>dt<span class="sc">:.0%}</span><span class="ss">"</span>]])</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: left;">回归</th>
+<th style="text-align: right;">平均 R²</th>
+<th style="text-align: right;"></th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">价格水平（随机游走）</td>
+<td style="text-align: right;">0.220</td>
+<td style="text-align: right;">84%</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">每天的变化（差分）</td>
+<td style="text-align: right;">0.0020</td>
+<td style="text-align: right;">5%</td>
+</tr>
+</tbody>
+</table>
+<p>用水平值回归，84% 的情况下“显著”；用差分，回到 5% 左右。Granger 和 Newbold 1974 年就指出了这个问题。在金融里，用价格对价格回归、用累计收益对累计收益回归，都会掉进这个陷阱；协整关系要用专门的检验。</p>
+<p><strong>陷阱 4：离群点。</strong></p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb5"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a>r0, r1 <span class="op">=</span> E.outlier_effect(<span class="dv">50</span>, <span class="dv">5</span>)</span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"50 个互不相关的点，R² = </span><span class="sc">{</span>r0<span class="sc">:.2f}</span><span class="ss">；加上一个离群点 (10, 10)，R² 变成 </span><span class="sc">{</span>r1<span class="sc">:.2f}</span><span class="ss">。</span><span class="ch">\n</span><span class="ss">"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<p>50 个互不相关的点，R² = 0.07；加上一个离群点 (10, 10)，R² 变成 0.61。</p>
+<p>一个点决定了整个结论。金融数据厚尾，常见的做法是截尾、用稳健回归，或者用秩相关（Spearman）。</p>
+<p><strong>陷阱 5：R² 和赚钱不是一回事。</strong>预测和收益的相关系数为 <span class="math inline">\rho</span>（<span class="math inline">R^2 = \rho^2</span>），每天按预测值下注：</p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb6"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a>rows <span class="op">=</span> []</span>
+<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> rho <span class="kw">in</span> (<span class="fl">0.02</span>, <span class="fl">0.05</span>, <span class="fl">0.1</span>, <span class="fl">0.2</span>):</span>
+<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a>    sim, th <span class="op">=</span> E.timing_sharpe(rho, <span class="dv">252</span> <span class="op">*</span> <span class="dv">40</span>, <span class="dv">4</span>)</span>
+<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a>    rows.append([<span class="ss">f"</span><span class="sc">{</span>rho <span class="op">**</span> <span class="dv">2</span><span class="sc">:.2%}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>rho<span class="sc">:.2f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>th<span class="sc">:.2f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>sim<span class="sc">:.2f}</span><span class="ss">"</span>])</span>
+<span id="cb6-5"><a href="#cb6-5" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"R²"</span>, <span class="st">"相关系数（IC）"</span>, <span class="st">"年化夏普（公式 ρ/√(1+ρ²)·√252）"</span>, <span class="st">"模拟（40 年）"</span>], rows)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">R²</th>
+<th style="text-align: right;">相关系数（IC）</th>
+<th style="text-align: right;">年化夏普（公式 ρ/√(1+ρ²)·√252）</th>
+<th style="text-align: right;">模拟（40 年）</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">0.04%</td>
+<td style="text-align: right;">0.02</td>
+<td style="text-align: right;">0.32</td>
+<td style="text-align: right;">0.39</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">0.25%</td>
+<td style="text-align: right;">0.05</td>
+<td style="text-align: right;">0.79</td>
+<td style="text-align: right;">0.87</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">1.00%</td>
+<td style="text-align: right;">0.10</td>
+<td style="text-align: right;">1.58</td>
+<td style="text-align: right;">1.66</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">4.00%</td>
+<td style="text-align: right;">0.20</td>
+<td style="text-align: right;">3.11</td>
+<td style="text-align: right;">3.18</td>
+</tr>
+</tbody>
+</table>
+<p>日频 R² 只有 0.25% 的预测，年化夏普也有约 0.8。反过来，R² 很高的模型可能毫无用处：预测的是交易不了的部分（比如明天的大盘涨跌，而你只能交易个股的相对收益），或者预测对了大小、方向却经常错（第 24 题）。<strong>评估交易模型，最终要看按它交易的结果。</strong></p>
+</section>
+<section id="用什么代替-r²" class="level2">
+<h2 class="anchored" data-anchor-id="用什么代替-r²">5 用什么代替 R²</h2>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">目的</th>
+<th style="text-align: left;">指标</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">预测得准不准（新数据上）</td>
+<td style="text-align: left;">样本外 R²、样本外的均方误差，和简单基准（历史均值、上一期值）比较</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">排序对不对（截面选股）</td>
+<td style="text-align: left;">信息系数（Pearson 或 Spearman 秩相关），按日计算再看均值和 <span class="math inline">t</span></td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">方向对不对</td>
+<td style="text-align: left;">命中率，配合盈亏比</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">能不能赚钱</td>
+<td style="text-align: left;">按预测构造组合的夏普、扣成本后的收益、换手、回撤</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">概率预测</td>
+<td style="text-align: left;">对数似然、Brier 分数、校准曲线</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">模型比较</td>
+<td style="text-align: left;">交叉验证（时间序列要用前推的分块）、信息准则 AIC / BIC</td>
+</tr>
+</tbody>
+</table>
+</section>
+<section id="在高频交易和量化研究里的应用" class="level2">
+<h2 class="anchored" data-anchor-id="在高频交易和量化研究里的应用">6 在高频交易和量化研究里的应用</h2>
+<ul>
+<li><strong>信号研究的标准流程</strong>：先写下假设和机制，确定检验方式和样本划分，再看数据（第 61 题）；用样本外 R² 或 IC 评估，用前推交叉验证选参数。</li>
+<li><strong>短周期信号的 R² 天然很小</strong>：订单簿失衡对下一笔价格变动的 R² 可能只有几个百分点，但每天成千上万次独立下注，夏普可以非常高（基本定律）。看到“R² 只有 2%”不要失望，要看换算成夏普后、扣成本后还剩多少。</li>
+<li><strong>价格水平回归是常见错误</strong>：配对交易、统计套利里用两只股票的价格做回归找对冲比例时，必须检验协整，否则可能是伪回归。</li>
+<li><strong>组合层面</strong>：一个信号单独的 R² 低，但如果和已有信号相关性低，加入组合后的边际贡献可能很大——要看增量的夏普，而不是单独的 R²。</li>
+</ul>
+</section>
+<section id="python-代码逐行注释" class="level2">
+<h2 class="anchored" data-anchor-id="python-代码逐行注释">7 Python 代码（逐行注释）</h2>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb7"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a>nb.show_code(<span class="st">"code/r2eval.py"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="code-with-filename">
+<div class="code-with-filename-file">
+<pre><strong>r2eval.py</strong></pre>
+</div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb8" data-filename="r2eval.py"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="co">"""第 73 题：怎么判断一个模型 / 假设好不好；用 R² 当评估准则有什么问题。</span></span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a><span class="co">几个模拟（随机数用 splitmix64 + Box–Muller，和 C++ 版本逐位相同）：</span></span>
+<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a><span class="co">  noise_regressors   往回归里加 k 个纯噪声变量：样本内 R² 一直涨，调整 R² 在 0 附近，样本外 R² 变成负的</span></span>
+<span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a><span class="co">  range_restriction  同一个真实关系 y = x + 噪声，只看 |x| 小的样本，R² 大幅下降，但斜率不变</span></span>
+<span id="cb8-6"><a href="#cb8-6" aria-hidden="true" tabindex="-1"></a><span class="co">  spurious           两条互相独立的随机游走做回归：R² 经常很大、t 值远超 2；改用差分就正常了</span></span>
+<span id="cb8-7"><a href="#cb8-7" aria-hidden="true" tabindex="-1"></a><span class="co">  timing_sharpe      R² 只有 1% 的日收益预测，按预测值下注，年化夏普有多大</span></span>
+<span id="cb8-8"><a href="#cb8-8" aria-hidden="true" tabindex="-1"></a><span class="co">  outlier_effect     一个离群点能把 R² 从接近 0 拉到很高</span></span>
+<span id="cb8-9"><a href="#cb8-9" aria-hidden="true" tabindex="-1"></a><span class="co">"""</span></span>
+<span id="cb8-10"><a href="#cb8-10" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> math <span class="im">import</span> sqrt</span>
+<span id="cb8-11"><a href="#cb8-11" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-12"><a href="#cb8-12" aria-hidden="true" tabindex="-1"></a><span class="im">import</span> numpy <span class="im">as</span> np</span>
+<span id="cb8-13"><a href="#cb8-13" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-14"><a href="#cb8-14" aria-hidden="true" tabindex="-1"></a>GOLDEN <span class="op">=</span> np.uint64(<span class="bn">0x9E3779B97F4A7C15</span>)</span>
+<span id="cb8-15"><a href="#cb8-15" aria-hidden="true" tabindex="-1"></a>C1 <span class="op">=</span> np.uint64(<span class="bn">0xBF58476D1CE4E5B9</span>)</span>
+<span id="cb8-16"><a href="#cb8-16" aria-hidden="true" tabindex="-1"></a>C2 <span class="op">=</span> np.uint64(<span class="bn">0x94D049BB133111EB</span>)</span>
+<span id="cb8-17"><a href="#cb8-17" aria-hidden="true" tabindex="-1"></a>TWO53 <span class="op">=</span> <span class="fl">2.0</span> <span class="op">**</span> <span class="op">-</span><span class="dv">53</span></span>
+<span id="cb8-18"><a href="#cb8-18" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-19"><a href="#cb8-19" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-20"><a href="#cb8-20" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> splitmix64(seed, n):</span>
+<span id="cb8-21"><a href="#cb8-21" aria-hidden="true" tabindex="-1"></a>    <span class="cf">with</span> np.errstate(over<span class="op">=</span><span class="st">"ignore"</span>):</span>
+<span id="cb8-22"><a href="#cb8-22" aria-hidden="true" tabindex="-1"></a>        z <span class="op">=</span> np.uint64(seed) <span class="op">+</span> np.arange(<span class="dv">1</span>, n <span class="op">+</span> <span class="dv">1</span>, dtype<span class="op">=</span>np.uint64) <span class="op">*</span> GOLDEN</span>
+<span id="cb8-23"><a href="#cb8-23" aria-hidden="true" tabindex="-1"></a>        z <span class="op">=</span> (z <span class="op">^</span> (z <span class="op">&gt;&gt;</span> np.uint64(<span class="dv">30</span>))) <span class="op">*</span> C1</span>
+<span id="cb8-24"><a href="#cb8-24" aria-hidden="true" tabindex="-1"></a>        z <span class="op">=</span> (z <span class="op">^</span> (z <span class="op">&gt;&gt;</span> np.uint64(<span class="dv">27</span>))) <span class="op">*</span> C2</span>
+<span id="cb8-25"><a href="#cb8-25" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> z <span class="op">^</span> (z <span class="op">&gt;&gt;</span> np.uint64(<span class="dv">31</span>))</span>
+<span id="cb8-26"><a href="#cb8-26" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-27"><a href="#cb8-27" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-28"><a href="#cb8-28" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> normals(seed, n):</span>
+<span id="cb8-29"><a href="#cb8-29" aria-hidden="true" tabindex="-1"></a>    o <span class="op">=</span> splitmix64(seed, <span class="dv">2</span> <span class="op">*</span> n)</span>
+<span id="cb8-30"><a href="#cb8-30" aria-hidden="true" tabindex="-1"></a>    u1 <span class="op">=</span> ((o[<span class="dv">0</span>::<span class="dv">2</span>] <span class="op">&gt;&gt;</span> np.uint64(<span class="dv">11</span>)).astype(np.float64) <span class="op">+</span> <span class="fl">1.0</span>) <span class="op">*</span> TWO53</span>
+<span id="cb8-31"><a href="#cb8-31" aria-hidden="true" tabindex="-1"></a>    u2 <span class="op">=</span> (o[<span class="dv">1</span>::<span class="dv">2</span>] <span class="op">&gt;&gt;</span> np.uint64(<span class="dv">11</span>)).astype(np.float64) <span class="op">*</span> TWO53</span>
+<span id="cb8-32"><a href="#cb8-32" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> np.sqrt(<span class="op">-</span><span class="fl">2.0</span> <span class="op">*</span> np.log(u1)) <span class="op">*</span> np.cos(<span class="fl">2.0</span> <span class="op">*</span> np.pi <span class="op">*</span> u2)</span>
+<span id="cb8-33"><a href="#cb8-33" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-34"><a href="#cb8-34" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-35"><a href="#cb8-35" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> ols_fit(X, y):</span>
+<span id="cb8-36"><a href="#cb8-36" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""带截距的 OLS：返回系数（第一个是截距）和样本内 R² = 1 − SSE/SST。"""</span></span>
+<span id="cb8-37"><a href="#cb8-37" aria-hidden="true" tabindex="-1"></a>    Xc <span class="op">=</span> np.column_stack([np.ones(<span class="bu">len</span>(y)), X])</span>
+<span id="cb8-38"><a href="#cb8-38" aria-hidden="true" tabindex="-1"></a>    b <span class="op">=</span> np.linalg.lstsq(Xc, y, rcond<span class="op">=</span><span class="va">None</span>)[<span class="dv">0</span>]</span>
+<span id="cb8-39"><a href="#cb8-39" aria-hidden="true" tabindex="-1"></a>    r <span class="op">=</span> y <span class="op">-</span> Xc <span class="op">@</span> b</span>
+<span id="cb8-40"><a href="#cb8-40" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> b, <span class="fl">1.0</span> <span class="op">-</span> (r <span class="op">@</span> r) <span class="op">/</span> np.<span class="bu">sum</span>((y <span class="op">-</span> y.mean()) <span class="op">**</span> <span class="dv">2</span>)</span>
+<span id="cb8-41"><a href="#cb8-41" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-42"><a href="#cb8-42" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-43"><a href="#cb8-43" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> oos_r2(y_test, pred, benchmark):</span>
+<span id="cb8-44"><a href="#cb8-44" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""样本外 R²：和"用训练集均值预测"相比，误差减少了多少。可以是负数（还不如均值）。"""</span></span>
+<span id="cb8-45"><a href="#cb8-45" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="fl">1.0</span> <span class="op">-</span> np.<span class="bu">sum</span>((y_test <span class="op">-</span> pred) <span class="op">**</span> <span class="dv">2</span>) <span class="op">/</span> np.<span class="bu">sum</span>((y_test <span class="op">-</span> benchmark) <span class="op">**</span> <span class="dv">2</span>)</span>
+<span id="cb8-46"><a href="#cb8-46" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-47"><a href="#cb8-47" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-48"><a href="#cb8-48" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> noise_regressors(n, k, reps, seed, beta<span class="op">=</span><span class="fl">0.3</span>):</span>
+<span id="cb8-49"><a href="#cb8-49" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""y = beta·x + 噪声，再加 k 个和 y 无关的噪声变量。训练 n 个、测试 n 个。返回三个 R² 的平均。"""</span></span>
+<span id="cb8-50"><a href="#cb8-50" aria-hidden="true" tabindex="-1"></a>    out <span class="op">=</span> np.zeros(<span class="dv">3</span>)</span>
+<span id="cb8-51"><a href="#cb8-51" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> r <span class="kw">in</span> <span class="bu">range</span>(reps):</span>
+<span id="cb8-52"><a href="#cb8-52" aria-hidden="true" tabindex="-1"></a>        z <span class="op">=</span> normals(seed <span class="op">+</span> r, <span class="dv">2</span> <span class="op">*</span> n <span class="op">*</span> (k <span class="op">+</span> <span class="dv">2</span>)).reshape(<span class="dv">2</span> <span class="op">*</span> n, k <span class="op">+</span> <span class="dv">2</span>)   <span class="co"># 每行：x，k 个噪声，误差</span></span>
+<span id="cb8-53"><a href="#cb8-53" aria-hidden="true" tabindex="-1"></a>        X, eps <span class="op">=</span> z[:, : k <span class="op">+</span> <span class="dv">1</span>], z[:, k <span class="op">+</span> <span class="dv">1</span>]</span>
+<span id="cb8-54"><a href="#cb8-54" aria-hidden="true" tabindex="-1"></a>        y <span class="op">=</span> beta <span class="op">*</span> X[:, <span class="dv">0</span>] <span class="op">+</span> eps</span>
+<span id="cb8-55"><a href="#cb8-55" aria-hidden="true" tabindex="-1"></a>        tr, te <span class="op">=</span> <span class="bu">slice</span>(<span class="dv">0</span>, n), <span class="bu">slice</span>(n, <span class="dv">2</span> <span class="op">*</span> n)</span>
+<span id="cb8-56"><a href="#cb8-56" aria-hidden="true" tabindex="-1"></a>        b, r2 <span class="op">=</span> ols_fit(X[tr], y[tr])</span>
+<span id="cb8-57"><a href="#cb8-57" aria-hidden="true" tabindex="-1"></a>        p <span class="op">=</span> k <span class="op">+</span> <span class="dv">1</span></span>
+<span id="cb8-58"><a href="#cb8-58" aria-hidden="true" tabindex="-1"></a>        adj <span class="op">=</span> <span class="dv">1</span> <span class="op">-</span> (<span class="dv">1</span> <span class="op">-</span> r2) <span class="op">*</span> (n <span class="op">-</span> <span class="dv">1</span>) <span class="op">/</span> (n <span class="op">-</span> p <span class="op">-</span> <span class="dv">1</span>)</span>
+<span id="cb8-59"><a href="#cb8-59" aria-hidden="true" tabindex="-1"></a>        pred <span class="op">=</span> b[<span class="dv">0</span>] <span class="op">+</span> X[te] <span class="op">@</span> b[<span class="dv">1</span>:]</span>
+<span id="cb8-60"><a href="#cb8-60" aria-hidden="true" tabindex="-1"></a>        out <span class="op">+=</span> [r2, adj, oos_r2(y[te], pred, y[tr].mean())]</span>
+<span id="cb8-61"><a href="#cb8-61" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> out <span class="op">/</span> reps</span>
+<span id="cb8-62"><a href="#cb8-62" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-63"><a href="#cb8-63" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-64"><a href="#cb8-64" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> range_restriction(n, seed, cut<span class="op">=</span><span class="fl">0.5</span>):</span>
+<span id="cb8-65"><a href="#cb8-65" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""全样本和只保留 |x| &lt; cut 的样本：斜率几乎一样，R² 差很多。"""</span></span>
+<span id="cb8-66"><a href="#cb8-66" aria-hidden="true" tabindex="-1"></a>    z <span class="op">=</span> normals(seed, <span class="dv">2</span> <span class="op">*</span> n).reshape(<span class="dv">2</span>, n)</span>
+<span id="cb8-67"><a href="#cb8-67" aria-hidden="true" tabindex="-1"></a>    x, y <span class="op">=</span> z[<span class="dv">0</span>], z[<span class="dv">0</span>] <span class="op">+</span> z[<span class="dv">1</span>]</span>
+<span id="cb8-68"><a href="#cb8-68" aria-hidden="true" tabindex="-1"></a>    b_all, r2_all <span class="op">=</span> ols_fit(x[:, <span class="va">None</span>], y)</span>
+<span id="cb8-69"><a href="#cb8-69" aria-hidden="true" tabindex="-1"></a>    m <span class="op">=</span> np.<span class="bu">abs</span>(x) <span class="op">&lt;</span> cut</span>
+<span id="cb8-70"><a href="#cb8-70" aria-hidden="true" tabindex="-1"></a>    b_cut, r2_cut <span class="op">=</span> ols_fit(x[m][:, <span class="va">None</span>], y[m])</span>
+<span id="cb8-71"><a href="#cb8-71" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> (b_all[<span class="dv">1</span>], r2_all, n), (b_cut[<span class="dv">1</span>], r2_cut, <span class="bu">int</span>(m.<span class="bu">sum</span>()))</span>
+<span id="cb8-72"><a href="#cb8-72" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-73"><a href="#cb8-73" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-74"><a href="#cb8-74" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> t_stat_slope(x, y):</span>
+<span id="cb8-75"><a href="#cb8-75" aria-hidden="true" tabindex="-1"></a>    b, _ <span class="op">=</span> ols_fit(x[:, <span class="va">None</span>], y)</span>
+<span id="cb8-76"><a href="#cb8-76" aria-hidden="true" tabindex="-1"></a>    r <span class="op">=</span> y <span class="op">-</span> b[<span class="dv">0</span>] <span class="op">-</span> b[<span class="dv">1</span>] <span class="op">*</span> x</span>
+<span id="cb8-77"><a href="#cb8-77" aria-hidden="true" tabindex="-1"></a>    se <span class="op">=</span> sqrt((r <span class="op">@</span> r) <span class="op">/</span> (<span class="bu">len</span>(y) <span class="op">-</span> <span class="dv">2</span>) <span class="op">/</span> np.<span class="bu">sum</span>((x <span class="op">-</span> x.mean()) <span class="op">**</span> <span class="dv">2</span>))</span>
+<span id="cb8-78"><a href="#cb8-78" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> b[<span class="dv">1</span>] <span class="op">/</span> se</span>
+<span id="cb8-79"><a href="#cb8-79" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-80"><a href="#cb8-80" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-81"><a href="#cb8-81" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> spurious(n, reps, seed):</span>
+<span id="cb8-82"><a href="#cb8-82" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""两条独立的随机游走 X、Y。返回：水平回归的平均 R²、|t| &gt; 2 的比例；差分回归的平均 R²、|t| &gt; 2 的比例。"""</span></span>
+<span id="cb8-83"><a href="#cb8-83" aria-hidden="true" tabindex="-1"></a>    lv_r2, lv_t, df_r2, df_t <span class="op">=</span> [], [], [], []</span>
+<span id="cb8-84"><a href="#cb8-84" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> r <span class="kw">in</span> <span class="bu">range</span>(reps):</span>
+<span id="cb8-85"><a href="#cb8-85" aria-hidden="true" tabindex="-1"></a>        z <span class="op">=</span> normals(seed <span class="op">+</span> r, <span class="dv">2</span> <span class="op">*</span> n).reshape(<span class="dv">2</span>, n)</span>
+<span id="cb8-86"><a href="#cb8-86" aria-hidden="true" tabindex="-1"></a>        X, Y <span class="op">=</span> np.cumsum(z[<span class="dv">0</span>]), np.cumsum(z[<span class="dv">1</span>])</span>
+<span id="cb8-87"><a href="#cb8-87" aria-hidden="true" tabindex="-1"></a>        lv_r2.append(ols_fit(X[:, <span class="va">None</span>], Y)[<span class="dv">1</span>])<span class="op">;</span> lv_t.append(<span class="bu">abs</span>(t_stat_slope(X, Y)) <span class="op">&gt;</span> <span class="dv">2</span>)</span>
+<span id="cb8-88"><a href="#cb8-88" aria-hidden="true" tabindex="-1"></a>        dx, dy <span class="op">=</span> np.diff(X), np.diff(Y)</span>
+<span id="cb8-89"><a href="#cb8-89" aria-hidden="true" tabindex="-1"></a>        df_r2.append(ols_fit(dx[:, <span class="va">None</span>], dy)[<span class="dv">1</span>])<span class="op">;</span> df_t.append(<span class="bu">abs</span>(t_stat_slope(dx, dy)) <span class="op">&gt;</span> <span class="dv">2</span>)</span>
+<span id="cb8-90"><a href="#cb8-90" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="bu">float</span>(np.mean(lv_r2)), <span class="bu">float</span>(np.mean(lv_t)), <span class="bu">float</span>(np.mean(df_r2)), <span class="bu">float</span>(np.mean(df_t))</span>
+<span id="cb8-91"><a href="#cb8-91" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-92"><a href="#cb8-92" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-93"><a href="#cb8-93" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> timing_sharpe(rho, n, seed):</span>
+<span id="cb8-94"><a href="#cb8-94" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""日收益 r = rho·f + sqrt(1 − rho²)·噪声（f 是标准化的预测，R² = rho²）。每天持仓 f，返回年化夏普（模拟和理论）。"""</span></span>
+<span id="cb8-95"><a href="#cb8-95" aria-hidden="true" tabindex="-1"></a>    z <span class="op">=</span> normals(seed, <span class="dv">2</span> <span class="op">*</span> n).reshape(<span class="dv">2</span>, n)</span>
+<span id="cb8-96"><a href="#cb8-96" aria-hidden="true" tabindex="-1"></a>    f <span class="op">=</span> z[<span class="dv">0</span>]</span>
+<span id="cb8-97"><a href="#cb8-97" aria-hidden="true" tabindex="-1"></a>    r <span class="op">=</span> rho <span class="op">*</span> f <span class="op">+</span> sqrt(<span class="dv">1</span> <span class="op">-</span> rho <span class="op">*</span> rho) <span class="op">*</span> z[<span class="dv">1</span>]</span>
+<span id="cb8-98"><a href="#cb8-98" aria-hidden="true" tabindex="-1"></a>    pnl <span class="op">=</span> f <span class="op">*</span> r</span>
+<span id="cb8-99"><a href="#cb8-99" aria-hidden="true" tabindex="-1"></a>    sim <span class="op">=</span> pnl.mean() <span class="op">/</span> pnl.std() <span class="op">*</span> sqrt(<span class="dv">252</span>)</span>
+<span id="cb8-100"><a href="#cb8-100" aria-hidden="true" tabindex="-1"></a>    theory <span class="op">=</span> rho <span class="op">/</span> sqrt(<span class="dv">1</span> <span class="op">+</span> rho <span class="op">*</span> rho) <span class="op">*</span> sqrt(<span class="dv">252</span>)      <span class="co"># E[f r] = rho, Var[f r] = 1 + rho²</span></span>
+<span id="cb8-101"><a href="#cb8-101" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="bu">float</span>(sim), <span class="bu">float</span>(theory)</span>
+<span id="cb8-102"><a href="#cb8-102" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-103"><a href="#cb8-103" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-104"><a href="#cb8-104" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> outlier_effect(n, seed):</span>
+<span id="cb8-105"><a href="#cb8-105" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""x、y 无关；再加一个离群点 (10, 10)。返回加之前和加之后的 R²。"""</span></span>
+<span id="cb8-106"><a href="#cb8-106" aria-hidden="true" tabindex="-1"></a>    z <span class="op">=</span> normals(seed, <span class="dv">2</span> <span class="op">*</span> n).reshape(<span class="dv">2</span>, n)</span>
+<span id="cb8-107"><a href="#cb8-107" aria-hidden="true" tabindex="-1"></a>    x, y <span class="op">=</span> z[<span class="dv">0</span>], z[<span class="dv">1</span>]</span>
+<span id="cb8-108"><a href="#cb8-108" aria-hidden="true" tabindex="-1"></a>    _, r0 <span class="op">=</span> ols_fit(x[:, <span class="va">None</span>], y)</span>
+<span id="cb8-109"><a href="#cb8-109" aria-hidden="true" tabindex="-1"></a>    _, r1 <span class="op">=</span> ols_fit(np.append(x, <span class="fl">10.0</span>)[:, <span class="va">None</span>], np.append(y, <span class="fl">10.0</span>))</span>
+<span id="cb8-110"><a href="#cb8-110" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="bu">float</span>(r0), <span class="bu">float</span>(r1)</span>
+<span id="cb8-111"><a href="#cb8-111" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-112"><a href="#cb8-112" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-113"><a href="#cb8-113" aria-hidden="true" tabindex="-1"></a><span class="cf">if</span> <span class="va">__name__</span> <span class="op">==</span> <span class="st">"__main__"</span>:</span>
+<span id="cb8-114"><a href="#cb8-114" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> k <span class="kw">in</span> (<span class="dv">0</span>, <span class="dv">10</span>, <span class="dv">50</span>):</span>
+<span id="cb8-115"><a href="#cb8-115" aria-hidden="true" tabindex="-1"></a>        <span class="bu">print</span>(<span class="st">"噪声变量"</span>, k, <span class="st">":"</span>, noise_regressors(<span class="dv">100</span>, k, <span class="dv">200</span>, <span class="dv">1</span>).<span class="bu">round</span>(<span class="dv">3</span>))</span>
+<span id="cb8-116"><a href="#cb8-116" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(<span class="st">"范围限制:"</span>, range_restriction(<span class="dv">2000</span>, <span class="dv">2</span>))</span>
+<span id="cb8-117"><a href="#cb8-117" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(<span class="st">"伪回归:"</span>, spurious(<span class="dv">500</span>, <span class="dv">300</span>, <span class="dv">3</span>))</span>
+<span id="cb8-118"><a href="#cb8-118" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(<span class="st">"R² 1% 的择时夏普:"</span>, timing_sharpe(<span class="fl">0.1</span>, <span class="dv">252</span> <span class="op">*</span> <span class="dv">40</span>, <span class="dv">4</span>))</span>
+<span id="cb8-119"><a href="#cb8-119" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(<span class="st">"离群点:"</span>, outlier_effect(<span class="dv">50</span>, <span class="dv">5</span>))</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</div>
+</section>
+<section id="c-代码逐行注释" class="level2">
+<h2 class="anchored" data-anchor-id="c-代码逐行注释">8 C++ 代码（逐行注释）</h2>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb9"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a>nb.show_code(<span class="st">"code/r2eval.cpp"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="code-with-filename">
+<div class="code-with-filename-file">
+<pre><strong>r2eval.cpp</strong></pre>
+</div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb10" data-filename="r2eval.cpp"><pre class="sourceCode cpp code-with-copy"><code class="sourceCode cpp"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="co">// 第 73 题：R² 的几个陷阱，C++17 版本（只用标准库），随机数和 Python 版逐位相同。</span></span>
+<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a><span class="co">// 用法（stdin 一行）：</span></span>
+<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a><span class="co">//   noise N K REPS SEED     加 K 个噪声变量：样本内 R²、调整 R²、样本外 R² 的平均</span></span>
+<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a><span class="co">//   spurious N REPS SEED    两条独立随机游走：水平回归和差分回归的平均 R²、|t| &gt; 2 的比例</span></span>
+<span id="cb10-5"><a href="#cb10-5" aria-hidden="true" tabindex="-1"></a><span class="co">//   timing RHO N SEED       R² = RHO² 的预测，按预测下注的年化夏普</span></span>
+<span id="cb10-6"><a href="#cb10-6" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;cmath&gt;</span></span>
+<span id="cb10-7"><a href="#cb10-7" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;cstdint&gt;</span></span>
+<span id="cb10-8"><a href="#cb10-8" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;cstdio&gt;</span></span>
+<span id="cb10-9"><a href="#cb10-9" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;iostream&gt;</span></span>
+<span id="cb10-10"><a href="#cb10-10" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;string&gt;</span></span>
+<span id="cb10-11"><a href="#cb10-11" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;vector&gt;</span></span>
+<span id="cb10-12"><a href="#cb10-12" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-13"><a href="#cb10-13" aria-hidden="true" tabindex="-1"></a><span class="kw">using</span> Vec <span class="op">=</span> <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;;</span></span>
+<span id="cb10-14"><a href="#cb10-14" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-15"><a href="#cb10-15" aria-hidden="true" tabindex="-1"></a>Vec normals<span class="op">(</span><span class="dt">uint64_t</span> seed<span class="op">,</span> <span class="dt">size_t</span> n<span class="op">)</span> <span class="op">{</span>                   <span class="co">// splitmix64 + Box–Muller</span></span>
+<span id="cb10-16"><a href="#cb10-16" aria-hidden="true" tabindex="-1"></a>    Vec z<span class="op">(</span>n<span class="op">);</span></span>
+<span id="cb10-17"><a href="#cb10-17" aria-hidden="true" tabindex="-1"></a>    <span class="dt">uint64_t</span> s <span class="op">=</span> seed<span class="op">;</span></span>
+<span id="cb10-18"><a href="#cb10-18" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> next <span class="op">=</span> <span class="op">[&amp;</span>s<span class="op">]()</span> <span class="op">{</span></span>
+<span id="cb10-19"><a href="#cb10-19" aria-hidden="true" tabindex="-1"></a>        <span class="dt">uint64_t</span> x <span class="op">=</span> <span class="op">(</span>s <span class="op">+=</span> <span class="bn">0x9E3779B97F4A7C15</span><span class="bu">ULL</span><span class="op">);</span></span>
+<span id="cb10-20"><a href="#cb10-20" aria-hidden="true" tabindex="-1"></a>        x <span class="op">=</span> <span class="op">(</span>x <span class="op">^</span> <span class="op">(</span>x <span class="op">&gt;&gt;</span> <span class="dv">30</span><span class="op">))</span> <span class="op">*</span> <span class="bn">0xBF58476D1CE4E5B9</span><span class="bu">ULL</span><span class="op">;</span></span>
+<span id="cb10-21"><a href="#cb10-21" aria-hidden="true" tabindex="-1"></a>        x <span class="op">=</span> <span class="op">(</span>x <span class="op">^</span> <span class="op">(</span>x <span class="op">&gt;&gt;</span> <span class="dv">27</span><span class="op">))</span> <span class="op">*</span> <span class="bn">0x94D049BB133111EB</span><span class="bu">ULL</span><span class="op">;</span></span>
+<span id="cb10-22"><a href="#cb10-22" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> x <span class="op">^</span> <span class="op">(</span>x <span class="op">&gt;&gt;</span> <span class="dv">31</span><span class="op">);</span></span>
+<span id="cb10-23"><a href="#cb10-23" aria-hidden="true" tabindex="-1"></a>    <span class="op">};</span></span>
+<span id="cb10-24"><a href="#cb10-24" aria-hidden="true" tabindex="-1"></a>    <span class="at">const</span> <span class="dt">double</span> two53 <span class="op">=</span> <span class="bu">std::</span>ldexp<span class="op">(</span><span class="fl">1.0</span><span class="op">,</span> <span class="op">-</span><span class="dv">53</span><span class="op">),</span> PI <span class="op">=</span> <span class="fl">3.14159265358979323846</span><span class="op">;</span></span>
+<span id="cb10-25"><a href="#cb10-25" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> n<span class="op">;</span> <span class="op">++</span>i<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-26"><a href="#cb10-26" aria-hidden="true" tabindex="-1"></a>        <span class="at">const</span> <span class="dt">double</span> u1 <span class="op">=</span> <span class="op">(</span><span class="kw">static_cast</span><span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;(</span>next<span class="op">()</span> <span class="op">&gt;&gt;</span> <span class="dv">11</span><span class="op">)</span> <span class="op">+</span> <span class="fl">1.0</span><span class="op">)</span> <span class="op">*</span> two53<span class="op">;</span></span>
+<span id="cb10-27"><a href="#cb10-27" aria-hidden="true" tabindex="-1"></a>        <span class="at">const</span> <span class="dt">double</span> u2 <span class="op">=</span> <span class="kw">static_cast</span><span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;(</span>next<span class="op">()</span> <span class="op">&gt;&gt;</span> <span class="dv">11</span><span class="op">)</span> <span class="op">*</span> two53<span class="op">;</span></span>
+<span id="cb10-28"><a href="#cb10-28" aria-hidden="true" tabindex="-1"></a>        z<span class="op">[</span>i<span class="op">]</span> <span class="op">=</span> <span class="bu">std::</span>sqrt<span class="op">(-</span><span class="fl">2.0</span> <span class="op">*</span> <span class="bu">std::</span>log<span class="op">(</span>u1<span class="op">))</span> <span class="op">*</span> <span class="bu">std::</span>cos<span class="op">(</span><span class="fl">2.0</span> <span class="op">*</span> PI <span class="op">*</span> u2<span class="op">);</span></span>
+<span id="cb10-29"><a href="#cb10-29" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb10-30"><a href="#cb10-30" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> z<span class="op">;</span></span>
+<span id="cb10-31"><a href="#cb10-31" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb10-32"><a href="#cb10-32" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-33"><a href="#cb10-33" aria-hidden="true" tabindex="-1"></a><span class="co">// 带截距的 OLS：X 是 n 行 p 列（行优先），解正规方程（Cholesky）。返回 p+1 个系数</span></span>
+<span id="cb10-34"><a href="#cb10-34" aria-hidden="true" tabindex="-1"></a>Vec ols<span class="op">(</span><span class="at">const</span> Vec<span class="op">&amp;</span> X<span class="op">,</span> <span class="at">const</span> Vec<span class="op">&amp;</span> y<span class="op">,</span> <span class="dt">size_t</span> n<span class="op">,</span> <span class="dt">size_t</span> p<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-35"><a href="#cb10-35" aria-hidden="true" tabindex="-1"></a>    <span class="at">const</span> <span class="dt">size_t</span> q <span class="op">=</span> p <span class="op">+</span> <span class="dv">1</span><span class="op">;</span></span>
+<span id="cb10-36"><a href="#cb10-36" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>vector<span class="op">&lt;</span>Vec<span class="op">&gt;</span> A<span class="op">(</span>q<span class="op">,</span> Vec<span class="op">(</span>q<span class="op">,</span> <span class="fl">0.0</span><span class="op">));</span></span>
+<span id="cb10-37"><a href="#cb10-37" aria-hidden="true" tabindex="-1"></a>    Vec c<span class="op">(</span>q<span class="op">,</span> <span class="fl">0.0</span><span class="op">),</span> row<span class="op">(</span>q<span class="op">);</span></span>
+<span id="cb10-38"><a href="#cb10-38" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> n<span class="op">;</span> <span class="op">++</span>i<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-39"><a href="#cb10-39" aria-hidden="true" tabindex="-1"></a>        row<span class="op">[</span><span class="dv">0</span><span class="op">]</span> <span class="op">=</span> <span class="fl">1.0</span><span class="op">;</span></span>
+<span id="cb10-40"><a href="#cb10-40" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> j <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> j <span class="op">&lt;</span> p<span class="op">;</span> <span class="op">++</span>j<span class="op">)</span> row<span class="op">[</span>j <span class="op">+</span> <span class="dv">1</span><span class="op">]</span> <span class="op">=</span> X<span class="op">[</span>i <span class="op">*</span> p <span class="op">+</span> j<span class="op">];</span></span>
+<span id="cb10-41"><a href="#cb10-41" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> a <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> a <span class="op">&lt;</span> q<span class="op">;</span> <span class="op">++</span>a<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-42"><a href="#cb10-42" aria-hidden="true" tabindex="-1"></a>            c<span class="op">[</span>a<span class="op">]</span> <span class="op">+=</span> row<span class="op">[</span>a<span class="op">]</span> <span class="op">*</span> y<span class="op">[</span>i<span class="op">];</span></span>
+<span id="cb10-43"><a href="#cb10-43" aria-hidden="true" tabindex="-1"></a>            <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> b <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> b <span class="op">&lt;</span> q<span class="op">;</span> <span class="op">++</span>b<span class="op">)</span> A<span class="op">[</span>a<span class="op">][</span>b<span class="op">]</span> <span class="op">+=</span> row<span class="op">[</span>a<span class="op">]</span> <span class="op">*</span> row<span class="op">[</span>b<span class="op">];</span></span>
+<span id="cb10-44"><a href="#cb10-44" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb10-45"><a href="#cb10-45" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb10-46"><a href="#cb10-46" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>vector<span class="op">&lt;</span>Vec<span class="op">&gt;</span> L<span class="op">(</span>q<span class="op">,</span> Vec<span class="op">(</span>q<span class="op">,</span> <span class="fl">0.0</span><span class="op">));</span>                   <span class="co">// A = L Lᵀ</span></span>
+<span id="cb10-47"><a href="#cb10-47" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> j <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> j <span class="op">&lt;</span> q<span class="op">;</span> <span class="op">++</span>j<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-48"><a href="#cb10-48" aria-hidden="true" tabindex="-1"></a>        <span class="dt">double</span> s <span class="op">=</span> A<span class="op">[</span>j<span class="op">][</span>j<span class="op">];</span></span>
+<span id="cb10-49"><a href="#cb10-49" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> k <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> k <span class="op">&lt;</span> j<span class="op">;</span> <span class="op">++</span>k<span class="op">)</span> s <span class="op">-=</span> L<span class="op">[</span>j<span class="op">][</span>k<span class="op">]</span> <span class="op">*</span> L<span class="op">[</span>j<span class="op">][</span>k<span class="op">];</span></span>
+<span id="cb10-50"><a href="#cb10-50" aria-hidden="true" tabindex="-1"></a>        L<span class="op">[</span>j<span class="op">][</span>j<span class="op">]</span> <span class="op">=</span> <span class="bu">std::</span>sqrt<span class="op">(</span>s<span class="op">);</span></span>
+<span id="cb10-51"><a href="#cb10-51" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> i <span class="op">=</span> j <span class="op">+</span> <span class="dv">1</span><span class="op">;</span> i <span class="op">&lt;</span> q<span class="op">;</span> <span class="op">++</span>i<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-52"><a href="#cb10-52" aria-hidden="true" tabindex="-1"></a>            <span class="dt">double</span> t <span class="op">=</span> A<span class="op">[</span>i<span class="op">][</span>j<span class="op">];</span></span>
+<span id="cb10-53"><a href="#cb10-53" aria-hidden="true" tabindex="-1"></a>            <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> k <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> k <span class="op">&lt;</span> j<span class="op">;</span> <span class="op">++</span>k<span class="op">)</span> t <span class="op">-=</span> L<span class="op">[</span>i<span class="op">][</span>k<span class="op">]</span> <span class="op">*</span> L<span class="op">[</span>j<span class="op">][</span>k<span class="op">];</span></span>
+<span id="cb10-54"><a href="#cb10-54" aria-hidden="true" tabindex="-1"></a>            L<span class="op">[</span>i<span class="op">][</span>j<span class="op">]</span> <span class="op">=</span> t <span class="op">/</span> L<span class="op">[</span>j<span class="op">][</span>j<span class="op">];</span></span>
+<span id="cb10-55"><a href="#cb10-55" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb10-56"><a href="#cb10-56" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb10-57"><a href="#cb10-57" aria-hidden="true" tabindex="-1"></a>    Vec z<span class="op">(</span>q<span class="op">),</span> b<span class="op">(</span>q<span class="op">);</span></span>
+<span id="cb10-58"><a href="#cb10-58" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> q<span class="op">;</span> <span class="op">++</span>i<span class="op">)</span> <span class="op">{</span> <span class="dt">double</span> s <span class="op">=</span> c<span class="op">[</span>i<span class="op">];</span> <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> k <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> k <span class="op">&lt;</span> i<span class="op">;</span> <span class="op">++</span>k<span class="op">)</span> s <span class="op">-=</span> L<span class="op">[</span>i<span class="op">][</span>k<span class="op">]</span> <span class="op">*</span> z<span class="op">[</span>k<span class="op">];</span> z<span class="op">[</span>i<span class="op">]</span> <span class="op">=</span> s <span class="op">/</span> L<span class="op">[</span>i<span class="op">][</span>i<span class="op">];</span> <span class="op">}</span></span>
+<span id="cb10-59"><a href="#cb10-59" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> i <span class="op">=</span> q<span class="op">;</span> i<span class="op">--</span> <span class="op">&gt;</span> <span class="dv">0</span><span class="op">;)</span> <span class="op">{</span> <span class="dt">double</span> s <span class="op">=</span> z<span class="op">[</span>i<span class="op">];</span> <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> k <span class="op">=</span> i <span class="op">+</span> <span class="dv">1</span><span class="op">;</span> k <span class="op">&lt;</span> q<span class="op">;</span> <span class="op">++</span>k<span class="op">)</span> s <span class="op">-=</span> L<span class="op">[</span>k<span class="op">][</span>i<span class="op">]</span> <span class="op">*</span> b<span class="op">[</span>k<span class="op">];</span> b<span class="op">[</span>i<span class="op">]</span> <span class="op">=</span> s <span class="op">/</span> L<span class="op">[</span>i<span class="op">][</span>i<span class="op">];</span> <span class="op">}</span></span>
+<span id="cb10-60"><a href="#cb10-60" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> b<span class="op">;</span></span>
+<span id="cb10-61"><a href="#cb10-61" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb10-62"><a href="#cb10-62" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-63"><a href="#cb10-63" aria-hidden="true" tabindex="-1"></a><span class="dt">double</span> predict<span class="op">(</span><span class="at">const</span> Vec<span class="op">&amp;</span> b<span class="op">,</span> <span class="at">const</span> Vec<span class="op">&amp;</span> X<span class="op">,</span> <span class="dt">size_t</span> i<span class="op">,</span> <span class="dt">size_t</span> p<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-64"><a href="#cb10-64" aria-hidden="true" tabindex="-1"></a>    <span class="dt">double</span> v <span class="op">=</span> b<span class="op">[</span><span class="dv">0</span><span class="op">];</span></span>
+<span id="cb10-65"><a href="#cb10-65" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> j <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> j <span class="op">&lt;</span> p<span class="op">;</span> <span class="op">++</span>j<span class="op">)</span> v <span class="op">+=</span> b<span class="op">[</span>j <span class="op">+</span> <span class="dv">1</span><span class="op">]</span> <span class="op">*</span> X<span class="op">[</span>i <span class="op">*</span> p <span class="op">+</span> j<span class="op">];</span></span>
+<span id="cb10-66"><a href="#cb10-66" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> v<span class="op">;</span></span>
+<span id="cb10-67"><a href="#cb10-67" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb10-68"><a href="#cb10-68" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-69"><a href="#cb10-69" aria-hidden="true" tabindex="-1"></a><span class="dt">void</span> noise<span class="op">(</span><span class="dt">size_t</span> n<span class="op">,</span> <span class="dt">size_t</span> k<span class="op">,</span> <span class="dt">int</span> reps<span class="op">,</span> <span class="dt">uint64_t</span> seed<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-70"><a href="#cb10-70" aria-hidden="true" tabindex="-1"></a>    <span class="at">const</span> <span class="dt">size_t</span> p <span class="op">=</span> k <span class="op">+</span> <span class="dv">1</span><span class="op">,</span> w <span class="op">=</span> k <span class="op">+</span> <span class="dv">2</span><span class="op">;</span></span>
+<span id="cb10-71"><a href="#cb10-71" aria-hidden="true" tabindex="-1"></a>    <span class="dt">double</span> <span class="va">s_r2</span> <span class="op">=</span> <span class="dv">0</span><span class="op">,</span> <span class="va">s_adj</span> <span class="op">=</span> <span class="dv">0</span><span class="op">,</span> <span class="va">s_oos</span> <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb10-72"><a href="#cb10-72" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> r <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> r <span class="op">&lt;</span> reps<span class="op">;</span> <span class="op">++</span>r<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-73"><a href="#cb10-73" aria-hidden="true" tabindex="-1"></a>        <span class="at">const</span> Vec z <span class="op">=</span> normals<span class="op">(</span>seed <span class="op">+</span> <span class="kw">static_cast</span><span class="op">&lt;</span><span class="dt">uint64_t</span><span class="op">&gt;(</span>r<span class="op">),</span> <span class="dv">2</span> <span class="op">*</span> n <span class="op">*</span> w<span class="op">);</span>   <span class="co">// 每行：x、k 个噪声、误差</span></span>
+<span id="cb10-74"><a href="#cb10-74" aria-hidden="true" tabindex="-1"></a>        Vec Xtr<span class="op">(</span>n <span class="op">*</span> p<span class="op">),</span> Xte<span class="op">(</span>n <span class="op">*</span> p<span class="op">),</span> ytr<span class="op">(</span>n<span class="op">),</span> yte<span class="op">(</span>n<span class="op">);</span></span>
+<span id="cb10-75"><a href="#cb10-75" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> <span class="dv">2</span> <span class="op">*</span> n<span class="op">;</span> <span class="op">++</span>i<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-76"><a href="#cb10-76" aria-hidden="true" tabindex="-1"></a>            <span class="at">const</span> <span class="dt">double</span><span class="op">*</span> row <span class="op">=</span> <span class="op">&amp;</span>z<span class="op">[</span>i <span class="op">*</span> w<span class="op">];</span></span>
+<span id="cb10-77"><a href="#cb10-77" aria-hidden="true" tabindex="-1"></a>            <span class="at">const</span> <span class="dt">double</span> yy <span class="op">=</span> <span class="fl">0.3</span> <span class="op">*</span> row<span class="op">[</span><span class="dv">0</span><span class="op">]</span> <span class="op">+</span> row<span class="op">[</span>k <span class="op">+</span> <span class="dv">1</span><span class="op">];</span></span>
+<span id="cb10-78"><a href="#cb10-78" aria-hidden="true" tabindex="-1"></a>            Vec<span class="op">&amp;</span> X <span class="op">=</span> i <span class="op">&lt;</span> n <span class="op">?</span> Xtr <span class="op">:</span> Xte<span class="op">;</span></span>
+<span id="cb10-79"><a href="#cb10-79" aria-hidden="true" tabindex="-1"></a>            <span class="at">const</span> <span class="dt">size_t</span> ii <span class="op">=</span> i <span class="op">&lt;</span> n <span class="op">?</span> i <span class="op">:</span> i <span class="op">-</span> n<span class="op">;</span></span>
+<span id="cb10-80"><a href="#cb10-80" aria-hidden="true" tabindex="-1"></a>            <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> j <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> j <span class="op">&lt;</span> p<span class="op">;</span> <span class="op">++</span>j<span class="op">)</span> X<span class="op">[</span>ii <span class="op">*</span> p <span class="op">+</span> j<span class="op">]</span> <span class="op">=</span> row<span class="op">[</span>j<span class="op">];</span></span>
+<span id="cb10-81"><a href="#cb10-81" aria-hidden="true" tabindex="-1"></a>            <span class="op">(</span>i <span class="op">&lt;</span> n <span class="op">?</span> ytr <span class="op">:</span> yte<span class="op">)[</span>ii<span class="op">]</span> <span class="op">=</span> yy<span class="op">;</span></span>
+<span id="cb10-82"><a href="#cb10-82" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb10-83"><a href="#cb10-83" aria-hidden="true" tabindex="-1"></a>        <span class="at">const</span> Vec b <span class="op">=</span> ols<span class="op">(</span>Xtr<span class="op">,</span> ytr<span class="op">,</span> n<span class="op">,</span> p<span class="op">);</span></span>
+<span id="cb10-84"><a href="#cb10-84" aria-hidden="true" tabindex="-1"></a>        <span class="dt">double</span> mtr <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb10-85"><a href="#cb10-85" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="dt">double</span> v <span class="op">:</span> ytr<span class="op">)</span> mtr <span class="op">+=</span> v<span class="op">;</span></span>
+<span id="cb10-86"><a href="#cb10-86" aria-hidden="true" tabindex="-1"></a>        mtr <span class="op">/=</span> <span class="kw">static_cast</span><span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;(</span>n<span class="op">);</span></span>
+<span id="cb10-87"><a href="#cb10-87" aria-hidden="true" tabindex="-1"></a>        <span class="dt">double</span> sse <span class="op">=</span> <span class="dv">0</span><span class="op">,</span> sst <span class="op">=</span> <span class="dv">0</span><span class="op">,</span> sse_te <span class="op">=</span> <span class="dv">0</span><span class="op">,</span> sst_te <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb10-88"><a href="#cb10-88" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> n<span class="op">;</span> <span class="op">++</span>i<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-89"><a href="#cb10-89" aria-hidden="true" tabindex="-1"></a>            <span class="at">const</span> <span class="dt">double</span> e <span class="op">=</span> ytr<span class="op">[</span>i<span class="op">]</span> <span class="op">-</span> predict<span class="op">(</span>b<span class="op">,</span> Xtr<span class="op">,</span> i<span class="op">,</span> p<span class="op">);</span></span>
+<span id="cb10-90"><a href="#cb10-90" aria-hidden="true" tabindex="-1"></a>            sse <span class="op">+=</span> e <span class="op">*</span> e<span class="op">;</span> sst <span class="op">+=</span> <span class="op">(</span>ytr<span class="op">[</span>i<span class="op">]</span> <span class="op">-</span> mtr<span class="op">)</span> <span class="op">*</span> <span class="op">(</span>ytr<span class="op">[</span>i<span class="op">]</span> <span class="op">-</span> mtr<span class="op">);</span></span>
+<span id="cb10-91"><a href="#cb10-91" aria-hidden="true" tabindex="-1"></a>            <span class="at">const</span> <span class="dt">double</span> et <span class="op">=</span> yte<span class="op">[</span>i<span class="op">]</span> <span class="op">-</span> predict<span class="op">(</span>b<span class="op">,</span> Xte<span class="op">,</span> i<span class="op">,</span> p<span class="op">);</span></span>
+<span id="cb10-92"><a href="#cb10-92" aria-hidden="true" tabindex="-1"></a>            sse_te <span class="op">+=</span> et <span class="op">*</span> et<span class="op">;</span> sst_te <span class="op">+=</span> <span class="op">(</span>yte<span class="op">[</span>i<span class="op">]</span> <span class="op">-</span> mtr<span class="op">)</span> <span class="op">*</span> <span class="op">(</span>yte<span class="op">[</span>i<span class="op">]</span> <span class="op">-</span> mtr<span class="op">);</span>   <span class="co">// 样本外的基准是训练集均值</span></span>
+<span id="cb10-93"><a href="#cb10-93" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb10-94"><a href="#cb10-94" aria-hidden="true" tabindex="-1"></a>        <span class="at">const</span> <span class="dt">double</span> r2 <span class="op">=</span> <span class="dv">1</span> <span class="op">-</span> sse <span class="op">/</span> sst<span class="op">;</span></span>
+<span id="cb10-95"><a href="#cb10-95" aria-hidden="true" tabindex="-1"></a>        <span class="va">s_r2</span> <span class="op">+=</span> r2<span class="op">;</span></span>
+<span id="cb10-96"><a href="#cb10-96" aria-hidden="true" tabindex="-1"></a>        <span class="va">s_adj</span> <span class="op">+=</span> <span class="dv">1</span> <span class="op">-</span> <span class="op">(</span><span class="dv">1</span> <span class="op">-</span> r2<span class="op">)</span> <span class="op">*</span> <span class="kw">static_cast</span><span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;(</span>n <span class="op">-</span> <span class="dv">1</span><span class="op">)</span> <span class="op">/</span> <span class="kw">static_cast</span><span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;(</span>n <span class="op">-</span> p <span class="op">-</span> <span class="dv">1</span><span class="op">);</span></span>
+<span id="cb10-97"><a href="#cb10-97" aria-hidden="true" tabindex="-1"></a>        <span class="va">s_oos</span> <span class="op">+=</span> <span class="dv">1</span> <span class="op">-</span> sse_te <span class="op">/</span> sst_te<span class="op">;</span></span>
+<span id="cb10-98"><a href="#cb10-98" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb10-99"><a href="#cb10-99" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>printf<span class="op">(</span><span class="st">"noise k </span><span class="sc">%zu</span><span class="st"> in_r2 </span><span class="sc">%.6f</span><span class="st"> adj_r2 </span><span class="sc">%.6f</span><span class="st"> oos_r2 </span><span class="sc">%.6f\n</span><span class="st">"</span><span class="op">,</span> k<span class="op">,</span> <span class="va">s_r2</span> <span class="op">/</span> reps<span class="op">,</span> <span class="va">s_adj</span> <span class="op">/</span> reps<span class="op">,</span> <span class="va">s_oos</span> <span class="op">/</span> reps<span class="op">);</span></span>
+<span id="cb10-100"><a href="#cb10-100" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb10-101"><a href="#cb10-101" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-102"><a href="#cb10-102" aria-hidden="true" tabindex="-1"></a><span class="co">// 一元回归的 R² 和斜率的 t 值</span></span>
+<span id="cb10-103"><a href="#cb10-103" aria-hidden="true" tabindex="-1"></a><span class="dt">void</span> simple<span class="op">(</span><span class="at">const</span> Vec<span class="op">&amp;</span> x<span class="op">,</span> <span class="at">const</span> Vec<span class="op">&amp;</span> y<span class="op">,</span> <span class="dt">double</span><span class="op">&amp;</span> r2<span class="op">,</span> <span class="dt">double</span><span class="op">&amp;</span> t<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-104"><a href="#cb10-104" aria-hidden="true" tabindex="-1"></a>    <span class="at">const</span> <span class="dt">size_t</span> n <span class="op">=</span> x<span class="op">.</span>size<span class="op">();</span></span>
+<span id="cb10-105"><a href="#cb10-105" aria-hidden="true" tabindex="-1"></a>    <span class="dt">double</span> mx <span class="op">=</span> <span class="dv">0</span><span class="op">,</span> my <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb10-106"><a href="#cb10-106" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> n<span class="op">;</span> <span class="op">++</span>i<span class="op">)</span> <span class="op">{</span> mx <span class="op">+=</span> x<span class="op">[</span>i<span class="op">];</span> my <span class="op">+=</span> y<span class="op">[</span>i<span class="op">];</span> <span class="op">}</span></span>
+<span id="cb10-107"><a href="#cb10-107" aria-hidden="true" tabindex="-1"></a>    mx <span class="op">/=</span> <span class="kw">static_cast</span><span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;(</span>n<span class="op">);</span> my <span class="op">/=</span> <span class="kw">static_cast</span><span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;(</span>n<span class="op">);</span></span>
+<span id="cb10-108"><a href="#cb10-108" aria-hidden="true" tabindex="-1"></a>    <span class="dt">double</span> sxx <span class="op">=</span> <span class="dv">0</span><span class="op">,</span> sxy <span class="op">=</span> <span class="dv">0</span><span class="op">,</span> syy <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb10-109"><a href="#cb10-109" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> n<span class="op">;</span> <span class="op">++</span>i<span class="op">)</span> <span class="op">{</span> sxx <span class="op">+=</span> <span class="op">(</span>x<span class="op">[</span>i<span class="op">]</span> <span class="op">-</span> mx<span class="op">)</span> <span class="op">*</span> <span class="op">(</span>x<span class="op">[</span>i<span class="op">]</span> <span class="op">-</span> mx<span class="op">);</span> sxy <span class="op">+=</span> <span class="op">(</span>x<span class="op">[</span>i<span class="op">]</span> <span class="op">-</span> mx<span class="op">)</span> <span class="op">*</span> <span class="op">(</span>y<span class="op">[</span>i<span class="op">]</span> <span class="op">-</span> my<span class="op">);</span> syy <span class="op">+=</span> <span class="op">(</span>y<span class="op">[</span>i<span class="op">]</span> <span class="op">-</span> my<span class="op">)</span> <span class="op">*</span> <span class="op">(</span>y<span class="op">[</span>i<span class="op">]</span> <span class="op">-</span> my<span class="op">);</span> <span class="op">}</span></span>
+<span id="cb10-110"><a href="#cb10-110" aria-hidden="true" tabindex="-1"></a>    <span class="at">const</span> <span class="dt">double</span> b <span class="op">=</span> sxy <span class="op">/</span> sxx<span class="op">,</span> sse <span class="op">=</span> syy <span class="op">-</span> b <span class="op">*</span> sxy<span class="op">;</span></span>
+<span id="cb10-111"><a href="#cb10-111" aria-hidden="true" tabindex="-1"></a>    r2 <span class="op">=</span> <span class="dv">1</span> <span class="op">-</span> sse <span class="op">/</span> syy<span class="op">;</span></span>
+<span id="cb10-112"><a href="#cb10-112" aria-hidden="true" tabindex="-1"></a>    t <span class="op">=</span> b <span class="op">/</span> <span class="bu">std::</span>sqrt<span class="op">(</span>sse <span class="op">/</span> <span class="kw">static_cast</span><span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;(</span>n <span class="op">-</span> <span class="dv">2</span><span class="op">)</span> <span class="op">/</span> sxx<span class="op">);</span></span>
+<span id="cb10-113"><a href="#cb10-113" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb10-114"><a href="#cb10-114" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-115"><a href="#cb10-115" aria-hidden="true" tabindex="-1"></a><span class="dt">void</span> spurious<span class="op">(</span><span class="dt">size_t</span> n<span class="op">,</span> <span class="dt">int</span> reps<span class="op">,</span> <span class="dt">uint64_t</span> seed<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-116"><a href="#cb10-116" aria-hidden="true" tabindex="-1"></a>    <span class="dt">double</span> lr <span class="op">=</span> <span class="dv">0</span><span class="op">,</span> lt <span class="op">=</span> <span class="dv">0</span><span class="op">,</span> dr <span class="op">=</span> <span class="dv">0</span><span class="op">,</span> dt <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb10-117"><a href="#cb10-117" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> r <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> r <span class="op">&lt;</span> reps<span class="op">;</span> <span class="op">++</span>r<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-118"><a href="#cb10-118" aria-hidden="true" tabindex="-1"></a>        <span class="at">const</span> Vec z <span class="op">=</span> normals<span class="op">(</span>seed <span class="op">+</span> <span class="kw">static_cast</span><span class="op">&lt;</span><span class="dt">uint64_t</span><span class="op">&gt;(</span>r<span class="op">),</span> <span class="dv">2</span> <span class="op">*</span> n<span class="op">);</span></span>
+<span id="cb10-119"><a href="#cb10-119" aria-hidden="true" tabindex="-1"></a>        Vec X<span class="op">(</span>n<span class="op">),</span> Y<span class="op">(</span>n<span class="op">),</span> dx<span class="op">(</span>n <span class="op">-</span> <span class="dv">1</span><span class="op">),</span> dy<span class="op">(</span>n <span class="op">-</span> <span class="dv">1</span><span class="op">);</span></span>
+<span id="cb10-120"><a href="#cb10-120" aria-hidden="true" tabindex="-1"></a>        <span class="dt">double</span> ax <span class="op">=</span> <span class="dv">0</span><span class="op">,</span> ay <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb10-121"><a href="#cb10-121" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> n<span class="op">;</span> <span class="op">++</span>i<span class="op">)</span> <span class="op">{</span> X<span class="op">[</span>i<span class="op">]</span> <span class="op">=</span> <span class="op">(</span>ax <span class="op">+=</span> z<span class="op">[</span>i<span class="op">]);</span> Y<span class="op">[</span>i<span class="op">]</span> <span class="op">=</span> <span class="op">(</span>ay <span class="op">+=</span> z<span class="op">[</span>n <span class="op">+</span> i<span class="op">]);</span> <span class="op">}</span></span>
+<span id="cb10-122"><a href="#cb10-122" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">+</span> <span class="dv">1</span> <span class="op">&lt;</span> n<span class="op">;</span> <span class="op">++</span>i<span class="op">)</span> <span class="op">{</span> dx<span class="op">[</span>i<span class="op">]</span> <span class="op">=</span> X<span class="op">[</span>i <span class="op">+</span> <span class="dv">1</span><span class="op">]</span> <span class="op">-</span> X<span class="op">[</span>i<span class="op">];</span> dy<span class="op">[</span>i<span class="op">]</span> <span class="op">=</span> Y<span class="op">[</span>i <span class="op">+</span> <span class="dv">1</span><span class="op">]</span> <span class="op">-</span> Y<span class="op">[</span>i<span class="op">];</span> <span class="op">}</span></span>
+<span id="cb10-123"><a href="#cb10-123" aria-hidden="true" tabindex="-1"></a>        <span class="dt">double</span> r2<span class="op">,</span> t<span class="op">;</span></span>
+<span id="cb10-124"><a href="#cb10-124" aria-hidden="true" tabindex="-1"></a>        simple<span class="op">(</span>X<span class="op">,</span> Y<span class="op">,</span> r2<span class="op">,</span> t<span class="op">);</span> lr <span class="op">+=</span> r2<span class="op">;</span> lt <span class="op">+=</span> <span class="bu">std::</span>fabs<span class="op">(</span>t<span class="op">)</span> <span class="op">&gt;</span> <span class="dv">2</span><span class="op">;</span></span>
+<span id="cb10-125"><a href="#cb10-125" aria-hidden="true" tabindex="-1"></a>        simple<span class="op">(</span>dx<span class="op">,</span> dy<span class="op">,</span> r2<span class="op">,</span> t<span class="op">);</span> dr <span class="op">+=</span> r2<span class="op">;</span> dt <span class="op">+=</span> <span class="bu">std::</span>fabs<span class="op">(</span>t<span class="op">)</span> <span class="op">&gt;</span> <span class="dv">2</span><span class="op">;</span></span>
+<span id="cb10-126"><a href="#cb10-126" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb10-127"><a href="#cb10-127" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>printf<span class="op">(</span><span class="st">"spurious level_r2 </span><span class="sc">%.6f</span><span class="st"> level_t_gt2 </span><span class="sc">%.6f</span><span class="st"> diff_r2 </span><span class="sc">%.6f</span><span class="st"> diff_t_gt2 </span><span class="sc">%.6f\n</span><span class="st">"</span><span class="op">,</span> lr <span class="op">/</span> reps<span class="op">,</span> lt <span class="op">/</span> reps<span class="op">,</span> dr <span class="op">/</span> reps<span class="op">,</span> dt <span class="op">/</span> reps<span class="op">);</span></span>
+<span id="cb10-128"><a href="#cb10-128" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb10-129"><a href="#cb10-129" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-130"><a href="#cb10-130" aria-hidden="true" tabindex="-1"></a><span class="dt">void</span> timing<span class="op">(</span><span class="dt">double</span> rho<span class="op">,</span> <span class="dt">size_t</span> n<span class="op">,</span> <span class="dt">uint64_t</span> seed<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-131"><a href="#cb10-131" aria-hidden="true" tabindex="-1"></a>    <span class="at">const</span> Vec z <span class="op">=</span> normals<span class="op">(</span>seed<span class="op">,</span> <span class="dv">2</span> <span class="op">*</span> n<span class="op">);</span></span>
+<span id="cb10-132"><a href="#cb10-132" aria-hidden="true" tabindex="-1"></a>    <span class="dt">double</span> m <span class="op">=</span> <span class="dv">0</span><span class="op">,</span> s2 <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb10-133"><a href="#cb10-133" aria-hidden="true" tabindex="-1"></a>    Vec pnl<span class="op">(</span>n<span class="op">);</span></span>
+<span id="cb10-134"><a href="#cb10-134" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> n<span class="op">;</span> <span class="op">++</span>i<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-135"><a href="#cb10-135" aria-hidden="true" tabindex="-1"></a>        <span class="at">const</span> <span class="dt">double</span> r <span class="op">=</span> rho <span class="op">*</span> z<span class="op">[</span>i<span class="op">]</span> <span class="op">+</span> <span class="bu">std::</span>sqrt<span class="op">(</span><span class="dv">1</span> <span class="op">-</span> rho <span class="op">*</span> rho<span class="op">)</span> <span class="op">*</span> z<span class="op">[</span>n <span class="op">+</span> i<span class="op">];</span></span>
+<span id="cb10-136"><a href="#cb10-136" aria-hidden="true" tabindex="-1"></a>        pnl<span class="op">[</span>i<span class="op">]</span> <span class="op">=</span> z<span class="op">[</span>i<span class="op">]</span> <span class="op">*</span> r<span class="op">;</span>                                   <span class="co">// 持仓 = 预测值</span></span>
+<span id="cb10-137"><a href="#cb10-137" aria-hidden="true" tabindex="-1"></a>        m <span class="op">+=</span> pnl<span class="op">[</span>i<span class="op">];</span></span>
+<span id="cb10-138"><a href="#cb10-138" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb10-139"><a href="#cb10-139" aria-hidden="true" tabindex="-1"></a>    m <span class="op">/=</span> <span class="kw">static_cast</span><span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;(</span>n<span class="op">);</span></span>
+<span id="cb10-140"><a href="#cb10-140" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">double</span> v <span class="op">:</span> pnl<span class="op">)</span> s2 <span class="op">+=</span> <span class="op">(</span>v <span class="op">-</span> m<span class="op">)</span> <span class="op">*</span> <span class="op">(</span>v <span class="op">-</span> m<span class="op">);</span></span>
+<span id="cb10-141"><a href="#cb10-141" aria-hidden="true" tabindex="-1"></a>    <span class="at">const</span> <span class="dt">double</span> sd <span class="op">=</span> <span class="bu">std::</span>sqrt<span class="op">(</span>s2 <span class="op">/</span> <span class="kw">static_cast</span><span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;(</span>n<span class="op">));</span></span>
+<span id="cb10-142"><a href="#cb10-142" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>printf<span class="op">(</span><span class="st">"timing sharpe_sim </span><span class="sc">%.6f</span><span class="st"> sharpe_theory </span><span class="sc">%.6f\n</span><span class="st">"</span><span class="op">,</span> m <span class="op">/</span> sd <span class="op">*</span> <span class="bu">std::</span>sqrt<span class="op">(</span><span class="fl">252.0</span><span class="op">),</span> rho <span class="op">/</span> <span class="bu">std::</span>sqrt<span class="op">(</span><span class="dv">1</span> <span class="op">+</span> rho <span class="op">*</span> rho<span class="op">)</span> <span class="op">*</span> <span class="bu">std::</span>sqrt<span class="op">(</span><span class="fl">252.0</span><span class="op">));</span></span>
+<span id="cb10-143"><a href="#cb10-143" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb10-144"><a href="#cb10-144" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-145"><a href="#cb10-145" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> main<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb10-146"><a href="#cb10-146" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>string mode<span class="op">;</span></span>
+<span id="cb10-147"><a href="#cb10-147" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>cin <span class="op">&gt;&gt;</span> mode<span class="op">;</span></span>
+<span id="cb10-148"><a href="#cb10-148" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>mode <span class="op">==</span> <span class="st">"noise"</span><span class="op">)</span> <span class="op">{</span> <span class="dt">size_t</span> n<span class="op">,</span> k<span class="op">;</span> <span class="dt">int</span> reps<span class="op">;</span> <span class="dt">uint64_t</span> s<span class="op">;</span> <span class="bu">std::</span>cin <span class="op">&gt;&gt;</span> n <span class="op">&gt;&gt;</span> k <span class="op">&gt;&gt;</span> reps <span class="op">&gt;&gt;</span> s<span class="op">;</span> noise<span class="op">(</span>n<span class="op">,</span> k<span class="op">,</span> reps<span class="op">,</span> s<span class="op">);</span> <span class="op">}</span></span>
+<span id="cb10-149"><a href="#cb10-149" aria-hidden="true" tabindex="-1"></a>    <span class="cf">else</span> <span class="cf">if</span> <span class="op">(</span>mode <span class="op">==</span> <span class="st">"spurious"</span><span class="op">)</span> <span class="op">{</span> <span class="dt">size_t</span> n<span class="op">;</span> <span class="dt">int</span> reps<span class="op">;</span> <span class="dt">uint64_t</span> s<span class="op">;</span> <span class="bu">std::</span>cin <span class="op">&gt;&gt;</span> n <span class="op">&gt;&gt;</span> reps <span class="op">&gt;&gt;</span> s<span class="op">;</span> spurious<span class="op">(</span>n<span class="op">,</span> reps<span class="op">,</span> s<span class="op">);</span> <span class="op">}</span></span>
+<span id="cb10-150"><a href="#cb10-150" aria-hidden="true" tabindex="-1"></a>    <span class="cf">else</span> <span class="cf">if</span> <span class="op">(</span>mode <span class="op">==</span> <span class="st">"timing"</span><span class="op">)</span> <span class="op">{</span> <span class="dt">double</span> rho<span class="op">;</span> <span class="dt">size_t</span> n<span class="op">;</span> <span class="dt">uint64_t</span> s<span class="op">;</span> <span class="bu">std::</span>cin <span class="op">&gt;&gt;</span> rho <span class="op">&gt;&gt;</span> n <span class="op">&gt;&gt;</span> s<span class="op">;</span> timing<span class="op">(</span>rho<span class="op">,</span> n<span class="op">,</span> s<span class="op">);</span> <span class="op">}</span></span>
+<span id="cb10-151"><a href="#cb10-151" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb10-152"><a href="#cb10-152" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</div>
+<div id="b0cefdfd" class="cell" data-execution_count="10">
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb11"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> cmd <span class="kw">in</span> [<span class="st">"noise 100 0 200 1"</span>, <span class="st">"noise 100 50 200 1"</span>, <span class="st">"spurious 500 300 3"</span>, <span class="st">"timing 0.1 10080 4"</span>]:</span>
+<span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(<span class="ss">f"$ echo '</span><span class="sc">{</span>cmd<span class="sc">}</span><span class="ss">' | ./r2eval"</span>)</span>
+<span id="cb11-3"><a href="#cb11-3" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(cpprun.run(EXE, cmd <span class="op">+</span> <span class="st">"</span><span class="ch">\n</span><span class="st">"</span>))</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="cell-output cell-output-stdout">
+<pre><code>$ echo 'noise 100 0 200 1' | ./r2eval
+noise k 0 in_r2 0.086483 adj_r2 0.077161 oos_r2 0.076262
+
+$ echo 'noise 100 50 200 1' | ./r2eval
+noise k 50 in_r2 0.548911 adj_r2 0.069630 oos_r2 -0.981396
+
+$ echo 'spurious 500 300 3' | ./r2eval
+spurious level_r2 0.219523 level_t_gt2 0.843333 diff_r2 0.002042 diff_t_gt2 0.046667
+
+$ echo 'timing 0.1 10080 4' | ./r2eval
+timing sharpe_sim 1.657811 sharpe_theory 1.579573
+</code></pre>
+</div>
+</div>
+<p>和 Python 版的结果相同（第 4 节的表）。</p>
+</section>
+<section id="考场上最简洁的写法" class="level2">
+<h2 class="anchored" data-anchor-id="考场上最简洁的写法">9 考场上最简洁的写法</h2>
+<p>开放题，口头回答。假设：</p>
+<blockquote class="blockquote">
+<p>我会看六点：有没有经济机制，能说清是谁在对面、为什么没被套利掉；预言够不够具体，包括符号、大小、在哪里更强、多久衰减，越具体越可证伪；是不是事前提出的，试过多少版本，按多重检验提高门槛；在没碰过的时间段、市场、品种上能不能复现，各个子样本方向是否一致；扣成本后有没有经济意义和容量；控制已知因子后还有没有新信息。另外检查数据有没有前视和幸存者偏差。</p>
+</blockquote>
+<p>R²：</p>
+<blockquote class="blockquote">
+<p>样本内 R² 加变量只增不减，奖励过拟合，要看样本外 R²；它依赖样本里 x 的范围，不同样本不能比；趋势序列会产生伪回归；容易被离群点支配；不同的 y 不能比较；而且和赚钱不是一回事——日频 R² 1% 就对应年化夏普 1.6 左右，R² 高的也可能预测的是交易不了的部分。所以我会用样本外 R²、信息系数和按预测交易的夏普来评估。</p>
+</blockquote>
+<p>检查过拟合的几行代码：</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb13"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="im">from</span> sklearn.linear_model <span class="im">import</span> LinearRegression</span>
+<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a>m <span class="op">=</span> LinearRegression().fit(X_train, y_train)</span>
+<span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a>r2_in <span class="op">=</span> m.score(X_train, y_train)</span>
+<span id="cb13-4"><a href="#cb13-4" aria-hidden="true" tabindex="-1"></a>r2_oos <span class="op">=</span> <span class="dv">1</span> <span class="op">-</span> ((y_test <span class="op">-</span> m.predict(X_test)) <span class="op">**</span> <span class="dv">2</span>).<span class="bu">sum</span>() <span class="op">/</span> ((y_test <span class="op">-</span> y_train.mean()) <span class="op">**</span> <span class="dv">2</span>).<span class="bu">sum</span>()</span>
+<span id="cb13-5"><a href="#cb13-5" aria-hidden="true" tabindex="-1"></a>ic <span class="op">=</span> np.corrcoef(m.predict(X_test), y_test)[<span class="dv">0</span>, <span class="dv">1</span>]</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</section>
+<section id="追问" class="level2">
+<h2 class="anchored" data-anchor-id="追问">10 追问</h2>
+<ul>
+<li><strong>调整 R² 够不够？</strong>不够。它只按变量个数惩罚，不知道你试过多少个模型、选过多少次变量；选择过程本身就是过拟合。</li>
+<li><strong>为什么样本外 R² 的基准用训练集均值？</strong>因为测试时你不知道测试集的均值；用测试集均值会让基准偷看未来。</li>
+<li><strong>R² 为负意味着什么？</strong>样本外：预测还不如常数。样本内：只有不带截距或者非线性模型才会出现。</li>
+<li><strong>R² 和相关系数的关系？</strong>一元带截距时 <span class="math inline">R^2 = r^2</span>；多元时 <span class="math inline">R^2</span> 是 <span class="math inline">y</span> 和 <span class="math inline">\hat y</span> 相关系数的平方。</li>
+<li><strong>什么时候 R² 是好的准则？</strong>物理实验、工程拟合等噪声小、关系稳定、样本范围固定的场景；或者在同一个数据集上比较嵌套模型（配合检验）。</li>
+<li><strong>怎么防止“先挖数据再编故事”？</strong>事前登记假设、保留从不碰的留出数据、记录所有尝试、让别人独立复现（第 61 题）。</li>
+</ul>
+</section>
+<section id="面试时一分钟" class="level2">
+<h2 class="anchored" data-anchor-id="面试时一分钟">11 面试时一分钟</h2>
+<div class="oneliner">
+<p>判断一个假设好不好，我会看几点：第一，有没有经济机制，能说清是谁在亏钱给我、为什么还没被套利掉；第二，预言是否具体、可证伪，比如符号、大小、在哪类股票或哪个时段更强、多久衰减，然后按机制预言的方向去切样本检验；第三，是不是事前提出的、试过多少个版本，按多重检验提高门槛；第四，在没碰过的时间段、市场和品种上能否复现，子样本方向是否一致，参数小幅变化是否稳健；第五，扣掉成本后有没有经济意义和容量；第六，控制已知因子之后还有没有新的信息；另外检查数据有没有前视偏差和幸存者偏差。R² 作为准则有几个问题：样本内 R² 加变量只增不减，我模拟过加五十个纯噪声变量，样本内从 0.09 涨到 0.55，样本外却变成负的；它依赖样本里自变量的范围，不同样本不能比；两条独立的随机游走回归经常得到很高的 R²，是伪回归；它容易被一个离群点支配；不同的因变量之间不能比较；最重要的是它和赚钱不是一回事，日频 R² 只有 1% 的预测按它下注年化夏普就有 1.6 左右。所以我会用样本外 R²、信息系数和按预测交易、扣成本后的夏普来评估。</p>
+</div>
+<p><strong>English version:</strong> “To judge a hypothesis I’d ask: is there an economic mechanism — who is losing money to me and why hasn’t it been arbitraged away; is the prediction specific and falsifiable — sign, size, where and when it should be stronger, how fast it decays — and does it hold when I slice the data the way the mechanism predicts; was it stated before looking at the data and how many variants were tried, with the bar raised for multiple testing; does it replicate on periods, markets and instruments I never touched, consistently across subsamples and robust to small parameter changes; is it economically significant after costs with enough capacity; and does it survive controlling for known factors. I’d also check for look-ahead and survivorship bias. R² has several problems as a criterion: in-sample it never falls when you add variables — in a simulation, adding fifty pure-noise regressors pushed in-sample R² from 0.09 to 0.55 while out-of-sample went negative; it depends on the range of x in the sample, so samples aren’t comparable; regressing one independent random walk on another often gives a high R², the spurious regression problem; a single outlier can dominate it; it can’t compare different dependent variables; and above all it isn’t profit — a daily forecast with only 1% R² is worth an annualized Sharpe of about 1.6 if you trade on it. So I’d evaluate with out-of-sample R², information coefficients and the after-cost Sharpe of trading the forecast.”</p>
+</section>
+<section id="参考资料" class="level2">
+<h2 class="anchored" data-anchor-id="参考资料">参考资料</h2>
+<ul>
+<li>C. Granger and P. Newbold (1974), <em>Spurious Regressions in Econometrics</em>, Journal of Econometrics 2(2)（独立的随机游走之间的回归给出虚假的高 R² 和显著 t 值）. <a href="https://doi.org/10.1016/0304-4076(74)90034-7" class="uri">https://doi.org/10.1016/0304-4076(74)90034-7</a></li>
+<li>J. Campbell and S. Thompson (2008), <em>Predicting Excess Stock Returns Out of Sample: Can Anything Beat the Historical Average?</em>, Review of Financial Studies 21(4)（样本外 R² 的定义；很小的 R² 也有经济价值）. <a href="https://doi.org/10.1093/rfs/hhm055" class="uri">https://doi.org/10.1093/rfs/hhm055</a></li>
+<li>C. Harvey, Y. Liu, H. Zhu (2016), <em>… and the Cross-Section of Expected Returns</em>, Review of Financial Studies 29(1)（多重检验下的门槛）. <a href="https://doi.org/10.1093/rfs/hhv059" class="uri">https://doi.org/10.1093/rfs/hhv059</a></li>
+<li>Stanford Encyclopedia of Philosophy, <em>Karl Popper</em>（可证伪性）. <a href="https://plato.stanford.edu/entries/popper/" class="uri">https://plato.stanford.edu/entries/popper/</a></li>
+<li>Wikipedia, <em>Coefficient of determination</em>（R² 的定义、调整 R² 和局限）. <a href="https://en.wikipedia.org/wiki/Coefficient_of_determination" class="uri">https://en.wikipedia.org/wiki/Coefficient_of_determination</a></li>
+<li>相关的题：第 24、25、43、54、57、58、61 题。</li>
+</ul>
+
+
+</section>
+
+</main> <!-- /main -->
+<script>
+/* 访问提醒：有人打开本站页面时，通过 Bark 推送到手机。
+   - 只在 bj1307.github.io 上运行（本地预览不推送）。
+   - 自己的设备打开一次任意页面并在网址后加 ?notrack ，这台设备以后不再推送；加 ?track 恢复。
+   - 同一次浏览里刷新同一页不重复推送；爬虫和自动化浏览器不推送。
+   - 大致位置和网络来自公开的 IP 查询服务（ipapi.co，失败时用 ipwho.is）。 */
+(function () {
+  try {
+    var host = location.hostname;
+    if (!/\.github\.io$/.test(host)) return;
+    var ls = window.localStorage, ss = window.sessionStorage;
+    var q = location.search;
+    if (/[?&]notrack\b/.test(q)) { ls.setItem("nt_off", "1"); return; }
+    if (/[?&]track\b/.test(q)) { ls.removeItem("nt_off"); }
+    if (ls.getItem("nt_off") === "1") return;
+    var ua = navigator.userAgent || "";
+    if (navigator.webdriver || /bot|crawl|spider|slurp|headless|lighthouse|preview|facebookexternalhit|inspectiontool|python|curl|wget/i.test(ua)) return;
+    var seenKey = "nt_seen:" + location.pathname;
+    if (ss.getItem(seenKey)) return;
+    ss.setItem(seenKey, "1");
+
+    var K = ["aAEyh9RT", "KBCptRz", "is2gDf3"].join("");          // Bark 设备 key
+
+    // 访客编号、第几次来、这次看到第几页
+    var vid = ls.getItem("nt_vid");
+    if (!vid) { vid = Math.random().toString(16).slice(2, 6); ls.setItem("nt_vid", vid); }
+    if (!ss.getItem("nt_session")) {
+      ss.setItem("nt_session", "1");
+      ls.setItem("nt_visits", String(Number(ls.getItem("nt_visits") || 0) + 1));
+    }
+    var visits = ls.getItem("nt_visits") || "1";
+    var pages = Number(ss.getItem("nt_pages") || 0) + 1;
+    ss.setItem("nt_pages", String(pages));
+
+    // 设备、系统、浏览器
+    var os = /iPhone/.test(ua) ? "iPhone" : /iPad/.test(ua) ? "iPad" : /Android/.test(ua) ? "Android" :
+             /Mac OS X/.test(ua) ? "Mac" : /Windows/.test(ua) ? "Windows" : /CrOS/.test(ua) ? "ChromeOS" : /Linux/.test(ua) ? "Linux" : "其他系统";
+    var br = /MicroMessenger/.test(ua) ? "微信" : /LinkedInApp/.test(ua) ? "LinkedIn App" : /Edg\//.test(ua) ? "Edge" :
+             /OPR\//.test(ua) ? "Opera" : /CriOS|Chrome\//.test(ua) ? "Chrome" : /FxiOS|Firefox\//.test(ua) ? "Firefox" :
+             /Safari\//.test(ua) ? "Safari" : "其他浏览器";
+    var tz = "", lang = navigator.language || "";
+    try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (e) {}
+
+    // 从哪来
+    var ref = document.referrer || "";
+    var from = "直接打开（书签、输入网址或聊天软件里点开）";
+    if (ref) {
+      try {
+        var r = new URL(ref);
+        from = r.hostname === host ? "站内：" + decodeURIComponent(r.pathname) : r.hostname + decodeURIComponent(r.pathname === "/" ? "" : r.pathname);
+      } catch (e) { from = ref; }
+    }
+
+    var page = (document.title || "").replace(/\s*[–-]\s*面试题笔记\s*$/, "") || location.pathname;
+
+    function timeout(ms) {
+      return new Promise(function (_, rej) { setTimeout(function () { rej(new Error("timeout")); }, ms); });
+    }
+    function getJSON(url) {
+      return Promise.race([fetch(url, { cache: "no-store" }).then(function (r) { return r.json(); }), timeout(3000)]);
+    }
+    function lookup() {
+      var cached = ss.getItem("nt_geo");
+      if (cached) return Promise.resolve(JSON.parse(cached));
+      return getJSON("https://ipapi.co/json/").then(function (j) {
+        if (!j || j.error || !j.ip) throw new Error("ipapi");
+        return { ip: j.ip, city: j.city, region: j.region, country: j.country_name, org: j.org };
+      }).catch(function () {
+        return getJSON("https://ipwho.is/").then(function (j) {
+          if (!j || j.success === false) throw new Error("ipwho");
+          var c = j.connection || {};
+          return { ip: j.ip, city: j.city, region: j.region, country: j.country, org: c.org || c.isp };
+        });
+      }).then(function (g) { ss.setItem("nt_geo", JSON.stringify(g)); return g; })
+        .catch(function () { return null; });
+    }
+
+    lookup().then(function (g) {
+      var where = g ? [g.city, g.region, g.country].filter(Boolean).join(", ") : "（IP 查询失败）";
+      var lines = [
+        "访客 #" + vid + "（第 " + visits + " 次来，这次第 " + pages + " 页）",
+        "位置：" + where,
+        "网络：" + (g && g.org ? g.org : "未知"),
+        "IP：" + (g && g.ip ? g.ip : "未知"),
+        "来源：" + from,
+        "设备：" + os + " · " + br + "；语言 " + lang + "；时区 " + tz + "；屏幕 " + screen.width + "×" + screen.height
+      ];
+      var url = "https://api.day.app/" + K + "/" + encodeURIComponent("笔记网站：" + page) + "/" +
+                encodeURIComponent(lines.join("\n")) +
+                "?group=" + encodeURIComponent("笔记网站") + "&isArchive=1&url=" + encodeURIComponent(location.href);
+      try { fetch(url, { mode: "no-cors", keepalive: true }); }
+      catch (e) { new Image().src = url; }
+    });
+  } catch (e) {}
+})();
+</script>
+<script id="quarto-html-after-body" type="application/javascript">
+  window.document.addEventListener("DOMContentLoaded", function (event) {
+    const icon = "";
+    const anchorJS = new window.AnchorJS();
+    anchorJS.options = {
+      placement: 'right',
+      icon: icon
+    };
+    anchorJS.add('.anchored');
+    const isCodeAnnotation = (el) => {
+      for (const clz of el.classList) {
+        if (clz.startsWith('code-annotation-')) {                     
+          return true;
+        }
+      }
+      return false;
+    }
+    const onCopySuccess = function(e) {
+      // button target
+      const button = e.trigger;
+      // don't keep focus
+      button.blur();
+      // flash "checked"
+      button.classList.add('code-copy-button-checked');
+      var currentTitle = button.getAttribute("title");
+      button.setAttribute("title", "已复制");
+      let tooltip;
+      if (window.bootstrap) {
+        button.setAttribute("data-bs-toggle", "tooltip");
+        button.setAttribute("data-bs-placement", "left");
+        button.setAttribute("data-bs-title", "已复制");
+        tooltip = new bootstrap.Tooltip(button, 
+          { trigger: "manual", 
+            customClass: "code-copy-button-tooltip",
+            offset: [0, -8]});
+        tooltip.show();    
+      }
+      setTimeout(function() {
+        if (tooltip) {
+          tooltip.hide();
+          button.removeAttribute("data-bs-title");
+          button.removeAttribute("data-bs-toggle");
+          button.removeAttribute("data-bs-placement");
+        }
+        button.setAttribute("title", currentTitle);
+        button.classList.remove('code-copy-button-checked');
+      }, 1000);
+      // clear code selection
+      e.clearSelection();
+    }
+    const getTextToCopy = function(trigger) {
+      const outerScaffold = trigger.parentElement.cloneNode(true);
+      const codeEl = outerScaffold.querySelector('code');
+      for (const childEl of codeEl.children) {
+        if (isCodeAnnotation(childEl)) {
+          childEl.remove();
+        }
+      }
+      return codeEl.innerText;
+    }
+    const clipboard = new window.ClipboardJS('.code-copy-button:not([data-in-quarto-modal])', {
+      text: getTextToCopy
+    });
+    clipboard.on('success', onCopySuccess);
+    if (window.document.getElementById('quarto-embedded-source-code-modal')) {
+      const clipboardModal = new window.ClipboardJS('.code-copy-button[data-in-quarto-modal]', {
+        text: getTextToCopy,
+        container: window.document.getElementById('quarto-embedded-source-code-modal')
+      });
+      clipboardModal.on('success', onCopySuccess);
+    }
+      var localhostRegex = new RegExp(/^(?:http|https):\/\/localhost\:?[0-9]*\//);
+      var mailtoRegex = new RegExp(/^mailto:/);
+        var filterRegex = new RegExp('/' + window.location.host + '/');
+      var isInternal = (href) => {
+          return filterRegex.test(href) || localhostRegex.test(href) || mailtoRegex.test(href);
+      }
+      // Inspect non-navigation links and adorn them if external
+      window.quartoDecorateExternalLinks = function (root) {
+     var links = (root || window.document).querySelectorAll('a[href]:not(.nav-link):not(.navbar-brand):not(.toc-action):not(.sidebar-link):not(.sidebar-item-toggle):not(.pagination-link):not(.no-external):not([aria-hidden]):not(.dropdown-item):not(.quarto-navigation-tool):not(.about-link)');
+      for (var i=0; i<links.length; i++) {
+        const link = links[i];
+        if (!isInternal(link.href)) {
+          // undo the damage that might have been done by quarto-nav.js in the case of
+          // links that we want to consider external
+          if (link.dataset.originalHref !== undefined) {
+            link.href = link.dataset.originalHref;
+          }
+          if (!link.classList.contains('no-external-icon')) {
+          }
+        }
+      }
+      };
+      window.quartoDecorateExternalLinks(window.document);
+    // Esc closes the popup (WCAG 1.4.13) and focus leaving both trigger and
+    // popup closes it (WCAG 2.4.11); tippy handles neither for interactive popups.
+    const hideOnEscAndFocusOut = {
+      name: 'hideOnEscAndFocusOut',
+      defaultValue: true,
+      fn(instance) {
+        const dismiss = () => {
+          // A show scheduled by the trigger delay would otherwise reopen it
+          instance.clearDelayTimeouts();
+          instance.hide();
+        };
+        const onKeyDown = (event) => {
+          if (event.key !== 'Escape') {
+            return;
+          }
+          // Keep Esc from also reaching page handlers (e.g. reveal.js overview),
+          // except an open reveal.js slide menu, which Esc should close too.
+          // The menu handles keys only when its keyboard option is on.
+          const menuHandlesEsc = window.Reveal?.getPlugin?.('menu')?.isOpen() &&
+            window.Reveal.getConfig().menu?.keyboard !== false;
+          if (!menuHandlesEsc) {
+            event.stopPropagation();
+          }
+          if (instance.popper.contains(window.document.activeElement)) {
+            // Disabled while refocusing so the focus trigger does not reopen it
+            instance.disable();
+            instance.reference.focus();
+            instance.enable();
+          }
+          dismiss();
+        };
+        const onFocusOut = (event) => {
+          const target = event.relatedTarget;
+          if (target && !instance.reference.contains(target) &&
+              !instance.popper.contains(target)) {
+            dismiss();
+          }
+        };
+        // On the trigger too: a click trigger (code-annotations: select) has no
+        // blur handling. Attached for the instance's lifetime so leaving the
+        // trigger also cancels a show still pending on the trigger delay.
+        instance.reference.addEventListener('focusout', onFocusOut);
+        return {
+          onShow() {
+            window.document.addEventListener('keydown', onKeyDown, true);
+            instance.popper.addEventListener('focusout', onFocusOut);
+          },
+          onHide() {
+            window.document.removeEventListener('keydown', onKeyDown, true);
+            instance.popper.removeEventListener('focusout', onFocusOut);
+          },
+          onDestroy() {
+            instance.reference.removeEventListener('focusout', onFocusOut);
+          },
+        };
+      },
+    };
+    function tippyHover(el, contentFn, onTriggerFn, onUntriggerFn) {
+      const config = {
+        allowHTML: true,
+        maxWidth: 500,
+        delay: 100,
+        arrow: false,
+        appendTo: function(el) {
+            return el.parentElement;
+        },
+        interactive: true,
+        interactiveBorder: 10,
+        theme: 'quarto',
+        placement: 'bottom-start',
+        plugins: [hideOnEscAndFocusOut],
+      };
+      if (contentFn) {
+        config.content = contentFn;
+      }
+      if (onTriggerFn) {
+        config.onTrigger = onTriggerFn;
+      }
+      if (onUntriggerFn) {
+        config.onUntrigger = onUntriggerFn;
+      }
+      window.tippy(el, config); 
+    }
+    const noterefs = window.document.querySelectorAll('a[role="doc-noteref"]');
+    for (var i=0; i<noterefs.length; i++) {
+      const ref = noterefs[i];
+      tippyHover(ref, function() {
+        // use id or data attribute instead here
+        let href = ref.getAttribute('data-footnote-href') || ref.getAttribute('href');
+        try { href = new URL(href).hash; } catch {}
+        const id = href.replace(/^#\/?/, "");
+        const note = window.document.getElementById(id);
+        if (note) {
+          return note.innerHTML;
+        } else {
+          return "";
+        }
+      });
+    }
+    const xrefs = window.document.querySelectorAll('a.quarto-xref');
+    const processXRef = (id, note) => {
+      // Strip column container classes
+      const stripColumnClz = (el) => {
+        el.classList.remove("page-full", "page-columns");
+        if (el.children) {
+          for (const child of el.children) {
+            stripColumnClz(child);
+          }
+        }
+      }
+      stripColumnClz(note)
+      if (id === null || id.startsWith('sec-')) {
+        // Special case sections, only their first couple elements
+        const container = document.createElement("div");
+        if (note.children && note.children.length > 2) {
+          container.appendChild(note.children[0].cloneNode(true));
+          for (let i = 1; i < note.children.length; i++) {
+            const child = note.children[i];
+            if (child.tagName === "P" && child.innerText === "") {
+              continue;
+            } else {
+              container.appendChild(child.cloneNode(true));
+              break;
+            }
+          }
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(container);
+          }
+          return container.innerHTML
+        } else {
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(note);
+          }
+          return note.innerHTML;
+        }
+      } else {
+        // Remove any anchor links if they are present
+        const anchorLink = note.querySelector('a.anchorjs-link');
+        if (anchorLink) {
+          anchorLink.remove();
+        }
+        if (window.Quarto?.typesetMath) {
+          window.Quarto.typesetMath(note);
+        }
+        if (note.classList.contains("callout")) {
+          return note.outerHTML;
+        } else {
+          return note.innerHTML;
+        }
+      }
+    }
+    for (var i=0; i<xrefs.length; i++) {
+      const xref = xrefs[i];
+      tippyHover(xref, undefined, function(instance) {
+        instance.disable();
+        let url = xref.getAttribute('href');
+        let hash = undefined; 
+        if (url.startsWith('#')) {
+          hash = url;
+        } else {
+          try { hash = new URL(url).hash; } catch {}
+        }
+        if (hash) {
+          const id = hash.replace(/^#\/?/, "");
+          const note = window.document.getElementById(id);
+          if (note !== null) {
+            try {
+              const html = processXRef(id, note.cloneNode(true));
+              instance.setContent(html);
+            } finally {
+              instance.enable();
+              instance.show();
+            }
+          } else {
+            // See if we can fetch this
+            fetch(url.split('#')[0])
+            .then(res => res.text())
+            .then(html => {
+              const parser = new DOMParser();
+              const htmlDoc = parser.parseFromString(html, "text/html");
+              const note = htmlDoc.getElementById(id);
+              if (note !== null) {
+                const html = processXRef(id, note);
+                instance.setContent(html);
+              } 
+            }).finally(() => {
+              instance.enable();
+              instance.show();
+            });
+          }
+        } else {
+          // See if we can fetch a full url (with no hash to target)
+          // This is a special case and we should probably do some content thinning / targeting
+          fetch(url)
+          .then(res => res.text())
+          .then(html => {
+            const parser = new DOMParser();
+            const htmlDoc = parser.parseFromString(html, "text/html");
+            const note = htmlDoc.querySelector('main.content');
+            if (note !== null) {
+              // This should only happen for chapter cross references
+              // (since there is no id in the URL)
+              // remove the first header
+              if (note.children.length > 0 && note.children[0].tagName === "HEADER") {
+                note.children[0].remove();
+              }
+              const html = processXRef(null, note);
+              instance.setContent(html);
+            } 
+          }).finally(() => {
+            instance.enable();
+            instance.show();
+          });
+        }
+      }, function(instance) {
+      });
+    }
+        let selectedAnnoteEl;
+        const selectorForAnnotation = ( cell, annotation) => {
+          let cellAttr = 'data-code-cell="' + cell + '"';
+          let lineAttr = 'data-code-annotation="' +  annotation + '"';
+          const selector = 'span[' + cellAttr + '][' + lineAttr + ']';
+          return selector;
+        }
+        const selectCodeLines = (annoteEl) => {
+          const doc = window.document;
+          const targetCell = annoteEl.getAttribute("data-target-cell");
+          const targetAnnotation = annoteEl.getAttribute("data-target-annotation");
+          const annoteSpan = window.document.querySelector(selectorForAnnotation(targetCell, targetAnnotation));
+          const lines = annoteSpan.getAttribute("data-code-lines").split(",");
+          const lineIds = lines.map((line) => {
+            return targetCell + "-" + line;
+          })
+          // Each band is positioned against its own containing block, which is
+          // not the offsetParent of the lines, so place it from client rects.
+          const placeBand = (band, firstEl, lastEl, codeBlock) => {
+            const container = band.offsetParent;
+            if (container === null) {
+              return;
+            }
+            const containerRect = container.getBoundingClientRect();
+            // Reveal.js scales slides with a transform, so convert client
+            // pixels back to the CSS pixels of the container.
+            const scale = containerRect.height / container.offsetHeight || 1;
+            const firstRect = firstEl.getBoundingClientRect();
+            const lastRect = lastEl.getBoundingClientRect();
+            const top = (firstRect.top - containerRect.top) / scale - container.clientTop + container.scrollTop;
+            const height = (lastRect.bottom - firstRect.top) / scale;
+            band.style.top = top - 2 + "px";
+            band.style.height = height + 4 + "px";
+            if (codeBlock) {
+              // Without the copy button wrapper, the containing block is wider
+              // than the code block, so span the code block explicitly.
+              const blockRect = codeBlock.getBoundingClientRect();
+              band.style.left = (blockRect.left - containerRect.left) / scale - container.clientLeft + container.scrollLeft + "px";
+              band.style.width = blockRect.width / scale + "px";
+            }
+          };
+          if (lineIds.length > 0) {
+            const el = window.document.getElementById(lineIds[0]);
+            const lastEl = window.document.getElementById(lineIds[lineIds.length - 1]);
+            const parent = el.parentElement.parentElement;
+            // cook up a div (if necessary) and position it
+            let div = window.document.getElementById("code-annotation-line-highlight");
+            if (div === null) {
+              div = window.document.createElement("div");
+              div.setAttribute("id", "code-annotation-line-highlight");
+              div.style.position = 'absolute';
+              parent.appendChild(div);
+            }
+            placeBand(div, el, lastEl, parent.closest("div.sourceCode") || parent);
+            let gutterDiv = window.document.getElementById("code-annotation-line-highlight-gutter");
+            if (gutterDiv === null) {
+              gutterDiv = window.document.createElement("div");
+              gutterDiv.setAttribute("id", "code-annotation-line-highlight-gutter");
+              gutterDiv.style.position = 'absolute';
+              const codeCell = window.document.getElementById(targetCell);
+              const gutter = codeCell.querySelector('.code-annotation-gutter');
+              gutter.appendChild(gutterDiv);
+            }
+            placeBand(gutterDiv, el, lastEl);
+            selectedAnnoteEl = annoteEl;
+          }
+        };
+        const unselectCodeLines = () => {
+          const elementsIds = ["code-annotation-line-highlight", "code-annotation-line-highlight-gutter"];
+          elementsIds.forEach((elId) => {
+            const div = window.document.getElementById(elId);
+            if (div) {
+              div.remove();
+            }
+          });
+          selectedAnnoteEl = undefined;
+        };
+          // Handle positioning of the toggle
+      window.addEventListener(
+        "resize",
+        throttle(() => {
+          elRect = undefined;
+          if (selectedAnnoteEl) {
+            selectCodeLines(selectedAnnoteEl);
+          }
+        }, 10)
+      );
+      function throttle(fn, ms) {
+      let throttle = false;
+      let timer;
+        return (...args) => {
+          if(!throttle) { // first call gets through
+              fn.apply(this, args);
+              throttle = true;
+          } else { // all the others get throttled
+              if(timer) clearTimeout(timer); // cancel #2
+              timer = setTimeout(() => {
+                fn.apply(this, args);
+                timer = throttle = false;
+              }, ms);
+          }
+        };
+      }
+        // Attach click handler to the DT
+        const annoteDls = window.document.querySelectorAll('dt[data-target-cell]');
+        for (const annoteDlNode of annoteDls) {
+          annoteDlNode.addEventListener('click', (event) => {
+            const clickedEl = event.target;
+            if (clickedEl !== selectedAnnoteEl) {
+              unselectCodeLines();
+              const activeEl = window.document.querySelector('dt[data-target-cell].code-annotation-active');
+              if (activeEl) {
+                activeEl.classList.remove('code-annotation-active');
+              }
+              selectCodeLines(clickedEl);
+              clickedEl.classList.add('code-annotation-active');
+            } else {
+              // Unselect the line
+              unselectCodeLines();
+              clickedEl.classList.remove('code-annotation-active');
+            }
+          });
+        }
+    const findCites = (el) => {
+      const parentEl = el.parentElement;
+      if (parentEl) {
+        const cites = parentEl.dataset.cites;
+        if (cites) {
+          return {
+            el,
+            cites: cites.split(' ')
+          };
+        } else {
+          return findCites(el.parentElement)
+        }
+      } else {
+        return undefined;
+      }
+    };
+    var bibliorefs = window.document.querySelectorAll('a[role="doc-biblioref"]');
+    for (var i=0; i<bibliorefs.length; i++) {
+      const ref = bibliorefs[i];
+      const citeInfo = findCites(ref);
+      if (citeInfo) {
+        tippyHover(citeInfo.el, function() {
+          var popup = window.document.createElement('div');
+          citeInfo.cites.forEach(function(cite) {
+            var citeDiv = window.document.createElement('div');
+            citeDiv.classList.add('hanging-indent');
+            citeDiv.classList.add('csl-entry');
+            var biblioDiv = window.document.getElementById('ref-' + cite);
+            if (biblioDiv) {
+              citeDiv.innerHTML = biblioDiv.innerHTML;
+            }
+            popup.appendChild(citeDiv);
+          });
+          return popup.innerHTML;
+        });
+      }
+    }
+  });
+  </script>
+  <script type="application/javascript">
+  window.quartoScrollableRegionsLabels = {"code":"可滚动的代码","output":"可滚动的输出"};
+  </script>
+<nav class="page-navigation" aria-label="页面">
+  <div class="nav-page nav-page-previous">
+      <a href="../../problems/merge-intervals/index.html" class="pagination-link" aria-label="72 · LeetCode 56 合并区间">
+        <i class="bi bi-arrow-left-short"></i> <span class="nav-page-text">72 · LeetCode 56 合并区间</span>
+      </a>          
+  </div>
+  <div class="nav-page nav-page-next">
+      <a href="../../problems/lob-code-test/index.html" class="pagination-link" aria-label="题目与总览">
+        <span class="nav-page-text">题目与总览</span> <i class="bi bi-arrow-right-short"></i>
+      </a>
+  </div>
+</nav>
+</div> <!-- /content -->
+
+
+
+
+<script src="../../site_libs/quarto-html/zenscroll-min.js"></script>
+</body></html>

@@ -1,0 +1,206 @@
+---
+title: "LeetCode 56：合并区间"
+subtitle: '先按开始时间排序，再从左往右扫：新区间的开始 ≤ 当前合并段的结束，就把结束延长到两者的较大值；否则开一段新的。排序 $O(n\log n)$ + 一次扫描 $O(n)$。排序之后“会重叠的一定挨在一起”，这是整个算法成立的原因。量化里用来算真正在市场里的时间、找数据缺口；同样的扫描线还能求“最多同时有几笔持仓”。'
+categories: [Headlands, 第一轮]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import merge as M
+
+EXE = cpprun.compile_cpp("code/merge.cpp")
+```
+
+## 0 题目
+
+> (Onsite) [LeetCode 56. Merge Intervals](https://leetcode.com/problems/merge-intervals/). Given an array of `intervals` where `intervals[i] = [start_i, end_i]`, merge all overlapping intervals, and return an array of the non-overlapping intervals that cover all the intervals in the input.
+
+中文：给一组区间，把所有重叠的区间合并，返回覆盖了所有输入区间、彼此不重叠的区间。例：$[[1,3],[2,6],[8,10],[15,18]]$ → $[[1,6],[8,10],[15,18]]$；$[[1,4],[4,5]]$ → $[[1,5]]$（端点相接也算重叠）。
+
+这道题是 onsite 一轮的编程题，不在之前那段 GPT 对话里（那段对话只有 on-site 的 1–6 题），按你的要求放在 Headlands · 第一轮。
+
+**答案：**
+
+1. 按开始时间排序。
+2. 从左往右扫，维护“当前合并段”$[s, e]$。下一个区间 $[a, b]$：如果 $a\le e$，和当前段重叠，$e\leftarrow\max(e, b)$（取 max 是因为它可能被完全包含）；否则当前段结束，输出它，开始新的一段 $[a, b]$。
+3. 扫完输出最后一段。时间 $O(n\log n)$（排序），额外空间 $O(n)$（输出）。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：先按开始时间排好队，然后像刷漆一样从左往右刷——下一段能接上就继续刷，接不上就收起刷子另起一段
+
+**先想一个生活里的场景。** 几个人各自在一面长墙上标出要刷漆的范围，有些范围互相重叠。你想知道最后墙上有哪几段是有漆的。
+
+如果按人名的顺序去看，重叠关系很乱：第一个人的范围可能和第五个人的重叠，中间隔着不相干的人。但只要**按左端点从左到右排好**，就简单了：你拿着刷子从左往右走，
+
+- 下一段的左端点还在你刷过的范围之内（或刚好接上），就继续往右刷，刷到两者右端更远的那个；
+- 下一段的左端点在你刷过的范围右边，说明中间有一段空墙，这一段就刷完了，换一个新的起点。
+
+**为什么排序后“会重叠的一定挨在一起”？** 排好序以后，如果下一段的开始已经超过了当前段的结束，那么后面所有区间的开始只会更大，更不可能和当前段重叠。所以当前段可以放心地结束——不会有漏掉的。
+
+**用例子手算一遍。** 排序后是 $[1,3], [2,6], [8,10], [15,18]$：
+
+1. 当前段 $[1,3]$。
+2. $[2,6]$：开始 2 ≤ 3，重叠，延长到 $\max(3,6) = 6$，当前段 $[1,6]$。
+3. $[8,10]$：开始 8 > 6，不重叠，输出 $[1,6]$，当前段 $[8,10]$。
+4. $[15,18]$：15 > 10，输出 $[8,10]$，当前段 $[15,18]$。
+5. 扫完，输出 $[15,18]$。
+
+**为什么延长时要取 max？** 例如 $[1,10]$ 后面跟着 $[2,3]$：$[2,3]$ 完全在里面，直接把结束改成 3 就错了。
+
+**这和题目有什么关系？** 金融数据里到处是时间区间：持仓期、交易时段、停牌时段、数据覆盖的时间段、挂单存活的时间。合并它们可以回答“我到底在市场里待了多久”“数据哪里有缺口”；同样的扫描还能回答“最多同时有几笔持仓”（第 5 节）。
+
+**要小心的地方。** 先问清楚端点相接算不算重叠（LeetCode 算），以及区间是闭的还是半开的；排序一定要按开始时间。
+
+**记住这一句：** 排序让重叠的区间挨在一起，扫描时只需要和“最后一段”比较。
+:::
+
+```{python}
+#| fig-cap: "上：随机生成的一组持仓期（每条横线一段，按开始时间从上往下排）。下：合并后的结果（蓝色），以及在 [0, 50] 里没有任何持仓的空隙（红色虚线）。橙色竖线是扫描线找到的“同时持仓最多”的时刻。"
+iv = [x for x in M.random_intervals(14, 21, span=45, max_len=7) if x[1] > x[0]]
+iv.sort()
+mg = M.merge(iv)
+gp = M.gaps(iv, 0, 50)
+ov, at = M.max_overlap(iv)
+fig, axs = plt.subplots(2, 1, figsize=(7.6, 3.6), layout="constrained", sharex=True, gridspec_kw={"height_ratios": [2.4, 1]})
+ax = axs[0]
+for k, (s, e) in enumerate(iv):
+    ax.plot([s, e], [k, k], color=ps.TEXT2, lw=5, solid_capstyle="butt")
+ax.axvline(at, color=ps.ORANGE, lw=1.4)
+ax.text(at + 0.4, -0.8, f"t = {at}：同时 {ov} 段", color=ps.ORANGE, fontsize=8.5)
+ax.set_yticks([]); ax.invert_yaxis(); ax.set_ylabel("原始区间")
+ax = axs[1]
+for s, e in mg:
+    ax.plot([s, e], [0, 0], color=ps.BLUE, lw=9, solid_capstyle="butt")
+for s, e in gp:
+    ax.plot([s, e], [0, 0], color="#E5484D", lw=2, ls="--")
+ax.set_yticks([]); ax.set_ylim(-1, 1); ax.set_xlim(-1, 51); ax.set_xlabel("时间"); ax.set_ylabel("合并后")
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 两个区间什么时候重叠
+
+闭区间 $[a, b]$ 和 $[c, d]$ 有公共点，当且仅当 $a\le d$ 且 $c\le b$。按开始排好序后（$a\le c$），条件简化成 $c\le b$：后一段的开始不超过前一段的结束。
+
+### 2.2 排序
+
+把问题变简单的常用手段：排好序以后，很多“任意两个之间的关系”变成“相邻两个之间的关系”。比较排序的下界是 $O(n\log n)$。
+
+### 2.3 扫描线
+
+把每个区间拆成两个事件：开始（+1）和结束（−1），按时间排序后依次处理，同时维护一个计数器。计数器的值就是“此刻有几个区间覆盖”。同一时刻既有开始又有结束时，先处理哪个取决于端点相接算不算重叠。
+
+## 3 证明
+
+设排序后的区间为 $I_1, \dots, I_n$，算法输出的段为 $J_1, J_2, \dots$。
+
+**不变式**：处理完 $I_1..I_k$ 后，已输出的段和当前段恰好是 $I_1..I_k$ 的并集的各个连通部分，并且当前段的结束 $e$ = 当前连通部分的最右端。
+
+- 处理 $I_{k+1} = [a, b]$：若 $a\le e$，它和当前部分相连，并集的这一部分变成 $[s, \max(e, b)]$，算法正是这样更新的。
+- 若 $a > e$：因为后面所有区间的开始 $\ge a > e$，它们都不可能再和当前部分相连，所以当前部分已经是最终并集的一个完整部分，可以输出；$I_{k+1}$ 开始新的部分。$\blacksquare$
+
+**复杂度**：排序 $O(n\log n)$，扫描每个区间 $O(1)$。
+
+## 4 一步一步：程序的输出
+
+```{python}
+for case in ([[1, 3], [2, 6], [8, 10], [15, 18]], [[1, 4], [4, 5]], [[1, 10], [2, 3], [4, 12]], [[5, 6], [1, 2]]):
+    print(f"{case} → {M.merge(case)}")
+print("在 [0, 12] 里的空隙:", M.gaps([[1, 3], [2, 6], [8, 10]], 0, 12))
+print("最多同时重叠:", M.max_overlap([[1, 3], [2, 6], [8, 10], [2, 4]]), "（数量，时刻）")
+```
+
+## 5 在高频交易和量化研究里的应用
+
+- **真正在市场里的时间。**一个策略有很多笔交易，每笔从开仓到平仓是一个区间，多笔可能重叠。合并后的总长度就是“有持仓的时间”，用来算资金占用率、按持仓时间年化收益。
+- **数据缺口。**每个数据文件、每段行情连接覆盖一个时间区间，合并后求空隙（`gaps`），就知道哪些时段缺数据，回测时要排除或补齐。
+- **交易时段和停牌。**一个品种在多个交易所交易，各自的交易时段合并起来就是“至少有一个市场开着”的时间；减去停牌、熔断区间，就是可以交易的时间。
+- **最多同时持仓 / 挂单（扫描线）。**每笔挂单从下单到成交或撤单是一个区间，扫描线求最多重叠数，就是“最多同时有多少挂单”，用来设置风控上限、估算交易所的订单数限制；按金额加权，就是最大名义敞口。
+- **信号的生效区间。**多个条件各自在某些时段为真，合并、求交集，就得到策略的可交易时段。
+
+## 6 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/merge.py")
+```
+
+```{python}
+bad = 0
+for seed in range(500):
+    q = M.random_intervals(seed % 15, seed)
+    bad += M.merge(q) != M.merge_brute(q)
+print("500 组随机区间，和反复两两合并的暴力做法不一致的次数:", bad)
+```
+
+## 7 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/merge.cpp")
+```
+
+```{python}
+print("$ printf '4 1 3 2 6 8 10 15 18\\n2 1 4 4 5\\n3 1 10 2 3 4 12\\n' | ./merge")
+print(cpprun.run(EXE, "4 1 3 2 6 8 10 15 18\n2 1 4 4 5\n3 1 10 2 3 4 12\n"))
+```
+
+## 8 考场上最简洁的写法
+
+```cpp
+vector<vector<int>> merge(vector<vector<int>>& iv) {
+    sort(iv.begin(), iv.end());
+    vector<vector<int>> out;
+    for (auto& x : iv) {
+        if (!out.empty() && x[0] <= out.back()[1]) out.back()[1] = max(out.back()[1], x[1]);
+        else out.push_back(x);
+    }
+    return out;
+}
+```
+
+```python
+def merge(iv):
+    out = []
+    for s, e in sorted(iv):
+        if out and s <= out[-1][1]:
+            out[-1][1] = max(out[-1][1], e)
+        else:
+            out.append([s, e])
+    return out
+```
+
+## 9 追问
+
+- **插入一个新区间（LeetCode 57）？**原区间已经有序且不重叠：二分找到位置，把它左边不重叠的、重叠的（合并成一个）、右边不重叠的三部分拼起来，$O(n)$；用平衡树维护可以做到 $O(\log n + \text{被合并的个数})$。
+- **区间是流式到达的？**用有序结构（`std::map` 按开始存）维护当前的不重叠区间，新来一个时找到可能重叠的邻居合并。
+- **半开区间 $[s, e)$？**相接（$[1,4)$ 和 $[4,5)$）不算重叠，判断改成 $a < e$；扫描线里同一时刻先处理结束。
+- **最少删掉几个区间使其不重叠（LeetCode 435）？**按结束时间贪心，保留最多的不重叠区间，删掉其余的。
+- **会议室最少几间（LeetCode 253）？**就是最多同时重叠数，扫描线或最小堆。
+- **复杂度能低于 $O(n\log n)$ 吗？**如果端点是小范围整数，可以用计数排序或差分数组，$O(n + \text{范围})$。
+
+## 10 面试时一分钟
+
+::: {.oneliner}
+我先按开始时间排序，然后从左往右扫，维护当前合并段的开始和结束。下一个区间的开始如果不超过当前段的结束，就说明重叠，把结束更新为两者结束的较大值，取较大值是因为它可能被完全包含；否则当前段已经完整，放进结果，再用新区间开始一段。最后把当前段也放进去。排序是 O(n log n)，扫描是 O(n)。正确的关键在于排序以后，如果下一段的开始已经超过当前段的结束，后面所有区间的开始只会更大，都不可能再和当前段重叠，所以可以放心地结束它。需要先确认端点相接算不算重叠，LeetCode 里算。在量化里，持仓期、交易时段、数据覆盖的时段都是区间，合并后可以算真正在市场里的时间、找出数据缺口；把每个区间拆成开始加一、结束减一两个事件做扫描线，还能求出最多同时有几笔持仓或挂单，用来设风控上限。
+:::
+
+**English version:** “I sort by start, then scan left to right keeping the current merged segment. If the next interval starts no later than the current end, they overlap, so I extend the end to the larger of the two ends — larger because it may be fully contained; otherwise the current segment is complete, I emit it and start a new one. At the end I emit the last segment. Sorting is O(n log n) and the scan is O(n). The key to correctness is that after sorting, once the next start exceeds the current end, every later start is even larger, so nothing else can overlap the current segment. I'd confirm whether touching endpoints count as overlapping — in LeetCode they do. In quant work, holding periods, trading sessions and data coverage windows are all intervals: merging them gives the true time in the market and reveals data gaps, and splitting each interval into a +1 start and −1 end event for a sweep line gives the maximum number of simultaneous positions or open orders, useful for setting risk limits.”
+
+## 参考资料
+
+- LeetCode 56, *Merge Intervals*. <https://leetcode.com/problems/merge-intervals/>
+- LeetCode 57, *Insert Interval*. <https://leetcode.com/problems/insert-interval/>
+- LeetCode 253, *Meeting Rooms II*（最多同时重叠数）. <https://leetcode.com/problems/meeting-rooms-ii/>
+- Wikipedia, *Sweep line algorithm*（扫描线）. <https://en.wikipedia.org/wiki/Sweep_line_algorithm>
+- 相关的题：第 71 题（带权区间调度）、第 80 题（as-of join，也要按时间排序）。

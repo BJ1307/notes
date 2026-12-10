@@ -1,0 +1,244 @@
+---
+title: "LeetCode 1381：带增量操作的栈（每个操作都 O(1)）"
+subtitle: '“栈底 $k$ 个都加 $v$”不真的去加，只在第 $\min(k,\text{size})$ 个位置贴一张便利贴 $\text{inc}[i]\mathrel{+}=v$，意思是“我和我下面的都欠着 $v$”。pop 时把欠账加到弹出的值上，再把便利贴转给下面一个：$\text{inc}[i-1]\mathrel{+}=\text{inc}[i]$。push、pop、increment 全是 $O(1)$。这就是“懒标记”，量化里常见于连续期货合约的复权、按时间顺序存放的持仓批次。'
+categories: [Headlands, 第一轮]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+from matplotlib.patches import FancyBboxPatch
+import plotstyle as ps
+import nb
+import cpprun
+import stack_inc as S
+
+EXE = cpprun.compile_cpp("code/stack_inc.cpp")
+```
+
+## 0 题目
+
+> [LeetCode 1381. Design a Stack With Increment Operation](https://leetcode.com/problems/design-a-stack-with-increment-operation/description/). Design a stack that supports increment operations on its elements:
+> - `CustomStack(int maxSize)`: initializes the object with `maxSize`, the maximum number of elements;
+> - `void push(int x)`: adds `x` to the top if the stack has not reached `maxSize`;
+> - `int pop()`: pops and returns the top, or `-1` if the stack is empty;
+> - `void inc(int k, int val)`: increments the bottom `k` elements by `val`; if there are fewer than `k` elements, increment all of them.
+>
+> 面试要求同上一题：不能有 $O(n)$ 的操作。
+
+中文：设计一个支持增量操作的栈：构造时给定最大容量；push 在未满时把元素放到栈顶；pop 弹出并返回栈顶，空栈返回 −1；inc(k, val) 把栈底的 k 个元素都加上 val，元素不足 k 个就全部加。要求每个操作都不能是 $O(n)$。
+
+这道题不在之前那段 GPT 对话里（那段对话只有 on-site 的 1–6 题），放在 Headlands · 第一轮。
+
+**答案：**
+
+- 直接做 inc 要改 $k$ 个元素，是 $O(k)$，最坏 $O(n)$，不符合要求。
+- **懒标记**：再开一个数组 `inc`，`inc[i]` 表示“位置 $0..i$ 的元素都还要加 `inc[i]`”。
+  - `inc(k, val)`：令 $i = \min(k, \text{size}) - 1$，`inc[i] += val`，$O(1)$。
+  - `pop()`：栈顶下标 $i$，返回 `st[i] + inc[i]`；如果 $i > 0$，把欠账传下去 `inc[i-1] += inc[i]`；弹出两个数组的末尾。$O(1)$。
+  - `push(x)`：没满时两个数组各追加 `x` 和 `0`，$O(1)$。
+- 正确性：任何时刻，位置 $j$ 的真实值 = `st[j]` + $\sum_{i\ge j}$`inc[i]`（所有覆盖到 $j$ 的便利贴之和）；三个操作都保持这个关系（第 4 节）。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：不给每个盘子挨个加分，只在第 k 个盘子上贴一张“我和我下面的都加 val”的便利贴；拿走这个盘子时，把便利贴转贴给下面那个
+
+**先想一个生活里的场景。** 一摞盘子，每个盘子上写着一个分数。老板经常说“最下面 50 个盘子每个加 3 分”。老实的做法是把 50 个盘子一个个改一遍；盘子很多、老板说得很频繁时，这就太慢了。
+
+偷懒的办法：只在**第 50 个盘子**上贴一张便利贴：“我和我下面的所有盘子，都要加 3”。下面的盘子暂时不动。反正我们只能从顶上拿盘子：
+
+- 拿到一个贴着便利贴的盘子时，把便利贴上的数加到它的分数上，**再把这张便利贴转贴到它下面那个盘子上**——因为下面的盘子也欠着这笔账。
+- 如果下面那个盘子本来就有便利贴，两张合成一张，数加起来。
+
+每次加分只贴一张便利贴，每次拿盘子只看一张、转一张。不管栈多深、$k$ 多大，都是常数次操作。
+
+**用 LeetCode 的例子手算一遍**（最大容量 3）：
+
+1. push 1、push 2，pop 得到 2；再 push 2、push 3、push 4（满了，4 被忽略）。栈底到栈顶：$[1, 2, 3]$，便利贴 $[0, 0, 0]$。
+2. inc(5, 100)：只有 3 个元素，贴在最上面的位置 2：便利贴 $[0, 0, 100]$。
+3. inc(2, 100)：贴在位置 1：便利贴 $[0, 100, 100]$。
+4. pop：位置 2，返回 $3 + 100 = 103$，便利贴 100 转给位置 1，变成 $[0, 200]$。
+5. pop：位置 1，返回 $2 + 200 = 202$，转给位置 0：$[200]$。
+6. pop：返回 $1 + 200 = 201$。再 pop：空栈，返回 −1。
+
+和 LeetCode 给出的答案 $[2, 103, 202, 201, -1]$ 一致。
+
+**为什么只能“往下传”？** 因为栈只能从顶上拿。一个元素被拿走之前，它上面的元素都已经被拿走了，所有覆盖到它的便利贴都已经传到它身上了。
+
+**这和题目有什么关系？** 这是“懒标记”（lazy propagation）最简单的形式：区间修改先记在一个代表位置上，等到真正要用这个值时再算。线段树的区间加法、订单簿整体平移，都是同一个思想。
+
+**要小心的地方。** 便利贴必须在 pop 时传下去，不能直接扔掉；`inc` 数组要和栈同步 push / pop，长度始终一样。
+
+**记住这一句：** 修改记在边界上，读取时再结算，并把欠账传给下一个会被读到的人。
+:::
+
+```{python}
+#| fig-cap: "左：手算第 3 步之后的栈。左边一列是存的原始值，右边一列是便利贴。位置 0 的真实值 = 1 + 它自己及上面所有便利贴之和 0 + 100 + 100 = 201，位置 1 = 2 + 200 = 202，位置 2 = 3 + 100 = 103。右：栈里 10 万个元素，做 10 万次 inc(k, 1)。逐个加的做法用时随 k 线性增长；便利贴做法和 k 无关。"
+fig, axs = plt.subplots(1, 2, figsize=(8.4, 3.3), layout="constrained", gridspec_kw={"width_ratios": [1, 1.25]})
+ax = axs[0]
+ax.set_xlim(0, 6); ax.set_ylim(-0.4, 4.4); ax.axis("off")
+vals, incs = [1, 2, 3], [0, 100, 100]
+real = [1 + 200, 2 + 200, 3 + 100]
+for i in range(3):
+    y = 0.3 + i * 1.25
+    ax.add_patch(FancyBboxPatch((0.4, y), 1.6, 1.0, boxstyle="round,pad=0.02,rounding_size=0.1", ec=ps.BLUE, fc=ps.FILL_SOFT, lw=1.6))
+    ax.text(1.2, y + 0.5, f"{vals[i]}", ha="center", va="center", fontsize=11, color=ps.TEXT)
+    c = ps.ORANGE if incs[i] else ps.MUTED
+    ax.add_patch(FancyBboxPatch((2.3, y + 0.12), 1.3, 0.76, boxstyle="round,pad=0.02,rounding_size=0.06", ec=c, fc=ps.FILL_SOFT, lw=1.4))
+    ax.text(2.95, y + 0.5, f"+{incs[i]}", ha="center", va="center", fontsize=10, color=c)
+    ax.text(4.0, y + 0.5, f"真实值 {real[i]}", va="center", fontsize=9, color=ps.TEXT2)
+    ax.text(0.05, y + 0.5, f"{i}", va="center", fontsize=9, color=ps.TEXT2)
+ax.text(1.2, 4.15, "原始值", ha="center", fontsize=9, color=ps.TEXT2)
+ax.text(2.95, 4.15, "便利贴", ha="center", fontsize=9, color=ps.TEXT2)
+ax.text(1.2, -0.3, "栈底", ha="center", fontsize=8.5, color=ps.TEXT2)
+ax = axs[1]
+ks = [10, 100, 1000, 10000, 100000]
+lazy, naive = [], []
+for k in ks:
+    o = cpprun.run(EXE, f"bench 100000 {k}\n").split()
+    lazy.append(float(o[6])); naive.append(float(o[8]))
+ax.plot(ks, naive, "o-", color=ps.MUTED, lw=2, label="逐个加 O(k)")
+ax.plot(ks, lazy, "o-", color=ps.BLUE, lw=2, label="便利贴 O(1)")
+ax.set_xscale("log"); ax.set_yscale("log"); ax.set_xlabel("每次 inc 的 k"); ax.set_ylabel("10 万次 inc 再弹空（毫秒）")
+ax.legend(loc="upper left", frameon=False, fontsize=9)
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 栈
+
+后进先出：只能在顶上放（push）和拿（pop）。用动态数组实现，顶就是数组末尾，push / pop 都是 $O(1)$。
+
+### 2.2 区间修改的代价
+
+“给前 $k$ 个元素都加 $v$”如果逐个改，就是 $O(k)$。题目要求每个操作都不是 $O(n)$，就不能这样做。
+
+### 2.3 懒标记
+
+把“一段区间都要加 $v$”这件事记在一个代表位置上，暂时不展开；等真正要读某个元素时，再把影响它的所有记录加起来。关键是让“影响一个元素的所有记录”在读它的时候恰好已经集中到一起——在栈里，这是通过 pop 时往下传实现的。
+
+## 3 一步一步：LeetCode 的例子
+
+```{python}
+#| output: asis
+s = S.CustomStack(3)
+seq = [("push", 1), ("push", 2), ("pop",), ("push", 2), ("push", 3), ("push", 4), ("increment", 5, 100), ("increment", 2, 100),
+       ("pop",), ("pop",), ("pop",), ("pop",)]
+rows = []
+for op in seq:
+    r = S.run(s, [op])
+    name = "pop()" if op[0] == "pop" else (f"push({op[1]})" if op[0] == "push" else f"inc({op[1]}, {op[2]})")
+    rows.append([name, r[0] if r else "", str(s.st), str(s.inc), str(s.peek_all())])
+nb.table(["操作", "返回", "原始值", "便利贴 inc", "真实值"], rows, ["l", "r", "l", "l", "l"])
+```
+
+## 4 正确性证明
+
+**不变式**：对栈里每个位置 $j$，真实值 $v_j = \text{st}[j] + \sum_{i=j}^{\text{size}-1}\text{inc}[i]$。
+
+- **一开始**：空栈，成立。
+- **push(x)**：新位置 $s$ 的真实值应该是 $x$，追加 `st[s] = x`、`inc[s] = 0`：它的和式只包含 `inc[s] = 0`，等于 $x$。已有位置的和式多了一项 `inc[s] = 0`，不变。成立。
+- **inc(k, val)**：设 $m = \min(k, \text{size})$，令 `inc[m−1] += val`。位置 $j\le m-1$ 的和式包含 `inc[m−1]`，真实值加了 val；位置 $j\ge m$ 不包含，不变。正好是“栈底 $m$ 个加 val”。成立。
+- **pop()**：栈顶 $t$ 的真实值 = `st[t] + inc[t]`（和式里只有这一项），返回它，正确。弹出后，位置 $j < t$ 的和式少了 `inc[t]` 这一项；我们把它加到 `inc[t−1]` 上，而 `inc[t−1]` 出现在所有 $j\le t-1$ 的和式里，所以每个剩下位置的真实值不变。成立。$\blacksquare$
+
+**复杂度**：三个操作都只读写常数个数组元素，$O(1)$；额外空间 $O(\text{maxSize})$。
+
+## 5 在高频交易和量化研究里的应用
+
+- **连续期货合约的复权**：把一个个到期的期货合约拼成一条连续的价格序列时，每次换月要把**换月之前的所有历史价格**整体加上新旧合约的价差（向后复权），这样收益率才连续。历史按时间顺序存放，“之前的所有价格”正是栈底的 $k$ 个元素。每次换月都重写一遍历史是 $O(n)$；用本题的便利贴，每次换月 $O(1)$，读取时再结算。股票的分红、拆股复权同理。
+- **按时间顺序存放的持仓批次**：同一只股票分多次买入，每一次是一个批次（lot），按时间压栈；按后进先出（LIFO）卖出时从栈顶弹出。公司行动（例如对除权日之前持有的所有批次调整成本）作用在“某个日期之前买入的批次”，也是栈底的一段。
+- **订单簿的整体平移**：用数组按价位存放订单簿时，价格走远了要把整个数组平移；可以记一个全局偏移量，读的时候再加，同样是懒标记的思想（这里是对整个区间，连便利贴都只需要一张）。
+- **更一般的区间修改**：需要“任意区间加、任意区间求和”时，用带懒标记的线段树或树状数组（第 66 题），每个操作 $O(\log n)$。
+
+## 6 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/stack_inc.py")
+```
+
+```{python}
+bad = 0
+for seed in range(200):
+    cap = 1 + seed % 10
+    ops = S.random_ops(300, cap, seed)
+    bad += S.run(S.CustomStack(cap), ops) != S.run(S.NaiveStack(cap), ops)
+print("200 组随机操作，和逐个加的做法不一致的组数:", bad)
+```
+
+## 7 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/stack_inc.cpp")
+```
+
+```{python}
+print("$ printf '3\\npush 1\\npush 2\\npop\\npush 2\\npush 3\\npush 4\\ninc 5 100\\ninc 2 100\\npop\\npop\\npop\\npop\\n' | ./stack_inc")
+print(cpprun.run(EXE, "3\npush 1\npush 2\npop\npush 2\npush 3\npush 4\ninc 5 100\ninc 2 100\npop\npop\npop\npop\n"))
+for k in (1000, 100000):
+    print(f"$ echo 'bench 100000 {k}' | ./stack_inc")
+    print(cpprun.run(EXE, f"bench 100000 {k}\n"))
+```
+
+## 8 考场上最简洁的写法
+
+```cpp
+class CustomStack {
+    int cap; vector<int> st, inc;
+public:
+    CustomStack(int maxSize) : cap(maxSize) {}
+    void push(int x) { if ((int)st.size() < cap) { st.push_back(x); inc.push_back(0); } }
+    int pop() {
+        if (st.empty()) return -1;
+        int i = st.size() - 1, v = st[i] + inc[i];
+        if (i > 0) inc[i - 1] += inc[i];
+        st.pop_back(); inc.pop_back();
+        return v;
+    }
+    void increment(int k, int val) { int i = min(k, (int)st.size()) - 1; if (i >= 0) inc[i] += val; }
+};
+```
+
+```python
+class CustomStack:
+    def __init__(self, maxSize): self.cap, self.st, self.inc = maxSize, [], []
+    def push(self, x):
+        if len(self.st) < self.cap: self.st.append(x); self.inc.append(0)
+    def pop(self):
+        if not self.st: return -1
+        i = len(self.st) - 1
+        if i: self.inc[i - 1] += self.inc[i]
+        return self.st.pop() + self.inc.pop()
+    def increment(self, k, val):
+        i = min(k, len(self.st)) - 1
+        if i >= 0: self.inc[i] += val
+```
+
+## 9 追问
+
+- **如果要支持“栈顶 k 个加 val”？**栈顶是会变的，便利贴贴在“距离栈顶 k 个”的位置，但之后的 push 会改变“栈顶 k 个”指的是谁。可以记“从位置 size−k 到栈顶”的区间加法，用差分数组：`diff[size−k] += val`，读某个位置时求前缀和——这需要树状数组，$O(\log n)$。
+- **如果要随时读第 j 个元素的真实值（不弹出）？**要累加 `inc[j..size−1]`，$O(n)$；改用树状数组存 `inc`（后缀和），$O(\log n)$。
+- **整数溢出？**LeetCode 的范围在 `int` 内；实际中用 `long long`。
+- **容量满了 push 被忽略，会影响便利贴吗？**不会，push 被忽略时两个数组都不变。
+- **为什么不在 inc 时记全局偏移？**全局偏移只适合“所有元素都加”。“栈底 k 个”是一段前缀，边界会随 pop 移动，所以要记在边界位置上。
+
+## 10 面试时一分钟
+
+::: {.oneliner}
+直接对栈底 k 个元素逐个加是 O(k)，最坏 O(n)，所以我用懒标记：再开一个和栈一样长的数组 inc，inc[i] 的意思是“位置 0 到 i 的元素都还欠着加 inc[i]”。increment(k, val) 只做一件事：在位置 min(k, size) − 1 上加 val，O(1)。push 时两个数组各追加 x 和 0。pop 时栈顶的真实值是原始值加上它自己的 inc，返回它，然后把这张欠条传给下面一个元素，也就是 inc[i − 1] 加上 inc[i]，再把两个数组的末尾弹掉，也是 O(1)。正确性可以用一个不变式说明：每个位置的真实值等于原始值加上从它到栈顶所有 inc 的和，三个操作都保持这个关系，pop 往下传正是为了在去掉栈顶那一项之后保持其余位置的和不变。这个思想在量化里很常见，比如拼接连续期货合约时，每次换月要把之前所有的历史价格加上价差，按时间存放的历史就是栈底的一段，用这种便利贴可以每次 O(1)，读的时候再结算。
+:::
+
+**English version:** “Adding to the bottom k elements one by one is O(k), worst case O(n), so I use lazy tags: a second array inc the same length as the stack, where inc[i] means 'positions 0 through i still owe inc[i]'. increment(k, val) just adds val at position min(k, size) − 1, O(1). push appends x and 0 to the two arrays. pop returns the top's stored value plus its own inc, then passes the debt down — inc[i − 1] += inc[i] — and pops both arrays, also O(1). Correctness follows from an invariant: each position's true value is its stored value plus the sum of inc from that position up to the top; all three operations preserve it, and passing the tag down on pop keeps the remaining sums unchanged after the top term disappears. The same idea shows up in quant work: when stitching a continuous futures series, every roll adds the spread to all earlier prices, which is the bottom of a time-ordered stack, so a lazy tag makes each roll O(1) and settles the adjustment when you read.”
+
+## 参考资料
+
+- LeetCode 1381, *Design a Stack With Increment Operation*. <https://leetcode.com/problems/design-a-stack-with-increment-operation/description/>
+- cp-algorithms, *Segment Tree*（区间修改的懒标记）. <https://cp-algorithms.com/data_structures/segment_tree.html>
+- Wikipedia, *Rollover (finance)*（期货合约换月）. <https://en.wikipedia.org/wiki/Rollover_(finance)>
+- 相关的题：第 66 题（树状数组）、第 70 题（买卖股票）。
