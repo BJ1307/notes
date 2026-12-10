@@ -1,0 +1,280 @@
+---
+title: "四组数据各自的 R² 已知，合并以后的 R² 能是多少"
+subtitle: "Headlands 现场第三轮。四组 (X, Y) 各自做带截距的一元回归，得到四个 R²；把所有点合在一起再回归一次。只知道四个 R²、不假设来自同一分布时，合并后的 R² 可以是 [0, 1) 里的任何值：0 能取到，1 只能无限接近（除非四个 R² 都等于 1）。从\"平移不改变 R²\"和\"协方差 = 组内 + 组间\"讲起，构造达到 0 和逼近 1 的例子，严格证明，再讲朋友一开始的理解（同一中心时合并 R² 不超过最大的组内 R²）。Python 和 C++"
+categories: [Headlands, on-site]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import pooled as P
+
+EXE = cpprun.compile_cpp("code/pooled.cpp")
+R2S = (0.2, 0.5, 0.7, 0.9)
+GS = P.four_groups(R2S)
+COLORS = [ps.BLUE, ps.ORANGE, ps.AQUA, ps.VIOLET]
+
+
+def scatter_groups(ax, groups, title):
+    for i, g in enumerate(groups):
+        ax.scatter(g[:, 0], g[:, 1], s=9, color=COLORS[i], label=f"第 {i + 1} 组 R² = {P.r2(g):.2f}", edgecolors="none")
+    allp = np.vstack(groups)
+    b = np.polyfit(allp[:, 0], allp[:, 1], 1)
+    xx = np.linspace(allp[:, 0].min(), allp[:, 0].max(), 10)
+    ax.plot(xx, np.polyval(b, xx), color=ps.TEXT, lw=1.2)
+    ax.set_title(f"{title}：合并 R² = {P.r2(allp):.4f}", fontsize=10)
+```
+
+## 0 题目
+
+> You have four datasets, each containing observations of one predictor X and one response Y. Fit a separate OLS regression with an intercept to each dataset, obtaining four in-sample R-squared values. Now pool all observations and fit a single regression with an intercept. Given the four individual R-squared values, what are the sharp lower and upper bounds on the pooled R-squared? Do not assume that the groups come from the same distribution. Justify your bounds mathematically and explain whether they can be attained or only approached.
+
+中文：有四组数据，每组都有一个自变量 $X$ 和一个因变量 $Y$。对每组分别做带截距的 OLS，得到四个样本内 $R^2$。再把所有观测合在一起，做一次带截距的回归。只知道这四个 $R^2$，合并后的 $R^2$ 最紧的上下界是多少？不要假设四组来自同一分布。用数学证明这些界，并说明它们能取到还是只能无限接近。
+
+**面试里发生了什么**（朋友的口述）：第三轮，面试官给的是"一个数据集分成四块，每块的 $R^2$ 是 $r_1,\dots,r_4$，整体的 $R^2$ 有什么上下界"。朋友一开始假设四块来自同一分布，算出一个类似平均的公式，得到"被最大值限制"之类的结论。面试官说这个解释有道理，但不是他想问的：不一定同分布，要考虑一般情况。最后的答案是 0 到 1 都可以，0 能取到，1 能无限接近，而且要用数学证明，并构造合并后 $R^2$ 为 0 的例子。朋友的直觉是：平移一团点云不改变它自己的 $R^2$；把两团点云分别放在 $(-a,-a)$ 和 $(a,a)$ 附近，让 $a$ 越来越大，整体 $R^2$ 就越来越接近 1。
+
+**答案**：记四个组内 $R^2$ 为 $r_1,\dots,r_4$（每组 $X$、$Y$ 的方差都大于 0，$R^2$ 才有定义）。
+
+- **下界 0，能取到。**把各组平移到合适的位置，让"组间协方差"正好抵消"组内协方差"，合并后的协方差为 0，$R^2 = 0$。
+- **上界 1。**如果至少有一组 $r_g < 1$，合并 $R^2 < 1$，取不到，但可以任意接近：把各组沿一条斜线拉得很远，组间的变化压倒组内的变化。如果四组都是 $r_g = 1$，可以取到 1（四条线放在同一条直线上）。
+- **中间的值都能取到**：合并 $R^2$ 能取到 $[0,1)$ 里的每一个值（四个都为 1 时是 $[0,1]$）。所以只知道组内 $R^2$，对合并 $R^2$ **没有任何约束**。
+- **原因**：一元带截距回归的 $R^2$ 就是相关系数的平方，平移一组数据不改变它；而合并后的方差、协方差 = 组内部分 + 组间部分，组间部分只取决于各组中心放在哪里，可以随意调。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 每组的 R² 只管"组内长什么样"，管不了"四组放在哪里"
+- $R^2$ 衡量的是点围绕回归线有多紧。把一整团点平移，形状不变，它自己的 $R^2$ 不变。
+- 但合并以后，"各团点之间的相对位置"也变成了数据的一部分。四团点的中心如果排在一条斜线上、而且离得很远，合并后看起来就是一条线，$R^2$ 接近 1，不管每团内部多散。
+- 反过来，把中心排在一条"反方向"的斜线上，组间的负相关可以正好抵消组内的正相关，合并后完全不相关，$R^2 = 0$。
+- 能到 1 吗？合并 $R^2 = 1$ 意味着所有点都在一条直线上，那每一组的点也都在这条直线上，每组的 $R^2$ 都得是 1。所以只要有一组不是 1，就只能无限接近。
+:::
+
+## 2 工具箱：从零讲起
+
+### 2.1 一元回归的 $R^2$ 就是相关系数的平方
+
+带截距的一元 OLS：斜率 $b = \operatorname{Cov}(x,y)/\operatorname{Var}(x)$，拟合值 $\hat y = \bar y + b(x - \bar x)$。
+
+$$R^2 = 1 - \frac{\sum(y - \hat y)^2}{\sum(y - \bar y)^2} = \frac{\sum(\hat y - \bar y)^2}{\sum(y - \bar y)^2} = \frac{b^2\operatorname{Var}(x)}{\operatorname{Var}(y)} = \frac{\operatorname{Cov}(x,y)^2}{\operatorname{Var}(x)\operatorname{Var}(y)} = \rho^2 .$$
+
+（第二个等号用了"拟合值和残差正交"，见第 37 题。）
+
+### 2.2 平移、缩放不改变 $R^2$
+
+把一组的每个点都加上同一个向量 $(c, d)$：均值跟着变，但每个点到均值的偏差不变，方差、协方差都不变，$R^2$ 不变。把 $x$ 乘以正数、$y$ 乘以正数也不改变相关系数。把 $x$ 或 $y$ 乘以 $-1$ 会把相关系数变号，但 $R^2$ 不变。所以**给定 $R^2$ 的一组数据，我们可以随意平移、伸缩，甚至翻转相关的方向**。
+
+### 2.3 合并后的方差、协方差 = 组内 + 组间
+
+$G$ 组，第 $g$ 组 $n_g$ 个点，权重 $w_g = n_g/N$，组均值 $(\bar x_g,\bar y_g)$，总均值 $(\bar x, \bar y)$。合并后的协方差（方差同理）可以拆成两部分：
+
+$$\operatorname{Cov}_{\text{合并}}(x,y) = \underbrace{\sum_g w_g\operatorname{Cov}_g(x,y)}_{\text{组内 } W_{xy}} + \underbrace{\sum_g w_g(\bar x_g - \bar x)(\bar y_g - \bar y)}_{\text{组间 } B_{xy}} .$$
+
+**推导**：每个点的偏差 $x_i - \bar x = (x_i - \bar x_g) + (\bar x_g - \bar x)$，$y$ 同理。展开乘积求和，交叉项 $\sum_{i\in g}(x_i - \bar x_g)(\bar y_g - \bar y) = 0$，因为组内偏差的和是 0。剩下的就是组内项和组间项。这就是方差分析（ANOVA）里"总平方和 = 组内 + 组间"的协方差版本。
+
+关键：**组内部分只取决于各组的形状（由组内 $R^2$ 等决定），组间部分只取决于各组中心放在哪里。**题目只告诉我们组内 $R^2$，组间部分完全自由。
+
+### 2.4 柯西–施瓦茨不等式
+
+对任意实数 $a_g, b_g$：$\left(\sum a_gb_g\right)^2 \le \sum a_g^2\sum b_g^2$，等号当且仅当两组数成比例。第 6 节用它证明"同一中心时合并 $R^2$ 不超过最大的组内 $R^2$"。
+
+### 2.5 介值定理
+
+连续函数 $f$ 在 $t=0$ 时取 0，$t \to \infty$ 时趋于 1，那么 $[0,1)$ 里的每个值它都取得到。第 4 节用它证明中间的值都能取到。
+
+## 3 一步一步：四组数据
+
+四组的 $R^2$ 分别是 0.2、0.5、0.7、0.9，大小 30、40、50、60 个点，组内相关的方向、尺度、中心都随机：
+
+```{python}
+#| output: asis
+rows = []
+for i, g in enumerate(GS):
+    xc, yc = g[:, 0] - g[:, 0].mean(), g[:, 1] - g[:, 1].mean()
+    rho = (xc @ yc) / np.sqrt((xc @ xc) * (yc @ yc))
+    rows.append([i + 1, len(g), f"({g[:, 0].mean():.2f}, {g[:, 1].mean():.2f})", f"{np.var(g[:, 0]):.3f}", f"{np.var(g[:, 1]):.3f}",
+                 f"{np.mean(xc * yc):+.3f}", f"{rho:+.3f}", f"{P.r2(g):.3f}"])
+nb.table(["组", "点数", "中心", "Var(x)", "Var(y)", "Cov(x,y)", "相关系数", "R²"], rows)
+Wxx, Wyy, Wxy, Bxx, Byy, Bxy = P.decompose(GS)
+print(f"原样合并：合并 R² = **{P.pooled_r2(GS):.4f}**。分解：Var(x) = {Wxx:.3f}（组内）+ {Bxx:.3f}（组间），"
+      f"Var(y) = {Wyy:.3f} + {Byy:.3f}，Cov(x,y) = {Wxy:+.3f}（组内）{Bxy:+.3f}（组间）。\n")
+```
+
+现在只移动各组的位置（每组的 $R^2$ 不变），看合并后的 $R^2$ 能变成多少。
+
+**第 1 步：让合并 $R^2 = 0$。**组内协方差 $W_{xy}$ 是固定的。把四组的中心挪到 $(s a_g,\ -\operatorname{sign}(W_{xy})\, s a_g)$，$a = (1,-1,1,-1)$ 再做加权中心化。组间协方差就变成 $-\operatorname{sign}(W_{xy})\, s^2\sum_g w_ga_g^2$，取 $s = \sqrt{|W_{xy}|/\sum w_ga_g^2}$ 正好抵消：
+
+```{python}
+#| output: asis
+z = P.zero_shifts(GS)
+G0 = P.shifted(GS, z)
+W0 = P.decompose(G0)
+print(f"挪完以后：组内协方差 {W0[2]:+.4f}，组间协方差 {W0[5]:+.4f}，合计 {W0[2] + W0[5]:+.1e}；"
+      f"四组的 R² 仍是 {', '.join(f'{P.r2(g):.3f}' for g in G0)}；合并 R² = **{P.pooled_r2(G0):.1e}**。\n")
+```
+
+**第 2 步：让合并 $R^2$ 接近 1。**在第 1 步的基础上，再把第 $g$ 组沿着 $y=x$ 方向挪 $t\cdot c_g$（$c = 0,1,2,3$）。$t$ 越大，组间部分越大：
+
+```{python}
+#| output: asis
+rows = []
+for t in [0, 0.5, 1, 2, 5, 10, 50, 200]:
+    Gt = P.shifted(GS, P.along_line_shifts(GS, t))
+    d = P.decompose(Gt)
+    rows.append([t, f"{d[0]:.3f} + {d[3]:.1f}", f"{d[2]:+.3f} {d[5]:+.1f}", f"{P.pooled_r2(Gt):.6f}"])
+nb.table(["t", "Var(x) = 组内 + 组间", "Cov(x,y) = 组内 + 组间", "合并 R²"], rows, ["r", "l", "l", "r"])
+```
+
+**第 3 步：取到中间任意一个值。**合并 $R^2$ 随 $t$ 连续地从 0 增加到接近 1，用二分法找 $t$：
+
+```{python}
+for target in [0.1, 0.5, 0.9, 0.999]:
+    print(f"目标 {target}: 得到 {P.pooled_r2(GS, P.shifts_for_target(GS, target)):.10f}")
+```
+
+```{python}
+#| fig-cap: "同样的四组数据（组内 R² 是 0.2、0.5、0.7、0.9），只是挪了位置。左：合并 R² = 0，组间的负相关正好抵消组内的相关。中：t = 2。右：沿 y = x 拉开，合并 R² 接近 1。白线是合并后的回归线。"
+fig, axs = plt.subplots(1, 3, figsize=(10.2, 3.5), layout="constrained")
+scatter_groups(axs[0], G0, "R² = 0")
+scatter_groups(axs[1], P.shifted(GS, P.along_line_shifts(GS, 2)), "t = 2")
+scatter_groups(axs[2], P.shifted(GS, P.along_line_shifts(GS, 10)), "t = 10")
+for ax in axs:
+    ax.set_xlabel("x")
+axs[0].set_ylabel("y")
+axs[2].legend(fontsize=7.5, loc="upper left")
+plt.show()
+```
+
+## 4 证明
+
+设第 $g$ 组的 $R^2$ 为 $r_g$，$\operatorname{Var}_g(x) > 0$、$\operatorname{Var}_g(y) > 0$。记合并后的 $R^2$ 为 $R^2_{\text{pool}}$，它是合并数据相关系数的平方，所以 $0 \le R^2_{\text{pool}} \le 1$ 总成立。问题是这两个界能不能取到、是不是最紧的。
+
+**定理**：给定任意 $r_1,\dots,r_G \in [0,1]$（$G \ge 2$）：
+
+1. 存在满足这些组内 $R^2$ 的数据，使 $R^2_{\text{pool}} = 0$；
+2. 对任意 $\varepsilon > 0$，存在数据使 $R^2_{\text{pool}} > 1 - \varepsilon$；
+3. $R^2_{\text{pool}} = 1$ 当且仅当所有点在同一条直线上，这要求所有 $r_g = 1$；
+4. $[0,1)$ 里的每个值都能取到。
+
+**证明 1（取到 0）**：任取满足 $r_g$ 的各组数据，先都平移到中心在原点。这时组间部分为 0，合并协方差 $= W_{xy} = \sum w_g\operatorname{Cov}_g$。若 $W_{xy} = 0$，已经得到 $R^2_{\text{pool}} = 0$。否则取一组不全相同的数 $a_g$ 并加权中心化（$\sum w_ga_g = 0$，比如第 3 节的 $a$），把第 $g$ 组平移到中心 $(s a_g,\ \sigma s a_g)$，$\sigma = -\operatorname{sign}(W_{xy})$。总均值仍在原点，组间协方差 $B_{xy} = \sigma s^2\sum w_ga_g^2$。取 $s^2 = |W_{xy}|/\sum w_ga_g^2$，则 $W_{xy} + B_{xy} = 0$。平移不改变 $r_g$，而合并方差 $\ge$ 组内方差 $> 0$，所以 $R^2_{\text{pool}} = 0^2/(\cdots) = 0$。∎
+
+（另一种做法：利用第 2.2 节，可以把某几组的 $y$ 翻转，让组内协方差自己相互抵消。但如果只有一组的 $r_g > 0$，翻转抵消不了，平移的做法总能成功。）
+
+**证明 2（逼近 1）**：在任意一种摆放上，再把第 $g$ 组沿 $(1,1)$ 方向平移 $t c_g$（$c_g$ 不全相同）。组内部分不变，组间部分是 $t$ 的二次式：
+
+$$\operatorname{Var}_{\text{pool}}(x) = W_{xx} + \beta_x(t),\quad \operatorname{Var}_{\text{pool}}(y) = W_{yy} + \beta_y(t),\quad \operatorname{Cov}_{\text{pool}} = W'_{xy} + \beta_{xy}(t),$$
+
+其中三个组间项的 $t^2$ 系数都等于 $D = \sum w_g(c_g - \bar c)^2 > 0$，低次项是 $O(t)$。所以
+
+$$R^2_{\text{pool}}(t) = \frac{(Dt^2 + O(t))^2}{(Dt^2 + O(t))(Dt^2 + O(t))} \to 1\quad (t\to\infty).$$ ∎
+
+**证明 3（何时等于 1）**：$R^2_{\text{pool}} = 1$ 等价于残差全为 0，即所有点都在拟合直线 $y = a + bx$ 上。那么每一组的点也都在这条直线上，组内回归的残差为 0，$r_g = 1$（组内 $\operatorname{Var}_g(x) > 0$ 保证这条线就是组内回归线）。反过来，若所有 $r_g = 1$，每组的点各在一条直线上；把各组平移、并且（翻转符号、伸缩后）让各条线重合，就得到 $R^2_{\text{pool}} = 1$。所以只要有一组 $r_g < 1$，1 就取不到。∎
+
+**证明 4（中间值）**：把证明 1 的摆放作为 $t=0$，证明 2 的平移连续地加上去，$R^2_{\text{pool}}(t)$ 是 $t$ 的连续函数（分母始终大于 0），$R^2_{\text{pool}}(0) = 0$，$t\to\infty$ 时趋于 1。由介值定理，$[0,1)$ 里的每个值都能取到。∎
+
+**结论**：最紧的界是 $0 \le R^2_{\text{pool}} < 1$（若所有 $r_g = 1$ 则 $\le 1$ 也能取等），下界能取到，上界一般只能逼近。组内 $R^2$ 对合并 $R^2$ 没有任何约束。
+
+## 5 为什么"不假设同分布"这句话是关键
+
+如果四组来自同一个分布，样本量大时它们的中心几乎重合、组间部分几乎为 0，合并 $R^2$ 也就接近每组的 $R^2$。题目特意说"不假设同分布"，就是告诉你**组间的位置可以任意**，这正是 0 和 1 都能接近的来源。这也是两个熟悉现象的数学本质：
+
+- **辛普森悖论**：每组内部 $x$ 和 $y$ 正相关，合并后却不相关甚至负相关（第 3 节第 1 步）。
+- **生态学谬误**：用组均值算出来的相关性可以比个体层面的强得多（第 3 节第 2 步：合并 $R^2$ 几乎全来自组间）。
+
+## 6 朋友一开始的理解：各组中心相同
+
+朋友最初假设四组同分布，得到"被最大值限制"。这个直觉在**四组中心相同**（组间部分为 0）时是对的，而且可以严格证明：
+
+**命题**：若各组中心相同，则 $R^2_{\text{pool}} \le \max_g r_g$。
+
+**证明**：组间部分为 0，合并相关系数
+
+$$\rho_{\text{pool}} = \frac{\sum_g w_g\rho_g\sigma_{xg}\sigma_{yg}}{\sqrt{\sum_g w_g\sigma_{xg}^2}\sqrt{\sum_g w_g\sigma_{yg}^2}},$$
+
+$\rho_g$、$\sigma_{xg}$、$\sigma_{yg}$ 是第 $g$ 组的相关系数和标准差。分子的绝对值 $\le \max_g|\rho_g|\sum_g w_g\sigma_{xg}\sigma_{yg} \le \max_g|\rho_g|\sqrt{\sum w_g\sigma_{xg}^2}\sqrt{\sum w_g\sigma_{yg}^2}$（第二步是柯西–施瓦茨，取 $a_g = \sqrt{w_g}\sigma_{xg}$、$b_g = \sqrt{w_g}\sigma_{yg}$）。所以 $|\rho_{\text{pool}}| \le \max|\rho_g|$，平方即得。∎
+
+下界仍然是 0（翻转某些组的方向让分子抵消，前提是至少有两组的 $r_g > 0$）。用 100 组随机数据验证上界：
+
+```{python}
+rng = np.random.default_rng(2)
+worst = -np.inf
+for t in range(100):
+    gs = P.four_groups(tuple(rng.uniform(0, 1, 4)), seed=100 + t)
+    pooled, mx = P.same_center_bound(gs)
+    worst = max(worst, pooled - mx)
+print(f"100 组随机数据里 (合并 R² − 最大组内 R²) 的最大值：{worst:.4f}（都 ≤ 0）")
+```
+
+这个上界什么时候能取到：四组的相关系数相同（符号也相同），并且 $\sigma_{xg}$ 和 $\sigma_{yg}$ 成比例。
+
+## 7 变体：问法变了，答案就不同
+
+| 问法 | 答案 |
+|:---|:---|
+| 本题：各组分别回归，合并后重新回归，组的位置任意 | $[0, 1)$；全为 1 时 $[0,1]$ |
+| 各组中心相同 | $[0, \max_g r_g]$（0 能取到需要至少两组 $r_g > 0$，或者全为 0） |
+| 同一个模型（同一条回归线），分别在四块数据上算 $R^2$ | 不同的题：每块的 $R^2$ 用的是块内均值，可以是负数；合并 $R^2$ 和各块的关系也不同 |
+| 只有一组 | 合并就是它自己，$R^2_{\text{pool}} = r_1$ |
+| 多个自变量 | 同样的平移论证仍然成立（组间部分沿某一个自变量拉开即可） |
+
+## 8 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/pooled.py")
+```
+
+## 9 C++ 代码（逐行注释）
+
+C++ 程序读入若干组点，输出每组的 $R^2$、合并后的 $R^2$，以及合并方差、协方差的"组内 + 组间"分解。把第 3 节的原始数据和"$R^2=0$"的摆放分别交给它：
+
+```{python}
+#| output: asis
+nb.show_code("code/pooled.cpp")
+```
+
+```{python}
+fmt = lambda gs: f"{len(gs)}\n" + "".join(f"{len(g)}\n" + "".join(f"{a:.17g} {b:.17g}\n" for a, b in g) for g in gs)
+print(cpprun.run(EXE, fmt(GS)))
+print(cpprun.run(EXE, fmt(G0)))
+```
+
+测试文件在 60 组随机的 $r_g$（包括全为 0、全为 1 的情况）上验证了：能取到 0、能精确命中 0.25、0.8、0.99；有一组 $r_g<1$ 时合并 $R^2$ 随 $t$ 严格增加但始终小于 1；同一中心时不超过最大的组内 $R^2$。
+
+## 10 考场上最简洁的写法
+
+1. 一元带截距：$R^2 = \rho^2$，平移一组不改变它的 $R^2$。
+2. 合并协方差 = 组内 $\sum w_g\operatorname{Cov}_g$ + 组间 $\sum w_g(\bar x_g - \bar x)(\bar y_g - \bar y)$，方差同理；组间项由各组中心决定，可任意选。
+3. **0 能取到**：中心放在 $(s a_g, -\operatorname{sign}(W)\,s a_g)$，$s$ 取到组间协方差抵消组内协方差。
+4. **1 能逼近**：沿 $(1,1)$ 把各组拉开 $t c_g$，组间项 $\sim Dt^2$ 压倒组内项，$R^2 \to 1$。
+5. **1 取不到**（除非全为 1）：$R^2_{\text{pool}}=1$ ⇒ 全部共线 ⇒ 每组共线 ⇒ $r_g = 1$。
+6. 连续性 ⇒ $[0,1)$ 每个值都取到；同中心时 $\le \max r_g$（柯西–施瓦茨）。
+
+## 11 追问
+
+- **如果知道各组的样本量呢？**没有帮助：证明里样本量只是权重，构造对任何正的权重都成立。
+- **如果知道各组的均值呢？**那组间部分就固定了，合并 $R^2$ 由组内、组间的方差和协方差算出，可以精确求出（不只是界）。
+- **如果知道的是各组的回归斜率呢？**斜率加上方差就知道组内协方差，但组间仍自由，界还是 $[0,1)$。
+- **这在量化研究里对应什么？**把不同股票（或不同时期）的数据混在一起回归，合并 $R^2$ 可以主要来自"股票之间平均水平的差异"（组间），而不是我们关心的"同一只股票内部的关系"（组内）。所以面板回归常加股票固定效应（等于把各组中心挪到一起），只看组内变化；反过来，截面回归只看组间。
+- **合并的斜率和各组斜率的关系？**合并斜率 $= (W_{xy} + B_{xy})/(W_{xx} + B_{xx})$，是组内斜率和组间斜率的加权平均（权重是各自的 $x$ 方差）。组间斜率可以是任意值，所以合并斜率也可以是任意值，甚至和每组的斜率符号都相反。
+
+## 12 面试时一分钟
+
+::: {.oneliner}
+一元带截距回归的 $R^2$ 是相关系数的平方，平移一组数据不改变它。合并以后，方差和协方差都等于组内部分加组间部分，组内部分只由各组形状决定，组间部分只由各组中心的位置决定，而题目没有限制位置。所以下界 0 能取到：把各组中心排在一条和组内相关方向相反的斜线上，调整距离让组间协方差正好抵消组内协方差，合并相关系数为 0。上界是 1：沿 45 度方向把各组拉开，组间项按距离平方增长，压倒组内项，$R^2$ 趋于 1；但合并 $R^2$ 等于 1 意味着所有点共线，那每组都必须 $R^2 = 1$，所以只要有一组小于 1 就只能逼近、取不到。由连续性，$[0,1)$ 里每个值都能取到，组内 $R^2$ 对合并 $R^2$ 没有约束。如果各组中心相同，组间部分为 0，由柯西–施瓦茨，合并 $R^2$ 不超过最大的组内 $R^2$。
+:::
+
+**English version:** "With one predictor and an intercept, R² is the squared correlation, and translating a group doesn't change it. After pooling, the variances and the covariance each split into a within-group part, fixed by the shapes of the groups, and a between-group part, fixed only by where the group centres sit — which the problem leaves free. So the lower bound 0 is attained: place the centres along a line sloping against the within-group correlation and choose the spacing so the between-group covariance exactly cancels the within-group covariance. The upper bound is 1: pull the groups apart along the 45-degree line; the between-group terms grow with the square of the distance and swamp the within-group ones, so R² tends to 1. But pooled R² equal to 1 means every point is on one line, which forces every group to have R² of 1, so unless all four are 1 the bound is only approached. By continuity every value in [0, 1) is attainable, so the individual R²s place no restriction at all. If the groups share a common centre, the between part vanishes and Cauchy–Schwarz gives pooled R² ≤ the largest group R²."
+
+## 参考资料
+
+- *Ecological correlation*（Wikipedia 词条：用组均值算的相关可以比个体层面的强得多，混淆两者是生态学谬误）. <https://en.wikipedia.org/wiki/Ecological_correlation>
+- Ding, P., *Linear Model and Extensions*，第 8.2 节（偏相关与辛普森悖论）. <https://arxiv.org/abs/2401.00649>
+- Gelman, A. and Pardoe, I., *Bayesian Measures of Explained Variance and Pooling in Multilevel (Hierarchical) Models*, Technometrics (2006)（多层模型里"解释方差"在不同层级上的定义和分解）. <https://sites.stat.columbia.edu/gelman/research/published/rsquared.pdf>
+- 本站第 37 题（拟合值和残差正交）；第 40 题（加入组别后系数变号，辛普森悖论的回归版本）.

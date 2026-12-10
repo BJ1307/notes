@@ -1,0 +1,246 @@
+---
+title: "只用 X1 时系数为正，加入 X2 后变成负的：可能吗？"
+subtitle: "完全可能，而且有一个样本内恒等式说清楚什么时候发生：b1(只用 X1) = b1(加入 X2) + b2 × δ，δ 是 X2 对 X1 回归的斜率。当 X1、X2 相关，而 X2 对 Y 的作用和 X1 方向相反并且更强时，短回归里的 X1 替 X2 \"背了锅\"。从遗漏变量公式和 FWL 定理讲起，用数据一步一步算，给出用三个相关系数判断是否变号的条件、辛普森悖论的回归版本，以及哪个系数才是\"对的\"。Python 和 C++"
+categories: [Headlands, on-site]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import sign_flip as S
+
+EXE = cpprun.compile_cpp("code/sign_flip.cpp")
+X1, X2, Y = S.make_flip_data()
+RES = S.short_long(X1, X2, Y)
+```
+
+## 0 题目
+
+> In a linear regression with only $X_1$, the coefficient of $X_1$ is positive. After introducing $X_2$ into the regression, the coefficient of $X_1$ becomes negative. Is this possible? Explain why.
+
+中文：只用 $X_1$ 做线性回归，$X_1$ 的系数是正的；加入 $X_2$ 以后，$X_1$ 的系数变成负的。这可能吗？解释原因。
+
+**答案：可能。**带截距的 OLS 有一个精确的恒等式（遗漏变量公式）：
+
+$$b_1^{\text{短}} = b_1^{\text{长}} + b_2^{\text{长}}\cdot\delta,\qquad \delta = \frac{\operatorname{Cov}(X_1, X_2)}{\operatorname{Var}(X_1)}\ (\text{$X_2$ 对 $X_1$ 回归的斜率}).$$
+
+"短"是只用 $X_1$，"长"是同时用 $X_1$、$X_2$。所以只要 $b_1^{\text{长}} < 0$，而 $b_2^{\text{长}}\delta$ 是正的并且比 $|b_1^{\text{长}}|$ 大，短回归的系数就是正的。典型情况：$X_1$ 和 $X_2$ 正相关，$X_2$ 对 $Y$ 有很强的正作用，$X_1$ 自己的作用是负的。只用 $X_1$ 时，它同时代表了"自己"和"跟它一起变的 $X_2$"，后者压过了前者。
+
+用相关系数说（$r_{12}$ 是两个自变量的相关系数，$r_{y1}$、$r_{y2}$ 是它们和 $Y$ 的相关系数）：短回归系数的符号是 $r_{y1}$ 的符号，长回归系数的符号是 $r_{y1} - r_{y2}r_{12}$ 的符号。**变号当且仅当这两个数符号相反**，比如 $r_{y1} > 0$ 而 $r_{y2}r_{12} > r_{y1}$。这要求 $X_1$、$X_2$ 相关（$r_{12} \ne 0$）；如果 $X_1$、$X_2$ 不相关，系数不会变。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 只用 X1 时，X1 的系数回答的是"X1 高的观测，Y 平均高多少"；加入 X2 后回答的是"X2 一样时，X1 高一点，Y 高多少"
+- 两个问题不一样。比如 $X_1$ = 一个人每周去健身房的次数，$X_2$ = 年龄，$Y$ = 血压。年龄大的人去健身房多（正相关），年龄大的人血压高（$X_2$ 的作用强且为正）。只看健身次数，去得多的人血压反而高，因为他们年龄大；控制年龄以后，同样年龄的人里，去健身房多的血压低。
+- 短回归的 $X_1$ 系数 = $X_1$ 自己的作用 + "$X_1$ 每高一单位，$X_2$ 平均跟着高 $\delta$" × "$X_2$ 每高一单位 $Y$ 高多少"。第二项是 $X_1$ 替 $X_2$ 背的锅。
+- 背的锅比自己的作用大、方向又相反，符号就反过来了。
+:::
+
+## 2 工具箱：从零讲起
+
+### 2.1 一元和二元 OLS 的系数
+
+数据先中心化（带截距等于先减去均值）。一元：$b = \operatorname{Cov}(X_1, Y)/\operatorname{Var}(X_1)$。二元：解正规方程
+
+$$\begin{pmatrix}S_{11} & S_{12}\\ S_{12} & S_{22}\end{pmatrix}\begin{pmatrix}b_1\\ b_2\end{pmatrix} = \begin{pmatrix}S_{1y}\\ S_{2y}\end{pmatrix},$$
+
+$S$ 是中心化后的平方和、交叉积。用克莱姆法则：
+
+$$b_1 = \frac{S_{22}S_{1y} - S_{12}S_{2y}}{S_{11}S_{22} - S_{12}^2},\qquad b_2 = \frac{S_{11}S_{2y} - S_{12}S_{1y}}{S_{11}S_{22} - S_{12}^2}.$$
+
+### 2.2 Frisch–Waugh–Lovell 定理
+
+长回归里 $X_1$ 的系数 $b_1^{\text{长}}$，等于：先把 $X_1$ 对 $X_2$（加截距）回归取残差 $\tilde X_1$，再把 $Y$ 对 $\tilde X_1$ 回归的斜率。也就是说，**$b_1^{\text{长}}$ 只用到 $X_1$ 里和 $X_2$ 无关的那部分变化**。这和第 37 题是同一个几何事实。
+
+### 2.3 相关系数矩阵必须半正定
+
+三个变量的相关系数不能随便取。$(X_1, X_2, Y)$ 的相关矩阵必须半正定，等价于
+
+$$1 - r_{12}^2 - r_{y1}^2 - r_{y2}^2 + 2r_{12}r_{y1}r_{y2} \ge 0 .$$
+
+比如 $r_{12} = 0.9$、$r_{y1} = 0.9$ 时，$r_{y2}$ 不可能是 $-0.9$。第 5 节画"哪里会变号"时要用这个条件排除不可能的组合。
+
+## 3 一步一步：一组模拟数据
+
+真实模型：$Y = -1\cdot X_1 + 2\cdot X_2 + \varepsilon$，$X_1$ 和 $X_2$ 的相关系数约 0.8，200 个观测。
+
+```{python}
+#| output: asis
+r12, ry1, ry2 = S.corr_matrix(X1, X2, Y)
+print(f"- 相关系数：$r_{{12}} = {r12:.3f}$，$r_{{y1}} = {ry1:.3f}$，$r_{{y2}} = {ry2:.3f}$")
+print(f"- 只用 $X_1$：$b_1^{{\\text{{短}}}} = {RES['b_short']:+.4f}$（**正的**）")
+print(f"- 加入 $X_2$：$b_1^{{\\text{{长}}}} = {RES['b1_long']:+.4f}$（**负的**），$b_2^{{\\text{{长}}}} = {RES['b2_long']:+.4f}$")
+print(f"- $X_2$ 对 $X_1$ 回归的斜率 $\\delta = {RES['delta']:.4f}$")
+print(f"- 检验恒等式：$b_1^{{\\text{{长}}}} + b_2^{{\\text{{长}}}}\\delta = {RES['b1_long']:+.4f} + {RES['b2_long']:.4f}\\times{RES['delta']:.4f} = {RES['b1_long'] + RES['ovb']:+.4f}$，和 $b_1^{{\\text{{短}}}}$ 相差 {RES['identity_gap']:.1e}\n")
+bs, bl, fl = S.flips_from_corr(r12, ry1, ry2)
+print(f"- 用相关系数判断：$r_{{y1}} = {ry1:+.3f}$，$r_{{y1}} - r_{{y2}}r_{{12}} = {ry1 - ry2 * r12:+.3f}$，符号相反，所以变号。\n")
+```
+
+读法：$X_1$ 每高 1，$X_2$ 平均跟着高约 0.76；$X_2$ 每高 1，$Y$ 高约 2.1。所以只看 $X_1$ 时，它"借"到了约 $0.76 \times 2.1 \approx 1.6$ 的正作用，盖过了自己约 $-1.0$ 的负作用，合起来约 $+0.58$。
+
+```{python}
+#| fig-cap: "左：Y 对 X1 的散点和短回归线，斜率为正。右：把 X1 和 Y 都先去掉 X2 能解释的部分（FWL），再画散点，斜率就是长回归里 X1 的系数，为负。"
+fig, axs = plt.subplots(1, 2, figsize=(9.4, 3.6), layout="constrained")
+axs[0].scatter(X1, Y, s=8, color=ps.BLUE, edgecolors="none")
+xx = np.linspace(X1.min(), X1.max(), 10)
+axs[0].plot(xx, Y.mean() + RES["b_short"] * (xx - X1.mean()), color=ps.ORANGE)
+axs[0].set_title(f"只用 X1：斜率 {RES['b_short']:+.2f}", fontsize=10); axs[0].set_xlabel("X1"); axs[0].set_ylabel("Y")
+d1 = np.polyfit(X2, X1, 1); d2 = np.polyfit(X2, Y, 1)
+rx = X1 - np.polyval(d1, X2); ry = Y - np.polyval(d2, X2)
+axs[1].scatter(rx, ry, s=8, color=ps.AQUA, edgecolors="none")
+xx = np.linspace(rx.min(), rx.max(), 10)
+axs[1].plot(xx, RES["b1_long"] * xx, color=ps.ORANGE)
+axs[1].set_title(f"去掉 X2 以后：斜率 {RES['b1_long']:+.2f}", fontsize=10); axs[1].set_xlabel("X1 对 X2 回归的残差"); axs[1].set_ylabel("Y 对 X2 回归的残差")
+plt.show()
+```
+
+## 4 证明遗漏变量公式
+
+长回归的残差 $e$ 和 $1$、$X_1$、$X_2$ 都正交（正规方程），且 $Y = a + b_1^{\text{长}}X_1 + b_2^{\text{长}}X_2 + e$。短回归的系数是
+
+$$b_1^{\text{短}} = \frac{\operatorname{Cov}(X_1, Y)}{\operatorname{Var}(X_1)} = \frac{\operatorname{Cov}(X_1,\ b_1^{\text{长}}X_1 + b_2^{\text{长}}X_2 + e)}{\operatorname{Var}(X_1)} = b_1^{\text{长}} + b_2^{\text{长}}\frac{\operatorname{Cov}(X_1, X_2)}{\operatorname{Var}(X_1)} + \frac{\operatorname{Cov}(X_1, e)}{\operatorname{Var}(X_1)} .$$
+
+最后一项是 0（$e$ 的均值为 0，且和 $X_1$ 正交）。中间的分数就是 $\delta$。∎
+
+这是**样本内的代数恒等式**，不需要任何关于误差分布、因果关系的假设，任何一组数据都精确成立（第 3 节的差是 $10^{-16}$）。
+
+**用相关系数表示**：把三个变量都标准化（方差 1），系数就只由相关系数决定：$b_1^{\text{短}} = r_{y1}$，由第 2.1 节的公式 $b_1^{\text{长}} = \dfrac{r_{y1} - r_{12}r_{y2}}{1 - r_{12}^2}$。分母为正（$|r_{12}| < 1$），所以
+
+$$\text{变号} \iff r_{y1}\,(r_{y1} - r_{12}r_{y2}) < 0 .$$
+
+标准化只是乘了正数，不改变符号，所以这个条件对原始数据同样适用。
+
+## 5 什么时候会变号：一张图
+
+固定 $r_{y1} = 0.3$（只用 $X_1$ 时正相关），看 $(r_{12}, r_{y2})$ 平面上哪些组合会让系数变号：
+
+```{python}
+#| fig-cap: "r_y1 = 0.3 时，(r12, r_y2) 的每个点代表一种相关结构。灰色：不可能出现（相关矩阵不是半正定）。橙色：加入 X2 后 X1 的系数变成负的。蓝色：仍为正。变号的区域是 r12 · r_y2 > 0.3 的两个角：X2 和 X1 同向相关、和 Y 也同向相关（右上），或者两者都反向（左下）。黑点是第 3 节的数据。"
+ry1_fix = 0.3
+g = np.linspace(-0.99, 0.99, 400)
+R12, RY2 = np.meshgrid(g, g)
+valid = S.valid_corr(R12, ry1_fix, RY2)
+blong = (ry1_fix - RY2 * R12) / (1 - R12 ** 2)
+img = np.where(~valid, 0, np.where(blong < 0, 2, 1))
+from matplotlib.colors import ListedColormap
+fig, ax = plt.subplots(figsize=(5.6, 4.6), layout="constrained")
+ax.imshow(img, origin="lower", extent=[-0.99, 0.99, -0.99, 0.99], cmap=ListedColormap(["#262626", ps.FILL, ps.ORANGE]), aspect="auto", interpolation="nearest")
+for br in (g[g > 0.25], g[g < -0.25]):            # 双曲线 r12·r_y2 = r_y1 的两支，分开画
+    ax.plot(br, ry1_fix / br, color=ps.TEXT, lw=0.8, ls="--")
+ax.set_xlim(-0.99, 0.99); ax.set_ylim(-0.99, 0.99)
+ax.plot([r12], [ry2], "o", color=ps.TEXT, ms=6)
+ax.set_xlabel("r12（X1 和 X2 的相关系数）"); ax.set_ylabel("r_y2（X2 和 Y 的相关系数）")
+ax.grid(False)
+plt.show()
+share = np.mean(blong[valid] < 0)
+print(f"在可能的组合里，会变号的比例约 {share:.0%}（r_y1 = 0.3 时）。虚线是 r12·r_y2 = 0.3。")
+```
+
+几个直接的推论：
+
+- $r_{12} = 0$（$X_1$、$X_2$ 不相关）时绝不会变号，系数也不变（$\delta = 0$）。
+- 需要 $|r_{12}r_{y2}| > |r_{y1}|$：$X_2$ 和 $X_1$ 相关得够强，$X_2$ 和 $Y$ 相关得够强，两者乘积超过 $X_1$ 和 $Y$ 本身的相关。
+- $r_{y1}$ 越接近 0（短回归里 $X_1$ 本来就很弱），越容易变号。
+
+## 6 辛普森悖论：$X_2$ 是组别
+
+$X_2$ 也可以是一个 0/1 的组别变量。两组数据，组内 $X_1$ 越大 $Y$ 越小，但 $X_1$ 大的那一组整体 $Y$ 高：
+
+```{python}
+#| fig-cap: "两组（蓝、橙）。每组内部斜率为负；把两组混在一起只用 X1 回归（白线），斜率为正。加入组别变量后，X1 的系数就是组内的负斜率。"
+xs, gs, ys = S.simpson_groups()
+rs = S.short_long(xs, gs, ys)
+fig, ax = ps.small((6.6, 3.6))
+for gv, col in [(0.0, ps.BLUE), (1.0, ps.ORANGE)]:
+    m = gs == gv
+    ax.scatter(xs[m], ys[m], s=9, color=col, edgecolors="none", label=f"组 {int(gv)}")
+    xx = np.linspace(xs[m].min(), xs[m].max(), 10)
+    ax.plot(xx, ys[m].mean() + rs["b1_long"] * (xx - xs[m].mean()), color=col, lw=1.2)
+xx = np.linspace(xs.min(), xs.max(), 10)
+ax.plot(xx, ys.mean() + rs["b_short"] * (xx - xs.mean()), color=ps.TEXT, lw=1.4, label="只用 X1")
+ax.set_xlabel("X1"); ax.set_ylabel("Y"); ax.legend(fontsize=8.5)
+plt.show()
+print(f"只用 X1：{rs['b_short']:+.3f}；加入组别：X1 {rs['b1_long']:+.3f}，组别 {rs['b2_long']:+.3f}；δ（组别对 X1 回归的斜率）= {rs['delta']:.3f}")
+```
+
+这就是第 38 题说的"组间关系压过组内关系"。加入组别变量（固定效应）等于只看组内的变化。
+
+## 7 哪个系数才是"对的"？
+
+两个系数回答的是不同的问题，都"对"，取决于你想问什么：
+
+- 想**预测**：只知道 $X_1$ 时，用短回归；它正确地反映了"$X_1$ 高的观测 $Y$ 也高"。
+- 想知道**"其他条件不变时，$X_1$ 变化的作用"**：要控制 $X_2$，用长回归。但前提是 $X_2$ 是**混杂变量**（同时影响 $X_1$ 和 $Y$，比如年龄）。
+- 如果 $X_2$ 是 $X_1$ 影响 $Y$ 的**中介**（$X_1 \to X_2 \to Y$），控制 $X_2$ 会把 $X_1$ 的一部分作用拿掉，长回归的系数是"直接作用"，不是"总作用"。
+- 如果 $X_2$ 是**碰撞变量**（$X_1$ 和 $Y$ 共同的结果），控制它反而会凭空制造相关，长回归的系数是有偏的。
+
+所以"加入 $X_2$ 后变号"本身只是数学事实，要不要控制 $X_2$ 是因果结构的问题，回归本身回答不了。
+
+**量化研究里的例子**：拿一个信号去预测股票收益，单独看系数为正；加入市值或行业以后变成负的。可能是信号本身偏向小盘股，而小盘股那段时间整体涨得好（$X_2$ 的作用），信号在同样市值的股票之间其实是反向的。这就是为什么新信号要先对已有因子做中性化（第 37 题）。还有一个相关的结论：遗漏变量更容易让系数**变号**而不只是变成 0，有文献专门讨论用"变号的临界点"衡量结论的稳健性。
+
+## 8 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/sign_flip.py")
+```
+
+## 9 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/sign_flip.cpp")
+```
+
+```{python}
+print(cpprun.run(EXE, f"{len(Y)}\n" + "".join(f"{a:.17g} {b:.17g} {c:.17g}\n" for a, b, c in zip(X1, X2, Y))))
+```
+
+测试文件在 300 组随机数据上验证了恒等式（误差在 $10^{-9}$ 以内），以及"用相关系数判断是否变号"和实际回归结果一致。
+
+## 10 考场上最简洁的写法
+
+1. 可能。恒等式 $b_1^{\text{短}} = b_1^{\text{长}} + b_2^{\text{长}}\delta$，$\delta = \operatorname{Cov}(X_1,X_2)/\operatorname{Var}(X_1)$（证明：把长回归代入短回归的协方差，残差项为 0）。
+2. 变号条件：$b_1^{\text{长}} < 0 < b_1^{\text{长}} + b_2^{\text{长}}\delta$；用相关系数：$r_{y1}(r_{y1} - r_{12}r_{y2}) < 0$。需要 $X_1$、$X_2$ 相关。
+3. 例子：$Y = -X_1 + 2X_2$，$\operatorname{corr}(X_1,X_2) = 0.8$；或者辛普森悖论（$X_2$ 是组别）。
+4. 解释：短回归回答"$X_1$ 高时 $Y$ 怎样"，长回归回答"$X_2$ 相同时 $X_1$ 的作用"；哪个是因果作用取决于 $X_2$ 是混杂、中介还是碰撞变量。
+
+```python
+import numpy as np
+rng = np.random.default_rng(0)
+x1 = rng.standard_normal(200); x2 = 0.8 * x1 + 0.6 * rng.standard_normal(200)
+y = -x1 + 2 * x2 + rng.standard_normal(200)
+short = np.polyfit(x1, y, 1)[0]                                         # > 0
+long_ = np.linalg.lstsq(np.column_stack([np.ones(200), x1, x2]), y, rcond=None)[0][1]   # < 0
+```
+
+## 11 追问
+
+- **加入 $X_2$ 后，$X_1$ 的显著性怎么变？**长回归里 $X_1$ 的标准误 $\propto 1/\sqrt{1 - r_{12}^2}$（方差膨胀因子），$X_1$、$X_2$ 越相关，标准误越大。
+- **能不能从正变成更大的正？**能，$b_2^{\text{长}}\delta < 0$ 时，短回归低估了 $X_1$ 的作用（抑制效应）。
+- **$R^2$ 会怎样？**加入变量 $R^2$ 不降（第 37 题）。
+- **多个控制变量时？**公式推广为 $b_1^{\text{短}} = b_1^{\text{长}} + \sum_j b_j^{\text{长}}\delta_j$，$\delta_j$ 是 $X_j$ 对 $X_1$ 回归的斜率。
+- **样本外呢？**恒等式只在同一份样本上成立；但"混杂导致变号"的机制在总体里同样存在（用总体的协方差代替样本的）。
+
+## 12 面试时一分钟
+
+::: {.oneliner}
+可能。带截距的 OLS 有一个样本内恒等式：只用 $X_1$ 时的系数等于加入 $X_2$ 后 $X_1$ 的系数加上 $X_2$ 的系数乘以 $\delta$，$\delta$ 是 $X_2$ 对 $X_1$ 回归的斜率；证明只要把长回归代入短回归的协方差，残差和 $X_1$ 正交那一项为 0。所以如果 $X_1$、$X_2$ 正相关，$X_2$ 对 $Y$ 有很强的正作用，而 $X_1$ 自己的作用是负的，短回归里 $X_1$ 替 $X_2$ 背的正作用大于它自己的负作用，系数就是正的，加入 $X_2$ 后变负。用相关系数说，变号当且仅当 $r_{y1}$ 和 $r_{y1} - r_{12}r_{y2}$ 符号相反，必须 $X_1$、$X_2$ 相关。辛普森悖论是它的特例：$X_2$ 是组别，组内负相关、组间正相关。两个系数回答不同的问题：短回归是"$X_1$ 高时 $Y$ 怎样"，长回归是"$X_2$ 相同时 $X_1$ 的作用"；哪个是因果作用取决于 $X_2$ 是混杂、中介还是碰撞变量。
+:::
+
+**English version:** "Yes. For OLS with an intercept there is an exact in-sample identity: the coefficient on X1 alone equals its coefficient in the long regression plus X2's coefficient times δ, where δ is the slope from regressing X2 on X1. The proof is to substitute the long regression into the short-regression covariance; the residual term vanishes because residuals are orthogonal to X1. So if X1 and X2 are positively correlated, X2 has a strong positive effect on Y and X1's own effect is negative, then in the short regression X1 picks up X2's effect, which outweighs its own, and the sign flips once X2 is added. In correlation terms, the sign flips exactly when r_y1 and r_y1 − r_12·r_y2 have opposite signs, which requires X1 and X2 to be correlated. Simpson's paradox is the special case where X2 is a group indicator. The two coefficients answer different questions — what Y looks like when X1 is high, versus the effect of X1 holding X2 fixed — and which one is causal depends on whether X2 is a confounder, a mediator or a collider."
+
+## 参考资料
+
+- Ding, P., *Linear Model and Extensions*，第 8.2 节（偏相关系数与辛普森悖论：短回归和长回归的系数符号相反等价于两个偏相关符号相反）. <https://arxiv.org/abs/2401.00649>
+- *Frisch–Waugh–Lovell theorem*（Wikipedia 词条）. <https://en.wikipedia.org/wiki/Frisch%E2%80%93Waugh%E2%80%93Lovell_theorem>
+- Masten, M. A. and Poirier, A., *The Effect of Omitted Variables on the Sign of Regression Coefficients* (2022–2025)（遗漏变量让系数变号可能比让它变成 0 更容易；变号的临界点）. <https://arxiv.org/abs/2208.00552>
+- Knaeble, B. and Dutter, S., *Reversals of Least-Squares Estimates and Model-Independent Estimation for Directions of Unique Effects* (2015)（用决定系数研究加入协变量后最小二乘系数反号的条件，以及辛普森悖论的必要条件）. <https://arxiv.org/abs/1503.02722>
+- 本站第 37 题（FWL 与投影）；第 38 题（组内与组间）.

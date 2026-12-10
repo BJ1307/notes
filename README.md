@@ -55,6 +55,10 @@ problems/
   abc-subsequences/    第 34 题：数 "abc" 子序列（index，code/ tests/）
   ridge-relative-change/ 第 35 题：岭回归系数相对 OLS 的变化（index，code/ tests/）
   ridge-penalty-constraint/ 第 36 题：岭回归的惩罚形式与约束形式（index，code/ tests/）
+  added-predictor-corr/ 第 37 题：加入自变量后旧拟合值与拟合值变化的相关系数（index，code/ tests/）
+  pooled-r2-bounds/    第 38 题：四组合并后 R² 的上下界（index，code/ tests/）
+  coin-100-tail/       第 39 题：100 枚硬币多于 60 个正面的概率（index，code/ tests/）
+  coefficient-sign-flip/ 第 40 题：加入 X2 后 X1 的系数变号（index，code/ tests/）
 docs/                  生成好的网站（不要手改）
 _freeze/               代码块的运行结果缓存（不要手改）
 ```
@@ -63,7 +67,7 @@ _freeze/               代码块的运行结果缓存（不要手改）
 
 | 公司 · 轮次 | 题目 |
 |---|---|
-| Headlands · on-site | 1 均匀重采样，2 依赖排序，14 主观题，15 改参数后回测变好，16 15 分钟 alpha 交易多少，17 主观题（交易 vs AI；改 Python），18 数逆序对，19 最近 k 个数的方差，20 丢了登机牌的乘客，21 用成交量构造 alpha，22 推特帖子变成收益信号，23 市场 beta 和行业 beta，24 R² 更高为什么赚得更少，25 验证日频信号要多少数据，26 同样 p 值不同样本量，27 用 OLS 做岭回归，28 单车道车队数，29 乘客看到的上座率，31 乱序消息的键值表，32 可配置的价格阶梯，33 C++ 调试：任务分配给最少的机器，34 数 abc 子序列，35 岭回归相对 OLS 的变化，36 岭回归惩罚与约束形式 |
+| Headlands · on-site | 1 均匀重采样，2 依赖排序，14 主观题，15 改参数后回测变好，16 15 分钟 alpha 交易多少，17 主观题（交易 vs AI；改 Python），18 数逆序对，19 最近 k 个数的方差，20 丢了登机牌的乘客，21 用成交量构造 alpha，22 推特帖子变成收益信号，23 市场 beta 和行业 beta，24 R² 更高为什么赚得更少，25 验证日频信号要多少数据，26 同样 p 值不同样本量，27 用 OLS 做岭回归，28 单车道车队数，29 乘客看到的上座率，31 乱序消息的键值表，32 可配置的价格阶梯，33 C++ 调试：任务分配给最少的机器，34 数 abc 子序列，35 岭回归相对 OLS 的变化，36 岭回归惩罚与约束形式，37 加入自变量后 ŷ_old 与 Δŷ 的相关，38 合并 R² 的上下界，39 100 枚硬币多于 60 个正面，40 加入 X2 后系数变号 |
 | Headlands · 第一轮 | 3 随机子空间投影 |
 | Three Red Partners | 4 订单簿 code test，5 TWAP 母单识别 |
 | Arrowstreet · on-site | 6 风险资产与现金，7 两项风险资产，8 自相关与反向回归，9 交互项与衰减偏差，30 两个 Sharpe 组合的最大 Sharpe |
