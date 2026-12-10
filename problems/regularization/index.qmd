@@ -1,0 +1,443 @@
+---
+title: "正则化：为什么加、怎么加；Ridge 对 OLS，Lasso 对 Ridge"
+subtitle: '$\min_\beta \|y-X\beta\|^2+\lambda\,P(\beta)$：给系数收费，用一点偏差换方差的大幅下降。Ridge（$P=\|\beta\|_2^2$）按比例收缩 $\hat\beta/(1+\lambda)$，总存在 $\lambda>0$ 比 OLS 的误差小；Lasso（$P=\|\beta\|_1$）先减一截 $\operatorname{sign}(\hat\beta)(|\hat\beta|-\lambda)_+$，小系数直接归零，所以能选变量；真系数稀疏时 Lasso 赢，稠密或特征高度相关时 Ridge 赢。'
+categories: [Headlands, 第一轮]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import reg as R
+
+EXE = cpprun.compile_cpp("code/reg.cpp")
+X8 = R.design(60, 8, 0.6, 1)
+BETA8 = np.array([1.5, -1.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.0])
+Y8 = X8 @ BETA8 + R.normals(2, 60)
+Z8, MU8, SD8 = R.standardize(X8)
+YC8 = Y8 - Y8.mean()
+
+ZB = R.design(40, 10, 0.8, 11)
+ZB = ZB - ZB.mean(axis=0)
+BB = np.linspace(1, -1, 10) * 0.5
+```
+
+## 0 题目
+
+> What is the purpose of regularization? How do you add it? Why can Ridge beat OLS — why regularize at all (bias–variance trade-off)? What does Lasso do better than Ridge?
+
+中文：正则化的目的是什么？怎么加正则化？Ridge 比 OLS 好在哪里，为什么要加正则化（偏差–方差权衡）？Lasso 比 Ridge 好在哪里？
+
+这几问没有出现在之前那段 GPT 对话里（那段对话只有 on-site 的 1–6 题）。它们问的是同一件事，合并成一页，接着放在 Headlands · 第一轮。OLS 本身见第 58 题；岭回归的其他题见第 27 题（用 OLS 求解器做岭回归）、第 35 题（量纲）、第 36 题（惩罚形式和约束形式）。
+
+**答案：**
+
+- **目的**：防止过拟合。特征多、样本少、噪声大或者特征高度相关时，OLS 的系数会为了拟合噪声变得很大、很不稳定，样本外表现差。正则化在损失函数里加一项惩罚系数大小的项，用一点偏差换来方差的大幅下降，样本外误差更小；顺带解决 $X^\top X$ 不可逆的问题，Lasso 还能做变量选择。
+- **怎么加**：最小化 $\|y - X\beta\|^2 + \lambda P(\beta)$。Ridge 用 $P = \sum\beta_j^2$，Lasso 用 $P = \sum|\beta_j|$，Elastic Net 两者都用。做法：先把每个特征标准化（惩罚和单位有关），截距不惩罚，$\lambda$ 用交叉验证选（时间序列要用只往前看的分块验证），最后用选中的 $\lambda$ 在全部训练数据上重新拟合。
+- **Ridge 比 OLS 好在哪里**：OLS 无偏但方差大；Ridge 把系数往 0 收缩，引入偏差，但方差下降得更多。可以证明**总存在某个 $\lambda > 0$，Ridge 系数的均方误差严格小于 OLS**（Hoerl–Kennard）。另外 $X^\top X + \lambda I$ 永远可逆，共线时也稳定。
+- **Lasso 比 Ridge 好在哪里**：Lasso 能把系数**精确压到 0**，等于自动选变量，模型稀疏、好解释、上线便宜；真实系数稀疏（少数特征有用）时预测更准。Ridge 只按比例缩小、永远不为 0。反过来，真实系数稠密或特征高度相关时 Ridge 更好（Lasso 在一组相关特征里随便挑一个，选择不稳定），折中是 Elastic Net。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：给每个系数“收费”，只有真正值得的特征才配用大系数
+
+**先想一个生活里的场景。** 一个学生准备考试，手上只有 30 道往年题。他可以真正理解几条大原则，也可以给每道题背一条“特殊规律”。背下来的规律在这 30 道题上全对，但新考题一来就错一片——他记住的是噪声。
+
+OLS 就像那个什么都背的学生：它只管把手上的数据拟合到最好，特征越多、数据越少，它越会为了凑准几个点而把系数调得很大、很极端。**正则化就是给系数收费**：系数越大，罚款越多。模型只有在某个特征真的能大幅减少误差时，才愿意付钱用大系数。
+
+**用一个系数手算一遍。** 假设特征已经标准化、彼此不相关，OLS 估计出两个系数：$3$ 和 $0.4$。取罚款强度 $\lambda = 1$：
+
+- **Ridge**（罚款 = 系数的平方）：每个系数除以 $1 + \lambda = 2$，得到 $1.5$ 和 $0.2$。所有系数**按同一个比例打折**，再小也不会变成 0。
+- **Lasso**（罚款 = 系数的绝对值）：每个系数往 0 挪 $\lambda/2 = 0.5$，挪过头就停在 0。得到 $2.5$ 和 $0$。**大的减一截，小的直接删掉。**
+
+为什么会这样？平方罚款在 0 附近几乎不收钱（$0.1^2 = 0.01$），所以小系数“不值得”删；绝对值罚款每一单位都收一样的钱，一个只值 0.4 的系数付不起 0.5 的单价，干脆不要了。
+
+**为什么打折反而更准？** 估计出来的系数 = 真值 + 噪声。假设真值是 1，噪声的标准差也是 1（数据少的时候很常见）。OLS 直接用估计值，平均误差平方是 1（全是噪声的方差）。如果把估计值打五折：真值变成 0.5，偏了 0.5，偏差平方 0.25；但噪声也被打了五折，方差变成 0.25；加起来 0.5，**只有 OLS 的一半**。打折引入了偏差，却把噪声砍得更多——这就是偏差–方差权衡。
+
+**这和题目有什么关系？** 量化里的预测问题正是“特征多、信噪比极低、特征互相相关”，OLS 系数几乎全是噪声，几乎所有线上的线性模型都带正则化。面试官问这三问，是要你说清楚：为什么牺牲无偏性是值得的（方差），两种罚款为什么一个只缩小、一个会归零（形状），以及什么时候用哪个（真值稀疏还是稠密）。
+
+**要小心的地方。** 罚款按系数大小收，所以特征的单位会影响结果，必须先标准化；截距不罚；$\lambda$ 用时间顺序的交叉验证来选；Lasso 在几个高度相关的特征里只会留一个，留哪个可能每次数据一变就换。
+
+**记住这一句：** 正则化 = 用一点偏差换一大截方差；Ridge 按比例缩小，Lasso 减一截、小的归零。
+:::
+
+```{python}
+#| fig-cap: "左：特征标准化且互不相关时，三种估计怎么把 OLS 估计值 β̂ 变成最终系数（λ = 1）。Ridge 是一条更平的直线（按比例打折）；Lasso 在 |β̂| ≤ 0.5 的一段直接是 0，之外平移了 0.5。右：约束形式的几何。灰色椭圆是残差平方和的等高线，中心是 OLS 解；在圆（Ridge）上第一个碰到的点两个坐标都不为 0，在菱形（Lasso）上碰到的是角，β₂ = 0。"
+fig, axs = plt.subplots(1, 2, figsize=(8.0, 3.6), layout="constrained")
+ax = axs[0]
+t = np.linspace(-3, 3, 400)
+ax.plot(t, t, color=ps.MUTED, lw=1.4, ls="--", label="OLS：不变")
+ax.plot(t, t / 2, color=ps.BLUE, lw=2.2, label="Ridge：β̂ / (1 + λ)")
+ax.plot(t, R.soft_threshold(t, 0.5), color=ps.ORANGE, lw=2.2, label="Lasso：减 λ/2，越过 0 就停")
+for b0 in (3.0, 0.4):
+    ax.plot([b0, b0], [b0 / 2, R.soft_threshold(np.array([b0]), 0.5)[0]], "o", color=ps.TEXT, ms=4)
+ax.annotate("3 → Ridge 1.5，Lasso 2.5", (3.0, 2.5), (-2.9, 2.75), fontsize=8.5, color=ps.TEXT, ha="left", arrowprops=dict(arrowstyle="->", color=ps.MUTED))
+ax.annotate("0.4 → Ridge 0.2，Lasso 0", (0.4, 0.0), (0.7, -1.6), fontsize=8.5, color=ps.TEXT, arrowprops=dict(arrowstyle="->", color=ps.MUTED))
+ax.axhline(0, color=ps.EDGE, lw=0.8); ax.axvline(0, color=ps.EDGE, lw=0.8)
+ax.set_xlabel("OLS 估计 β̂"); ax.set_ylabel("正则化后的系数"); ax.set_aspect("equal")
+ax.legend(loc="lower right", frameon=False, fontsize=8.5)
+ax = axs[1]
+bh = np.array([1.6, 0.6]); Q = np.array([[1.0, 0.55], [0.55, 1.0]])
+def rss(b): d = b - bh; return np.einsum("...i,ij,...j->...", d, Q, d)
+th = np.linspace(0, 2 * np.pi, 4000)
+circ = np.column_stack([np.cos(th), np.sin(th)])
+diam = circ / (np.abs(circ).sum(axis=1, keepdims=True))
+bc, bd = circ[np.argmin(rss(circ))], diam[np.argmin(rss(diam))]
+g = np.linspace(-1.6, 2.6, 300); G1, G2 = np.meshgrid(g, g)
+Lg = rss(np.stack([G1, G2], axis=-1))
+for pts, best, c, name in [(circ, bc, ps.BLUE, "Ridge"), (diam, bd, ps.ORANGE, "Lasso")]:
+    ax.fill(pts[:, 0], pts[:, 1], color=c, alpha=0.18, lw=0)
+    ax.plot(pts[:, 0], pts[:, 1], color=c, lw=1.8)
+    ax.contour(G1, G2, Lg, levels=[rss(best)], colors=[ps.MUTED], linewidths=1.1)
+    ax.plot(*best, "o", color=c, ms=8, mec=ps.BG, mew=1.5, zorder=5)
+ax.plot(*bh, "*", color=ps.TEXT, ms=11)
+ax.text(bh[0] + 0.08, bh[1] + 0.1, "OLS 解", fontsize=9, color=ps.TEXT)
+ax.annotate(f"Ridge 的解 ({bc[0]:.2f}, {bc[1]:.2f})", bc, (-1.4, 1.6), fontsize=8.5, color=ps.BLUE, arrowprops=dict(arrowstyle="->", color=ps.MUTED))
+ax.annotate(f"Lasso 的解 ({bd[0]:.2f}, {abs(bd[1]):.2f})", bd, (-1.4, -1.3), fontsize=8.5, color=ps.ORANGE, arrowprops=dict(arrowstyle="->", color=ps.MUTED))
+ax.axhline(0, color=ps.EDGE, lw=0.8); ax.axvline(0, color=ps.EDGE, lw=0.8)
+ax.set_xlim(-1.5, 2.6); ax.set_ylim(-1.5, 2.0); ax.set_aspect("equal")
+ax.set_xlabel("β₁"); ax.set_ylabel("β₂")
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 过拟合
+
+训练误差衡量模型在**见过的**数据上的表现，我们真正关心的是**没见过的**数据上的误差（泛化误差）。参数越多，模型越能把训练数据里的噪声也拟合进去，训练误差一直下降，泛化误差却会先降后升。
+
+### 2.2 偏差–方差分解
+
+估计量 $\hat\theta$ 的均方误差：
+
+$$E(\hat\theta - \theta)^2 = \underbrace{\big(E\hat\theta - \theta\big)^2}_{\text{偏差}^2} + \underbrace{E\big(\hat\theta - E\hat\theta\big)^2}_{\text{方差}}.$$
+
+证明：$\hat\theta - \theta = (\hat\theta - E\hat\theta) + (E\hat\theta - \theta)$，平方展开，交叉项 $2(E\hat\theta - \theta)\,E(\hat\theta - E\hat\theta) = 0$。预测误差也一样，再加上一项不可约的噪声方差 $\sigma^2$。
+
+**打折的例子**：$\hat b\sim N(\beta, s^2)$，用 $c\hat b$ 估计 $\beta$：
+
+$$\text{MSE}(c) = (1 - c)^2\beta^2 + c^2 s^2,\qquad c^* = \frac{\beta^2}{\beta^2 + s^2} < 1 .$$
+
+只要有噪声（$s > 0$），最优的 $c$ 就小于 1：**不打折（OLS）从来不是最优的**，只是我们不知道 $\beta$，所以不知道该打几折——这就是 $\lambda$ 要用数据选的原因。
+
+### 2.3 两种范数
+
+$\|\beta\|_2^2 = \sum\beta_j^2$（平方和），$\|\beta\|_1 = \sum|\beta_j|$（绝对值和）。在平面上，$\|\beta\|_2\le1$ 是圆，$\|\beta\|_1\le1$ 是菱形，菱形的角正好在坐标轴上。
+
+### 2.4 为什么要标准化
+
+罚款是按系数大小收的。同一个特征，用“元”做单位和用“万元”做单位，系数差 1 万倍，罚款也差很多。所以先把每个特征变成均值 0、标准差 1，大家用同一把尺子（第 35 题有详细的例子）。截距也不罚，否则 $y$ 整体平移一下结果就变了。
+
+### 2.5 软阈值
+
+$$S(z, \gamma) = \operatorname{sign}(z)\max(|z| - \gamma, 0).$$
+
+$S(3, 0.5) = 2.5$，$S(0.4, 0.5) = 0$，$S(-2, 0.5) = -1.5$：往 0 挪 $\gamma$，挪过头就停在 0。
+
+### 2.6 交叉验证（时间序列版）
+
+把数据按时间分成几段：用前面的段训练、紧接着的下一段验证，窗口一段段往后扩，对每个 $\lambda$ 把验证误差平均，选最小的。不能像普通 K 折那样随机打乱——那等于用未来训练、预测过去。
+
+## 3 正则化的目的和做法
+
+**目的**（按重要性）：
+
+1. **降方差、防过拟合**：样本外误差更小。这是主要原因。
+2. **数值稳定**：$p > n$ 或特征完全共线时 $X^\top X$ 不可逆，OLS 没有唯一解；$X^\top X + \lambda I$ 永远可逆。
+3. **变量选择**（Lasso）：几百个候选特征里自动留下几个。
+4. **放进先验**：贝叶斯的角度，Ridge 等于给系数一个 $N(0, \sigma^2/\lambda)$ 的先验取后验众数，Lasso 等于拉普拉斯先验。“大部分特征应该没什么用”这个信念，用罚款写进模型。
+
+**做法：**
+
+| 步骤 | 内容 |
+|:---|:---|
+| 1 | 每个特征标准化（用训练集的均值、标准差，验证集和线上都用这一组） |
+| 2 | 写目标函数：Ridge $\|y - X\beta\|^2 + \lambda\|\beta\|_2^2$；Lasso $\frac{1}{2n}\|y - X\beta\|^2 + \lambda\|\beta\|_1$；Elastic Net 两项都加 |
+| 3 | 截距不罚（$y$ 去均值后截距 $=\bar y$） |
+| 4 | 取一串 $\lambda$（对数等间隔），时间序列交叉验证，选验证误差最小的（或“最小误差 + 1 个标准误内最大的 $\lambda$”，更保守） |
+| 5 | 用这个 $\lambda$ 在全部训练数据上重新拟合，系数换回原单位 |
+
+同一个思想的其他形式：约束形式 $\min\|y - X\beta\|^2$ s.t. $\|\beta\|\le t$（和惩罚形式一一对应，第 36 题）、神经网络里的 weight decay 和 early stopping、减少特征个数、贝叶斯收缩。
+
+**时间序列交叉验证选 $\lambda$ 的例子**（200 个观测、20 个相关的特征，每个真系数都很小）：
+
+```{python}
+#| output: asis
+Xc = R.design(200, 20, 0.5, 3)
+yc_ = Xc @ (np.linspace(1, -1, 20) * 0.3) + R.normals(4, 200)
+lams_cv = [0.0, 1.0, 3.0, 10.0, 30.0, 100.0, 300.0, 1000.0]
+err = R.blocked_cv_ridge(Xc, yc_, lams_cv)
+best = int(np.argmin(err))
+nb.table(["λ"] + [f"{l:g}" for l in lams_cv], [["验证集均方误差"] + [f"**{e:.3f}**" if k == best else f"{e:.3f}" for k, e in enumerate(err)]], ["l"] + ["r"] * len(lams_cv))
+print(f"\n选 λ = {lams_cv[best]:g}。λ = 0 就是 OLS，验证误差比它大 {err[0] / err[best] - 1:.0%}。\n")
+```
+
+## 4 Ridge 比 OLS 好在哪里
+
+### 4.1 解和“打几折”
+
+令梯度为 0：$-2X^\top(y - X\beta) + 2\lambda\beta = 0$，得
+
+$$\hat\beta_{\text{ridge}} = (X^\top X + \lambda I)^{-1}X^\top y .$$
+
+特征互不相关且标准化（$X^\top X = I$）时，$\hat\beta_{\text{ridge}} = \hat\beta_{\text{OLS}}/(1 + \lambda)$。一般情况用奇异值分解 $X = UDV^\top$：
+
+$$X\hat\beta_{\text{ridge}} = \sum_j u_j\,\frac{d_j^2}{d_j^2 + \lambda}\,u_j^\top y .$$
+
+在数据变化大（$d_j$ 大）的方向几乎不收缩，在数据变化小（$d_j$ 小，正是共线、估不准的方向）的方向大幅收缩。**Ridge 专门砍掉最不可靠的那部分信息。**
+
+### 4.2 偏差和方差
+
+设 $y = X\beta + \varepsilon$，$\operatorname{Var}(\varepsilon) = \sigma^2 I$，$G = X^\top X$，$A = (G + \lambda I)^{-1}$：
+
+$$E\hat\beta_{\text{ridge}} = AG\beta \ne \beta\ (\lambda > 0),\qquad \operatorname{Var}\hat\beta_{\text{ridge}} = \sigma^2 AGA \preceq \sigma^2 G^{-1} = \operatorname{Var}\hat\beta_{\text{OLS}} .$$
+
+### 4.3 定理：总有 $\lambda > 0$ 比 OLS 好（Hoerl–Kennard 1970）
+
+在 $X^\top X = VD^2V^\top$ 的特征方向上，令 $\alpha = V^\top\beta$，第 $j$ 个方向上系数的均方误差是
+
+$$f_j(\lambda) = \underbrace{\frac{\sigma^2 d_j^2}{(d_j^2 + \lambda)^2}}_{\text{方差}} + \underbrace{\frac{\lambda^2\alpha_j^2}{(d_j^2 + \lambda)^2}}_{\text{偏差}^2} .$$
+
+求导化简：
+
+$$f_j'(\lambda) = \frac{2d_j^2(\lambda\alpha_j^2 - \sigma^2)}{(d_j^2 + \lambda)^3} .$$
+
+所以当 $0 < \lambda < \sigma^2/\max_j\alpha_j^2$ 时每个 $f_j'(\lambda) < 0$，每个方向的误差都在下降，总误差 $\sum_j f_j(\lambda) < \sum_j f_j(0) = \text{MSE}_{\text{OLS}}$。$\blacksquare$
+
+注意每个方向自己的最优值 $\lambda_j^* = \sigma^2/\alpha_j^2$ 就是“噪声方差 / 信号平方”：**噪声越大、信号越弱，越该多收缩**，和 2.2 节打折例子的结论一样。
+
+### 4.4 一个例子：系数的偏差、方差、总误差
+
+40 个观测、10 个两两相关 0.8 的特征（固定），真系数从 0.5 到 −0.5，噪声标准差 1。公式值和重抽 4000 次噪声的模拟值：
+
+```{python}
+#| output: asis
+lams_bv = [0.0, 1.0, 3.0, 10.0, 30.0, 100.0]
+th_bv = R.bias_variance(ZB, BB, 1.0, lams_bv)
+mc_bv = R.bias_variance_mc(ZB, BB, 1.0, lams_bv, 4000, 12)
+rows = []
+for l, (b2, v, m), (b2m, vm) in zip(lams_bv, th_bv, mc_bv):
+    rows.append([f"{l:g}" + ("（OLS）" if l == 0 else ""), f"{b2:.3f}", f"{v:.3f}", f"{m:.3f}", f"{b2m:.3f}", f"{vm:.3f}"])
+nb.table(["λ", "偏差²（公式）", "方差（公式）", "总误差（公式）", "偏差²（模拟）", "方差（模拟）"], rows)
+```
+
+```{python}
+#| fig-cap: "同一个例子，λ 连续变化。偏差²（橙）从 0 开始上升，方差（蓝）从 OLS 的约 1.6 一路下降，总误差（白）先降后升，最低点约在 λ ≈ 8，比 OLS 小六成。横轴是对数坐标，最左边的点是 OLS。"
+lg = np.concatenate([[0.0], np.logspace(-1, 3, 120)])
+bv = R.bias_variance(ZB, BB, 1.0, lg)
+xs = np.concatenate([[0.05], lg[1:]])
+fig, ax = plt.subplots(figsize=(6.4, 3.0), layout="constrained")
+ax.plot(xs, bv[:, 0], color=ps.ORANGE, lw=2, label="偏差²")
+ax.plot(xs, bv[:, 1], color=ps.BLUE, lw=2, label="方差")
+ax.plot(xs, bv[:, 2], color=ps.TEXT, lw=2.2, label="总误差 = 偏差² + 方差")
+k = int(np.argmin(bv[:, 2]))
+ax.plot(xs[k], bv[k, 2], "o", color=ps.TEXT, ms=7, mec=ps.BG, mew=1.5)
+ax.annotate(f"最好的 λ ≈ {lg[k]:.0f}：{bv[k, 2]:.2f}", (xs[k], bv[k, 2]), (xs[k] * 2.5, 1.15), fontsize=9, color=ps.TEXT, arrowprops=dict(arrowstyle="->", color=ps.MUTED))
+ax.annotate(f"OLS：{bv[0, 2]:.2f}", (xs[0], bv[0, 2]), (0.07, 1.0), fontsize=9, color=ps.TEXT, arrowprops=dict(arrowstyle="->", color=ps.MUTED))
+ax.set_xscale("log"); ax.set_xlabel("λ"); ax.set_ylabel("系数的均方误差")
+ax.legend(loc="upper right", frameon=False, fontsize=9)
+plt.show()
+```
+
+### 4.5 预测：样本外的均方误差
+
+30 个训练样本、20 个两两相关 0.5 的特征、每个真系数都不大，每次在 2000 个新样本上算预测误差，重复 300 次取平均（噪声方差是 1，所以误差最低也是 1）：
+
+```{python}
+#| output: asis
+lams_p = np.array([0, 1, 4, 16, 32, 64, 256, 1024], dtype=float)
+mse_p = R.ols_vs_ridge_pred(30, 20, 0.5, np.linspace(1, -1, 20) * 0.3, 1.0, lams_p, 300, 21)
+kb = int(np.argmin(mse_p))
+nb.table(["λ"] + [f"{l:g}" + ("（OLS）" if l == 0 else "") for l in lams_p], [["测试集均方误差"] + [f"**{m:.3f}**" if k == kb else f"{m:.3f}" for k, m in enumerate(mse_p)]], ["l"] + ["r"] * len(lams_p))
+```
+
+OLS 用 20 个系数拟合 30 个点，测试误差 3.6，是噪声的 3.6 倍；稍微加一点 Ridge 就降一大截。
+
+**什么时候 Ridge 帮不上忙：**$n\gg p$、特征不相关、信噪比高时，OLS 的方差本来就小，收缩的好处很小；$\lambda$ 太大会把真信号也压没（表格最右边）。另外 Ridge 的系数有偏，做统计推断（标准误、$t$ 检验）不如 OLS 直接。
+
+## 5 Lasso 比 Ridge 好在哪里
+
+### 5.1 为什么 Lasso 能出精确的 0
+
+**从导数看。**一维时最小化 $\frac12(\hat b - \beta)^2 + \lambda|\beta|$。$\beta > 0$ 时导数 $\beta - \hat b + \lambda = 0$，$\beta = \hat b - \lambda$，要求 $\hat b > \lambda$；$\beta < 0$ 同理。$|\hat b|\le\lambda$ 时两边都不成立，最小值在 0（绝对值在 0 处的“导数”可以是 $[-\lambda, \lambda]$ 里任何数，能把 $\hat b$ 的拉力抵消掉）。合起来就是软阈值 $\beta = S(\hat b, \lambda)$。Ridge 的罚款 $\lambda\beta^2$ 在 0 处导数是 0，抵消不了任何拉力，只要 $\hat b\ne0$，最优解就不是 0。
+
+**从几何看（第 1 节右图）。**约束形式下，残差平方和的椭圆从 OLS 解往外扩，第一次碰到约束区域的点就是解。圆是光滑的，碰到的点几乎不可能恰好在坐标轴上；菱形的角在坐标轴上而且“突出来”，椭圆很容易先碰到角。高维时 $\ell_1$ 球的角和棱更多，大量系数恰好为 0。
+
+### 5.2 坐标下降：Lasso 怎么算
+
+Lasso 没有闭式解。坐标下降：每次固定其他系数，只优化第 $j$ 个。特征标准化（$\frac1n\sum z_{ij}^2 = 1$）时，这一维正好是 5.1 节的一维问题：
+
+$$\beta_j\leftarrow S\Big(\tfrac1n z_j^\top(r + z_j\beta_j),\ \lambda\Big),\qquad r = y - Z\beta .$$
+
+轮流更新直到不再变化。目标函数凸，坐标下降一定收敛到全局最优。代码见第 6、7 节，和 scikit-learn 的 `Lasso` 结果一致到 $10^{-8}$。
+
+### 5.3 系数路径
+
+同一份数据（60 个观测、8 个两两相关 0.6 的特征，真正有用的只有第 1、2、5 个），$\lambda$ 从大到小：
+
+```{python}
+#| fig-cap: "左：Ridge 的系数随 λ 增大一起平滑地缩向 0，但都不等于 0。右：Lasso 的系数一个个从 0 进入模型（从右往左看），λ 大时只剩真正有用的第 1、5 个，再小才放进第 2 个和噪声特征。粗线是三个真正有用的特征。"
+fig, axs = plt.subplots(1, 2, figsize=(8.0, 3.2), layout="constrained")
+lr = np.logspace(-1, 3.5, 80)
+P = np.array([R.ridge(Z8, YC8, l) for l in lr])
+ll = np.logspace(np.log10(R.lambda_max(Z8, YC8)), -2.5, 80)
+L_ = R.lasso_path(Z8, YC8, ll)
+cols = [ps.BLUE, ps.ORANGE, ps.MUTED, ps.MUTED, ps.AQUA, ps.MUTED, ps.MUTED, ps.MUTED]
+for j in range(8):
+    w = 2.2 if BETA8[j] != 0 else 1.0
+    axs[0].plot(lr, P[:, j], color=cols[j], lw=w)
+    axs[1].plot(ll, L_[:, j], color=cols[j], lw=w)
+for ax, title in [(axs[0], "Ridge：一起缩小"), (axs[1], "Lasso：一个个归零")]:
+    ax.set_xscale("log"); ax.invert_xaxis(); ax.axhline(0, color=ps.EDGE, lw=0.8)
+    ax.set_xlabel("λ（往右越小）"); ax.set_title(title, fontsize=10)
+axs[0].set_ylabel("标准化后的系数")
+for j, name in [(0, "x₁（真值 1.5）"), (1, "x₂（真值 −1）"), (4, "x₅（真值 0.5）")]:
+    axs[0].text(lr[0] * 0.8, P[0, j], name, fontsize=8.5, color=cols[j], va="center", ha="left")
+    axs[1].text(ll[-1] * 0.8, L_[-1, j], name, fontsize=8.5, color=cols[j], va="center", ha="left")
+axs[0].set_xlim(lr[-1] * 1.5, lr[0] * 0.012)
+axs[1].set_xlim(ll[0] * 1.2, ll[-1] * 0.012)
+plt.show()
+```
+
+### 5.4 真系数稀疏还是稠密：谁赢
+
+100 个观测、50 个特征（两两相关 0.3）。稀疏：前 5 个系数是 1，其余 0；稠密：50 个系数都是 $\sqrt{5/50}\approx0.32$（信号总强度相同）。每种方法取它最好的 $\lambda$，重复 10 次，在新数据上算预测误差（噪声方差 1）：
+
+```{python}
+#| output: asis
+lr_g = np.logspace(-1, 3.5, 25)
+ll_g = np.logspace(0, -3, 25)
+SD = R.sparse_vs_dense(100, 50, 5, 10, 31, lr_g, ll_g)
+rows = []
+for kind, name in [("sparse", "稀疏（5 个有用）"), ("dense", "稠密（50 个都有一点用）")]:
+    er, el = SD[kind]
+    win = "Lasso" if el.min() < er.min() else "Ridge"
+    rows.append([name, f"{er[0]:.3f}", f"{er.min():.3f}", f"{el.min():.3f}", win])
+nb.table(["真系数", "接近 OLS（λ 很小）", "Ridge 最好", "Lasso 最好", "赢家"], rows, ["l", "r", "r", "r", "c"])
+```
+
+原因：稀疏时，Lasso 把 45 个没用的系数直接删掉，省下了它们的方差；Ridge 只能把它们缩小，还顺带把 5 个真信号也缩小了。稠密时，Lasso 为了压低方差会删掉一些其实有用的特征，丢了信号；Ridge 均匀收缩正合适。
+
+### 5.5 高度相关的特征
+
+两个几乎一样的特征（相关系数约 0.9998），真实模型 $y = x_1 + x_2 + \varepsilon$，50 个观测，换 8 份数据：
+
+```{python}
+#| output: asis
+rows = []
+for s in range(1, 9):
+    Xp, yp = R.correlated_pair(50, s)
+    Zp, _, _ = R.standardize(Xp)
+    ycp = yp - yp.mean()
+    o, r_, l_ = R.ridge(Zp, ycp, 0.0), R.ridge(Zp, ycp, 5.0), R.lasso_cd(Zp, ycp, 0.1)
+    rows.append([s, f"({o[0]:.2f}, {o[1]:.2f})", f"({r_[0]:.2f}, {r_[1]:.2f})", f"({l_[0]:.2f}, {l_[1]:.2f})"])
+nb.table(["数据", "OLS", "Ridge λ = 5", "Lasso λ = 0.1"], rows, ["c", "c", "c", "c"])
+```
+
+OLS 的系数一正一负、大得离谱（两个特征几乎一样，只有差值被噪声决定）；Ridge 稳定地平分（各约 1）；Lasso 留一个、删一个，**留哪个随数据随机变**。如果你想解释“哪个特征重要”，Lasso 的选择不可信；如果相关特征代表同一个东西（比如 5 日和 6 日动量），Ridge 或 Elastic Net（$\lambda_1\|\beta\|_1 + \lambda_2\|\beta\|_2^2$，既能删又能成组保留）更合适。
+
+### 5.6 一张表
+
+| | OLS | Ridge | Lasso |
+|:---|:---|:---|:---|
+| 罚款 | 无 | $\lambda\sum\beta_j^2$ | $\lambda\sum|\beta_j|$ |
+| 解 | 闭式 | 闭式 $(X^\top X + \lambda I)^{-1}X^\top y$ | 坐标下降 / LARS |
+| 正交设计下 | $\hat b$ | $\hat b/(1 + \lambda)$ | $S(\hat b, \lambda)$ |
+| 精确的 0 | 否 | 否 | 是 |
+| 偏差 | 0 | 有 | 有（大系数也被减一截） |
+| $p > n$ | 无唯一解 | 可以 | 最多选 $n$ 个 |
+| 相关特征 | 方差爆炸 | 平分 | 随便挑一个 |
+| 适合 | $n\gg p$，要推断 | 很多小信号、共线 | 少数强信号，要选变量 |
+
+## 6 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/reg.py")
+```
+
+```{python}
+print("OLS  :", R.ridge(Z8, YC8, 0.0).round(4))
+print("Ridge λ=10 :", R.ridge(Z8, YC8, 10.0).round(4))
+print("Lasso λ=0.1:", R.lasso_cd(Z8, YC8, 0.1).round(4))
+from sklearn.linear_model import Lasso
+print("sklearn Lasso:", Lasso(alpha=0.1, fit_intercept=False, tol=1e-14, max_iter=100000).fit(Z8, YC8).coef_.round(4))
+```
+
+## 7 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/reg.cpp")
+```
+
+```{python}
+inp = f"60 8\n" + "".join(" ".join(repr(float(v)) for v in row) + f" {float(t)!r}\n" for row, t in zip(X8, Y8))
+inp += "ridge 3 0 1 10\nlasso 3 0.5 0.1 0.01\n"
+print("$ ./reg < 60 个观测，Ridge λ = 0, 1, 10；Lasso λ = 0.5, 0.1, 0.01")
+print(cpprun.run(EXE, inp))
+```
+
+和 Python（以及 scikit-learn）在打印的 8 位小数上相同。λ 从 0.5 降到 0.01，Lasso 留下的变量从 2 个变成 8 个。
+
+## 8 考场上最简洁的写法
+
+口头回答：
+
+> 正则化的目的是防过拟合：在损失里加惩罚项 λ·P(β)，用一点偏差换方差的大幅下降，样本外更准，还能解决共线和 p > n。做法是先标准化特征、截距不罚，λ 用时间序列交叉验证选。Ridge 用平方罚款，解是 (XᵀX + λI)⁻¹Xᵀy，正交时等于 OLS 除以 1 + λ；它有偏但方差小，可以证明总存在 λ > 0 使系数的均方误差小于 OLS。Lasso 用绝对值罚款，正交时是软阈值，小系数直接归零，所以能选变量；真信号稀疏时比 Ridge 好，稠密或特征高度相关时 Ridge 更好，折中是 Elastic Net。
+
+代码：
+
+```python
+from sklearn.linear_model import Ridge, Lasso, ElasticNet
+from sklearn.model_selection import TimeSeriesSplit, GridSearchCV
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+pipe = make_pipeline(StandardScaler(), Lasso(max_iter=10000))
+cv = GridSearchCV(pipe, {"lasso__alpha": np.logspace(-4, 0, 30)}, cv=TimeSeriesSplit(5), scoring="neg_mean_squared_error")
+cv.fit(X, y)
+# 手写 Ridge：Z 已标准化、yc 已去均值
+beta = np.linalg.solve(Z.T @ Z + lam * np.eye(Z.shape[1]), Z.T @ yc)
+```
+
+C++（Lasso 的一次坐标更新）：
+
+```cpp
+double rho = dot(Z_col[j], r) / n + b[j];
+double nb = std::fabs(rho) > lam ? std::copysign(std::fabs(rho) - lam, rho) : 0.0;
+for (size_t i = 0; i < n; ++i) r[i] -= Z_col[j][i] * (nb - b[j]);
+b[j] = nb;
+```
+
+## 9 追问
+
+- **Ridge 等价于什么？**等价于在数据后面加 $p$ 行“假观测”$\sqrt\lambda I$、目标为 0，再跑 OLS（第 27 题）；也等价于约束 $\|\beta\|_2\le t$（第 36 题）；贝叶斯上是正态先验的后验均值。
+- **为什么不罚截距？**截距只反映 $y$ 的水平，罚它会让结果依赖 $y$ 的平移。
+- **Lasso 有什么缺点？**大系数也被减了一截（有偏），常用的补救是 Lasso 选变量后在选出的变量上再跑 OLS（relaxed lasso）；相关特征里选择不稳定；$p > n$ 时最多选 $n$ 个。
+- **$\lambda$ 怎么选？**交叉验证。时间序列要用只往前看的分块（扩张或滚动窗口），训练和验证之间留一段间隔防止重叠的标签泄漏；也可以用 AIC/BIC 或“1 个标准误”规则选更大的 $\lambda$。
+- **Ridge 的有效自由度？**$\operatorname{df}(\lambda) = \sum_j d_j^2/(d_j^2 + \lambda)$，从 $p$（OLS）连续降到 0。
+- **还有哪些正则化？**Elastic Net、group lasso、非凸罚款（SCAD、MCP，偏差更小）、树模型的深度/叶子数限制、神经网络的 dropout 和 early stopping。
+- **量化里怎么用？**横截面收益预测用 Ridge 或 Elastic Net 合成很多因子；因子很多、想要可解释的少数信号时用 Lasso 做初筛，再看稳定性（不同时间段是否选出同样的变量）。
+
+## 10 面试时一分钟
+
+::: {.oneliner}
+正则化的目的是防止过拟合。特征多、样本少、噪声大或者特征共线的时候，OLS 虽然无偏，但方差很大，系数会为了拟合噪声变得很极端，样本外表现差。做法是在损失函数里加一个惩罚系数大小的项 λ·P(β)：先把特征标准化，截距不罚，λ 用时间序列交叉验证来选。Ridge 用平方惩罚，解是 XᵀX 加 λI 的逆乘 Xᵀy，特征正交时就是 OLS 估计除以 1 + λ，所有系数按比例收缩；它引入了偏差，但方差下降得更多，而且可以证明总存在某个 λ 大于零，使系数的均方误差严格小于 OLS，这就是偏差–方差权衡；它还保证矩阵可逆。Lasso 用绝对值惩罚，正交时是软阈值：先减掉一截，小的直接变成零，所以能做变量选择，模型稀疏、好解释，真实信号稀疏时预测比 Ridge 好。但如果信号稠密，或者特征高度相关，Lasso 会在相关的一组里随便留一个，选择不稳定，这时 Ridge 更好，或者用两者结合的 Elastic Net。
+:::
+
+**English version:** “Regularization is about preventing overfitting. With many features, few observations, low signal-to-noise or collinear features, OLS is unbiased but has huge variance — the coefficients chase noise and the model does badly out of sample. We add a penalty on coefficient size, lambda times P of beta, after standardizing the features and without penalizing the intercept, and choose lambda by time-series cross-validation. Ridge uses a squared penalty; the solution is X-transpose-X plus lambda I, inverted, times X-transpose y, which in an orthonormal design is just the OLS estimate divided by one plus lambda. It adds bias but cuts variance by more, and one can prove there is always some positive lambda with strictly lower coefficient MSE than OLS — that's the bias-variance trade-off — and the matrix is always invertible. Lasso uses an absolute-value penalty, which in the orthonormal case is soft-thresholding: subtract a constant and set small coefficients exactly to zero, so it performs variable selection and gives sparse, interpretable models, and it predicts better than ridge when the true signal is sparse. When the signal is dense or features are highly correlated, lasso arbitrarily keeps one of a correlated group, so ridge — or elastic net, which combines both — is better.”
+
+## 参考资料
+
+- T. Hastie, R. Tibshirani, J. Friedman, *The Elements of Statistical Learning*, 第 3.4 节（Ridge 的 SVD 解释、有效自由度、Lasso 的几何、两者的比较）. <https://hastie.su.domains/ElemStatLearn/>
+- A. Hoerl and R. Kennard (1970), *Ridge Regression: Biased Estimation for Nonorthogonal Problems*, Technometrics 12(1)（证明存在 $\lambda > 0$ 使 Ridge 的均方误差小于 OLS）. <https://doi.org/10.1080/00401706.1970.10488634>
+- R. Tibshirani (1996), *Regression Shrinkage and Selection via the Lasso*, JRSS B 58(1)（Lasso 的原始论文，菱形约束的几何解释）. <https://doi.org/10.1111/j.2517-6161.1996.tb02080.x>
+- H. Zou and T. Hastie (2005), *Regularization and Variable Selection via the Elastic Net*, JRSS B 67(2)（相关特征下 Lasso 只选一个的问题和 Elastic Net）. <https://doi.org/10.1111/j.1467-9868.2005.00503.x>
+- J. Friedman, T. Hastie, R. Tibshirani (2010), *Regularization Paths for Generalized Linear Models via Coordinate Descent*, Journal of Statistical Software 33(1)（坐标下降、软阈值更新、warm start 的路径算法）. <https://doi.org/10.18637/jss.v033.i01>
+- scikit-learn 文档 *Linear Models*（Ridge、Lasso、ElasticNet 的目标函数写法）. <https://scikit-learn.org/stable/modules/linear_model.html>

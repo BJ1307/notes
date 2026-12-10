@@ -1,0 +1,313 @@
+---
+title: "期货行情有固定 500ms 延迟，怎么办"
+subtitle: '你看到的永远是 $t-0.5\,\text{s}$ 的世界。寿命 $\tau$ 的信号只剩 $e^{-0.5/\tau}$：$\tau=1\,\text{s}$ 剩 61%，$\tau=10\,\text{s}$ 剩 95%。按旧价挂单，每次被挑走平均亏 $E(|\Delta P|-h)^+$，$\Delta P\sim N(0,\sigma^2\cdot0.5\,\text{s})$。做法：先量清楚延迟 → 研究和回测按“收到的时间”对齐 → 用更快的信息补（自己的成交回报、相关品种）→ 不挂会被挑走的单 → 只做寿命远长于 0.5 秒的策略，或者花钱买更快的数据。'
+categories: [Headlands, 第一轮]
+---
+
+```{python}
+#| include: false
+import sys
+from math import exp, sqrt
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import delay as D
+
+EXE = cpprun.compile_cpp("code/delay.cpp")
+```
+
+## 0 题目
+
+> Open-ended: suppose the futures exchange (or your data vendor) delivers market data to you with a fixed 500 ms delay. What can you do about it?
+
+中文：开放题。假设期货交易所给你的数据有一个确定的 500ms 延迟，你有什么方法可以解决这个问题？
+
+这一问没有出现在之前那段 GPT 对话里（那段对话只有 on-site 的 1–6 题），接着放在 Headlands · 第一轮。
+
+**答案（按面试时的顺序说）：**
+
+1. **先把问题量清楚**：延迟真的是固定的 500ms 吗？比较消息里交易所的时间戳和我们收到的时间（时钟要用 PTP/GPS 同步），看分布、看是否随时段和行情繁忙程度变化；没有交易所时间戳就用自己的成交回报或者更快的参照做互相关来估计。延迟是在交易所、数据商还是我们自己的网络里产生的，决定了能不能消除。
+2. **研究和回测不能作弊**：所有数据按“我们收到的时间”对齐，在 $t$ 时刻算出的信号最早在 $t + 0.5\,\text{s} +$ 下单延迟才能成交。重新估计信号在延迟后还剩多少：寿命为 $\tau$ 的信号只剩 $e^{-0.5/\tau}$。
+3. **用更快的信息补**：自己的委托回报和成交回报是实时的（私有通道，不走那条慢的行情）；相关的、行情更快的品种（同一指数的 ETF、其他交易所的同一商品）可以用来“补全”当前价格（nowcasting）。
+4. **改变交易方式**：按 500ms 前的价格挂限价单会被拿到实时数据的人挑走（逆向选择）。要么不挂被动单、要么报价放宽、数量减小，使用交易所的价格保护；把策略换到持有期远长于 0.5 秒的频段。
+5. **从根上解决**：延迟往往来自数据商的合并/节流或者走的是延时行情授权。换交易所的原生直连行情、实时授权、托管机房（colocation），这是一次性的成本，要和策略在快的情况下能多赚多少对比。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：你永远在看半秒前的世界——对一小时的策略几乎没影响，对一秒的策略是致命的
+
+**先想一个生活里的场景。** 你在家看足球直播，网络直播比现场慢几秒。朋友在球场里给你发消息“进了！”，你的屏幕上球还在中场。如果有人让你根据屏幕“现场下注”，在球场里的人永远比你先知道结果——你接的每一注，都是他们已经知道你会输的那一注。
+
+500ms 的行情延迟就是这种情况。它造成两个问题：
+
+- **你的信号变旧了**：你看到的价格、盘口都是半秒前的，基于它们算出的预测有一部分已经“过期”。
+- **你的报价会被挑走**：如果按旧价格挂单，拿到实时数据的人只在对他们有利（对你不利）的时候才来成交。
+
+**用信号的“寿命”手算一遍。** 设信号的自相关随时间按 $e^{-t/\tau}$ 衰减，$\tau$ 叫它的寿命：过了 $\tau$ 秒，信号的预测力只剩约 37%。延迟 0.5 秒后，你还能吃到的比例是 $e^{-0.5/\tau}$：
+
+- 寿命 0.1 秒（盘口失衡这类超短信号）：$e^{-5}\approx0.7\%$，几乎全没了。
+- 寿命 1 秒：$e^{-0.5}\approx61\%$，丢了四成。
+- 寿命 10 秒：$e^{-0.05}\approx95\%$。
+- 寿命 1 分钟：$e^{-1/120}\approx99\%$，几乎没影响。
+
+**按旧价挂单会亏多少？** 价格在半秒内的变动 $\Delta P$ 大约是正态的，标准差 $\sigma\sqrt{0.5}$（$\sigma$ 是每秒的波动）。以 E-mini S&P 期货为例，每秒的波动约 0.65 bp，半秒约 0.46 bp，和一个最小价位（约 0.5 bp）差不多。你按旧价在两边各挂半个价位，价格动得比半个价位多，你的单就会被吃掉，平均亏“多出来的那部分”。模拟里这种情况占 59% 的时间。
+
+**这和题目有什么关系？** 题目问“怎么解决”，其实没有万能的解决：信息晚到就是晚到，不能靠算法“减掉”。能做的是：量清楚、在研究里如实反映、用其他更快的信息补、避开被延迟伤得最重的打法、或者花钱买更快的数据。面试官想看的是你按这个顺序思考，而不是只说“买更快的数据”。
+
+**要小心的地方。** 回测时最容易犯的错，是用交易所时间戳对齐数据，然后假设在同一时刻就能成交——这等于在回测里偷看了未来 500ms，回测结果会远好于实盘（第 43 题）。
+
+**记住这一句：** 延迟不能被“修正”，只能被量清楚、被如实回测、被更快的信息部分弥补，或者让策略的时间尺度远长于它。
+:::
+
+```{python}
+#| fig-cap: "左：真实价格（白）和我们看到的价格（橙，整体往右推了 0.5 秒）。在任何时刻，两者的差就是我们不知道的那部分。右：信号寿命 τ 不同时，延迟 0.5 秒后还剩的 alpha 比例 e^(−0.5/τ)（线），圆点是模拟。寿命 1 秒的信号丢四成，寿命 10 秒以上几乎不受影响。"
+fig, axs = plt.subplots(1, 2, figsize=(8.0, 3.2), layout="constrained")
+ax = axs[0]
+m = np.cumsum(0.065 * D.normals(11, 400))
+t = np.arange(400) * D.TICK_MS / 1000
+ax.plot(t, m, color=ps.TEXT, lw=1.6, label="真实价格")
+ax.plot(t[D.DELAY:], m[:-D.DELAY], color=ps.ORANGE, lw=1.6, label="我们看到的（晚 0.5 秒）")
+k = int(200 + np.argmax(np.abs(m[200:380] - m[200 - D.DELAY:380 - D.DELAY])))
+ax.annotate("", (t[k], m[k]), (t[k], m[k - D.DELAY]), arrowprops=dict(arrowstyle="<->", color=ps.AQUA, lw=1.4))
+ax.annotate("这一刻不知道的部分", (t[k] - 0.02, (m[k] + m[k - D.DELAY]) / 2), (1.9, -2.85), fontsize=8.5, color=ps.AQUA, arrowprops=dict(arrowstyle="->", color=ps.AQUA, lw=1))
+ax.set_xlabel("时间（秒）"); ax.set_ylabel("价格（bp）")
+ax.legend(loc="upper right", frameon=False, fontsize=8.5)
+ax = axs[1]
+taus = np.logspace(-1.3, 2.2, 200)
+ax.plot(taus, np.exp(-0.5 / taus), color=ps.BLUE, lw=2.2)
+for tau_s in (0.1, 0.3, 1, 3, 10, 60):
+    sim, _ = D.alpha_retained(tau_s * 100, D.DELAY, 400_000, 1)
+    ax.plot(tau_s, sim, "o", color=ps.ORANGE, ms=6, mec=ps.BG, mew=1.2)
+for tau_s, lab in [(1, "1 秒：61%"), (10, "10 秒：95%")]:
+    ax.annotate(lab, (tau_s, exp(-0.5 / tau_s)), (tau_s * 0.12 if tau_s == 10 else tau_s * 2.2, exp(-0.5 / tau_s) - 0.22), fontsize=9, color=ps.TEXT, arrowprops=dict(arrowstyle="->", color=ps.MUTED))
+ax.set_xscale("log"); ax.set_ylim(-0.03, 1.05)
+ax.set_xticks([0.1, 1, 10, 100]); ax.set_xticklabels(["0.1 秒", "1 秒", "10 秒", "100 秒"]); ax.minorticks_off()
+ax.set_xlabel("信号寿命 τ"); ax.set_ylabel("延迟 0.5 秒后剩下的 alpha")
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 一笔交易里的几个时间
+
+| 时间点 | 含义 |
+|:---|:---|
+| 交易所事件时间 $t_0$ | 撮合引擎里真正发生（成交、挂单、撤单）的时刻，交易所打的时间戳 |
+| 我们收到的时间 $t_0 + 0.5\,\text{s}$ | 行情到达我们机器的时刻，本题的延迟就在这里 |
+| 决策时间 | 策略算完、决定下单的时刻（再加几微秒到几毫秒） |
+| 订单到达交易所 | 下单通道的延迟（通常远小于 500ms，和行情延迟是两回事） |
+
+回测里能用的只有“收到的时间”以及之后。
+
+### 2.2 信号的寿命
+
+若信号 $s_t$ 是 AR(1)：$s_t = \phi s_{t-1} + \text{噪声}$，则 $\operatorname{corr}(s_t, s_{t-d}) = \phi^d$。把 $\phi = e^{-\Delta t/\tau}$ 写成连续时间，延迟 $D$ 秒后的相关就是 $e^{-D/\tau}$。策略赚的钱和“持仓与未来收益的协方差”成正比，所以延迟后的期望收益按同样的比例缩小，夏普也是（噪声不变）。
+
+### 2.3 逆向选择
+
+做市商挂出报价，谁会来成交？如果来的人比你知道得多，他只在你的报价“错了”的时候才来。成交本身就是坏消息。Glosten–Milgrom 模型里买卖价差就是用来补偿这个损失的；延迟让你变成“知道得少”的那一方。
+
+### 2.4 互相关估计延迟
+
+两条价格序列，一条实时、一条晚 $d$。把收益率错开 $k$ 格算相关：$\operatorname{corr}(\Delta x_{t-k}, \Delta y_t)$，$k = d$ 时两者是同一段价格变动，相关最高。
+
+### 2.5 用相关品种补全
+
+A 晚 $d$、B 实时，它们的收益相关 $\rho$（波动相同时）。A 在这 $d$ 里的变动未知，但可以用 B 同期的变动去预测：回归系数是 $\rho$，误差方差从 $\sigma^2 d$ 降到 $(1 - \rho^2)\sigma^2 d$（回归里没被解释的部分）。
+
+### 2.6 本页的模拟
+
+时间网格每格 10ms，延迟 50 格。价格单位 bp，每格波动 0.065 bp（每秒 0.65 bp，接近 E-mini S&P 的量级）。随机数用 splitmix64，Python 和 C++ 逐位相同。
+
+## 3 第一步：把延迟量清楚
+
+**有交易所时间戳时**：直接算“收到时间 − 交易所时间”的分布。要先确认两边的时钟同步（交易所用 GPS，我们用 PTP 同步到微秒级），否则测出来的是时钟误差。看中位数、99 分位、按时段分（开盘、数据公布时行情最拥挤，延迟往往最大）。
+
+**没有时间戳时**：找一个实时的参照——自己的成交回报（成交发生在交易所时刻，私有通道实时到达）、或者另一个更快的数据源——和慢行情做收益率的互相关：
+
+```{python}
+#| fig-cap: "收益率的互相关 corr(Δ实时价格_{t−k}, Δ慢行情_t)。延迟固定 500ms 时（蓝），相关只在 k = 500ms 处有一个很高的尖峰；延迟有抖动时（橙：标准差 50ms；绿：150ms），峰变矮变宽，但峰的位置仍在 500ms 附近。峰的宽度就是延迟不确定性的大小。"
+fig, ax = plt.subplots(figsize=(6.6, 3.0), layout="constrained")
+for j, c, lab in [(0, ps.BLUE, "固定 500ms"), (5, ps.ORANGE, "抖动（标准差 50ms）"), (15, ps.AQUA, "抖动（标准差 150ms）")]:
+    x, y, _ = D.make_feeds(200_000, D.DELAY, j, 5)
+    k, cc = D.estimate_delay(x, y, 100)
+    ax.plot(np.arange(101) * D.TICK_MS, cc, color=c, lw=1.8, label=f"{lab}（峰在 {k * D.TICK_MS} ms）")
+ax.set_yscale("symlog", linthresh=0.05); ax.set_ylim(-0.01, 1.1)
+ax.set_yticks([0, 0.02, 0.05, 0.1, 0.5, 1]); ax.set_yticklabels(["0", "0.02", "0.05", "0.1", "0.5", "1"])
+ax.set_xlabel("错开的时间 k（毫秒）"); ax.set_ylabel("收益率相关系数")
+ax.legend(loc="upper left", frameon=False, fontsize=8.5)
+plt.show()
+```
+
+**弄清延迟在哪里产生：**
+
+| 来源 | 典型原因 | 能否消除 |
+|:---|:---|:---|
+| 交易所 | 有的交易所对非专业用户只提供延时行情；有的行情频道本身就是快照（每隔一段时间发一次） | 买实时授权、订逐笔频道 |
+| 数据商 | 把多个市场合并、节流（conflation）后再转发；走公网 | 换直连交易所的原生行情 |
+| 我们自己 | 网络路径、处理队列堆积、GC 停顿、日志同步写盘 | 优化代码和网络（第 62、63 题） |
+
+延迟“固定”本身也是信息：如果是固定的 500ms 而不是随机的，很可能是人为的延时或快照间隔，而不是网络拥堵。
+
+## 4 第二步：研究和回测如实反映
+
+**对齐**：每条行情打上“收到的时间”，信号只能用收到时间 $\le t$ 的数据；下的单最早在 $t$ 加上下单延迟到达交易所，按那时的盘口成交。回测和实盘用同一套代码路径（第 62 题）。
+
+**用交易所时间戳回测会高估多少？**对不同寿命的信号，“偷看 500ms”的回测和如实回测的收益比：
+
+```{python}
+#| output: asis
+rows = []
+for tau_s in (0.1, 0.3, 1, 3, 10, 60, 600):
+    sim, th = D.alpha_retained(tau_s * 100, D.DELAY, 400_000, 1)
+    rows.append([f"{tau_s:g} 秒", f"{th:.1%}", f"{sim:.1%}", f"{1 / th:.1f} 倍" if th > 0.02 else "50 倍以上"])
+nb.table(["信号寿命 τ", "如实回测 / 偷看的回测（理论 e^(−0.5/τ)）", "模拟", "偷看的回测高估"], rows)
+```
+
+模拟里每格的收益 $r_{t+1} = 0.2\,s_t + \text{噪声}$，比较“持仓 $s_t$”和“持仓 $s_{t-50}$”的总收益。寿命越短，偷看 500ms 带来的虚假收益越大。
+
+**结论**：寿命在几秒以内的信号，在这条数据上基本不可用；寿命在几十秒以上的，损失可以接受，但要用如实的数据重新校准系数和交易成本。
+
+## 5 第三步：交易时怎么应对
+
+### 5.1 不要按旧价挂被动单
+
+按 500ms 前的中间价在两边各挂 $h$（半个价差），只要价格这半秒内移动超过 $h$，拿到实时数据的人就会吃掉我们的单。每格的模拟和公式（$s = \sigma\sqrt{d}$，$c = h/s$）：
+
+$$P(\text{被挑走}) = 2\big(1 - \Phi(c)\big),\qquad E\big[(|\Delta P| - h)^+\big] = 2s\big[\varphi(c) - c\,(1 - \Phi(c))\big].$$
+
+```{python}
+#| output: asis
+rows = []
+for d_ms in (50, 100, 500, 1000):
+    d = d_ms // D.TICK_MS
+    for h in (0.25, 0.5, 1.0):
+        f, l = D.stale_quotes(1_000_000, 0.065, h, d, 2)
+        ft, lt = D.stale_quotes_theory(0.065, h, d)
+        rows.append([f"{d_ms} ms", f"{h:g} bp", f"{0.065 * sqrt(d):.2f} bp", f"{f:.1%}（公式 {ft:.1%}）", f"{l:.3f} bp（公式 {lt:.3f}）"])
+nb.table(["延迟", "半个价差 h", "这段时间价格的标准差", "被挑走的比例", "每次检查时的平均亏损"], rows)
+```
+
+延迟 500ms、只挂半个价位时，约 59% 的时刻报价已经“错了”；要把被挑走的比例压到 5% 以下，价差得放到 $\pm2\sigma\sqrt{0.5}\approx\pm0.9$ bp，这样的报价基本不会有正常的成交。**结论：慢数据上不做被动做市。**
+
+可以做的：
+
+- 用主动单（吃单）并设价格保护（限价不超过看到的价格 ± 若干价位），接受较差的成交价，但不会被逆向选择挑走；
+- 如果必须挂单：减小数量、放宽价差、只在波动小的时段挂；利用交易所的保护功能（例如部分交易所提供的“市场保护”“自成交保护”，以及收到自己的成交回报后立刻撤掉其余报价）。
+
+### 5.2 用实时的信息补全
+
+**自己的回报是实时的。**委托确认、成交回报走私有通道，不受行情延迟影响。一笔成交告诉你“刚才这个价格有人成交”——这是最新的价格信息。
+
+**用相关品种做 nowcast。**如果 A 的行情慢、B 的行情实时（例如股指期货慢、对应的 ETF 或另一个交易所的同类合约快），用 B 在这 500ms 里的变动去预测 A 的变动：
+
+```{python}
+#| output: asis
+rows = []
+for rho in (0.5, 0.8, 0.95):
+    nv, fx = D.nowcast(200_000, rho, D.DELAY, 4)
+    rows.append([f"{rho:g}", f"{nv:.1f}", f"{fx:.1f}", f"{1 - rho ** 2:.1%}", f"{fx / nv:.1%}", f"{sqrt(fx / nv):.0%}"])
+nb.table(["A、B 收益相关 ρ", "只看 A 的误差方差", "用 B 补全后", "理论比例 1 − ρ²", "模拟比例", "误差标准差剩下"], rows)
+```
+
+相关 0.95 时，不确定性的标准差只剩约 31%。实际中用卡尔曼滤波把多个快慢不同的数据源合成一个“当前价格”的估计。
+
+### 5.3 换到适合的频段
+
+把持有期和信号寿命拉长到远大于 0.5 秒（几分钟、几小时）：日内趋势、跨品种相对价值、基于基本面或资金流的信号。这些策略对 500ms 几乎不敏感，延迟主要影响执行成本（第 44 题：HFT 和 MFT 的区别）。
+
+## 6 第四步：从根上减少延迟
+
+| 做法 | 能省多少 | 代价 |
+|:---|:---|:---|
+| 换实时行情授权（不用延时版） | 去掉人为的延时 | 交易所的数据费 |
+| 交易所原生直连行情（不经数据商合并） | 去掉合并、节流和公网 | 自己写解析器（第 31 题乱序消息）、维护 |
+| 托管机房（colocation）、交叉连接 | 网络延迟降到微秒级 | 机房和线路费用 |
+| 优化自己的处理链路 | 处理延迟降到微秒级 | 工程投入（C++、无锁队列、内核旁路） |
+
+决策方法：估算“如果没有延迟，策略能多赚多少”（第 4 节的表），和每年的数据、机房费用比较。
+
+## 7 一张决策表
+
+| 策略时间尺度 | 500ms 的影响 | 主要应对 |
+|:---|:---|:---|
+| 亚秒（盘口信号、做市） | 致命：alpha 几乎全没，挂单被挑走 | 不做；或者必须买快的数据、托管 |
+| 秒级 | alpha 丢 20%–60% | 如实回测，用实时回报和相关品种补全，只用主动单 |
+| 分钟级 | 丢几个百分点 | 如实回测，注意执行成本 |
+| 小时、日级 | 几乎没有 | 确认回测对齐即可 |
+
+## 8 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/delay.py")
+```
+
+```{python}
+print("寿命 1 秒的信号，延迟 500ms 后剩下（模拟, 理论）:", [round(v, 4) for v in D.alpha_retained(100, D.DELAY, 400_000, 1)])
+print("按旧价挂 ±0.25bp，被挑走的比例和每格亏损:", [round(v, 6) for v in D.stale_quotes(1_000_000, 0.065, 0.25, D.DELAY, 2)])
+x, y, _ = D.make_feeds(200_000, D.DELAY, 5, 5)
+print("有抖动时估计的延迟:", D.estimate_delay(x, y, 100)[0] * D.TICK_MS, "ms")
+print("ρ = 0.8 补全前后的误差方差:", [round(v, 4) for v in D.nowcast(200_000, 0.8, D.DELAY, 4)])
+```
+
+## 9 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/delay.cpp")
+```
+
+```{python}
+for cmd in ["alpha 100 50 400000 1", "stale 1000000 0.065 0.25 50 2", "xcorr 200000 50 5 5 100", "nowcast 200000 0.8 50 4"]:
+    print(f"$ echo '{cmd}' | ./delay")
+    print(cpprun.run(EXE, cmd + "\n"))
+```
+
+四个结果和 Python 版逐个相同。
+
+## 10 考场上最简洁的写法
+
+这是开放题，考场上要的是一个有结构的回答。按下面的顺序说，每一条带一个具体的做法：
+
+> 第一，先确认问题：延迟是不是真的固定、在哪一段产生——比较交易所时间戳和收到的时间，时钟用 PTP 同步，看分布和峰值时段；没有时间戳就用自己的成交回报和行情做互相关。第二，研究和回测要如实：按收到的时间对齐，信号在 t 算出最早 t + 0.5 秒成交；重新估计 alpha，寿命 τ 的信号只剩 e^(−0.5/τ)，秒级以内的信号基本不能用。第三，用实时的信息补：自己的成交和委托回报是实时的，相关的快品种可以做 nowcast，误差方差降到 1 − ρ²。第四，改打法：慢数据上不挂被动单，否则会被挑走，用带价格保护的主动单，把策略放到分钟级以上。第五，如果策略值得，就从根上解决：换实时授权、交易所直连行情、托管机房，成本和多出来的收益比较。
+
+如果要现场写代码，最可能是“给两条序列，估计延迟”：
+
+```python
+import numpy as np
+def estimate_delay(fast, slow, max_lag):
+    fr, sr = np.diff(fast), np.diff(slow)
+    c = [np.corrcoef(fr[: len(fr) - k], sr[k:])[0, 1] for k in range(max_lag + 1)]
+    return int(np.argmax(c))
+```
+
+## 11 追问
+
+- **既然延迟是固定的，把时间戳减 500ms 不就行了？**研究里对齐时间戳是对的（知道每条数据真正发生在什么时候）；但交易时你仍然只能在收到之后行动，减掉时间戳不会让你更早知道。
+- **延迟对哪类人伤害最大？**做市和短线的人，以及任何挂限价单的人。持有期长的人只多付一点执行成本。
+- **怎么判断该不该花钱买更快的数据？**用如实回测和“假设没有延迟”的回测之差估计上限，再扣掉剩下的逆向选择成本，和年费比较；先在小规模上验证。
+- **我们的下单也慢吗？**题目说的是行情延迟。下单通道通常快得多；如果下单也慢，被动单的问题更严重（撤单来不及）。
+- **为什么自己的成交回报更快？**它走的是交易所给会员的私有会话（订单通道），不经过行情分发和数据商；很多机构的执行系统就把自己的成交当作最及时的价格信号。
+- **抖动和固定延迟哪个更难处理？**抖动更难：固定延迟可以在研究里精确对齐，抖动会让对齐本身带噪声，回测里要用延迟的分布去模拟，而不是一个数。
+
+## 12 面试时一分钟
+
+::: {.oneliner}
+信息晚到不能靠算法减掉，所以我会按五步处理。第一步是量清楚：比较交易所时间戳和我们收到的时间，时钟用 PTP 同步，看延迟是否真的固定、峰值时段会不会更大，以及延迟发生在交易所、数据商还是我们自己的系统里；没有时间戳的话，用自己的成交回报和行情做收益率的互相关，峰值的位置就是延迟。第二步是研究和回测如实：按收到的时间对齐，t 时刻算出的信号最早 t 加 0.5 秒才能成交；寿命为 τ 的信号只剩 e 的负 0.5/τ，寿命 1 秒的丢四成，10 秒以上的基本不受影响，秒级以内的信号在这条数据上基本不能用。第三步是用实时的信息补：自己的委托和成交回报是实时的，相关的、行情更快的品种可以用来估计当前价格，误差方差降到 1 − ρ²。第四步是改打法：按半秒前的价格挂单会被拿到实时数据的人挑走，所以不做被动做市，用带价格保护的主动单，把策略放在分钟级以上。第五步，如果策略足够赚钱，就换实时授权、交易所直连行情和托管机房，把成本和如实回测里损失的收益比较。
+:::
+
+**English version:** “You can't algorithmically subtract a delay — information that arrives late is late — so I'd go in five steps. First, measure it: compare exchange timestamps with our receive timestamps, with clocks synced via PTP, check whether it's really constant and whether it widens at busy times, and find out whether it comes from the exchange, the vendor or our own stack; without timestamps, cross-correlate our own fills against the feed — the peak lag is the delay. Second, make research honest: align everything on receive time, so a signal computed at t can only trade at t plus half a second; a signal with lifetime tau keeps e to the minus 0.5 over tau of its alpha — a one-second signal loses about 40%, ten seconds or longer is barely affected, and sub-second signals are basically unusable on this feed. Third, use faster information: our own order acks and fills are real time, and a correlated instrument with a faster feed can nowcast the current price, cutting the error variance to one minus rho squared. Fourth, change how we trade: resting quotes based on half-second-old prices get picked off by people with live data, so no passive market making — use aggressive orders with price protection and keep to minute-plus horizons. Fifth, if the strategy is worth it, fix it at the root with a real-time entitlement, direct exchange feeds and colocation, and compare that cost with the alpha the honest backtest says we're losing.”
+
+## 参考资料
+
+- C. Moallemi and M. Sağlam (2013), *The Cost of Latency in High-Frequency Trading*, Operations Research 61(5)（延迟造成的成本：决策基于过时信息，用动态规划给出闭式表达式）. <https://doi.org/10.1287/opre.2013.1165>
+- E. Budish, P. Cramton, J. Shim (2015), *The High-Frequency Trading Arms Race: Frequent Batch Auctions as a Market Design Response*, Quarterly Journal of Economics 130(4)（慢的报价被快的交易者“狙击”：延迟套利和逆向选择）. <https://doi.org/10.1093/qje/qjv027>
+- L. Glosten and P. Milgrom (1985), *Bid, Ask and Transaction Prices in a Specialist Market with Heterogeneously Informed Traders*, Journal of Financial Economics 14(1)（信息劣势一方报价时的逆向选择成本）. <https://doi.org/10.1016/0304-405X(85)90044-3>
+- Wikipedia, *Precision Time Protocol*（PTP 时钟同步，测量延迟的前提）. <https://en.wikipedia.org/wiki/Precision_Time_Protocol>
+- Wikipedia, *Kalman filter*（把快慢不同、带噪声的数据源合成当前状态的估计）. <https://en.wikipedia.org/wiki/Kalman_filter>
+- 相关的题：第 43 题（回测好、实盘不赚钱）、第 44 题（HFT 与 MFT）、第 31 题（乱序消息）、第 62 题（交易系统设计）。

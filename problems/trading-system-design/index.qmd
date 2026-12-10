@@ -1,0 +1,345 @@
+---
+title: "设计一个自动交易系统：拆成几部分，每部分注意什么"
+subtitle: '行情 → 状态 → 策略 → 仓位 → **风控** → 订单管理 → 网关 → 交易所，成交再回流到仓位与盈亏。每一环都假设上一环会出错：行情查序号缺口，风控按“已有仓位 + 在途订单”算最坏情况、独立于策略且不能绕过，订单是状态机，仓位每天和交易所对账，亏损到线就熔断（撤单、平仓、停止）。回测和实盘走同一条代码路径。'
+categories: [Headlands, 第一轮]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+from matplotlib.patches import FancyBboxPatch
+import plotstyle as ps
+import nb
+import cpprun
+import tradesys as T
+
+EXE = cpprun.compile_cpp("code/tradesys.cpp")
+NORMAL = T.run(2000, 1, False)
+TREND = T.run(2000, 1, True)
+```
+
+## 0 题目
+
+> If you were to design an automated trading system, what components would you split it into, and what needs attention in each?
+
+中文：如果你要设计一个自动交易系统，你会拆成几个部分来完成？每个部分有啥需要注意的？
+
+这一问没有出现在之前那段 GPT 对话里（那段对话只有 on-site 的 1–6 题），接着放在 Headlands · 第一轮。
+
+**答案（按数据流的顺序）：**
+
+| 部分 | 做什么 | 最要注意的 |
+|:---|:---|:---|
+| 行情处理 | 收交易所数据、解析、维护盘口 | 序号缺口检测和恢复；交易所时间和收到时间都要记；乱序、重复；多个数据源仲裁 |
+| 参考数据 | 合约规格、最小价位、乘数、交易时间、换月、费率 | 每天校验；错一个乘数，所有仓位和风险都错 |
+| 信号 / 策略 | 从市场状态算预测和目标仓位 | 研究和生产用同一份代码；确定性、可重放；缺数据时的行为；重启后能恢复状态 |
+| 组合与仓位 | 目标仓位 → 要下的单；多个策略净额 | 风险预算、交易成本、容量 |
+| 风控（下单前） | 每笔单在发出前检查 | **独立于策略、不能被绕过**；数量、名义金额、价格带、含在途订单的仓位上限、下单频率、自成交 |
+| 订单管理 OMS | 订单状态机、在途订单、部分成交 | 撤单和成交的竞态；订单 ID 幂等；断线后对齐状态 |
+| 执行 / 网关 | 和交易所的会话、协议、限速 | 断线重连、序号恢复、断线自动撤单；交易所的限速 |
+| 仓位与盈亏、对账 | 由成交更新仓位，盯市算盈亏 | 和交易所、清算的记录每天对账，不一致就停 |
+| 风控（下单后）与熔断 | 盈亏、敞口、回撤监控 | 亏损到线自动撤单、平仓、停止；人工一键熔断 |
+| 监控与告警 | 延迟、拒单率、成交率、心跳 | 告警要能被看到、能被处理 |
+| 回测 / 回放 | 用录下的行情重放 | 和实盘同一条代码路径；模拟延迟、排队、成本 |
+| 基础设施 | 时钟同步、部署、日志、容灾 | 部署可回滚、配置有版本；PTP 时钟；热备切换 |
+
+**一句话的原则**：每一环都假设上一环会出错，并且有自己的检查；风控是最后一道、也是最独立的一道防线。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：交易系统像一个餐厅的后厨——采购、做菜、质检、传菜、收银对账，每一环都有人把关，门口还有一个总闸
+
+**先想一个生活里的场景。** 一家餐厅能正常运转，靠的不只是厨师：
+
+- **采购（行情）**：食材得新鲜、不能缺。送货单上的编号断了，说明有一箱没到，要马上补。
+- **厨师（策略）**：根据食材决定做什么菜。
+- **质检（风控）**：每道菜出厨房前检查——盐是不是放了一斤？质检员不归厨师管，厨师再急也不能跳过他。
+- **传菜（订单管理和网关）**：记住每道菜送到了哪桌、有没有被退回。
+- **收银对账（仓位与盈亏）**：每晚把账本和收银机核对，对不上就查。
+- **经理（监控和熔断）**：发现厨房着火，直接拉总闸，所有人停手。
+
+**用一个风控检查手算一遍。** 仓位上限是 8 手。现在持有 4 手多头，还有一笔买 3 手的订单“在路上”（已发出、还没回报）。策略又要买 3 手。
+
+- 如果只看已有仓位：$4 + 3 = 7\le8$，放行。
+- 正确的看法：在途订单可能全部成交，最坏情况是 $4 + 3 + 3 = 10 > 8$，拒绝。
+
+很多真实事故正是因为系统“不知道自己已经下过单”：发出去的单还没回报，系统以为没成交，又发一次，一次又一次。
+
+**为什么要这么多层？** 2012 年 8 月 1 日，美国做市商 Knight Capital 部署新代码时出了错，一个早已废弃的功能被意外激活，开盘后 45 分钟里发出了 400 多万笔订单，亏损超过 4.6 亿美元。它的路由器不能识别订单已经成交，于是不停地重发。事后美国证监会认定它违反了“市场准入规则”（15c3-5）——要求券商有下单前风控。一个独立的、按在途订单计算最坏仓位的风控，加上一个亏损熔断，就能把损失限制在很小的范围。
+
+**这和题目有什么关系？** 面试官想听的不只是“行情、策略、下单”三个框，而是你知道每个框会怎么坏、坏了怎么办。最好的回答是按数据流讲一遍，每个部分说一两个具体的坑。
+
+**要小心的地方。** 不要把风控写在策略里面（策略有 bug 时风控也跟着有 bug）；不要让回测和实盘用两套代码（回测赚钱、实盘亏钱的经典原因，第 43 题）。
+
+**记住这一句：** 数据流画清楚，每一环自带检查，风控独立且按最坏情况算，熔断随时能拉。
+:::
+
+```{python}
+#| fig-cap: "自动交易系统的模块和数据流。蓝色是主路径（行情到下单），橙色是成交回报回流到仓位与盈亏，再反馈给风控和订单管理；灰色是贯穿所有模块的支撑部分。红框的风控和熔断独立于策略，任何订单都必须经过它们。"
+fig, ax = plt.subplots(figsize=(8.4, 5.2))
+ax.set_xlim(0, 100); ax.set_ylim(0, 64); ax.axis("off")
+def box(x, y, w, h, text, ec=ps.BLUE, fc=None, lw=1.6, fs=9):
+    ax.add_patch(FancyBboxPatch((x, y), w, h, boxstyle="round,pad=0.4,rounding_size=1.2", ec=ec, fc=fc or ps.FILL_SOFT, lw=lw))
+    ax.text(x + w / 2, y + h / 2, text, ha="center", va="center", fontsize=fs, color=ps.TEXT)
+def arrow(x0, y0, x1, y1, c=ps.BLUE, rad=0.0):
+    ax.annotate("", (x1, y1), (x0, y0), arrowprops=dict(arrowstyle="-|>", color=c, lw=1.5, connectionstyle=f"arc3,rad={rad}"))
+top, mid_, bot = 40, 22, 4
+box(1, 54, 98, 6, "贯穿所有模块：监控告警 · 日志 · 参考数据 · 时钟同步（PTP） · 部署与回滚", ec=ps.MUTED, fs=9)
+box(1, top, 14, 8, "交易所\n行情")
+box(21, top, 15, 8, "行情处理\n序号 · 缺口恢复")
+box(42, top, 15, 8, "市场状态\n盘口 · 特征")
+box(63, top, 15, 8, "信号 / 策略\n目标仓位")
+box(84, top, 15, 8, "组合与仓位\n要下的单")
+box(84, mid_, 15, 8, "下单前风控\n+ 熔断", ec="#E5484D", lw=2.2)
+box(63, mid_, 15, 8, "订单管理 OMS\n状态机")
+box(42, mid_, 15, 8, "网关\n会话 · 限速")
+box(21, mid_, 15, 8, "交易所\n撮合")
+box(63, bot, 15, 8, "仓位与盈亏\n对账", ec=ps.ORANGE)
+box(1, bot, 35, 8, "回测：录下的行情 → 同一条代码路径\n（网关换成模拟撮合）", ec=ps.MUTED, fs=8.5)
+for x0, x1 in [(15.8, 20.2), (36.8, 41.2), (57.8, 62.2), (78.8, 83.2)]:
+    arrow(x0, top + 4, x1, top + 4)
+arrow(91.5, top - 0.8, 91.5, mid_ + 8.8)
+for x0, x1 in [(83.2, 78.8), (62.2, 57.8), (41.2, 36.8)]:
+    arrow(x0, mid_ + 4, x1, mid_ + 4)
+arrow(28.5, mid_ - 0.8, 62.2, bot + 4, c=ps.ORANGE, rad=0.2)
+arrow(78.8, bot + 4, 91.5, mid_ - 0.8, c=ps.ORANGE, rad=0.25)
+arrow(70.5, bot + 8.8, 70.5, mid_ - 0.8, c=ps.ORANGE)
+ax.text(45, 16.5, "成交回报", fontsize=8.5, color=ps.ORANGE)
+ax.text(89, 3.5, "仓位、盈亏\n→ 风控", fontsize=8, color=ps.ORANGE)
+ax.text(71.5, 16.5, "在途订单", fontsize=8, color=ps.ORANGE)
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 事件驱动
+
+系统不是“每隔一秒算一次”，而是“来一个事件处理一个事件”：一条行情、一笔回报、一个定时器。主循环从队列取事件，分发给相应的模块。好处：延迟低、行为确定（同样的事件序列产生同样的结果），因此**可以把录下的事件原样重放来回测和查错**。
+
+### 2.2 序号和缺口
+
+交易所给每条行情消息一个递增的序号。收到的序号跳了（比如收到 403 而期望 400），说明 400–402 丢了，盘口已经不可信。标准做法：标记“不可信”，停止依赖它交易，请求快照（或从重传通道补），快照到达后用它重建盘口，再接上之后的增量消息。
+
+### 2.3 订单状态机
+
+一笔订单的状态：新建 → 已确认（交易所接受）→ 部分成交 → 全部成交；或者被拒绝、被撤销。状态只能按规定的方向变化。系统任何时候都要知道每笔订单在哪个状态，尤其是“已发出、还没回报”的在途订单。
+
+### 2.4 下单前风控与下单后风控
+
+- **下单前**：每笔订单发出前的同步检查，不通过就不发。检查要快（微秒级），所以都是简单的比较。
+- **下单后**：持续监控整体的盈亏、敞口、成交情况，触发时熔断。
+
+### 2.5 幂等
+
+同一个操作做一次和做两次结果一样。下单请求带唯一的订单 ID，网络重试时交易所不会接受两笔同 ID 的单；系统内部处理回报也要能容忍重复的回报。
+
+### 2.6 本页的模拟
+
+一个能跑的骨架（第 4 节）：2000 个时间步，价格是整数个价位；正常的一天价格来回波动，均值回归策略能赚钱；单边的一天价格一路上涨。中途丢了三条行情；策略在第 1000、1200、1500 步各犯一个错。Python 和 C++ 两个版本，输出逐项相同。
+
+## 3 逐个模块
+
+### 3.1 行情处理
+
+- **解析**：交易所的二进制协议（如 CME 的 MDP 3.0 是 SBE 编码），每个字段的单位、价格的小数位要和参考数据一致。
+- **序号和恢复**：见 2.2。很多交易所同时发 A、B 两路相同的行情（走不同的网络），取先到的那一份（仲裁），丢包的概率大大降低。
+- **时间戳**：同时记交易所时间和收到时间（第 60 题），研究和回测按收到时间对齐。
+- **合理性检查**：价格跳了 10%、买一高于卖一（交叉盘口）、成交量为负——先标记，不要直接喂给策略。
+
+### 3.2 参考数据
+
+合约乘数、最小价位、交易时间（含节假日、午休）、到期和换月、手续费、保证金。一个乘数错了，仓位换算成名义金额全错，风控限额也跟着失效。每天开盘前和交易所的官方数据核对。
+
+### 3.3 信号和策略
+
+- **研究和生产同一份代码**：研究时的特征计算和实盘的不一致，是回测和实盘差距的头号原因。
+- **确定性**：同样的输入产生同样的输出（不要依赖系统时间、未初始化的变量、哈希表的遍历顺序），否则无法重放查错。
+- **状态可恢复**：程序崩溃重启后，从持仓、在途订单和日志恢复，而不是从零开始以为自己空仓。
+- **缺数据的行为**：盘口不可信时策略应该停，而不是用旧数据继续算。
+
+### 3.4 组合与仓位
+
+目标仓位减当前仓位（含在途订单）得到要下的单；多个策略在同一个品种上的单先内部净额，避免自己和自己成交、白付手续费。考虑交易成本：差得不多就不调（本页策略差 3 手以上才下单）。
+
+### 3.5 风控：最重要的一环
+
+| 检查 | 防的是什么 |
+|:---|:---|
+| 单笔数量、名义金额上限 | 胖手指（多打两个 0） |
+| 价格带（限价离参考价太远） | 价格单位错、参考价错 |
+| 仓位上限（**含在途订单**） | 重复下单、回报丢失后重发 |
+| 下单频率 | 程序死循环疯狂下单（Knight Capital） |
+| 盘口可信 | 用丢了包的行情做决策 |
+| 自成交 | 自己的买单和卖单互相成交 |
+| 盈亏 / 回撤熔断 | 策略在不适合的行情里持续亏损 |
+
+设计原则：
+
+- **独立**：风控是单独的模块（最好是单独的进程或者由独立团队维护），策略不能修改它的参数，也没有不经过它的下单路径。
+- **按最坏情况算**：仓位 = 已有 + 所有在途订单全部成交。
+- **失败即拒绝**：风控自己出错（比如参考价拿不到）时，拒绝订单而不是放行。
+- **熔断要做完整**：撤掉在途订单、平掉仓位（或至少停止加仓）、阻止新单，并通知人。
+
+### 3.6 订单管理和执行
+
+- **状态机**（2.3）和在途订单表；部分成交后剩余数量的处理。
+- **撤单和成交的竞态**：你发出撤单的同时订单可能已经成交，回报会是“成交”，接着“撤单失败”。系统必须以交易所的回报为准。
+- **执行算法**：大单拆成小单（TWAP、VWAP、按盘口深度），用限价还是市价，是否排队挂单（第 16 题的成本模型）。
+
+### 3.7 网关
+
+和交易所的会话（FIX 或交易所的原生二进制协议）：登录、心跳、序号、断线重连后的消息补发；交易所的下单频率限制；**断线自动撤单**（cancel on disconnect）：网关断了，交易所自动撤掉你的挂单，避免挂单失控。
+
+### 3.8 仓位、盈亏和对账
+
+仓位只由成交回报更新。每天至少对账一次：内部仓位 vs 交易所/券商的成交记录 vs 清算的结算记录。任何不一致都要在下一次开盘前查清，对不上就不交易。
+
+### 3.9 监控和告警
+
+延迟分布、拒单率（风控拒单突然变多通常意味着 bug）、成交率、盈亏曲线、各模块的心跳。告警分级，确保有人在看；有一个人工熔断按钮。
+
+### 3.10 回测和回放
+
+录下所有收到的行情（带收到时间），回测时把这些事件按原顺序喂给**同一套代码**，只把网关换成模拟撮合。模拟撮合要考虑延迟、排队位置、部分成交、手续费；否则回测会系统性地过于乐观（第 43 题）。
+
+### 3.11 基础设施
+
+- 时钟同步（PTP），所有日志的时间可比；
+- 部署：版本化、灰度（先小资金）、一键回滚；配置也要版本化和审核（Knight Capital 的事故就发生在部署环节）；
+- 日志：每个事件、每个决策、每笔订单都可追溯；
+- 容灾：热备机器、断电断网时的处理流程。
+
+## 4 一个能跑的骨架
+
+`code/tradesys.py`（和 `tradesys.cpp`）实现了上图里的主路径：行情处理（序号检查、缺口、5 步后快照恢复）、均值回归策略、下单前风控、IOC 订单的状态机、晚 1 步到达的模拟交易所、仓位与盈亏、熔断。风控参数：
+
+```{python}
+#| output: asis
+L = T.Limits()
+nb.table(["单笔上限", "仓位上限（含在途）", "价格带", "下单频率", "熔断线"],
+         [[f"{L.max_qty} 手", f"{L.max_pos} 手", f"±{L.band} 个价位", f"每 {L.window} 步最多 {L.max_orders} 笔", f"亏损 {-L.max_loss} 个价位"]])
+```
+
+策略里故意埋了三个 bug：第 1000 步下 500 手（胖手指）；第 1200 步重试时没看在途订单，往同方向再下 9 手；第 1500 步价格偏离 100 个价位。还丢了序号 400–402 的三条行情。两天的结果：
+
+```{python}
+#| output: asis
+def row(name, s):
+    r = s.rejects
+    return [name, s.counts["sent"], s.counts["filled"], s.counts["canceled"], r["qty"], r["position"], r["band"], r["rate"], r["stale"],
+            f"{s.gap_seq}→{s.recovered_at}", s.killed_at if s.killed_at >= 0 else "没有", s.pos, s.pnl()]
+nb.table(["", "发出", "成交", "IOC 未成交", "拒：数量", "拒：仓位", "拒：价格带", "拒：频率", "拒：盘口不可信", "缺口（序号→恢复的步）", "熔断的步", "最终仓位", "盈亏（价位）"],
+         [row("正常的一天", NORMAL), row("单边上涨的一天", TREND)])
+```
+
+- 三个 bug 各被拦下一次（数量、仓位、价格带）；
+- 丢包后到快照恢复的 5 步里，策略没检查盘口（故意的），想下的单被风控以“盘口不可信”拒绝；
+- 单边上涨的一天，均值回归策略不断做空，亏到熔断线后撤单、平仓、停止，总亏损控制在熔断线附近；没有熔断的话，这一天会亏到 1800 多个价位。
+
+```{python}
+#| fig-cap: "上：正常一天的价格（白）和仓位（橙，右轴）；灰色竖条是丢包到恢复的时段，三条红线是三个 bug 被风控拦下的时刻。下：两天的累计盈亏。单边的一天（橙）在第 110 步亏到熔断线（虚线），系统撤单平仓后停止，亏损不再扩大。"
+h = np.array([(t, m, p, pl) for t, m, p, pl, st, k in NORMAL.history])
+h2 = np.array([(t, m, p, pl) for t, m, p, pl, st, k in TREND.history])
+fig, axs = plt.subplots(2, 1, figsize=(7.6, 4.6), layout="constrained", sharex=True)
+ax = axs[0]
+ax.plot(h[:, 0], h[:, 1] - 10_000, color=ps.TEXT, lw=1)
+ax.axvspan(400, 408, color=ps.MUTED, alpha=0.5, lw=0)
+for tb, lab in [(1000, "胖手指"), (1200, "重复下单"), (1500, "价格错")]:
+    ax.axvline(tb, color="#E5484D", lw=1.2, ls="--")
+    ax.text(tb + 12, 7.2, lab, fontsize=8.5, color="#E5484D")
+ax.set_ylabel("价格（相对 10000 的价位）")
+ax2 = ax.twinx(); ax2.step(h[:, 0], h[:, 2], color=ps.ORANGE, lw=1, where="post", alpha=0.85); ax2.set_ylabel("仓位（手）", color=ps.ORANGE)
+ax2.set_ylim(-10, 10); ax2.tick_params(axis="y", colors=ps.ORANGE)
+ax = axs[1]
+ax.plot(h[:, 0], h[:, 3], color=ps.BLUE, lw=1.6, label="正常的一天")
+ax.plot(h2[:, 0], h2[:, 3], color=ps.ORANGE, lw=1.6, label="单边上涨的一天")
+ax.axhline(T.Limits().max_loss, color="#E5484D", lw=1, ls="--")
+ax.text(1990, T.Limits().max_loss - 35, "熔断线", fontsize=8.5, color="#E5484D", ha="right", va="top")
+ax.set_ylim(-260, 230); ax.set_xlabel("时间步"); ax.set_ylabel("累计盈亏（价位）")
+ax.legend(loc="upper left", frameon=False, fontsize=9)
+plt.show()
+```
+
+## 5 设计上的取舍
+
+| 取舍 | 怎么选 |
+|:---|:---|
+| 速度 vs 安全检查 | 风控检查都是简单比较，几十纳秒；不要为了速度省掉，省掉的代价是 Knight Capital |
+| C++ vs Python | 热路径（行情、风控、下单）用 C++；研究、监控、配置、离线分析用 Python（第 63 题） |
+| 单线程事件循环 vs 多线程 | 热路径单线程、绑核、无锁队列连接各线程，行为确定、易重放；日志、监控放到别的线程 |
+| 自己写 vs 买 | 网关、行情解析可以买现成的；策略、风控规则、对账逻辑要自己掌握 |
+| 一个大程序 vs 多个进程 | 风控独立成进程更安全，但多一跳延迟；常见折中是同进程但独立模块、独立代码审核，加交易所侧的风控作为第二道防线 |
+
+## 6 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/tradesys.py")
+```
+
+```{python}
+print("正常的一天:    ", T.summary(NORMAL))
+print("单边上涨的一天:", T.summary(TREND))
+```
+
+## 7 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/tradesys.cpp")
+```
+
+```{python}
+for args, name in [("2000 1 0", "正常的一天"), ("2000 1 1", "单边上涨的一天")]:
+    print(f"$ echo '{args}' | ./tradesys    # {name}")
+    print(cpprun.run(EXE, args + "\n"))
+```
+
+两天的输出和 Python 版逐项相同。
+
+## 8 考场上最简洁的写法
+
+开放题，口头按数据流讲，每个部分一个坑：
+
+> 我会按数据流拆：行情处理负责解析和维护盘口，关键是序号缺口检测和快照恢复，同时记交易所时间和收到时间；参考数据要每天校验；策略从市场状态算目标仓位，研究和生产用同一份代码、保证确定性和重启恢复；组合层把目标仓位变成订单并做净额；然后是独立的下单前风控，检查单笔数量、价格带、含在途订单的最坏仓位、下单频率和盘口是否可信，策略不能绕过它；订单管理是状态机，要处理部分成交和撤单竞态；网关负责会话、限速、断线自动撤单；成交回报更新仓位和盈亏，每天和交易所对账；下单后风控监控亏损，到线就熔断——撤单、平仓、停止；外加监控告警、日志、时钟同步、可回滚的部署，以及用同一条代码路径回放录下的行情来回测。
+
+风控检查的核心几行：
+
+```cpp
+if (killed) return Reject::Killed;
+if (book_stale) return Reject::Stale;
+if (qty <= 0 || qty > max_qty) return Reject::Qty;
+if (std::abs(pos + pending + side * qty) > max_pos) return Reject::Position;   // 含在途订单
+if (std::labs(price - ref_price) > band) return Reject::Band;
+if (orders_in_window >= max_orders) return Reject::Rate;
+return Reject::None;
+```
+
+## 9 追问
+
+- **风控应该放在哪里？**同进程的独立模块（快）+ 交易所 / 券商侧的风控（第二道防线）。关键是策略没有绕过它的路径，参数修改要审核。
+- **回报丢了怎么办？**在途订单按“可能已成交”计入最坏仓位；向交易所查询订单状态；对不上就停止下新单。
+- **程序崩溃重启后怎么办？**先从交易所查询当前持仓和挂单，和本地日志对齐，确认一致后再让策略开始。
+- **怎么测试这样的系统？**单元测试（风控每条规则）、用录下的行情回放做回归测试（结果应逐位相同）、在交易所的测试环境做端到端测试、上线先小资金。本页的 Python/C++ 对照就是一种回归测试。
+- **延迟优化从哪里下手？**先测量每一段的延迟分布，再优化最大的那一段：通常是网络（托管）、解析、内存分配和锁（第 63、64 题）。
+- **多个策略共享一个账户？**统一的仓位和风控视图，订单在组合层净额，防止策略之间自成交。
+
+## 10 面试时一分钟
+
+::: {.oneliner}
+我会按数据流拆成几部分，并且让每一环都假设上一环会出错。行情处理负责解析和维护盘口，最重要的是检查序号：发现缺口就把盘口标记为不可信，请求快照重建，同时记录交易所时间和收到时间。参考数据，比如乘数、最小价位、交易时间，每天校验。策略根据市场状态算目标仓位，研究和生产必须是同一份代码，结果要确定、可重放，重启后能从持仓和日志恢复。组合层把目标仓位变成订单。接下来是独立的下单前风控，检查单笔数量、价格带、包含在途订单的最坏仓位、下单频率和盘口是否可信，策略不能绕过它，风控自己出错时默认拒绝。订单管理是一个状态机，处理部分成交和撤单竞态；网关负责会话、限速、断线自动撤单。成交回报更新仓位和盈亏，每天和交易所对账，对不上就停。下单后风控监控亏损，到线就熔断：撤单、平仓、停止、通知人。最后是监控告警、日志、时钟同步、可回滚的部署，以及用同一条代码路径回放录下的行情来做回测。Knight Capital 四十五分钟亏四亿多美元，就是缺了这些防线。
+:::
+
+**English version:** “I'd split it along the data flow and make every stage assume the previous one can fail. The feed handler parses market data and maintains the book; the key is sequence-number checking — on a gap, mark the book stale, request a snapshot and rebuild — and recording both exchange and receive timestamps. Reference data like multipliers, tick sizes and trading hours gets validated daily. The strategy turns market state into target positions; research and production must share the same code, be deterministic and replayable, and recover state from positions and logs after a restart. A portfolio layer turns targets into orders. Then an independent pre-trade risk layer checks order size, price bands, worst-case position including in-flight orders, order rate and whether the book is trustworthy; the strategy has no path around it, and it fails closed. The OMS is a state machine handling partial fills and cancel/fill races; the gateway handles sessions, throttles and cancel-on-disconnect. Fills update positions and PnL, reconciled daily against the exchange — if they don't match, we stop. Post-trade risk monitors losses and triggers a kill switch: cancel, flatten, halt, alert. Around all that: monitoring, logging, clock sync, versioned and reversible deployments, and backtesting by replaying recorded data through the same code path. Knight Capital lost over 460 million dollars in 45 minutes for lack of exactly these safeguards.”
+
+## 参考资料
+
+- U.S. SEC (2013), *SEC Charges Knight Capital With Violations of Market Access Rule*（2012 年 8 月 1 日的事故：开盘后 45 分钟内发出 400 多万笔订单，亏损超过 4.6 亿美元；违反下单前风控要求的 15c3-5 规则）. <https://www.sec.gov/news/press-release/2013-222>
+- U.S. SEC, *Risk Management Controls for Brokers or Dealers with Market Access*（Rule 15c3-5：下单前的信用和资本限额、错误订单检查等）. <https://www.sec.gov/rules-regulations/2011/06/risk-management-controls-brokers-or-dealers-market-access>
+- FIA (2024), *Best Practices for Automated Trading Risk Controls and System Safeguards*（期货业协会关于自动交易风控的行业建议：下单前检查、熔断、断线撤单等）. <https://www.fia.org/fia/articles/fia-releases-best-practices-automated-trading-risk-controls-and-system-safeguards>
+- Wikipedia, *Financial Information eXchange*（FIX 协议：会话、序号、重发）. <https://en.wikipedia.org/wiki/Financial_Information_eXchange>
+- 相关的题：第 16 题（交易成本和交易量）、第 31 题（乱序消息）、第 43 题（回测和实盘）、第 60 题（行情延迟）、第 63 题（C++ 和 Python）、第 64 题（智能指针）；Three Red Partners 第 4 题（订单簿重建）。

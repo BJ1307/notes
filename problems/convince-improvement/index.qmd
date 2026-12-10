@@ -1,0 +1,294 @@
+---
+title: "怎么说服同事：你对策略的改进是真的"
+subtitle: '比的是差值序列 $d_t=b_t-a_t$，不是两个夏普：$t=\bar d/(s_d/\sqrt T)$，需要 $T\approx\big((z_\alpha+z_\beta)\,\sigma_d/\mu_d\big)^2$ 天，配对后 $\sigma_d\ll\sqrt2\,\sigma$。再交代试了 $M$ 个版本（最好的纯噪声 $t\approx\sqrt{2\ln M}$），在没碰过的数据和实盘小规模对照里复现，并说明机制、稳健性、成本和风险。'
+categories: [Headlands, 第一轮]
+---
+
+```{python}
+#| include: false
+import sys
+from math import sqrt
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import improve as I
+
+EXE = cpprun.compile_cpp("code/improve.cpp")
+```
+
+## 0 题目
+
+> If you have an improvement to an existing strategy, how would you convince your colleagues that the improvement actually works?
+
+中文：如果你对现有策略有个改进，你该如何说服其他同事你的改进实际上是有效的？
+
+这一问没有出现在之前那段 GPT 对话里（那段对话只有 on-site 的 1–6 题），接着放在 Headlands · 第一轮。
+
+**答案（一个可以照着说的框架）：**
+
+1. **先讲为什么**：改进背后的机制是什么、应该在什么条件下起作用、在什么条件下不起作用。有机制的改进比“回测里更好看”可信得多。在看结果之前写下评估标准（看什么指标、多长样本、什么算成功）。
+2. **配对比较**：新旧版本在**同一段时间、同样的数据、同样的成本假设**下跑，看每天收益的**差值序列**的均值和 $t$ 统计量（自相关时用 Newey–West 或分块自助法），而不是分别算两个夏普再比——两者高度相关，配对后噪声小得多。
+3. **交代试了多少次**：说清楚试过多少个版本和参数，按多重检验调整门槛（最好的纯噪声版本 $t$ 也有 $\sqrt{2\ln M}$ 左右），或者用 deflated Sharpe。
+4. **样本外**：在开发时从没碰过的数据上复现（留出期、滚动前推），以及不同市场环境、品种、参数邻域里都成立；包括交易成本和容量。
+5. **实盘对照**：小资金或模拟盘并行跑，最好把订单随机分给新旧逻辑（执行类的改进尤其适合），用实盘的配对差值再检验一遍。
+6. **可复现、看全局**：代码和数据让同事能自己重跑；说明对整个组合的影响（和其他策略的相关性、回撤、换手、风险），以及上线后怎么监控、什么情况下回退。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：同事要确认的不是“新版本更好看”，而是“好看的部分不是运气、不是偷看、不是挑出来的”
+
+**先想一个生活里的场景。** 一家药厂说新药比旧药好。可信的临床试验怎么做？事先登记要看的指标；病人随机分到新药组和对照组；同一批病人、同一段时间比较；报告所有做过的试验，而不只是成功的那一个；最后由别的团队在新的病人身上复现。说服同事的改进是同样的逻辑。
+
+**用数字手算一遍：为什么要看差值。** 旧策略每天的收益波动 10 bp，新策略只是在它上面改了一点，每天平均多赚 0.5 bp。
+
+- **分别看两条曲线**：两个均值各有 $10/\sqrt T$ 的误差，相减后误差 $\sqrt2\times10/\sqrt T\approx14/\sqrt T$。要让 0.5 bp 有 2 倍标准误那么显著：$0.5 = 2\times14/\sqrt T$，$T\approx3200$ 天，**12 年多**。
+- **看差值**：两个版本大部分时候赚赔一样，差值序列每天的波动只有约 2 bp（两者相关系数 0.98）。$0.5 = 2\times2/\sqrt T$，$T = 64$ 天，**3 个月**。
+
+同样的数据，看法不同，结论天差地别。差值把两者共同的大波动消掉了，只剩改进本身和它带来的小噪声。
+
+**第二个陷阱：挑出来的最好。** 如果你试了 100 个改法，其实都没用，挑出回测最好的那个，它的 $t$ 统计量平均有 2.5——超过 1.96 的“显著”门槛。挑选本身制造了显著性。所以必须告诉同事你试了多少个，并在挑选时没用过的数据上再验证。
+
+**这和题目有什么关系？** 面试官想听到的是一套**验证流程**：机制 → 配对的统计检验 → 多重检验 → 样本外和稳健性 → 实盘对照 → 可复现和风险。每一步都在排除一种“假改进”的来源。
+
+**要小心的地方。** 差值序列也会自相关（比如持仓多天），这时普通 $t$ 会高估显著性；回测里改动成本假设、或者留出期被反复看过，都会让验证失效。
+
+**记住这一句：** 看差值、数试了几次、在没碰过的数据和实盘里复现。
+:::
+
+```{python}
+#| fig-cap: "同一段 250 天的模拟，两张图用的是完全相同的数据。左：分别看两个版本，把它们当成两组互不相关的样本比较均值，t 只有 0.5，结论是“看不出差别”。右：看每天收益的差值，累计起来几乎是一条直线，配对 t 约 3.8，非常显著。两个版本共同的大波动在差值里抵消了。"
+a, b = I.pnl_pair(250, 1.0, 10.0, 0.5, 2.0, 5)
+a, b = a[0], b[0]
+fig, axs = plt.subplots(1, 2, figsize=(8.0, 3.1), layout="constrained")
+ax = axs[0]
+ax.plot(np.cumsum(a), color=ps.MUTED, lw=1.6, label=f"旧版本（年化夏普 {a.mean() / a.std() * sqrt(252):.2f}）")
+ax.plot(np.cumsum(b), color=ps.BLUE, lw=1.6, label=f"新版本（年化夏普 {b.mean() / b.std() * sqrt(252):.2f}）")
+ax.set_xlabel("交易日"); ax.set_ylabel("累计收益（bp）"); ax.set_title(f"各算各的：均值差的 t = {I.unpaired_t(a[None], b[None])[0]:.1f}", fontsize=10)
+ax.legend(loc="upper left", frameon=False, fontsize=8.5)
+ax = axs[1]
+d = b - a
+ax.plot(np.cumsum(d), color=ps.ORANGE, lw=2)
+ax.plot([0, 249], [0, 0.5 * 249], color=ps.MUTED, lw=1, ls="--")
+ax.text(10, 0.5 * 249 * 0.92, "真实改进：每天 0.5 bp", fontsize=8.5, color=ps.TEXT2)
+ax.text(130, 15, f"配对 t = {I.paired_t(a[None], b[None])[0]:.1f}", fontsize=10, color=ps.ORANGE)
+ax.set_xlabel("交易日"); ax.set_ylabel("差值的累计（bp）"); ax.set_title("看差值：配对检验", fontsize=10)
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 配对 $t$ 检验
+
+两个版本每天的收益 $a_t$、$b_t$，差值 $d_t = b_t - a_t$。如果改进没用，$d_t$ 的均值是 0。检验统计量：
+
+$$t = \frac{\bar d}{s_d/\sqrt T},\qquad s_d^2 = \frac{1}{T-1}\sum_t(d_t - \bar d)^2 .$$
+
+$|t| > 2$ 大约对应 5% 的显著性（第 57 题）。
+
+### 2.2 为什么配对能大幅减小噪声
+
+$\operatorname{Var}(d_t) = \sigma_a^2 + \sigma_b^2 - 2\rho\,\sigma_a\sigma_b$。两个版本波动都是 $\sigma$、相关 $\rho$ 时，$\sigma_d = \sigma\sqrt{2(1-\rho)}$。$\rho = 0.98$ 时 $\sigma_d = 0.2\sigma$。不配对的检验等于假设 $\rho = 0$，把差值的方差高估了 $1/(1-\rho) = 50$ 倍。
+
+### 2.3 需要多少数据
+
+要以 5% 显著性（单侧 $z_\alpha = 1.96$ 也可取双侧）和 80% 检验力（$z_\beta = 0.84$）发现每天 $\mu_d$ 的改进：
+
+$$T = \Big(\frac{(z_\alpha + z_\beta)\,\sigma_d}{\mu_d}\Big)^2 .$$
+
+推导：$\bar d\sim N(\mu_d, \sigma_d^2/T)$；要求 $P(\bar d > z_\alpha\sigma_d/\sqrt T) = 0.8$，即 $\mu_d - z_\alpha\sigma_d/\sqrt T = z_\beta\sigma_d/\sqrt T$。和第 25、56 题是同一个公式。
+
+### 2.4 多重检验和选择偏差
+
+$M$ 个互相独立、其实都没用的版本，每个的 $t$ 近似标准正态；最大值的期望约为
+
+$$E\big[\max_{i\le M}Z_i\big]\approx(1-\gamma)\,\Phi^{-1}\!\big(1 - \tfrac1M\big) + \gamma\,\Phi^{-1}\!\big(1 - \tfrac{1}{Me}\big),\qquad\gamma\approx0.5772,$$
+
+大致是 $\sqrt{2\ln M}$。Deflated Sharpe ratio 就是把“挑出的最好夏普”和这个期望值比较。
+
+### 2.5 分块自助法
+
+差值序列有自相关时，把它切成长度为 $L$ 的连续块，有放回地抽块拼成新序列，重复很多次得到均值的分布，取分位数做置信区间。分块保留了块内的相关结构。
+
+### 2.6 本页的模拟
+
+旧版本每天收益 $a_t = 1 + 10z_{1t}$（bp），新版本 $b_t = a_t + 0.5 + 2z_{2t}$：每天多 0.5 bp，差值波动 2 bp（相当于两者相关约 0.98）。随机数用 splitmix64，Python 和 C++ 逐位相同。
+
+## 3 第一步：讲清楚机制，事先定好标准
+
+同事最先问的是“为什么会更好”。好的回答长这样：
+
+- **机制**：“旧版本在开盘前 5 分钟用的是前一天收盘的波动率，开盘波动大时仓位偏大，滑点高。新版本用盘前的隐含波动率调整仓位。”——这说明了改进作用在哪里（开盘时段、波动大的日子），也给出了可以单独验证的预测（改进应该集中在开盘、集中在高波动日）。
+- **事先写下**：评估指标（差值的均值和 $t$、回撤、换手）、样本（哪段是开发期、哪段留出）、成功标准（例如留出期配对 $t > 2$ 且成本后仍为正）。事先定，就避免了“看了结果再挑指标”。
+
+如果机制对，改进应该在**预测的地方**出现，在别的地方不出现。按时段、按波动率高低把差值拆开看，这是比总体 $t$ 更有说服力的证据。
+
+## 4 第二步：配对比较，而不是比两个夏普
+
+**检验力**（真有改进时被发现的概率），每种天数重复 2000 次：
+
+```{python}
+#| output: asis
+rows = []
+for T in (20, 60, 126, 250, 500, 1000):
+    pp, pu = I.power_paired_vs_unpaired(T, 0.5, 10.0, 2.0, 2000, 1)
+    rows.append([T, f"{pp:.1%}", f"{pu:.1%}"])
+nb.table(["天数 T", "配对检验发现改进", "不配对（各算各的）发现改进"], rows)
+print(f"\n公式：配对需要 {I.days_needed(0.5, 2.0):.0f} 天（80% 检验力）；不配对需要 {I.days_needed(0.5, sqrt(2) * 10.0):.0f} 天，约 {I.days_needed(0.5, sqrt(2) * 10.0) / 252:.0f} 年。\n")
+```
+
+```{python}
+#| fig-cap: "检验力随天数变化。配对检验（橙）126 天左右就有 80% 的把握发现每天 0.5 bp 的改进；把两个版本当成独立样本比较（灰）在几年内几乎永远发现不了，因为它把两者共同的大波动也算进了噪声。"
+Ts = np.array([10, 20, 40, 60, 90, 126, 180, 250, 350, 500])
+pw = np.array([I.power_paired_vs_unpaired(int(T), 0.5, 10.0, 2.0, 1000, 7) for T in Ts])
+fig, ax = plt.subplots(figsize=(6.4, 2.9), layout="constrained")
+ax.plot(Ts, pw[:, 0], "o-", color=ps.ORANGE, lw=2, ms=5, label="配对：看差值序列")
+ax.plot(Ts, pw[:, 1], "o-", color=ps.MUTED, lw=2, ms=5, label="不配对：两个均值直接比")
+ax.axhline(0.8, color=ps.EDGE, lw=1, ls="--"); ax.text(505, 0.81, "80%", fontsize=9, color=ps.TEXT2, ha="right", va="bottom")
+ax.set_xlabel("回测或实盘的天数"); ax.set_ylabel("发现改进的概率"); ax.set_ylim(-0.03, 1.03)
+ax.legend(loc="center right", frameon=False, fontsize=9)
+plt.show()
+```
+
+**差值有自相关时**：比如新版本改变了持仓周期，差值会连续几天同号。用 Newey–West 标准误（第 45 题）或分块自助法。对上图那 250 天的差值做 10 天一块的自助法：
+
+```{python}
+#| output: asis
+a, b = I.pnl_pair(250, 1.0, 10.0, 0.5, 2.0, 5)
+d = (b - a)[0]
+lo, hi = I.block_bootstrap_ci(d, 10, 2000, 6)
+print(f"差值均值 {d.mean():.3f} bp/天，95% 置信区间 [{lo:.3f}, {hi:.3f}]，不包含 0；真实值 0.5。\n")
+```
+
+**还要配对的东西**：同一套成本模型、同样的资金和风险约束、同样的数据清洗。改进如果顺带改了成本假设，那比较的就不只是改进。
+
+## 5 第三步：交代试了多少次
+
+```{python}
+#| output: asis
+rows = []
+for M in (1, 10, 100, 1000):
+    mx = I.max_of_noise(M, 250, 300, 2)
+    rows.append([M, f"{I.expected_max_normal(M):.2f}", f"{mx.mean():.2f}", f"{np.mean(mx > 1.96):.0%}", f"{np.mean(mx > 3):.0%}"])
+nb.table(["试过的版本数 M（都没用）", "最好的 t 的期望（公式）", "模拟", "最好的 t > 1.96 的比例", "最好的 t > 3 的比例"], rows)
+```
+
+试 100 个没用的改法，挑最好的，89% 的情况下它“显著”。所以：
+
+- 记录每一个试过的版本（包括参数网格的每一个点），报告 $M$；
+- 门槛随 $M$ 提高：Bonferroni（$\alpha/M$）、或者看 deflated Sharpe；
+- 参数邻域要平滑：最优参数附近的参数也应该表现不错，否则很可能是挑出来的噪声尖峰。
+
+**挑最好的，再看留出期：**50 个版本，每个在开发期（250 天）和留出期（250 天）各有一段差值序列，在开发期挑最好的：
+
+```{python}
+#| output: asis
+rows = []
+for tb, name in [(0.0, "都没用"), (0.1, "第 0 个每天真的好 0.1"), (0.2, "第 0 个每天真的好 0.2")]:
+    ins, out, hit = I.select_then_holdout(50, 250, 250, tb, 2000, 3)
+    rows.append([name, f"{ins:.3f}", f"{out:.3f}", f"{hit:.0%}"])
+nb.table(["50 个版本里", "被选中者开发期的差值均值", "留出期的差值均值", "选中的确实是真改进"], rows)
+```
+
+都没用时，被挑中的那个在开发期每天“多赚” 0.14（差值波动为 1），到了留出期回到 0。有真改进时，留出期的表现保留了下来。**留出期的表现，才是改进大小的无偏估计。**
+
+## 6 第四步：样本外和稳健性
+
+| 检查 | 要看什么 |
+|:---|:---|
+| 留出期 / 滚动前推 | 开发时从没看过的时间段，配对差值仍然为正、显著 |
+| 分市场环境 | 牛熊、高低波动、不同年份分开看，改进是否主要来自某一段 |
+| 分品种 / 分时段 | 是否符合机制的预测（第 3 节） |
+| 参数邻域 | 参数稍微变一点，改进是否还在 |
+| 交易成本 | 成本提高 50%、100% 时改进是否还为正；换手是否增加 |
+| 容量 | 规模放大后冲击成本是否吃掉改进 |
+| 数据问题 | 有没有幸存者偏差、前视偏差、时间戳对齐问题（第 43、60 题） |
+
+## 7 第五步：实盘对照
+
+回测再好，最后都要在实盘中证明。做法：
+
+- **并行影子运行**：新版本以模拟盘或小资金和旧版本同时跑，数据、时间完全一样，记录配对差值；
+- **随机分配**：执行算法、下单逻辑的改进可以把订单随机分给新旧逻辑（像网站的 A/B 测试），随机化消除了时段、行情的混杂，统计上最干净（第 55 题）；
+- **事先定好样本量**：用 2.3 节的公式算需要多少天或多少笔订单，跑够再看，不要每天看、一显著就停（反复偷看会抬高误报率）；
+- **定好回退条件**：例如差值累计回撤超过若干标准差就切回旧版本。
+
+## 8 第六步：可复现、看全局
+
+- **可复现**：代码、数据版本、随机种子、成本模型放在一起，同事能一条命令重跑出所有表格；最好由没参与开发的人复核。
+- **对组合的影响**：新版本和组合里其他策略的相关性是否变了、组合的夏普和回撤怎么变；风险暴露（因子、行业、杠杆）有没有悄悄增加。
+- **上线计划**：逐步加资金、监控哪些指标、谁有权回退。
+
+## 9 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/improve.py")
+```
+
+```{python}
+print("需要的天数：配对", round(I.days_needed(0.5, 2.0)), "，不配对", round(I.days_needed(0.5, sqrt(2) * 10.0)))
+print("T = 100 时的检验力（配对, 不配对）:", I.power_paired_vs_unpaired(100, 0.5, 10.0, 2.0, 2000, 1))
+mx = I.max_of_noise(100, 250, 300, 2)
+print("100 个无效版本里最好的 t：平均", round(mx.mean(), 4), "，超过 1.96 的比例", round(float(np.mean(mx > 1.96)), 4))
+```
+
+## 10 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/improve.cpp")
+```
+
+```{python}
+for cmd in ["power 100 0.5 10 2 2000 1", "maxnoise 100 250 300 2"]:
+    print(f"$ echo '{cmd}' | ./improve")
+    print(cpprun.run(EXE, cmd + "\n"))
+```
+
+和 Python 的结果相同（Python 打印更多位小数）。
+
+## 11 考场上最简洁的写法
+
+这是开放题，按六步说，每步一句做法：
+
+> 我会先讲机制：为什么会更好、应该在哪些时段或品种上更好，并且在看结果之前写下评估标准。然后做配对比较：新旧版本在同样的数据和成本假设下跑，看每天收益差值的均值和 t 统计量，不是比两个夏普——两者高度相关，配对能把噪声降一个数量级；有自相关就用 Newey–West 或分块自助法。第三，交代我试了多少个版本，按多重检验提高门槛，或者用 deflated Sharpe。第四，在开发时没碰过的数据上复现，再看不同市场环境、参数邻域、成本加倍时是否稳健。第五，实盘小规模并行或随机分配订单做 A/B，事先算好需要多少天。最后，代码可复现、让别人复核，并说明对组合风险和相关性的影响、上线后的监控和回退条件。
+
+计算样本量和配对检验：
+
+```python
+import numpy as np
+from scipy.stats import ttest_rel
+d = new_pnl - old_pnl                         # 同一天对齐
+t = d.mean() / (d.std(ddof=1) / np.sqrt(len(d)))   # = ttest_rel(new_pnl, old_pnl).statistic
+T_needed = ((1.96 + 0.84) * d.std(ddof=1) / d.mean()) ** 2
+```
+
+## 12 追问
+
+- **为什么不直接比两个夏普？**两个夏普的差的标准误很大，而且忽略了两个版本高度相关；比夏普差要用 Jobson–Korkie / Memmel 的检验，它考虑了相关性，本质上和配对的思路一样。
+- **差值显著但很小，值得上线吗？**看经济意义：扣成本后每年多多少钱、占用多少容量和工程维护、增加了多少复杂度和风险。统计显著不等于值得做。
+- **留出期只有一段，被看过一次就“用掉”了吗？**是的。反复在留出期上调参，它就变成了开发期。可以用组合对称交叉验证（CSCV）估计回测过拟合的概率。
+- **同事说“可能只是这段时间的市场环境好”怎么办？**分环境看（第 6 节），以及用机制预测：如果改进在机制说它应该起作用的环境里更大，就是证据。
+- **实盘结果和回测差很多？**先查执行（滑点、成交率、延迟）、数据对齐和成本模型（第 43 题），再怀疑改进本身。
+- **改进是降低风险而不是提高收益呢？**同样的框架，换指标：看差值序列的波动、回撤、尾部损失，检验方法换成方差比较或分位数比较。
+
+## 13 面试时一分钟
+
+::: {.oneliner}
+我会按排除“假改进”的顺序来证明。第一，先讲机制：为什么会更好、应该在哪些时段或品种上更好，并在看结果之前写下评估指标、样本划分和成功标准。第二，做配对比较：新旧版本在同样的数据、同样的成本假设下跑，检验每天收益差值的均值，而不是分别比两个夏普。两个版本高度相关，配对能把噪声大幅降低：比如每天改进 0.5 bp、各自波动 10 bp，不配对要十几年才能显著，配对只要几个月；差值有自相关就用 Newey–West 或分块自助法。第三，交代我试了多少个版本：试 100 个没用的改法，挑出来的最好那个 t 平均就有 2.5，所以要提高门槛或者用 deflated Sharpe，并且看参数邻域是否平滑。第四，在开发时没碰过的留出期上复现，再看不同市场环境、成本加倍时是否还成立。第五，实盘小资金并行，或者把订单随机分给新旧逻辑做 A/B，事先算好样本量。最后，代码可复现、请没参与的人复核，说明对组合风险和相关性的影响、上线后的监控和回退条件。
+:::
+
+**English version:** “I'd structure it as ruling out the ways an improvement can be fake. First, explain the mechanism — why it should help and where it should help — and write down the metrics, sample split and success criteria before looking at results. Second, compare paired: run old and new on the same data with the same cost assumptions and test the mean of the daily PnL difference, rather than comparing two Sharpe ratios. Because the two versions are highly correlated, pairing removes most of the noise — a 0.5 bp per day improvement on 10 bp daily vol takes over a decade to show up unpaired but a few months paired — and if the difference is autocorrelated I'd use Newey–West or a block bootstrap. Third, disclose how many variants I tried: the best of 100 useless variants has an average t of about 2.5, so I'd raise the bar or use a deflated Sharpe, and check the parameter neighbourhood is smooth. Fourth, replicate on a hold-out period I never touched, across regimes, and with doubled costs. Fifth, run it live in parallel at small size, or randomly route orders between old and new logic as an A/B test, with the sample size fixed in advance. Finally, make it reproducible, have someone uninvolved review it, and show the effect on portfolio risk and correlations, plus the monitoring and rollback plan.”
+
+## 参考资料
+
+- D. Bailey and M. López de Prado (2014), *The Deflated Sharpe Ratio: Correcting for Selection Bias, Backtest Overfitting, and Non-Normality*, Journal of Portfolio Management 40(5)（挑出来的最好夏普要和“M 次无效尝试的最大值”比较）. <https://doi.org/10.3905/jpm.2014.40.5.094>
+- D. Bailey, J. Borwein, M. López de Prado, Q. Zhu (2017), *The Probability of Backtest Overfitting*, Journal of Computational Finance 20(4)（用组合对称交叉验证估计回测过拟合的概率）. <https://doi.org/10.21314/JCF.2016.322>
+- H. White (2000), *A Reality Check for Data Snooping*, Econometrica 68(5)（在很多候选规则里挑最好的时，怎么检验它是否真的优于基准）. <https://doi.org/10.1111/1468-0262.00152>
+- C. Harvey and Y. Liu (2015), *Backtesting*, Journal of Portfolio Management 42(1)（按试验次数对回测夏普打折）. <https://doi.org/10.3905/jpm.2015.42.1.013>
+- Wikipedia, *Paired difference test*（配对检验为什么比独立样本检验更有力）. <https://en.wikipedia.org/wiki/Paired_difference_test>
+- 相关的题：第 15 题（参数改动后的回测）、第 25 题（验证日频信号要多少数据）、第 43 题（回测好、实盘不赚钱）、第 55 题（A/B 测试）、第 57 题（p 值）。

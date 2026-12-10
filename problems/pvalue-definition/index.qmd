@@ -1,0 +1,273 @@
+---
+title: "什么是 p 值"
+subtitle: '$p = P(\text{看到和实际一样极端或更极端的数据}\mid H_0\ \text{成立})$：假设“没有效应”，算这样的结果有多罕见。它不是“$H_0$ 为真的概率”，也不是效应大小。$H_0$ 成立时 $p$ 值服从 $[0, 1]$ 上的均匀分布，所以 $p < 0.05$ 的误报率恰好 5%；试 20 次总有一次“显著”，显著结果里假的占多少还取决于先验和检验力。'
+categories: [Headlands, 第一轮]
+---
+
+```{python}
+#| include: false
+import sys
+from math import sqrt
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import pvalue as P
+
+EXE = cpprun.compile_cpp("code/pvalue.cpp")
+P0 = P.simulate(0.0, 25, 20000, 1)
+P1 = P.simulate(0.5, 25, 20000, 2)
+```
+
+## 0 题目
+
+> What is a p-value?
+
+中文：什么是 p 值？
+
+这一问没有出现在之前那段 GPT 对话里（那段对话只有 on-site 的 1–6 题），接着放在 Headlands · 第一轮。相关的题：第 26 题（p 值相同、样本量不同）、第 55 题（A/B 测试）、第 56 题（胜率置信区间）。
+
+**答案：**
+
+- **定义**：先假设“没有效应”（原假设 $H_0$），在这个假设下，看到**和实际观测一样极端或更极端**的数据的概率，就是 p 值。
+- **用法**：p 值很小，说明“如果真的没有效应，这样的数据很罕见”，于是我们怀疑 $H_0$。事先定一个门槛 $\alpha$（常用 0.05），$p < \alpha$ 就拒绝 $H_0$。这样做，在 $H_0$ 成立时错误拒绝的概率恰好是 $\alpha$。
+- **它不是什么**：不是“$H_0$ 为真的概率”，不是“结果是运气的概率”，不是效应大小，也不说明效应重不重要。
+- **例子**：怀疑硬币不公平，抛 10 次得 9 次正面。如果硬币公平，至少这么偏（9 次或以上正面、或 1 次或以下）的概率是 $22/1024\approx2.1\%$，这就是双侧 p 值。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：p 值回答的是“如果什么都没有，我看到这么极端的结果有多稀奇”，不是“什么都没有的可能性有多大”
+
+**先想一个生活里的场景。** 法庭审案的原则是“无罪推定”：先假设被告无罪，再看证据。检察官的论证是：“如果他真的无罪，出现这么多对他不利的证据的可能性极小。”证据越“不可能在无罪时出现”，就越有理由怀疑无罪的假设。
+
+p 值就是这句话里的“可能性”：**先假设没有效应，再算看到这样（或更极端）的数据的概率。**
+
+**用抛硬币手算一遍。** 你怀疑一枚硬币偏向正面，抛了 10 次，9 次正面。
+
+1. 原假设：硬币是公平的，正面概率 1/2。
+2. 在这个假设下，10 次里恰好 $k$ 次正面的概率是 $\binom{10}{k}/2^{10}$。
+3. “和 9 次一样极端或更极端”：9 次、10 次正面，以及另一个方向同样极端的 1 次、0 次正面。
+
+$$p = \frac{\binom{10}{9} + \binom{10}{10} + \binom{10}{1} + \binom{10}{0}}{1024} = \frac{10 + 1 + 10 + 1}{1024} = \frac{22}{1024}\approx2.1\%.$$
+
+如果硬币是公平的，大约 50 次实验里才会出现 1 次这么偏的结果。按 5% 的门槛，我们拒绝“硬币公平”。
+
+**为什么不能说“硬币公平的概率是 2.1%”？** p 值是在“假设硬币公平”的前提下算的，它不可能告诉你这个前提本身有多大可能。打个比方：“如果是晴天，看到满街雨伞的概率很小”，并不等于“今天是晴天的概率很小”——这还取决于你住在一个多常下雨的城市。要回答“硬币公平的概率”，需要先知道“拿到一枚不公平硬币”本来有多常见（先验），那是贝叶斯的问题。
+
+**一个漂亮的事实：没有效应时，p 值是均匀分布的。** 如果 $H_0$ 真的成立，反复做实验，得到的 p 值在 0 到 1 之间均匀地散开：落在 0 到 0.05 之间的恰好 5%。这正是“用 0.05 当门槛、误报率就是 5%”的原因（下图左）。有效应时，p 值会挤向 0（下图右）。
+
+**要小心的地方。**
+
+- **试很多次**：每次都有 5% 的机会误报，试 20 个毫无用处的信号，至少一个“显著”的概率是 $1 - 0.95^{20}\approx64\%$。
+- **p 值小不等于效应大**：样本很大时，微不足道的效应也能 $p < 0.001$（第 26 题）。
+- **显著的结果里有多少是真的**：如果你检验的想法里只有 10% 是真的、检验力 80%，那么 $p < 0.05$ 的结果里有 36% 是假的。
+
+**记住这一句：** p 值 = 假设“没有效应”时，看到至少这么极端的数据的概率；它不是“没有效应的概率”。
+:::
+
+```{python}
+#| fig-cap: "模拟 20000 次实验（每次 25 个观测，检验均值是否为 0）。左：真的没有效应时，p 值在 0 到 1 之间均匀分布，每个宽 0.05 的区间约 1000 次，p < 0.05 约 5%。右：真实均值 0.5 个标准差时，p 值挤向 0，约 71% 小于 0.05（这就是检验力）。"
+fig, axs = plt.subplots(1, 2, figsize=(7.8, 3.0), layout="constrained")
+for ax, p, title, c in [(axs[0], P0, "没有效应：p 值均匀", ps.BLUE), (axs[1], P1, "真实效应 0.5σ：p 值挤向 0", ps.ORANGE)]:
+    ax.hist(p, bins=20, range=(0, 1), color=c)
+    ax.axvline(0.05, color=ps.AQUA, lw=1.4, ls="--")
+    ax.set_title(f"{title}（p < 0.05：{np.mean(p < 0.05):.1%}）", fontsize=10)
+    ax.set_xlabel("p 值"); ax.set_ylabel("次数")
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 假设检验的零件
+
+| 零件 | 是什么 | 硬币例子 |
+|:---|:---|:---|
+| 原假设 $H_0$ | 默认的、“没有效应”的说法 | 硬币公平，$p = 1/2$ |
+| 备择假设 $H_1$ | 想找证据支持的说法 | 硬币不公平（双侧）或偏向正面（单侧） |
+| 检验统计量 | 把数据浓缩成一个数，越极端越不像 $H_0$ | 正面次数 9 |
+| 零分布 | $H_0$ 成立时检验统计量的分布 | Binomial(10, 1/2) |
+| p 值 | 零分布下，至少这么极端的概率 | 22/1024 |
+| 显著性水平 $\alpha$ | 事先定的门槛 | 0.05 |
+
+### 2.2 单侧和双侧
+
+“至少这么极端”要说清楚往哪个方向。只关心“偏向正面”用单侧：$P(X\ge9) = 11/1024\approx1.1\%$。“不公平”两个方向都算，用双侧，约是单侧的两倍。方向必须在看数据之前定好。
+
+### 2.3 正态近似和 $z$
+
+很多检验统计量在样本大时近似正态。把它标准化成 $z$（“离原假设下的期望有几个标准差”），双侧 p 值就是 $2(1 - \Phi(|z|))$，$\Phi$ 是标准正态的分布函数。几个要记住的对应：
+
+```{python}
+#| output: asis
+nb.table(["z 或 t 的绝对值（样本大时）", "1.645", "1.96", "2.0", "2.576", "3.0", "4.0"],
+         [["双侧 p 值"] + [f"{P.z_pvalue(z):.4g}" for z in (1.645, 1.96, 2.0, 2.576, 3.0, 4.0)]], ["l"] + ["r"] * 6)
+```
+
+### 2.4 本页的模拟
+
+每次实验抽 25 个服从 $N(\mu, 1)$ 的数，检验“$\mu = 0$”：$z = \bar x\sqrt{25}$。重复 20000 次，看 p 值的分布。随机数用 splitmix64 + Box–Muller，Python 和 C++ 逐位相同。
+
+## 3 一步一步：抛 10 次硬币
+
+```{python}
+#| output: asis
+pm = P.binom_pmf(10)
+rows = [[k, f"{pm[k] * 1024:.0f}/1024", f"{pm[k]:.4f}", "✓" if pm[k] <= pm[9] + 1e-15 else ""] for k in range(11)]
+nb.table(["正面次数 k", "概率（分数）", "概率", "和 9 一样或更不可能"], rows, ["c", "r", "r", "c"])
+print(f"双侧 p 值 = 打勾的几行相加 = {P.binom_pvalue(9, 10):.4f}；单侧（偏向正面）= P(X ≥ 9) = {P.binom_pvalue(9, 10, side='greater'):.4f}。\n")
+```
+
+如果只抛了 10 次、得到 7 次正面呢？
+
+```{python}
+#| output: asis
+nb.table(["正面次数", "双侧 p 值", "5% 下拒绝？"], [[k, f"{P.binom_pvalue(k, 10):.4f}", "是" if P.binom_pvalue(k, 10) < 0.05 else "否"] for k in (6, 7, 8, 9, 10)], ["c", "r", "c"])
+```
+
+7 次正面的 p 值是 0.34：公平硬币也经常抛出这样的结果，完全不能说明问题。10 次实在太少，至少要 9 次正面（或 1 次以下）才“显著”。
+
+## 4 为什么原假设下 p 值是均匀分布
+
+设检验统计量 $T$ 在 $H_0$ 下的分布函数是 $F$（连续），右侧检验的 p 值是 $p = 1 - F(T)$。对任何 $0\le u\le1$：
+
+$$P(p\le u) = P\big(1 - F(T)\le u\big) = P\big(T\ge F^{-1}(1 - u)\big) = 1 - F\big(F^{-1}(1 - u)\big) = u.$$
+
+这正是 $[0, 1]$ 上均匀分布的分布函数。$\blacksquare$
+
+推论：$P(p < 0.05\mid H_0) = 0.05$，用 0.05 当门槛，误报率就是 5%。离散的检验（比如抛硬币）p 值只能取有限个值，$P(p\le u)\le u$，偏保守。
+
+```{python}
+#| output: asis
+nb.table(["p 值区间"] + [f"[{i / 10:.1f}, {(i + 1) / 10:.1f})" for i in range(10)],
+         [["无效应时的次数"] + P.histogram(P0), ["效应 0.5σ 时的次数"] + P.histogram(P1)], ["l"] + ["r"] * 10)
+```
+
+## 5 最常见的误解
+
+| 说法 | 对吗 | 为什么 |
+|:---|:---:|:---|
+| p = 0.03 意味着 $H_0$ 为真的概率是 3% | ✗ | p 值是在假设 $H_0$ 为真的前提下算的 |
+| p = 0.03 意味着结果是运气的概率是 3% | ✗ | 同上 |
+| p 值越小，效应越大 | ✗ | 样本大时很小的效应也能很显著（第 26 题） |
+| p > 0.05 说明没有效应 | ✗ | 可能只是样本太小、检验力不够 |
+| p < 0.05 的结果 95% 是真的 | ✗ | 取决于先验和检验力，见下表 |
+| 看了数据再决定用单侧还是双侧 | ✗ | 等于把误报率翻倍 |
+| 原假设成立时，$p < 0.05$ 的概率是 5% | ✓ | p 值在原假设下均匀分布 |
+
+**显著的结果里有多少是假的？**假设你检验的想法里有一定比例是真的，真的那些以检验力被检测出来，假的以 5% 被误报：
+
+```{python}
+#| output: asis
+rows = []
+for prior in (0.5, 0.2, 0.1, 0.01):
+    rows.append([f"{prior:.0%}"] + [f"{P.false_discovery(prior, pw):.0%}" for pw in (0.8, 0.5, 0.2)])
+nb.table(["想法里真的比例", "检验力 80%", "检验力 50%", "检验力 20%"], rows)
+```
+
+```{python}
+#| fig-cap: "显著结果（p < 0.05）里假的比例，横轴是你检验的想法里真的比例（对数坐标），三条线对应不同检验力。真的想法越稀有、检验力越低，显著结果里假的越多；先验 10%、检验力 80% 时是 36%（圆点）。"
+fig, ax = plt.subplots(figsize=(6.4, 3.0), layout="constrained")
+pri = np.logspace(-2.3, np.log10(0.9), 200)
+for pw, c in [(0.8, ps.BLUE), (0.5, ps.ORANGE), (0.2, ps.AQUA)]:
+    ax.plot(pri, [P.false_discovery(x, pw) for x in pri], color=c, lw=2, label=f"检验力 {pw:.0%}")
+ax.plot([0.1], [P.false_discovery(0.1, 0.8)], "o", color=ps.BLUE, ms=8, mec=ps.BG, mew=2)
+ax.annotate("先验 10%，检验力 80%：36%", (0.1, 0.36), (0.16, 0.55), fontsize=9, color=ps.TEXT, arrowprops=dict(arrowstyle="->", color=ps.MUTED))
+ax.set_xscale("log"); ax.set_ylim(0, 1.02)
+ax.set_xticks([0.01, 0.03, 0.1, 0.3, 0.9]); ax.set_xticklabels(["1%", "3%", "10%", "30%", "90%"]); ax.minorticks_off()
+ax.legend(loc="lower left", frameon=False, fontsize=9)
+ax.set_xlabel("检验的想法里真的比例（先验）"); ax.set_ylabel("显著结果里假的比例")
+plt.show()
+```
+
+量化研究里，大多数想法是没用的（先验很低），检验力又常常不高，所以“回测 $t > 2$”的信号里假的往往占多数。这就是有人主张因子要 $t > 3$ 才算数的原因。
+
+**试很多次的代价：**
+
+```{python}
+#| output: asis
+rows = []
+for m, seed in [(1, 4), (5, 5), (20, 3), (100, 6)]:
+    rows.append([m, f"{1 - 0.95 ** m:.1%}", f"{P.hacking(m, 25, 4000, seed):.1%}"])
+nb.table(["试的无用信号个数", "至少一个 p < 0.05（公式 1 − 0.95ᵐ）", "模拟"], rows)
+```
+
+补救：Bonferroni（门槛改成 $0.05/m$）、控制错误发现率（Benjamini–Hochberg）、留一段从没碰过的数据做最终检验。
+
+## 6 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/pvalue.py")
+```
+
+```{python}
+print("抛 10 次 9 次正面：双侧", P.binom_pvalue(9, 10), "单侧", P.binom_pvalue(9, 10, side="greater"))
+print("无效应时 p<0.05 的比例:", np.mean(P0 < 0.05), " 效应 0.5σ 时:", np.mean(P1 < 0.05), " 理论检验力:", round(P.power(0.5, 25), 4))
+```
+
+## 7 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/pvalue.cpp")
+```
+
+```{python}
+for cmd in ["coin 10 9", "sim 0 25 20000 1", "sim 0.5 25 20000 2", "hack 20 25 5000 3"]:
+    print(f"$ echo '{cmd}' | ./pvalue")
+    print(cpprun.run(EXE, cmd + "\n"))
+```
+
+`sim` 输出的 10 个区间计数和 Python 版第 4 节的表逐个相同。
+
+## 8 考场上最简洁的写法
+
+口头回答（30 秒版）：
+
+> p 值是在原假设成立、也就是“没有效应”的前提下，看到和实际观测一样极端或更极端的数据的概率。它衡量的是数据和原假设有多不相容：p 值很小，说明如果真没有效应，这样的数据很罕见，所以我们倾向拒绝原假设；事先定的门槛 α 就是原假设成立时的误报率，因为原假设下 p 值是均匀分布的。它不是原假设为真的概率，也不衡量效应大小。比如抛 10 次硬币 9 次正面，双侧 p 值是 22/1024 ≈ 2%。用的时候要注意多重检验、效应大小和检验力。
+
+代码：
+
+```python
+from math import comb, erfc, sqrt
+p_coin = sum(comb(10, k) for k in (0, 1, 9, 10)) / 2 ** 10   # 0.0215
+z = 2.3
+p_z = erfc(abs(z) / sqrt(2))                                  # 双侧 p = 2(1 − Φ(|z|))
+# scipy：from scipy.stats import binomtest, norm
+#        binomtest(9, 10).pvalue；2 * norm.sf(abs(z))
+```
+
+C++：
+
+```cpp
+double p_two_sided(double z) { return std::erfc(std::fabs(z) / std::sqrt(2.0)); }
+```
+
+## 9 追问
+
+- **p 值和置信区间的关系？**双侧 5% 检验拒绝“参数 = $\theta_0$” ⇔ 95% 置信区间不包含 $\theta_0$（同一个标准误时）。置信区间多给了效应大小的信息，通常更有用。
+- **p 值和 $t$ 统计量？**$t$ 越大 p 越小，是同一信息的两种写法。样本大时 $|t| = 2$ 对应 $p\approx0.046$。
+- **为什么是 0.05？**历史约定（Fisher），没有任何特殊性。物理学发现新粒子用 $5\sigma$（$p\approx3\times10^{-7}$）；因子研究有人主张 $t > 3$。
+- **p 值的分布在有效应时长什么样？**挤向 0，挤得越厉害检验力越高；$P(p < 0.05)$ 就是检验力。
+- **怎么用贝叶斯的方式回答“效应存在的概率”？**需要先验：后验比 = 先验比 × 贝叶斯因子。p 值本身算不出来。
+- **在回测里 p 值有什么特别的问题？**收益序列自相关和重叠（标准误要用 Newey–West，第 45 题）、试了很多版本（多重检验）、非平稳（过去显著不代表未来）。
+
+## 10 面试时一分钟
+
+::: {.oneliner}
+p 值是在原假设成立的前提下，得到和实际观测一样极端、或者更极端的数据的概率。所以它衡量的是数据和“没有效应”这个假设有多不相容：比如我怀疑硬币偏，抛 10 次得到 9 次正面，如果硬币公平，至少这么偏的概率是 22/1024，约 2%，这就是双侧 p 值，按 5% 的门槛我会拒绝硬币公平。用 5% 当门槛之所以误报率就是 5%，是因为原假设成立时 p 值服从 0 到 1 的均匀分布。需要强调它不是什么：它不是原假设为真的概率，不是“结果是运气”的概率，也不代表效应大小，大样本里很小的效应也能非常显著。实际使用时还要注意三件事：试了很多次就要做多重检验修正，比如试 20 个无用的信号，至少一个显著的概率是 64%；要同时看效应大小和置信区间；显著结果里有多少是真的，还取决于先验和检验力，如果想法里只有一成是真的、检验力 80%，显著结果里仍有约三分之一是假的。
+:::
+
+**English version:** “A p-value is the probability, assuming the null hypothesis is true, of getting data at least as extreme as what we actually observed. So it measures how incompatible the data are with 'no effect'. For example, if I flip a coin 10 times and get 9 heads, the probability under a fair coin of something at least that lopsided is 22 over 1024, about 2%, so I'd reject fairness at the 5% level. Using 5% as the cutoff gives a 5% false-positive rate because under the null the p-value is uniformly distributed on zero to one. It is not the probability that the null is true, not the probability that the result is luck, and not the size of the effect — with a huge sample a tiny effect can be extremely significant. In practice I'd watch three things: correct for multiple testing — try 20 useless signals and the chance at least one is significant is 64%; report effect sizes and confidence intervals; and remember that the share of significant results that are real depends on the prior and on power — if only one idea in ten is real and power is 80%, about a third of significant findings are still false.”
+
+## 参考资料
+
+- R. Wasserstein and N. Lazar (2016), *The ASA Statement on p-Values: Context, Process, and Purpose*, The American Statistician 70(2)（美国统计协会的六条原则：p 值不衡量假设为真的概率、不衡量效应大小，不应只凭 p 值是否越过门槛下结论）. <https://doi.org/10.1080/00031305.2016.1154108>
+- Wikipedia, *p-value*（定义、单侧与双侧、原假设下的均匀分布）. <https://en.wikipedia.org/wiki/P-value>
+- Wikipedia, *Misuse of p-values*（常见误解的整理）. <https://en.wikipedia.org/wiki/Misuse_of_p-values>
+- J. Ioannidis (2005), *Why Most Published Research Findings Are False*, PLoS Medicine 2(8)（显著结果为真的比例取决于先验、检验力和偏差）. <https://doi.org/10.1371/journal.pmed.0020124>
+- C. Harvey, Y. Liu, H. Zhu (2016), *… and the Cross-Section of Expected Returns*, Review of Financial Studies 29(1)（因子研究里试过的因子太多，新因子的 $t$ 值门槛应提高到约 3）. <https://doi.org/10.1093/rfs/hhv059>
+- SciPy 文档 *scipy.stats.binomtest*. <https://docs.scipy.org/doc/scipy/reference/generated/scipy.stats.binomtest.html>

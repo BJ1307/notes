@@ -1,0 +1,340 @@
+---
+title: "OLS：两句话说清楚，以及损失函数"
+subtitle: '$\hat\beta=\arg\min_\beta \|y-X\beta\|^2=(X^\top X)^{-1}X^\top y$：在所有直线（超平面）里，挑竖直方向误差平方和最小的那一条。一元时斜率 $=\operatorname{cov}(x,y)/\operatorname{var}(x)$；几何上是把 $y$ 投影到 $X$ 的列空间，残差和每个自变量都正交。'
+categories: [Headlands, 第一轮]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import ols as O
+
+EXE = cpprun.compile_cpp("code/ols.cpp")
+A4, B4 = O.fit_simple(O.X4, O.Y4)
+X2 = np.column_stack([np.ones(4), O.X4])
+
+
+def cpp_input(X, y, lr, steps):
+    head = f"{X.shape[0]} {X.shape[1]} {lr} {steps}\n"
+    return head + "".join(" ".join(repr(float(v)) for v in row) + f" {float(t)!r}\n" for row, t in zip(X, y))
+```
+
+## 0 题目
+
+> Explain OLS in two sentences. What is the OLS loss function?
+
+中文：用两句话介绍 OLS 是什么；OLS 的损失函数是什么？
+
+这两问没有出现在之前那段 GPT 对话里（那段对话只有 on-site 的 1–6 题），合并成一页，接着放在 Headlands · 第一轮。OLS 成立需要哪些假设见第 54 题；加正则化见第 59 题。
+
+**答案：**
+
+- **两句话**：OLS（ordinary least squares，普通最小二乘）用一个线性模型 $y\approx X\beta$ 去拟合数据，选系数 $\beta$ 让所有观测的残差（真实值减拟合值）的平方和最小。它的解是 $\hat\beta = (X^\top X)^{-1}X^\top y$，几何上就是把 $y$ 投影到自变量张成的空间上，在经典假设下它是最好的线性无偏估计。
+- **损失函数**：
+$$L(\beta) = \sum_{i=1}^{n}\big(y_i - x_i^\top\beta\big)^2 = \|y - X\beta\|^2 .$$
+常见的写法还有除以 $n$（均方误差）或除以 $2n$（求导好看），最小值点都一样。它是 $\beta$ 的二次函数，海森矩阵 $2X^\top X$ 半正定，所以是凸的、没有局部陷阱；$X$ 列满秩时最小值点唯一。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：在一堆点里画一条线，让每个点到线的竖直距离“平方以后加起来”最小
+
+**先想一个生活里的场景。** 你记录了 4 天的学习时间和第二天小测的分数，想用一条直线概括“多学一小时，分数大概多几分”。点不可能正好在一条线上，任何一条线都会和某些点有差距。问题是：哪条线“最好”？
+
+OLS 的回答是：把每个点到线的**竖直距离**（残差）平方，加起来，谁加起来最小谁最好。把每个残差想成一个正方形的边长，平方就是正方形的面积——OLS 在找让所有正方形面积之和最小的那条线（下图左）。
+
+**用 4 个点手算一遍。** 点是 $(1,1),(2,3),(3,2),(4,5)$。
+
+1. 先求平均：$\bar x = 2.5$，$\bar y = 2.75$。
+2. 每个点减去平均：$x$ 方向 $-1.5,-0.5,0.5,1.5$；$y$ 方向 $-1.75,0.25,-0.75,2.25$。
+3. 对应相乘再相加：$2.625 - 0.125 - 0.375 + 3.375 = 5.5$；$x$ 方向自己平方再相加：$2.25+0.25+0.25+2.25 = 5$。
+4. 斜率 $b = 5.5/5 = 1.1$，截距 $a = \bar y - b\bar x = 2.75 - 2.75 = 0$。
+
+最好的线是 $\hat y = 1.1x$。残差是 $-0.1, 0.8, -1.3, 0.6$，平方和 $2.7$。你随便换一条线，比如 $\hat y = x$，平方和是 $0+1+1+1=3$，更大。
+
+**为什么用平方，而不是直接把距离加起来？**
+
+- 残差有正有负，直接加会互相抵消，所以要么取绝对值、要么平方。
+- 平方处处可导，求导令它等于 0 就得到一个**公式**，算起来又快又精确；绝对值在 0 处有尖角，只能迭代求解。
+- 平方让大的偏差受到更重的惩罚：偏 2 的代价是偏 1 的 4 倍。
+- 只拟合一个常数时，平方损失的最优解是**平均数**，绝对值损失的最优解是**中位数**。所以 OLS 估计的是“给定 $x$ 时 $y$ 的平均”。
+
+**这和题目有什么关系？** 量化里到处是 OLS：股票对指数的 beta 就是 OLS 斜率，信号对未来收益的预测就是 OLS 回归，对冲比例、因子暴露都是。面试官问“两句话说清楚”，是想听你同时说出**拟合准则**（平方和最小）和**解的样子**（正规方程、投影）。
+
+**要小心的地方。** 平方会放大异常值的影响：一个离谱的点就能把线拽歪（第 6 节）。最小二乘只是一个拟合准则，“系数是否无偏、标准误对不对”要靠假设（第 54 题）。
+
+**记住这一句：** OLS = 选系数让残差平方和最小；解是 $(X^\top X)^{-1}X^\top y$，残差和每个自变量都正交。
+:::
+
+```{python}
+#| fig-cap: "左：4 个点和 OLS 直线 ŷ = 1.1x，每个残差画成一个正方形，OLS 让这些正方形的总面积（2.7）最小。右：损失函数 L(a, b) 的等高线是一个碗，最低点就是 (a, b) = (0, 1.1)；橙色是梯度下降从 (2, 0) 出发一步步滑到碗底的路径。"
+fig, axs = plt.subplots(1, 2, figsize=(8.0, 3.5), layout="constrained")
+ax = axs[0]
+xs = np.linspace(0.3, 4.7, 2)
+ax.plot(xs, A4 + B4 * xs, color=ps.BLUE, lw=2)
+for x, y in zip(O.X4, O.Y4):
+    r = y - (A4 + B4 * x)
+    lo = min(y, y - r)
+    ax.add_patch(plt.Rectangle((x, lo), abs(r), abs(r), color=ps.ORANGE, alpha=0.35, lw=0))
+    ax.plot([x, x], [y, y - r], color=ps.ORANGE, lw=1.6)
+ax.plot(O.X4, O.Y4, "o", color=ps.TEXT, ms=7, zorder=5)
+ax.text(0.5, 4.9, "ŷ = 1.1x\n正方形面积之和 = 2.7", fontsize=9, color=ps.TEXT, va="top")
+ax.set_xlim(0, 5.6); ax.set_ylim(0, 5.6); ax.set_aspect("equal")
+ax.set_xlabel("x（学习小时）"); ax.set_ylabel("y（分数）"); ax.set_title("残差平方 = 正方形面积", fontsize=10)
+ax = axs[1]
+aa, bb = np.meshgrid(np.linspace(-2.5, 2.5, 200), np.linspace(-0.2, 2.4, 200))
+L = sum((y - aa - bb * x) ** 2 for x, y in zip(O.X4, O.Y4))
+ax.contour(aa, bb, L, levels=[3, 4, 6, 10, 18, 30, 50], colors=[plt.get_cmap("seq_blue_dark")(t) for t in np.linspace(0.95, 0.35, 7)], linewidths=1.2)
+path = O.gradient_descent(X2, O.Y4, 0.05, 400, beta0=[2.0, 0.0])
+ax.plot(path[:, 0], path[:, 1], color=ps.ORANGE, lw=1.6)
+ax.plot(path[::15, 0], path[::15, 1], "o", color=ps.ORANGE, ms=3)
+ax.plot([A4], [B4], "*", color=ps.TEXT, ms=12)
+ax.annotate("最低点 (0, 1.1)", (A4, B4), (-2.3, 2.15), fontsize=9, color=ps.TEXT, bbox=dict(fc=ps.BG, ec="none", pad=1.5), arrowprops=dict(arrowstyle="->", color=ps.MUTED))
+ax.set_xlabel("截距 a"); ax.set_ylabel("斜率 b"); ax.set_title("损失 L(a, b) 是一个碗", fontsize=10)
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 把数据写成矩阵
+
+$n$ 个观测、$p$ 个系数（含截距）：
+
+$$y = \begin{pmatrix} y_1\\ \vdots\\ y_n\end{pmatrix},\quad X = \begin{pmatrix} 1 & x_{11} & \cdots\\ \vdots & \vdots & \\ 1 & x_{n1} & \cdots\end{pmatrix},\quad \beta = \begin{pmatrix}\beta_0\\ \beta_1\\ \vdots\end{pmatrix}.$$
+
+$X$ 的第一列全是 1，对应截距。第 $i$ 个观测的拟合值是 $x_i^\top\beta$（第 $i$ 行乘以 $\beta$），所有拟合值一起写成 $X\beta$，残差向量 $e = y - X\beta$。
+
+### 2.2 平方和就是长度的平方
+
+向量 $v$ 的长度平方 $\|v\|^2 = v^\top v = \sum v_i^2$。所以残差平方和 $= \|y - X\beta\|^2$：**OLS 是在找离 $y$ 最近的 $X\beta$**。
+
+### 2.3 求最小值：导数等于 0
+
+一元二次函数 $f(t) = at^2 + bt + c$（$a>0$）在 $t = -b/(2a)$ 处最小，因为那里导数 $2at + b = 0$。多元时把“导数”换成**梯度**（对每个分量的偏导排成的向量），令梯度为 0。两个要用的矩阵求导公式：
+
+$$\nabla_\beta\,(c^\top\beta) = c,\qquad \nabla_\beta\,(\beta^\top A\beta) = 2A\beta\quad(A\ \text{对称}).$$
+
+### 2.4 凸函数
+
+二阶导（多元时是海森矩阵）处处非负（半正定）的函数是**凸**的：形状像碗，梯度为 0 的点一定是全局最小，没有“假的谷底”。
+
+### 2.5 本页的数据
+
+手算用 4 个点 $(1,1),(2,3),(3,2),(4,5)$；比较各种算法时，用 splitmix64 生成 200 个观测、两个特征：$y = 1 + 2x_1 - 0.5x_2 + \varepsilon$，$\varepsilon\sim N(0,1)$。
+
+## 3 一步一步：4 个点
+
+```{python}
+#| output: asis
+dx, dy = O.X4 - O.X4.mean(), O.Y4 - O.Y4.mean()
+rows = [[f"{x:g}", f"{y:g}", f"{a:+.2f}", f"{b:+.2f}", f"{a * b:+.3f}", f"{a * a:.2f}"] for x, y, a, b in zip(O.X4, O.Y4, dx, dy)]
+rows.append(["平均 2.5", "平均 2.75", "", "", f"和 {np.sum(dx * dy):.3f}", f"和 {np.sum(dx * dx):.2f}"])
+nb.table(["x", "y", "x − x̄", "y − ȳ", "乘积", "(x − x̄)²"], rows, ["r"] * 6)
+print(f"\n斜率 b = {np.sum(dx * dy):.1f} / {np.sum(dx * dx):.0f} = {B4:.1f}，截距 a = 2.75 − 1.1 × 2.5 = {A4:.1f}。\n")
+```
+
+拟合值和残差：
+
+```{python}
+#| output: asis
+yh = A4 + B4 * O.X4
+e = O.Y4 - yh
+rows = [[f"{x:g}", f"{y:g}", f"{h:.1f}", f"{r:+.1f}", f"{r * r:.2f}", f"{r * x:+.1f}"] for x, y, h, r in zip(O.X4, O.Y4, yh, e)]
+rows.append(["", "", "", f"和 {e.sum():+.1f}", f"和 {np.sum(e * e):.2f}", f"和 {np.sum(e * O.X4):+.1f}"])
+nb.table(["x", "y", "拟合 ŷ", "残差 e", "e²", "e·x"], rows, ["r"] * 6)
+```
+
+两个“和为 0”不是巧合：残差之和为 0、残差乘 $x$ 之和为 0，正是下一节推出的**正规方程**。换几条别的线，平方和都更大：
+
+```{python}
+#| output: asis
+lines = [(0.0, 1.1), (0.0, 1.0), (0.0, 1.2), (0.5, 1.0), (-0.5, 1.2), (1.0, 0.8), (2.75, 0.0)]
+rows = [[f"ŷ = {a:g} + {b:g}x", f"{O.sse(np.array([a, b]), X2, O.Y4):.2f}", "← OLS" if (a, b) == (0.0, 1.1) else ("只用平均数" if b == 0 else "")] for a, b in lines]
+nb.table(["直线", "残差平方和", ""], rows, ["l", "r", "l"])
+```
+
+## 4 推导
+
+### 4.1 一元：对 $a$、$b$ 求偏导
+
+$L(a,b) = \sum_i (y_i - a - bx_i)^2$。
+
+$$\frac{\partial L}{\partial a} = -2\sum_i (y_i - a - bx_i) = 0 \ \Rightarrow\ \sum_i e_i = 0 \ \Rightarrow\ a = \bar y - b\bar x .$$
+
+$$\frac{\partial L}{\partial b} = -2\sum_i x_i(y_i - a - bx_i) = 0 \ \Rightarrow\ \sum_i x_i e_i = 0 .$$
+
+把 $a = \bar y - b\bar x$ 代入第二式：$\sum_i x_i\big((y_i - \bar y) - b(x_i - \bar x)\big) = 0$。因为 $\sum_i \bar x(y_i - \bar y) = 0$、$\sum_i \bar x(x_i - \bar x) = 0$，可以把 $x_i$ 换成 $x_i - \bar x$：
+
+$$b = \frac{\sum_i (x_i - \bar x)(y_i - \bar y)}{\sum_i (x_i - \bar x)^2} = \frac{\operatorname{cov}(x,y)}{\operatorname{var}(x)} = r_{xy}\,\frac{s_y}{s_x}.$$
+
+### 4.2 多元：矩阵求导
+
+$$L(\beta) = (y - X\beta)^\top(y - X\beta) = y^\top y - 2\beta^\top X^\top y + \beta^\top X^\top X\beta .$$
+
+用 2.3 节的两个公式：
+
+$$\nabla L = -2X^\top y + 2X^\top X\beta = -2X^\top(y - X\beta) = 0 \ \Rightarrow\ X^\top X\,\hat\beta = X^\top y .$$
+
+这就是**正规方程**。$X$ 列满秩（没有一列是其他列的线性组合）时 $X^\top X$ 可逆，$\hat\beta = (X^\top X)^{-1}X^\top y$。
+
+**为什么是最小而不是最大：**海森矩阵 $\nabla^2 L = 2X^\top X$，对任何向量 $v$，$v^\top X^\top X v = \|Xv\|^2\ge0$，半正定，所以 $L$ 是凸的，驻点就是全局最小。列满秩时 $\|Xv\|^2 > 0$（$v\ne0$），严格凸，最小值点唯一。更直接的证明：对任何 $\beta$，
+
+$$\|y - X\beta\|^2 = \|y - X\hat\beta\|^2 + \|X(\hat\beta - \beta)\|^2 \ \ge\ \|y - X\hat\beta\|^2,$$
+
+交叉项 $2(\hat\beta - \beta)^\top X^\top(y - X\hat\beta) = 0$ 正是因为正规方程。$\blacksquare$
+
+### 4.3 几何：投影
+
+正规方程 $X^\top(y - X\hat\beta) = 0$ 说的是：残差向量和 $X$ 的每一列都**垂直**。所以 $\hat y = X\hat\beta$ 是 $y$ 在 $X$ 列空间上的垂足（正交投影），$\hat y = Hy$，$H = X(X^\top X)^{-1}X^\top$ 叫帽子矩阵。勾股定理给出 $\|y - \bar y\|^2 = \|\hat y - \bar y\|^2 + \|e\|^2$，即总平方和 = 解释的平方和 + 残差平方和，$R^2$ 就是前者占的比例。
+
+### 4.4 为什么是平方：三个角度
+
+1. **常数模型**：$\min_c\sum(y_i - c)^2$ 求导得 $c = \bar y$；$\min_c\sum|y_i - c|$ 的解是中位数（左右各一半时导数从负变正）。所以平方损失估计**条件均值** $E[y\mid x]$。
+2. **最大似然**：若 $y_i = x_i^\top\beta + \varepsilon_i$，$\varepsilon_i\sim N(0,\sigma^2)$ 独立，对数似然 $= -\frac{n}{2}\log(2\pi\sigma^2) - \frac{1}{2\sigma^2}\sum(y_i - x_i^\top\beta)^2$，最大化它等价于最小化平方和。正态误差下 OLS 就是 MLE。
+3. **好算**：二次函数的最小值有闭式解，还能直接给出方差 $\sigma^2(X^\top X)^{-1}$；Gauss–Markov 定理说在线性无偏估计里它方差最小（第 54 题）。
+
+## 5 怎么算：正规方程、QR、梯度下降
+
+三种算法得到同一个答案：
+
+```{python}
+#| output: asis
+X, y = O.make_data(200, [1.0, 2.0, -0.5], 7)
+rows = [["正规方程 solve(XᵀX, Xᵀy)"] + [f"{v:.6f}" for v in O.fit_normal(X, y)],
+        ["QR（numpy.linalg.lstsq）"] + [f"{v:.6f}" for v in O.fit_lstsq(X, y)],
+        ["梯度下降 500 步（学习率 0.1）"] + [f"{v:.6f}" for v in O.gradient_descent(X, y, 0.1, 500)[-1]],
+        ["真值"] + ["1", "2", "−0.5"]]
+nb.table(["方法", "β₀", "β₁", "β₂"], rows, ["l", "r", "r", "r"])
+```
+
+**不要先求逆再乘。**形成 $X^\top X$ 会把条件数（衡量“输入的小误差被放大多少倍”）**平方**：$\kappa(X^\top X) = \kappa(X)^2$。列高度相关时，正规方程会丢掉一半的有效数字，QR 直接对 $X$ 分解就不会。下表用多项式回归（列是 $1, x, x^2,\dots$，$x\in[0,1]$）、没有噪声的数据，看解回真系数（全是 1）的误差：
+
+```{python}
+#| output: asis
+rows = []
+for d in (4, 6, 8, 10, 12):
+    cx, cxx, en, eq = O.condition_demo(d)
+    rows.append([d, f"{cx:.1e}", f"{cxx:.1e}", f"{en:.1e}", f"{eq:.1e}"])
+nb.table(["多项式次数", "κ(X)", "κ(XᵀX)", "正规方程的误差", "QR 的误差"], rows)
+```
+
+**梯度下降**：每一步沿 $-\nabla L$ 走，$\beta\leftarrow\beta + \eta\cdot\frac{2}{n}X^\top(y - X\beta)$。数据量巨大、放不进内存，或者模型不是线性的（神经网络）时用它；OLS 本身有闭式解，平时用 QR。
+
+## 6 平方的代价：异常值
+
+10 个点，真实斜率 0.5。把最后一个点往下挪 8，OLS 的线被拽平；最小绝对偏差（LAD，$\sum|e_i|$ 最小）几乎不动：
+
+```{python}
+#| fig-cap: "一个异常值（右下角的红圈）把 OLS 斜率从约 0.49 拽到约 0.05；绝对值损失（LAD）的斜率不受影响。原因：平方让离得远的点有更大的发言权。"
+xo = np.arange(1, 11.0)
+Xo = np.column_stack([np.ones(10), xo])
+yo = 1 + 0.5 * xo + 0.3 * O.normals(3, 10)
+yo2 = yo.copy(); yo2[-1] -= 8
+b_ols, b_ols2, b_lad2 = O.fit_normal(Xo, yo), O.fit_normal(Xo, yo2), O.lad_simple(xo, yo2)
+fig, ax = plt.subplots(figsize=(6.4, 3.0), layout="constrained")
+ax.plot(xo[:-1], yo2[:-1], "o", color=ps.TEXT, ms=6)
+ax.plot(xo[-1], yo[-1], "o", mfc="none", mec=ps.MUTED, ms=7)
+ax.plot(xo[-1], yo2[-1], "o", mfc="none", mec="#E5484D", mew=2, ms=9)
+ax.annotate("", (xo[-1], yo2[-1] + 0.3), (xo[-1], yo[-1] - 0.3), arrowprops=dict(arrowstyle="->", color=ps.MUTED))
+xx = np.array([0.5, 10.5])
+for b, c, lab in [(b_ols, ps.MUTED, f"OLS（没有异常值）斜率 {b_ols[1]:.2f}"), (b_ols2, ps.ORANGE, f"OLS（有异常值）斜率 {b_ols2[1]:.2f}"), (b_lad2, ps.BLUE, f"LAD（有异常值）斜率 {b_lad2[1]:.2f}")]:
+    ax.plot(xx, b[0] + b[1] * xx, color=c, lw=2, ls="--" if c == ps.MUTED else "-", label=lab)
+ax.legend(loc="upper left", frameon=False, fontsize=9)
+ax.set_xlabel("x"); ax.set_ylabel("y")
+plt.show()
+```
+
+实际中，收益率数据厚尾，常用的办法是先把极端值截尾（winsorize）、用稳健回归（Huber 损失：小残差用平方、大残差用绝对值），或者看结果对去掉少数几天是否敏感。
+
+## 7 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/ols.py")
+```
+
+```{python}
+print("4 个点：a =", round(A4, 10), "b =", round(B4, 10), " 残差平方和 =", round(O.sse(np.array([A4, B4]), X2, O.Y4), 10))
+X, y = O.make_data(200, [1.0, 2.0, -0.5], 7)
+print("200 个观测：QR =", O.fit_lstsq(X, y).round(10), " 残差平方和 =", round(O.sse(O.fit_lstsq(X, y), X, y), 10))
+```
+
+## 8 C++ 代码（逐行注释）
+
+正规方程用 Cholesky 分解（$X^\top X = LL^\top$，再两次三角回代），QR 用 Householder 反射，再加梯度下降：
+
+```{python}
+#| output: asis
+nb.show_code("code/ols.cpp")
+```
+
+```{python}
+print("$ ./ols < 4 个点（梯度下降学习率 0.05，2000 步）")
+print(cpprun.run(EXE, cpp_input(X2, O.Y4, 0.05, 2000)))
+X, y = O.make_data(200, [1.0, 2.0, -0.5], 7)
+print("$ ./ols < 200 个观测（学习率 0.1，500 步）")
+print(cpprun.run(EXE, cpp_input(X, y, 0.1, 500)))
+```
+
+和 Python 的结果在打印的 10 位小数上相同。
+
+## 9 考场上最简洁的写法
+
+口头回答：
+
+> OLS 用线性模型 y ≈ Xβ 拟合数据，选 β 让残差平方和最小；解是 β̂ = (XᵀX)⁻¹Xᵀy，几何上是把 y 正交投影到 X 的列空间，残差和每个自变量都垂直。损失函数是 Σ(yᵢ − xᵢᵀβ)²，也就是 ‖y − Xβ‖²，它是凸的二次函数，令梯度 −2Xᵀ(y − Xβ) 为 0 就得到正规方程。一元时斜率等于协方差除以方差。
+
+代码：
+
+```python
+import numpy as np
+beta = np.linalg.lstsq(X, y, rcond=None)[0]     # X 第一列放 1；不要写 inv(X.T @ X) @ X.T @ y
+loss = np.sum((y - X @ beta) ** 2)
+b = np.cov(x, y, ddof=0)[0, 1] / np.var(x)       # 一元斜率
+a = y.mean() - b * x.mean()
+# statsmodels：sm.OLS(y, sm.add_constant(x)).fit().summary()
+```
+
+C++（一元）：
+
+```cpp
+double mx = 0, my = 0;
+for (size_t i = 0; i < n; ++i) { mx += x[i]; my += y[i]; }
+mx /= n; my /= n;
+double sxy = 0, sxx = 0;
+for (size_t i = 0; i < n; ++i) { sxy += (x[i] - mx) * (y[i] - my); sxx += (x[i] - mx) * (x[i] - mx); }
+double b = sxy / sxx, a = my - b * mx;
+```
+
+## 10 追问
+
+- **$y$ 对 $x$ 回归和 $x$ 对 $y$ 回归的斜率互为倒数吗？**不是。前者 $r s_y/s_x$，后者 $r s_x/s_y$，乘积是 $r^2\le1$。因为两者最小化的是不同方向的距离（竖直 vs 水平）。最小化垂直距离的是总体最小二乘 / 主成分方向。
+- **OLS 斜率和相关系数的关系？**$b = r\,s_y/s_x$；把 $x$、$y$ 都标准化后斜率就是 $r$。股票 beta $=\rho\,\sigma_{\text{股票}}/\sigma_{\text{指数}}$。
+- **为什么要截距？**没有截距时残差之和不一定为 0，$R^2$ 的分解也不成立；除非理论上确定过原点，否则都要加。
+- **$X^\top X$ 不可逆怎么办？**说明有完全共线的列（比如同时放了“每个行业的哑变量”和截距）。删掉多余的列，或者加正则化（岭回归 $X^\top X + \lambda I$ 一定可逆，第 59 题）。
+- **残差平方和除以多少估计 $\sigma^2$？**$n - p$，不是 $n$，因为估计 $p$ 个系数用掉了 $p$ 个自由度（残差被限制在 $n-p$ 维空间里）。
+- **和 MLE、和第 54 题的假设什么关系？**OLS 只是一个优化问题，任何数据都能算；“无偏”要外生性，“标准误对”要同方差、无自相关，“$t$ 检验精确”要正态。正态误差下 OLS 就是 MLE。
+- **复杂度？**形成 $X^\top X$ 是 $O(np^2)$，解 $p\times p$ 方程 $O(p^3)$；QR 也是 $O(np^2)$。
+
+## 11 面试时一分钟
+
+::: {.oneliner}
+OLS 是用一个线性模型去拟合数据，选系数让所有观测的残差平方和最小；它的解是 β̂ 等于 XᵀX 的逆乘 Xᵀy，几何上就是把 y 正交投影到自变量张成的空间上，所以残差和每个自变量都垂直。损失函数是残差平方和，Σ(yᵢ − xᵢᵀβ)²，写成矩阵是 ‖y − Xβ‖²，有时除以 n 写成均方误差，最小值点不变。它是 β 的二次函数，海森矩阵 2XᵀX 半正定，所以是凸的，令梯度 −2Xᵀ(y − Xβ) 等于零得到正规方程，X 列满秩时解唯一；一元的时候斜率就是协方差除以方差。用平方的原因是：可导、有闭式解，估计的是条件均值，误差正态时等价于最大似然。代价是对异常值敏感，一个极端点就能把斜率拽偏，所以金融数据上常先截尾或者用 Huber 这种稳健损失。实现上我会用 QR 或者 lstsq，而不是显式求逆，因为形成 XᵀX 会把条件数平方。
+:::
+
+**English version:** “OLS fits a linear model by choosing the coefficients that minimize the sum of squared residuals. The solution is beta-hat equals X-transpose-X inverse times X-transpose y, which is the orthogonal projection of y onto the column space of X, so the residuals are orthogonal to every regressor. The loss is the residual sum of squares, the sum of (y_i minus x_i-transpose beta) squared, or the squared norm of y minus X beta; dividing by n gives the MSE with the same minimizer. It's a convex quadratic — the Hessian 2X-transpose-X is positive semidefinite — so setting the gradient to zero gives the normal equations, with a unique solution when X has full column rank. In one dimension the slope is covariance over variance. Squared loss is differentiable with a closed form, it estimates the conditional mean, and it's the maximum-likelihood estimator under Gaussian errors. The downside is sensitivity to outliers, so with fat-tailed returns I'd winsorize or use a Huber loss. Numerically I'd solve it with QR rather than an explicit inverse, because forming X-transpose-X squares the condition number.”
+
+## 参考资料
+
+- Wikipedia, *Ordinary least squares*（定义、正规方程、投影矩阵、和 MLE 的关系）. <https://en.wikipedia.org/wiki/Ordinary_least_squares>
+- Wikipedia, *Simple linear regression*（一元闭式解 $b = r\,s_y/s_x$）. <https://en.wikipedia.org/wiki/Simple_linear_regression>
+- T. Hastie, R. Tibshirani, J. Friedman, *The Elements of Statistical Learning*, 第 3.2 节（最小二乘的几何解释、QR 分解求解）. <https://hastie.su.domains/ElemStatLearn/>
+- Wikipedia, *Least absolute deviations*（绝对值损失对异常值更稳健、和中位数的关系）. <https://en.wikipedia.org/wiki/Least_absolute_deviations>
+- NumPy 文档 *numpy.linalg.lstsq*. <https://numpy.org/doc/stable/reference/generated/numpy.linalg.lstsq.html>
+- 相关的题：第 54 题（OLS 的假设）、第 59 题（正则化）、第 27、35、36 题（岭回归）。
