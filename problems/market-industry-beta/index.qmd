@@ -1,0 +1,406 @@
+---
+title: "怎么估计一只股票的市场 beta 和行业 beta"
+subtitle: "从最小二乘的推导开始，一个一个解决实际会遇到的问题：估计误差、厚尾、交易不活跃、beta 随时间变化、市场和行业共线。在知道真值的模拟数据上比较各种方法；Python 和 C++ 逐行注释"
+categories: [Headlands, on-site]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import betas as B
+S = B.simulate()
+R, M, IND_OF, BT, GAMMA, STALE = S["r"], S["m"], S["ind_of"], S["beta_t"], S["gamma"], S["stale"]
+T, N = R.shape
+```
+
+## 0 题目
+
+How would you estimate a stock's market and industry betas? 怎么估计一只股票的市场 beta 和行业 beta？
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## beta 就是"大盘动 1%，这只股票平均跟着动多少"
+- **市场 beta**：大盘涨 1% 的日子里，这只股票平均涨 1.3%，它的市场 beta 就是 1.3。估计方法是把每天的个股收益对每天的大盘收益做一条回归直线，斜率就是 beta。
+- **行业 beta**：在大盘之外，同行业的股票还会一起动（油价涨了，石油股一起涨，和大盘无关）。行业 beta 衡量的是这只股票对"行业自己那部分波动"的敏感程度。
+
+思路很简单，难点全在细节：
+
+1. **估计误差很大**：一年的日数据，beta 的误差大约是 ±0.1 到 ±0.2，所以要往一个合理的先验（比如同行业的平均）收缩。
+2. **厚尾**：一次财报日的跳空就能把斜率拉偏，要截断异常值。
+3. **交易不活跃**：小股票的价格对大盘的反应慢一天，只用当天的数据会低估 beta，要把前后几天的大盘收益也放进回归。
+4. **beta 会变**：用指数加权，让近期数据权重更大。
+5. **市场和行业共线**：行业指数里本身就有很多大盘的成分，直接把两个都放进回归，系数的意思就变了。要先把行业指数里和大盘相关的部分去掉（正交化）。
+:::
+
+## 2 背景，从零讲起
+
+### 2.1 回归模型
+
+设第 $t$ 天个股的超额收益是 $r_t$（收益减去无风险利率），市场的超额收益是 $m_t$。**市场模型**是
+
+$$
+r_t = a + \beta\, m_t + e_t ,
+$$
+
+$e_t$ 是和大盘无关的个股部分。$\beta$ 越大，股票随大盘的波动越大；它是组合对冲（卖多少期货才能让组合和大盘无关）、风险控制和资本成本估计（CAPM）的基础。
+
+### 2.2 最小二乘的斜率怎么来的
+
+选 $a,\beta$ 让误差平方和 $\sum_t (r_t-a-\beta m_t)^2$ 最小。对 $a$ 求导等于 0：$\sum_t (r_t-a-\beta m_t)=0$，所以 $a=\bar r-\beta\bar m$（直线经过两个均值的点）。代回去，对 $\beta$ 求导等于 0：
+
+$$
+\sum_t (m_t-\bar m)\big[(r_t-\bar r)-\beta(m_t-\bar m)\big]=0
+\;\Longrightarrow\;
+\hat\beta=\frac{\sum_t (m_t-\bar m)(r_t-\bar r)}{\sum_t (m_t-\bar m)^2}=\frac{\widehat{\mathrm{Cov}}(r,m)}{\widehat{\mathrm{Var}}(m)} .
+$$
+
+### 2.3 估计有多不准
+
+把 $r_t=a+\beta m_t+e_t$ 代进上面的公式，$\hat\beta=\beta+\dfrac{\sum_t (m_t-\bar m)e_t}{\sum_t (m_t-\bar m)^2}$。若 $e_t$ 互相独立、方差 $\sigma_e^2$，那么
+
+$$
+\mathrm{se}(\hat\beta)=\frac{\sigma_e}{\sqrt{\sum_t (m_t-\bar m)^2}}\approx\frac{\sigma_e}{\sigma_m\sqrt{T}} .
+$$
+
+代入典型的数：个股每天的特有波动 $\sigma_e=2\%$，大盘每天波动 $\sigma_m=1\%$，一年 $T=250$ 天：$\mathrm{se}\approx 0.02/(0.01\times 15.8)=0.13$。也就是说，一年的日数据估出来 beta=1.3，真值在 1.04 到 1.56 之间都很正常（±2 个标准误）。这就是为什么后面要做收缩。
+
+### 2.4 用什么频率、多长的窗口
+
+| 选择 | 好处 | 坏处 |
+|---|---|---|
+| 日数据，1 到 2 年 | 样本多、标准误小、跟得上 beta 的变化 | 不活跃的股票反应滞后，会低估 beta |
+| 周数据，2 到 3 年 | 滞后的影响小很多 | 样本少 |
+| 月数据，5 年（60 个月） | 传统做法（很多教科书和数据商） | 样本少、5 年里 beta 可能已经变了 |
+
+实务里常用日数据加滞后修正，或者像 Frazzini 和 Pedersen（2014）那样拆开估：波动用 1 年的日数据，相关系数用 5 年的 3 日收益（3 日收益能缓解不同步交易），$\beta=\hat\rho\,\hat\sigma_i/\hat\sigma_m$，最后往 1 收缩。
+
+## 3 模拟数据：知道真值，才能比较方法
+
+::: {.callout-note}
+数据是模拟的：`{python} B.simulate.__defaults__[0]` 个行业、每个行业 `{python} B.simulate.__defaults__[1]` 只股票、`{python} T` 个交易日。每只股票的真实收益是
+
+$$r_{i,t}=\beta_{i,t}\,m_t+\gamma_i\,f_{k(i),t}+e_{i,t},$$
+
+其中 $f_k$ 是第 $k$ 个行业自己的因子（和大盘无关），$\gamma_i$ 是对它的暴露。模拟里放进了真实数据里会遇到的问题：各行业平均 beta 从 0.6 到 1.4；beta 随时间慢慢漂移；个股噪声厚尾，一年大约 4 次财报式的大跳；20% 的股票交易不活跃，当天的价格只反映 60% 的变动，剩下 40% 第二天才反映。因为真值已知，可以直接比较每种方法离真值多远。数字只用来比较方法，不代表真实市场。
+:::
+
+前 5 天、前 4 只股票的数据（标了"不活跃"的那只，价格对大盘的反应慢一天）：
+
+```{python}
+#| output: asis
+cols = [0, 1, 2, 3]
+assert STALE[cols].tolist().count(True) >= 1
+nb.table(["天", "市场收益", *[f"股票 {i}{'（不活跃）' if STALE[i] else ''}" for i in cols]],
+         [[t, f"{M[t]:+.4f}", *[f"{R[t, i]:+.4f}" for i in cols]] for t in range(5)])
+```
+
+## 4 市场 beta：一步一步
+
+### 4.1 最基本的：最小二乘
+
+拿第 0 只股票最后 250 天的数据：
+
+```{python}
+i0 = 0
+r0, m0 = R[-250:, i0], M[-250:]
+b = B.ols_beta(r0, m0); se = B.beta_se(r0, m0)
+cov = ((m0 - m0.mean()) * (r0 - r0.mean())).sum(); var = ((m0 - m0.mean()) ** 2).sum()
+print(f"Σ(m−m̄)(r−r̄) = {cov:.6f}，Σ(m−m̄)² = {var:.6f}，相除得 β = {b:.3f}")
+print(f"标准误 = {se:.3f}，所以 95% 区间大约是 [{b - 2 * se:.2f}, {b + 2 * se:.2f}]")
+print(f"这段时间真实 beta 的平均值：{BT[-250:, i0].mean():.3f}")
+```
+
+### 4.2 厚尾和异常值：Welch 的截断
+
+一次财报大跳，个股当天涨跌 10% 而大盘几乎没动，这个点离回归直线很远，对斜率影响很大。Welch（2022）的办法：既然真实的 beta 几乎不会小于 −2、也不会大于 4，那么每天的个股收益就应该落在 $[-2m_t,\,4m_t]$ 之间（$m_t<0$ 时上下界对调），超出的部分截掉，再做回归。还可以再乘上一个随时间衰减的权重 $e^{-\lambda\cdot\text{距今天数}}$，他建议 $\lambda$ 大约是每年 2（即每天 $2/252$）。
+
+找第 0 只股票这一年里个股收益绝对值最大的 3 天：
+
+```{python}
+#| output: asis
+lo, hi = -2 * m0, 4 * m0
+r_w = np.clip(r0, np.minimum(lo, hi), np.maximum(lo, hi))
+idx = np.argsort(-np.abs(r0))[:3]
+nb.table(["那一天", "市场收益", "个股收益", "下界", "上界", "截断后"],
+         [[int(t), f"{m0[t]:+.4f}", f"{r0[t]:+.4f}", f"{min(lo[t], hi[t]):+.4f}", f"{max(lo[t], hi[t]):+.4f}", f"{r_w[t]:+.4f}"] for t in idx])
+print(f"截断前 β = {B.ols_beta(r0, m0):.3f}，截断后 β = {B.slope_winsorized_beta(r0, m0):.3f}，再加时间衰减 β = {B.slope_winsorized_beta(r0, m0, decay=2 / 252):.3f}")
+```
+
+对这一只股票、这一年，截断的影响不大（这一年里它没有特别大的跳）；它的价值体现在很多股票、很多年平均下来的误差上，见 4.6 节。
+
+注意截断不是把整个点删掉，而是把它拉回到"beta 在 −2 到 4 之间时可能出现的最大值"。这样大部分正常的日子不受影响。
+
+### 4.3 交易不活跃：Dimson 的滞后修正
+
+不活跃的股票今天没怎么成交，收盘价反映的是更早的信息，大盘今天的变动有一部分要到明天才反映出来。只用当天的 $m_t$ 去回归，就漏掉了明天才出现的那部分，beta 被低估。
+
+Dimson（1979）的办法：让 $r_t$ 同时对昨天、今天、明天的市场收益回归，$r_t=a+b_{-1}m_{t-1}+b_0 m_t+b_{+1}m_{t+1}+e_t$，然后 $\hat\beta=b_{-1}+b_0+b_{+1}$。
+
+推导为什么相加是对的：模拟里不活跃股票的观测收益是 $0.6\,\tilde r_t+0.4\,\tilde r_{t-1}$（$\tilde r$ 是真实收益）。代入 $\tilde r_t=\beta m_t+\dots$，观测收益里有 $0.6\beta\,m_t+0.4\beta\,m_{t-1}$。只对 $m_t$ 回归得到 $0.6\beta$；对 $m_{t-1}$ 的系数是 $0.4\beta$，加起来正好是 $\beta$。
+
+为了让单只股票的结果不被噪声淹没，这里用全部 `{python} T` 天的数据：
+
+```{python}
+#| output: asis
+rows = []
+for i in [int(np.flatnonzero(~STALE)[0]), *map(int, np.flatnonzero(STALE)[:3])]:
+    rr = R[:, i]
+    X = np.column_stack([np.ones(T - 2), M[:-2], M[1:-1], M[2:]])
+    c = B.ols(rr[1:-1], X)
+    rows.append([f"{i}{'（不活跃）' if STALE[i] else '（活跃）'}", f"{B.ols_beta(rr, M):.3f}",
+                 f"{c[1]:+.3f}", f"{c[2]:+.3f}", f"{c[3]:+.3f}", f"{B.dimson_beta(rr, M):.3f}", f"{BT[:, i].mean():.3f}"])
+nb.table(["股票", "只用当天（OLS）", "b₋₁（昨天）", "b₀（今天）", "b₊₁（明天）", "Dimson = 三者之和", "真实 beta（全样本平均）"], rows)
+```
+
+活跃股票的 $b_{-1}$、$b_{+1}$ 接近 0，三者之和和 OLS 差不多（差别来自多估两个系数带来的噪声）；不活跃股票的 $b_{-1}$ 明显为正，只用当天的 OLS 大约只有真值的六成，加上 $b_{-1}$ 以后接近真值。代价是多了两个系数，估计更不稳。
+
+### 4.4 收缩：把太极端的估计往中间拉
+
+由于估计误差很大，估出来最大的那些 beta 多半是"真的大 + 运气好"，最小的多半是"真的小 + 运气差"。往中间拉一点，平均来说离真值更近。
+
+- **Blume（1971）**：发现 beta 随时间有回到 1 的倾向，经验公式 $\beta_{\text{adj}}=0.67\,\hat\beta+0.33$。很多数据商（比如彭博的"调整后 beta"）用的就是这个形式。
+- **Vasicek（1973）**：贝叶斯收缩，往同行业的平均拉，拉多少取决于估计有多不准：
+$$
+\beta_{\text{V}}=w\,\hat\beta+(1-w)\,\bar\beta_{\text{行业}},\qquad w=\frac{\sigma^2_{\text{先验}}}{\sigma^2_{\text{先验}}+\mathrm{se}(\hat\beta)^2}.
+$$
+标准误小（数据好）的股票几乎不动，标准误大的被拉得多。先验方差 $\sigma^2_{\text{先验}}$ 用"同行业 OLS beta 的截面方差减去平均的 $\mathrm{se}^2$"估计（截面上看到的分散，一部分是真的差异，一部分是估计误差）。
+
+这个公式是怎么来的：假设真值 $\beta\sim N(\bar\beta,\sigma^2_{\text{先验}})$，观测 $\hat\beta\mid\beta\sim N(\beta,\mathrm{se}^2)$。两个正态的乘积还是正态，后验均值是两者按"精度"（方差的倒数）加权的平均：$\dfrac{\hat\beta/\mathrm{se}^2+\bar\beta/\sigma^2_{\text{先验}}}{1/\mathrm{se}^2+1/\sigma^2_{\text{先验}}}$，整理一下就是上面的 $w$。
+
+### 4.5 beta 会变：指数加权
+
+真实的 beta 会随着公司的杠杆、业务结构变化。指数加权（EWMA）给第 $s$ 天之前的数据权重 $0.5^{s/h}$，$h$ 是半衰期，比如 90 天。好处是跟得上变化，坏处是有效样本变少、误差变大。
+
+### 4.6 把所有方法放在一起比
+
+做法：每隔 50 天，用过去 250 天的数据，对 200 只股票用每种方法估一次 beta，和**之后 250 天真实 beta 的平均值**比较（我们关心的是 beta 对未来的预测，因为对冲和风险控制都是对未来的）。误差用均方根（RMSE）衡量，越小越好：
+
+```{python}
+#| output: asis
+W, H, STEP = 250, 250, 50
+names = ["OLS", "Blume", "Vasicek（往行业平均收缩）", "EWMA（半衰期 90 天）", "Welch 截断", "Welch 截断 + 时间衰减", "Dimson（前后各 1 天）"]
+err = {k: [] for k in names}; st = []
+EST_LAST = None
+for s in range(0, T - W - H + 1, STEP):
+    rw, mw = R[s:s + W], M[s:s + W]
+    target = BT[s + W:s + W + H].mean(0)
+    ols = np.array([B.ols_beta(rw[:, i], mw) for i in range(N)])
+    se = np.array([B.beta_se(rw[:, i], mw) for i in range(N)])
+    vas = np.empty(N)
+    for g in np.unique(IND_OF):
+        c = IND_OF == g
+        prior_var = max(ols[c].var() - (se[c] ** 2).mean(), 1e-4)
+        vas[c] = B.vasicek(ols[c], se[c], ols[c].mean(), prior_var)
+    est = dict(zip(names, [ols, B.blume(ols), vas,
+                           np.array([B.ewma_beta(rw[:, i], mw) for i in range(N)]),
+                           np.array([B.slope_winsorized_beta(rw[:, i], mw) for i in range(N)]),
+                           np.array([B.slope_winsorized_beta(rw[:, i], mw, decay=2 / 252) for i in range(N)]),
+                           np.array([B.dimson_beta(rw[:, i], mw) for i in range(N)])]))
+    for k in names:
+        err[k].append(est[k] - target)
+    st.append(STALE)
+    EST_LAST, TGT_LAST = est, target
+st = np.concatenate(st)
+rmse = lambda e: f"{np.sqrt((e ** 2).mean()):.3f}"
+rows = []
+for k in names:
+    e = np.concatenate(err[k])
+    rows.append([k, rmse(e), rmse(e[~st]), rmse(e[st]), f"{e[st].mean():+.3f}"])
+nb.table(["方法", "全部股票", "活跃股票", "不活跃股票", "不活跃股票的平均偏差"], rows, ["l", "r", "r", "r", "r"])
+```
+
+```{python}
+#| label: fig-beta-scatter
+#| fig-cap: "模拟数据，最后一个窗口：横轴是之后 250 天真实 beta 的平均，纵轴是估计值。蓝点是活跃股票，橙点是交易不活跃的股票；虚线是估计等于真值。"
+fig, axes = plt.subplots(1, 2, figsize=(7.2, 3.3), sharex=True, sharey=True)
+for ax, k in zip(axes, ["OLS", "Dimson（前后各 1 天）"]):
+    ax.scatter(TGT_LAST[~STALE], EST_LAST[k][~STALE], s=14, color=ps.BLUE, label="活跃", edgecolor=ps.BG, lw=0.5)
+    ax.scatter(TGT_LAST[STALE], EST_LAST[k][STALE], s=14, color=ps.ORANGE, label="不活跃", edgecolor=ps.BG, lw=0.5)
+    lim = [0.1, 2.0]
+    ax.plot(lim, lim, "--", color=ps.EDGE, lw=1)
+    ax.set_title(k, fontsize=10); ax.set_xlabel("真实 beta")
+axes[0].set_ylabel("估计的 beta"); axes[0].legend(fontsize=8)
+plt.tight_layout(); plt.show()
+```
+
+**读法**：
+
+- 对**活跃股票**，Welch 截断和 Vasicek 收缩都比 OLS 好；Blume 往 1 拉，但模拟里各行业平均 beta 从 0.6 到 1.4，往 1 拉对很多股票拉错了方向，所以在活跃股票上反而变差。往**同行业平均**拉的 Vasicek 更合理。
+- 对**不活跃股票**，除了 Dimson 以外的所有方法都有明显的系统性低估（只看到了 60% 的当天反应），截断、收缩、加权都救不了；Blume 的偏差小一些，只是因为它往 1 拉，碰巧抵消了一部分。Dimson 几乎没有偏差，全部股票合起来它的误差也最小；但它对活跃股票反而更差（多估两个系数，噪声更大）。
+- 结论：**没有一种方法在所有股票上都最好**。实务上会组合起来用：对不活跃的股票（成交额低、零收益天数多）用 Dimson 或 3 日收益，再做截断和往行业平均的收缩。
+- EWMA 在这里没有优势：模拟里 beta 漂移得很慢，减少有效样本的代价大于跟上变化的好处。真实数据里 beta 变化更快（比如公司并购、杠杆大变），结果可能不同。
+
+## 5 行业 beta
+
+### 5.1 问题：行业指数里也有大盘
+
+最直接的想法是 $r_t=a+b_m m_t+b_{\text{ind}}\,I_t+e_t$，$I_t$ 是行业指数收益。问题是行业指数本身就随大盘动：
+
+```{python}
+#| output: asis
+rows = []
+for g in range(S["n_ind"]):
+    I = R[:, IND_OF == g].mean(1)
+    rows.append([g, f"{BT[:, IND_OF == g].mean():.2f}", f"{np.corrcoef(M, I)[0, 1]:.2f}", f"{B.ols_beta(I, M):.2f}"])
+nb.table(["行业", "成员的平均真实 beta", "行业指数和大盘的相关系数", "行业指数自己的市场 beta"], rows)
+```
+
+两个解释变量相关系数高达 0.6 到 0.9，回归时就会**共线**：两个系数的估计都不稳，而且 $b_m$ 的含义变成了"在行业指数不变的情况下，大盘动 1% 个股动多少"，这不是我们想要的市场 beta。
+
+### 5.2 办法：先正交化
+
+第一步，把行业指数对大盘回归：$I_t=c_0+c_1 m_t+u_t$。残差 $u_t$ 就是"行业里和大盘无关的那部分"。第二步，个股对 $[m_t,u_t]$ 回归：$r_t=a+\beta_m m_t+\beta_{\text{ind}}u_t+e_t$。
+
+因为 $u$ 和 $m$ 在样本里不相关（残差和解释变量正交），第二步里 $m$ 的系数和**只对 $m$ 回归的结果完全一样**，所以 $\beta_m$ 就是我们熟悉的市场 beta；$\beta_{\text{ind}}$ 是对行业自身因子的暴露。直接回归和正交化回归的关系是：$b_m^{\text{直接}}=\beta_m-\beta_{\text{ind}}\,c_1$。
+
+```{python}
+#| output: asis
+i = 0
+I_loo = B.industry_index(R, IND_OF, exclude=i)
+c1 = B.ols_beta(I_loo, M)
+bm_o, bi_o = B.industry_betas(R[:, i], M, I_loo, orthogonalize=True)
+bm_d, bi_d = B.industry_betas(R[:, i], M, I_loo, orthogonalize=False)
+g_mean = GAMMA[(IND_OF == IND_OF[i]) & (np.arange(N) != i)].mean()
+nb.table(["", "市场系数", "行业系数"],
+         [["只对大盘回归", f"{B.ols_beta(R[:, i], M):.3f}", "—"],
+          ["直接放进大盘和行业指数", f"{bm_d:.3f}", f"{bi_d:.3f}"],
+          ["先正交化", f"{bm_o:.3f}", f"{bi_o:.3f}"],
+          ["真值", f"{BT[:, i].mean():.3f}（全样本平均）", f"{GAMMA[i] / g_mean:.3f}（γᵢ / 同行业平均 γ）"]], ["l", "r", "r"])
+print(f"检查关系：行业指数的市场 beta c₁ = {c1:.3f}，β_m − β_ind·c₁ = {bm_o:.3f} − {bi_o:.3f}×{c1:.3f} = {bm_o - bi_o * c1:.3f}，和直接回归的 {bm_d:.3f} 一样。")
+```
+
+行业系数的真值为什么是 $\gamma_i/\bar\gamma$：行业指数是同行业股票的平均，里面行业因子的系数是同行业的平均暴露 $\bar\gamma$，所以以行业指数为尺度，这只股票的暴露是 $\gamma_i/\bar\gamma$，行业的平均成员是 1。估计值比真值偏低一些，原因在下一节：行业指数只是 24 只股票的平均，里面还残留着个股噪声。
+
+### 5.3 行业指数的两个陷阱：成员太少、包含自己
+
+行业指数只是行业因子的一个**带噪声的代理**。设去掉大盘后，每只股票是 $r_j=\gamma_j f+e_j$，行业因子方差 $V$，个股噪声方差 $\sigma^2$，行业有 $n$ 只股票，平均暴露 $\bar\gamma\approx 1$。
+
+**不包含自己**（用另外 $n-1$ 只的平均）：指数是 $u=\bar\gamma f+\bar e$，$\bar e$ 的方差是 $\sigma^2/(n-1)$。回归系数是
+
+$$
+\hat\beta_{\text{ind}}\approx\frac{\mathrm{Cov}(r_i,u)}{\mathrm{Var}(u)}=\frac{\gamma_i\bar\gamma V}{\bar\gamma^2V+\sigma^2/(n-1)}=\lambda\cdot\frac{\gamma_i}{\bar\gamma},\qquad \lambda=\frac{\bar\gamma^2V}{\bar\gamma^2V+\sigma^2/(n-1)}<1 .
+$$
+
+这就是"解释变量带测量误差"的**衰减偏差**：系数被按比例往 0 拉。成员越少，$\lambda$ 越小。
+
+**包含自己**（$n$ 只的平均，自己占 $1/n$）：协方差里多了一项"自己和自己"的 $\sigma^2/n$：
+
+$$
+\hat\beta_{\text{ind}}\approx\frac{\gamma_i\bar\gamma V+\sigma^2/n}{\bar\gamma^2V+\sigma^2/n}=w\cdot\frac{\gamma_i}{\bar\gamma}+(1-w)\cdot 1,\qquad w=\frac{\bar\gamma^2V}{\bar\gamma^2V+\sigma^2/n}.
+$$
+
+结果是真值和 1 的加权平均：所有股票都被往 1 拉，看起来"都和行业差不多"。更要紧的是，这只股票自己的个股波动被算成了行业波动。
+
+用一个干净的小模拟验证这两个公式（每种行业规模模拟 400 个行业，只有行业因子和正态噪声，没有大盘、没有不活跃股票）。把 400 个估计值对真值 $\gamma_i/\bar\gamma$ 做回归，看"估计 ≈ 截距 + 斜率 × 真值"：
+
+```{python}
+#| output: asis
+rng = np.random.default_rng(7)
+V, SIG2, TT = 0.007 ** 2, 0.014 ** 2, 1250
+rows = []
+for n in [5, 25, 100]:
+    est_in, est_out, truth = [], [], []
+    for _ in range(400):
+        g = rng.normal(1.0, 0.3, n)
+        f = rng.normal(0, np.sqrt(V), TT)
+        r = f[:, None] * g + rng.normal(0, np.sqrt(SIG2), (TT, n))
+        I_in, I_out = r.mean(1), r[:, 1:].mean(1)
+        est_in.append(np.cov(r[:, 0], I_in)[0, 1] / I_in.var(ddof=1))
+        est_out.append(np.cov(r[:, 0], I_out)[0, 1] / I_out.var(ddof=1))
+        truth.append(g[0] / g[1:].mean())
+    b_out, a_out = np.polyfit(truth, est_out, 1); b_in, a_in = np.polyfit(truth, est_in, 1)
+    lam, w = V / (V + SIG2 / (n - 1)), V / (V + SIG2 / n)
+    rows.append([n, f"{a_out:+.2f} + {b_out:.2f}×真值", f"0 + {lam:.2f}×真值", f"{a_in:+.2f} + {b_in:.2f}×真值", f"{1 - w:.2f} + {w:.2f}×真值"])
+nb.table(["行业成员数", "不含自己：模拟", "不含自己：公式", "包含自己：模拟", "包含自己：公式"], rows, ["r", "l", "l", "l", "l"])
+```
+
+（公式里把 $\bar\gamma$ 近似成 1。成员只有 5 个时，$\bar\gamma$ 本身的随机性很大，近似就差一些，但方向和大小都对得上：不含自己时往 0 衰减，包含自己时往 1 拉。）
+
+实务上的含义：
+
+- **成员太少**会让行业 beta 系统性偏低。办法是用更宽的行业分类、用市值加权且成员多的行业指数，或者估计出 $\lambda$（指数里信号方差占总方差的比例）再除掉它，或者改用 5.4 节的截面因子模型。
+- **包含自己**在做风险分解时是错的：它把个股风险算成行业风险。当这只股票在市值加权的行业指数里占很大比重时（行业龙头），问题最严重。所以做分解时行业指数要剔除这只股票。（如果目的只是"用行业 ETF 对冲"，那 ETF 里本来就含有这只股票，直接对 ETF 回归即可，这是另一个问题。）
+
+### 5.4 另一条路：截面因子模型
+
+上面是**时间序列**的做法：每只股票单独回归。风险模型（比如 Barra、Axioma）常用**截面**的做法：每一天把所有股票的收益对它们的特征回归，行业用 0/1 的哑变量表示"属于哪个行业"，回归出来的是每天每个行业因子的收益。这时每只股票的行业暴露就是 1（属于）或 0（不属于），不需要估计，估计的是因子收益。两种做法可以结合：截面模型给出行业因子收益序列，再对个股做时间序列回归，得到它对行业因子的实际敏感度。
+
+## 6 文献和博客里的答案
+
+- **Dimson（1979）**：不同步交易会让 beta 估计有偏，提出把前后几期的市场收益一起回归再把系数相加；Scholes 和 Williams（1977）是另一种修正。
+- **Blume（1971）** 和 **Vasicek（1973）**：两种经典收缩，前者往 1 拉，后者按估计误差大小往先验均值拉。Lally（1998）专门比较了两者。
+- **Welch（2022）**：用斜率截断（个股收益限制在市场收益的 −2 到 4 倍之间）加上时间衰减，在预测未来 beta 上明显好于普通 OLS 和传统的 Vasicek 收缩，而且计算简单。
+- **Levi、Welch（2017）**：比较了大量 beta 估计方法用于资本成本估计，发现日数据通常比月数据好，往截面均值收缩很重要。
+- **Frazzini、Pedersen（2014）**：BAB 因子里的 beta 构造：相关系数用 5 年的重叠 3 日收益估计，波动用 1 年的日收益估计，再往 1 收缩。**Novy-Marx、Velikov（2022）** 指出这种不太标准的 beta 构造方式对 BAB 结果影响很大，用标准方法估计的 beta 做出来的结果弱很多。教训是：beta 怎么估，会实质性地影响基于 beta 的因子和策略。
+
+## 7 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/betas.py")
+```
+
+## 8 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/betas.cpp")
+```
+
+拿第 5.2 节的第 0 只股票（全样本、不含自己的行业指数）跑一遍 C++，和 Python 对照：
+
+```{python}
+#| output: asis
+exe = cpprun.compile_cpp("code/betas.cpp")
+fmt = lambda v: " ".join(f"{x:.17g}" for x in v)
+i = 0
+I_loo = B.industry_index(R, IND_OF, exclude=i)
+got = [float(x) for x in cpprun.run(exe, f"{T}\n{fmt(R[:, i])}\n{fmt(M)}\n{fmt(I_loo)}\n").split()]
+bo = B.ols_beta(R[:, i], M); bm, bi = B.industry_betas(R[:, i], M, I_loo)
+want = [bo, B.blume(bo), B.ewma_beta(R[:, i], M), B.slope_winsorized_beta(R[:, i], M), B.slope_winsorized_beta(R[:, i], M, decay=2 / 252),
+        B.dimson_beta(R[:, i], M), bm, bi, B.beta_se(R[:, i], M)]
+labels = ["OLS", "Blume", "EWMA", "Welch 截断", "截断 + 衰减", "Dimson", "正交化后的市场 beta", "行业 beta", "标准误"]
+nb.table(["", "C++", "Python"], [[l, f"{g:.10f}", f"{w:.10f}"] for l, g, w in zip(labels, got, want)], ["l", "r", "r"])
+```
+
+C++ 用正规方程加高斯消元（列数最多 4 列，足够稳定），Python 用 `lstsq`（SVD），两者在 $10^{-8}$ 的相对精度内一致；测试（`tests/test_betas.py`）对 5 只股票逐项检查。
+
+## 9 面试怎么答
+
+**中文版：** 市场 beta 的基本做法是个股超额收益对市场超额收益做时间序列回归，斜率就是 beta。实际要处理几件事：一是频率和窗口，通常用 1 到 2 年日数据或者 2 到 3 年周数据；二是交易不活跃的股票反应滞后，会低估 beta，用 Dimson 把前后几天的市场收益加进来求和，或用多日收益；三是厚尾，用 Welch 的斜率截断，把个股收益限制在市场收益的 −2 到 4 倍之间；四是估计误差，一年日数据的标准误大约 0.1 到 0.2，所以要做 Vasicek 收缩，往同行业平均拉，误差越大拉得越多，或者用 Blume 往 1 拉；五是 beta 会变，可以用指数加权。行业 beta：先构造行业指数，不要包含这只股票自己，然后把行业指数对市场回归，取残差作为行业自己的因子，再让个股对市场和这个残差一起回归。这样市场 beta 和单因子回归一样，行业 beta 是对行业特有部分的暴露，避免了共线。另一种做法是截面因子模型，用行业哑变量。最后要在样本外检验：用估计的 beta 预测下一期的实现 beta，或者看对冲后残差的方差。
+
+**English version:** "Start with a time-series regression of the stock's excess returns on the market's; the slope is beta. Then handle the practical issues. Frequency and window: one to two years of daily or two to three years of weekly data. Nonsynchronous trading biases beta down for illiquid names, so use Dimson's sum of lead and lag coefficients, or multi-day returns. Fat tails: Welch's slope winsorization, clipping the stock return to between −2 and 4 times the market return. Estimation error is large — a standard error around 0.1 to 0.2 with a year of daily data — so shrink, Vasicek-style toward the industry mean with weight depending on the standard error, or Blume toward one. Time variation: exponential weighting. For the industry beta, build an industry index excluding the stock itself, regress it on the market and take the residual as the pure industry factor, then regress the stock on the market and that residual. The market beta is then identical to the single-factor beta and the industry beta measures exposure to the industry-specific component, which avoids collinearity. Alternatively, use a cross-sectional factor model with industry dummies. Validate out of sample: how well the estimate predicts next period's realized beta, or the variance of hedged residuals."
+
+## 10 追问
+
+- **为什么要用超额收益？** CAPM 的形式是超额收益对超额收益。日频上无风险利率很小，用原始收益差别不大；月频、利率高的时候就有差别了。
+- **市场指数选什么？** 要和用途一致：对冲用期货，就用期货对应的指数（标普 500）；做全市场风险模型，就用市值加权的全市场指数。选错了指数，"市场 beta"里会混进规模、风格的成分。
+- **怎么判断一只股票交易不活跃？** 成交额、零收益天数的比例、买卖价差；也可以直接看 Dimson 回归里 $b_{-1}$ 是否显著。
+- **行业里只有几只股票怎么办？** 用几只股票的平均做行业指数，噪声很大，行业 beta 会被往 0 压（5.3 节的衰减偏差）。可以并到更宽的行业层级，或者用截面因子模型，或者按指数里信号所占的方差比例修正。
+- **高频数据能用吗？** 可以用 5 分钟收益估"已实现 beta"，样本量大很多、标准误小；但高频上不同步交易和微观结构噪声更严重，常用的折中是 30 分钟左右的频率，或者用专门处理不同步的协方差估计方法。
+- **beta 和市值、波动有什么关系？** 高波动的股票 beta 通常高（$\beta=\rho\,\sigma_i/\sigma_m$）；但相关系数 $\rho$ 往往对小股票更低。Frazzini 和 Pedersen 拆开估就是因为波动和相关系数的"最佳窗口"不一样。
+
+## 11 面试时一分钟
+
+::: {.oneliner}
+市场 beta 是个股超额收益对市场超额收益回归的斜率，等于 Cov(r,m)/Var(m)。一年日数据的标准误约 0.1 到 0.2，所以重点在处理误差：用 Welch 斜率截断（个股收益限制在市场收益 −2 到 4 倍）抗异常值；不活跃股票用 Dimson 前后滞后项求和修正低估；用 Vasicek 往行业平均收缩（误差越大拉得越多）或 Blume 往 1 拉；需要跟上变化就指数加权。行业 beta：行业指数（不含自己）先对市场回归取残差，个股再对市场和残差回归，市场 beta 不变，行业 beta 衡量行业特有暴露，避免共线；也可以用带行业哑变量的截面因子模型。最后在样本外比较对未来 beta 的预测误差或对冲后残差的方差。
+:::
+
+## 参考资料
+
+- Dimson, E., *Risk Measurement When Shares Are Subject to Infrequent Trading*, Journal of Financial Economics 7(2) (1979).
+- Scholes, M. and Williams, J., *Estimating Betas from Nonsynchronous Data*, Journal of Financial Economics 5(3) (1977).
+- Blume, M. E., *On the Assessment of Risk*, Journal of Finance 26(1) (1971).
+- Vasicek, O. A., *A Note on Using Cross-Sectional Information in Bayesian Estimation of Security Betas*, Journal of Finance 28(5) (1973).
+- Lally, M., *An Examination of Blume and Vasicek Betas*, Financial Review 33(3) (1998). <https://ideas.repec.org/a/bla/finrev/v33y1998i3p183-97.html>
+- Welch, I., *Simply Better Market Betas*, Critical Finance Review 11(1) (2022). <https://cfr.ivo-welch.info/published/papers/welch2022simply.pdf>；NBER 工作论文版 <https://www.nber.org/papers/w26105>
+- Levi, Y. and Welch, I., *Best Practice for Cost-of-Capital Estimates*, Journal of Financial and Quantitative Analysis 52(2) (2017).
+- Frazzini, A. and Pedersen, L. H., *Betting Against Beta*, Journal of Financial Economics 111(1) (2014).
+- Novy-Marx, R. and Velikov, M., *Betting Against Betting Against Beta*, Journal of Financial Economics 143(1) (2022). <https://mysimon.rochester.edu/novy-marx/research/BABAB.pdf>

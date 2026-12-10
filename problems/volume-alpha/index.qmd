@@ -1,0 +1,237 @@
+---
+title: "怎么用成交量构造 alpha 信号"
+subtitle: "成交量本身不说方向，它说的是\"谁在交易、有多急\"；把它和价格变动组合起来才有信号。文献里的四类做法，加上在模拟面板上一步一步算出来，Python 和 C++ 逐行注释"
+categories: [Headlands, on-site]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import volume_signals as vs
+P = vs.simulate_panel()
+R, LV = P["ret"], P["lv"]
+AV = vs.abnormal_volume(LV); VOL = vs.realized_vol(R); AMI = vs.amihud(R, P["dollar_vol"])
+F1, F5 = vs.forward_return(R, 1), vs.forward_return(R, 5)
+```
+
+## 0 题目
+
+How can trading volume be used to construct alpha signals? 成交量怎么用来构造预测收益的信号？
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 成交量本身不告诉你涨还是跌
+一只股票今天成交量是平时的三倍，这本身不说明它明天涨还是跌。成交量告诉你的是**有多少人在交易、交易得多急**。把它和"价格怎么动了"放在一起，才知道是谁在交易，从而推断后面会怎样：
+
+1. **放量、价格被推开**：如果是有人急着变现（基金赎回、被迫平仓），价格是被"挤"开的，之后会回来，这是**反转**；如果是知道消息的人在买，价格会继续往同一方向走，这是**延续**。大公司里前一种多，小公司里后一种多。
+2. **放量、价格却没怎么动**：股票突然被更多人注意到。之后潜在的买家变多，价格慢慢上涨（**高成交量溢价**）。
+3. **长期的成交活跃程度**：常年换手很低的股票被市场冷落，长期回报反而更高；常年换手很高的是"热门股"。
+4. **流动性**：每成交一美元就能把价格推动很多的股票（不好买卖），投资者要求更高的回报作为补偿（**流动性溢价**）。
+
+做信号时有三个要点：成交量要和**这只股票自己的历史**比（不同股票的成交量差几个数量级）；只能用**当时已经知道**的数据；最后在**同一天的所有股票之间**比较排序，看排在前面的是不是第二天涨得多。
+:::
+
+## 2 背景，从零讲起
+
+### 2.1 几种"成交量"
+
+| 量 | 定义 | 用处 |
+|---|---|---|
+| 成交量（股数） | 当天成交了多少股 | 原始数据；不同股票之间不可比 |
+| 成交额 | 股数 × 价格 | 算流动性（每一美元成交推动多少价格） |
+| 换手率 | 成交股数 / 流通股数 | 不同股票之间可比的"交易活跃程度" |
+| 异常成交量 | 今天的对数成交量，减去过去 20 天的平均，再除以过去 20 天的标准差 | 只看"比平时多了多少"，去掉了股票之间的规模差异 |
+
+取对数的原因：成交量的分布非常偏（偶尔是平时的十几倍），对数以后接近正态，"比平时多一倍"和"少一半"是对称的。
+
+### 2.2 Amihud 非流动性
+
+Amihud（2002）定义：$\text{ILLIQ}=\text{平均}\big(|r_t|/\text{成交额}_t\big)$，意思是"每成交一美元，价格平均动多少"，它粗略地衡量了价格冲击。数值越大越不流动。
+
+### 2.3 怎么检验一个信号
+
+每天收盘时，对每只股票算出信号值；第二天（或之后几天）的收益是要预测的东西。
+
+- **rank IC**：每天把所有股票按信号排名、按之后的收益排名，算两个排名的相关系数（Spearman 相关），再对所有天取平均。只看排序，不受极端值影响。
+- **t 值**：IC 的平均值 / IC 的标准差 × √天数，看平均 IC 是不是显著不为 0（相邻几天的 IC 有相关时要更保守）。
+- **分组收益**：每天按信号分成 5 组，看每组之后的平均收益是否单调。
+
+## 3 文献里的答案
+
+- **高成交量溢价**：Gervais、Kaniel、Mingelgrin（2001）发现，一天或一周内成交量异常高的股票在之后一个月里上涨，异常低的下跌；作者的解释是成交量冲击提高了股票的"可见度"。成交量放大但价格没有极端变动时，这个效应反而更强。
+- **放量的价格变动更容易反转**：Campbell、Grossman、Wang（1993）发现日收益的一阶自相关随成交量升高而下降。他们的模型里，做市商为"非信息交易者"的买卖压力提供流动性，并因此获得补偿；所以高成交量日的价格下跌，更可能伴随之后预期收益的上升。
+- **反转还是延续，取决于谁在交易**：Llorente、Michaely、Saar、Wang（2002）区分了"分担风险"的交易和"基于私人信息"的交易：前者推动的价格会反转，后者推动的会延续。小公司、买卖价差大的股票，放量之后更倾向延续；大公司、价差小的股票几乎只有反转。
+- **成交量和动量**：Lee、Swaminathan（2000）发现过去成交量高的股票有"热门股"特征，未来回报更低；成交量还能预测动量效应的大小和持续时间。
+- **流动性溢价**：Amihud（2002）的非流动性指标和预期收益正相关。
+- **实务里的公式化 alpha**：Kakushadze（2016）公开了 101 个真实使用过的公式化 alpha，平均持有 0.6 到 6.4 天，大多数由价格和成交量构成（比如"价格排名和成交量排名的相关系数"）。
+- **异常换手**：把换手拆成"预期的"和"意外的"两部分，意外的部分在之后几周正向预测收益，预期的部分负向（Lee、Kim、Kim；Quantpedia 收录为"异常换手效应"）。
+
+## 4 一步一步：在模拟面板上做一遍
+
+::: {.callout-note}
+数据是模拟的：`{python} P["ret"].shape[1]` 只股票、`{python} P["ret"].shape[0]` 天。模拟时按第 3 节的文献放进了三种机制（流动性冲击回吐、信息冲击延续、关注度冲击后慢慢上涨），没有放流动性溢价。目的是演示每个信号怎么算、怎么检验；数字不代表真实市场里效应的大小。真实数据上要用 CRSP、TAQ 这类数据重做。
+:::
+
+### 4.1 原始数据长什么样
+
+第 0 只股票的前 6 天（价格、成交股数、当天收益、对数成交量）：
+
+```{python}
+#| output: asis
+nb.table(["天", "收盘价", "成交量（股）", "当天收益", "对数成交量"],
+         [[t, f"{P['price'][t, 0]:.2f}", f"{np.exp(LV[t, 0]):,.0f}", f"{R[t, 0]:+.4f}", f"{LV[t, 0]:.3f}"] for t in range(6)])
+```
+
+### 4.2 异常成交量：今天和自己的过去 20 天比
+
+第 0 只股票第 25 天：
+
+```{python}
+t, i = 25, 0
+past = LV[t - 20:t, i]
+print("过去 20 天的对数成交量：", np.round(past, 2))
+print(f"均值 {past.mean():.3f}，样本标准差 {past.std(ddof=1):.3f}，今天 {LV[t, i]:.3f}")
+print(f"异常成交量 = ({LV[t, i]:.3f} − {past.mean():.3f}) / {past.std(ddof=1):.3f} = {AV[t, i]:+.2f}")
+```
+
+注意窗口是 `t-20` 到 `t-1`，**不含今天**：今天的成交量要和"今天之前"的正常水平比。
+
+### 4.3 当天所有股票的信号
+
+第 100 天，前 8 只股票：
+
+```{python}
+#| output: asis
+t = 100
+HVP = vs.hvp_signal(AV, R, VOL); REV = vs.volume_reversal(AV, R)
+rows = [[i, f"{R[t, i]:+.4f}", f"{VOL[t, i]:.4f}", f"{AV[t, i]:+.2f}", f"{HVP[t, i]:+.2f}", f"{REV[t, i]:+.4f}", f"{F1[t, i]:+.4f}"] for i in range(8)]
+nb.table(["股票", "今天收益", "过去 20 天波动", "异常成交量", "高成交量溢价信号", "放量反转信号", "明天收益（要预测的）"], rows)
+```
+
+- **高成交量溢价信号**：今天收益的绝对值小于 1 个"过去波动"时，等于异常成交量；否则记 0（价格已经大动的，不算"关注度"）。
+- **放量反转信号**：$-r_t\times\max(\text{异常成交量},0)$。放量越多、今天动得越大，越押它明天往回走。
+
+### 4.4 每个信号的 rank IC
+
+```{python}
+#| output: asis
+sigs = [("异常成交量", AV), ("高成交量溢价（放量但价格不动）", HVP), ("放量反转", REV), ("单纯反转（−今天收益）", -R), ("Amihud 非流动性（取对数）", AMI)]
+rows = []
+for name, s in sigs:
+    row = [name]
+    for f in (F1, F5):
+        ics = vs.rank_ic(s, f); ok = np.isfinite(ics)
+        row += [f"{np.nanmean(ics):+.4f}", f"{np.nanmean(ics) / np.nanstd(ics) * np.sqrt(ok.sum()):+.1f}"]
+    rows.append(row)
+nb.table(["信号", "下一天 IC", "t 值", "之后 5 天 IC", "t 值"], rows, ["l", "r", "r", "r", "r"])
+```
+
+**读法**：放量反转比单纯反转强，说明"放量的价格变动更容易回吐"这件事被成交量找出来了；高成交量溢价对之后 5 天的预测比对下一天更强，符合"慢慢上涨"；Amihud 的 IC 很小，下一天不显著（5 天的 t 值因为样本重叠被高估了），因为模拟里根本没有放流动性溢价。**检验方法在没有效应的地方确实找不到效应**，这本身也是一个检查。（5 天收益的样本相邻重叠，t 值偏高，实际要按块或用 Newey-West 修正。）
+
+### 4.5 放量但价格不动之后，价格怎么走
+
+每天把"价格没怎么动"的股票按异常成交量排序，取最高 10% 和最低 10%，看之后 10 天的平均累计收益（和 Gervais 等人论文里的图是同一种画法）：
+
+```{python}
+#| label: fig-hvp
+#| fig-cap: "模拟数据：放量但价格不动（橙）和缩量（蓝）的股票，之后 10 天的平均累计收益（减去当天所有股票的平均）。"
+H = 10
+calm = np.abs(R) < VOL
+paths = {"放量（异常成交量最高 10%）": [], "缩量（异常成交量最低 10%）": []}
+for t in range(25, R.shape[0] - H - 1):
+    ok = calm[t] & np.isfinite(AV[t])
+    if ok.sum() < 50: continue
+    hi_cut, lo_cut = np.quantile(AV[t][ok], [0.9, 0.1])
+    ex = R[t + 1:t + 1 + H] - R[t + 1:t + 1 + H].mean(1, keepdims=True)
+    paths["放量（异常成交量最高 10%）"].append(np.cumsum(ex[:, ok & (AV[t] >= hi_cut)].mean(1)))
+    paths["缩量（异常成交量最低 10%）"].append(np.cumsum(ex[:, ok & (AV[t] <= lo_cut)].mean(1)))
+fig, ax = ps.small((6.4, 3.0))
+for (name, L), col in zip(paths.items(), [ps.ORANGE, ps.BLUE]):
+    y = np.mean(L, 0) * 1e4
+    ax.plot(range(1, H + 1), y, "o-", color=col, ms=4, label=name)
+ax.axhline(0, color=ps.EDGE, lw=1)
+ax.set_xlabel("之后第几天"); ax.set_ylabel("平均累计超额收益（基点）"); ax.legend(fontsize=8)
+plt.show()
+```
+
+放量组在之后 5 天里累计多涨了大约 20 个基点，然后走平（模拟里关注度冲击的效应正好持续 5 天）；缩量组略微为负。在真实数据里，Gervais 等人看到的差异持续一个月左右。
+
+### 4.6 反转还是延续：看公司大小
+
+Llorente 等人的预测：大公司放量后反转，小公司放量后更多延续。按公司规模分成两半，分别回归"明天收益"对"今天收益 × 放量程度"：
+
+```{python}
+#| output: asis
+rows = []
+x_all = R * np.maximum(np.nan_to_num(AV), 0); big = P["size"] > np.median(P["size"])
+for name, cols in [("大公司（规模高于中位数）", big), ("小公司", ~big)]:
+    X = x_all[25:-1][:, cols].ravel(); Y = F1[25:-1][:, cols].ravel()
+    ok = np.isfinite(Y)
+    b = np.polyfit(X[ok], Y[ok], 1)[0]
+    rows.append([name, f"{b:+.3f}", "反转" if b < 0 else "延续"])
+nb.table(["", "斜率：明天收益 对 (今天收益 × 放量)", "方向"], rows, ["l", "r", "l"])
+print(f"模拟里，小公司的信息交易比例平均是 {P['informed'][~big].mean():.0%}，大公司是 {P['informed'][big].mean():.0%}。\n")
+```
+
+大公司的斜率明显为负（放量的价格变动第二天回吐）；小公司的斜率接近 0、略为正，反转基本消失了，因为回吐和延续互相抵消。所以真实的信号应该是**带条件的**：放量反转信号乘以一个"大公司"或"价差小"的权重，或者在回归里加上交互项。
+
+## 5 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/volume_signals.py")
+```
+
+几个容易错的地方：异常成交量和波动的窗口都**不含今天**（`lv[t - window:t]`）；`forward_return` 从**第二天**开始累计，避免把今天的收益算进"未来"；`rank` 对并列取平均名次，和 `scipy.stats.rankdata` 一致（测试里逐项比过）；测试还专门把未来的数据改掉，确认今天的信号不变（`test_signals_do_not_look_ahead`）。
+
+## 6 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/volume_signals.cpp")
+```
+
+测试（`tests/test_volume.py`）把同一份模拟面板喂给 C++ 和 Python，三个信号每一天的 rank IC 逐项一致（差别小于 $10^{-10}$）。
+
+## 7 真实数据上要注意什么
+
+- **成交量的口径**：交易所内、场外暗池、开盘和收盘集合竞价都算不算；指数调整日、期权到期日、财报日的成交量是机械性地放大，最好单独处理或剔除。
+- **拆股和增发**：股数要按拆股调整；换手率要用流通股数。
+- **中性化**：成交量和规模、波动、行业都高度相关，信号要对这些做截面中性化，否则赚的是规模或行业的钱。
+- **成本和容量**：短周期的反转信号换手很高，扣掉价差和冲击以后可能不剩什么；成交量信号偏向小盘股，容量有限。
+- **和别的信号的关系**：反转、动量、流动性本身都是已知因子，要看成交量信号在控制它们以后还剩多少。
+
+## 8 面试怎么答
+
+**中文版：** 成交量本身不说方向，说的是谁在交易、多急，所以要和价格变动组合。我会做四类信号：第一，放量的价格变动：流动性冲击推开的价格会回吐，信息交易推动的会延续，大公司以前者为主，所以放量反转在大盘股上更强；第二，放量但价格不动，代表关注度上升，之后几周慢慢上涨，也就是高成交量溢价；第三，长期换手和动量的交互，低换手的股票长期表现更好，成交量还决定动量能持续多久；第四，Amihud 非流动性这类流动性指标，对应流动性溢价。构造时成交量要和自身历史比、只用当时已知的数据、做行业和规模中性化；评估看 rank IC、分组收益、衰减速度，再扣掉换手带来的成本。
+
+**English version:** "Volume doesn't tell you direction; it tells you who is trading and how urgently, so it's useful in combination with price moves. I'd build four kinds of signals. First, price moves on high volume: moves pushed by liquidity demand tend to reverse, moves driven by informed trading tend to continue, and large caps are dominated by the former, so volume-conditioned reversal is stronger there. Second, abnormal volume without a big price move, a visibility shock, which is followed by drift up — the high-volume return premium. Third, long-horizon turnover and its interaction with momentum: low-turnover stocks outperform, and volume predicts how long momentum persists. Fourth, liquidity measures like Amihud illiquidity for the liquidity premium. Volume should be measured against the stock's own history, point-in-time, and neutralized for size and industry; I'd evaluate with rank IC, quintile spreads and decay, and net of turnover costs."
+
+## 9 追问
+
+- **日内能用成交量做什么？** 带方向的成交量（主动买减主动卖，第 4 题的订单流）、成交量相对日内典型分布的偏离、收盘竞价的不平衡；这些比日频的成交量有用得多，但需要逐笔数据。
+- **成交量和波动是什么关系？** 两者同时变大（信息到来时两者都放大），所以"放量"的信号要控制波动，否则只是在押波动。
+- **为什么用排名而不是原始值？** 成交量信号的分布很厚尾，排名对极端值不敏感；也更接近"每天按顺序建多空组合"的实际用法。
+- **怎么避免用到未来数据？** 所有滚动窗口都只到今天为止；如果用收盘后才公布的数据（比如全市场成交量汇总），信号就只能在第二天开盘用。
+
+## 10 面试时一分钟
+
+::: {.oneliner}
+成交量本身不说方向，它说的是谁在交易、交易得多急，所以要和价格变动组合。放量把价格推开：流动性需求推动的会回吐，信息交易推动的会延续（Campbell–Grossman–Wang、Llorente 等人），大公司里回吐为主。放量但价格没动：关注度上升，之后慢慢上涨（高成交量溢价）。长期低换手的股票表现更好，成交量还决定动量能持续多久（Lee–Swaminathan）；Amihud 非流动性对应流动性溢价。做法上，成交量要和自身历史比、只用当时已知的数据、对规模和行业中性化；用 rank IC、分组收益和衰减来评估，最后扣掉换手成本。
+:::
+
+## 参考资料
+
+- Gervais, S., Kaniel, R. and Mingelgrin, D., *The High-Volume Return Premium*, Journal of Finance 56(3) (2001). <https://rodneywhitecenter.wharton.upenn.edu/wp-content/uploads/2014/04/9901.pdf>
+- Campbell, J. Y., Grossman, S. J. and Wang, J., *Trading Volume and Serial Correlation in Stock Returns*, Quarterly Journal of Economics 108(4) (1993). <https://dash.harvard.edu/bitstream/1/3128710/2/campbell_trading.pdf>
+- Llorente, G., Michaely, R., Saar, G. and Wang, J., *Dynamic Volume-Return Relation of Individual Stocks*, Review of Financial Studies 15(4) (2002). <https://www.nber.org/papers/w8312>
+- Lee, C. M. C. and Swaminathan, B., *Price Momentum and Trading Volume*, Journal of Finance 55(5) (2000). <https://www.johnhcochrane.com/s/lee_swaminathan_returns_volume_JF.pdf>
+- Amihud, Y., *Illiquidity and Stock Returns: Cross-Section and Time-Series Effects*, Journal of Financial Markets 5 (2002). <https://www.cis.upenn.edu/~mkearns/finread/amihud.pdf>
+- Kakushadze, Z., *101 Formulaic Alphas*, Wilmott (2016). <https://arxiv.org/abs/1601.00991>
+- Quantpedia：Abnormal Turnover Effect in the Stock Market（基于 Lee, Kim, Kim 的异常换手研究）. <https://vvv.quantpedia.com/?p=711>

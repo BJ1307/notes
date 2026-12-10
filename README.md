@@ -39,6 +39,10 @@ problems/
   count-inversions/    第 18 题：数逆序对（index，code/ tests/）
   sliding-variance/    第 19 题：最近 k 个数的方差（index，code/ tests/）
   lost-boarding-pass/  第 20 题：丢了登机牌的乘客（index，code/ tests/）
+  volume-alpha/        第 21 题：用成交量构造 alpha 信号（index，code/ tests/）
+  twitter-signal/      第 22 题：把推特帖子变成收益信号（index，code/ tests/）
+  market-industry-beta/ 第 23 题：估计市场 beta 和行业 beta（index，code/ tests/）
+  r2-vs-profit/        第 24 题：为什么 R² 更高的模型赚得更少（index，code/ tests/）
 docs/                  生成好的网站（不要手改）
 _freeze/               代码块的运行结果缓存（不要手改）
 ```
@@ -47,7 +51,7 @@ _freeze/               代码块的运行结果缓存（不要手改）
 
 | 公司 · 轮次 | 题目 |
 |---|---|
-| Headlands · on-site | 1 均匀重采样，2 依赖排序，14 主观题，15 改参数后回测变好，16 15 分钟 alpha 交易多少，17 主观题（交易 vs AI；改 Python），18 数逆序对，19 最近 k 个数的方差，20 丢了登机牌的乘客 |
+| Headlands · on-site | 1 均匀重采样，2 依赖排序，14 主观题，15 改参数后回测变好，16 15 分钟 alpha 交易多少，17 主观题（交易 vs AI；改 Python），18 数逆序对，19 最近 k 个数的方差，20 丢了登机牌的乘客，21 用成交量构造 alpha，22 推特帖子变成收益信号，23 市场 beta 和行业 beta，24 R² 更高为什么赚得更少 |
 | Headlands · 第一轮 | 3 随机子空间投影 |
 | Three Red Partners | 4 订单簿 code test，5 TWAP 母单识别 |
 | Arrowstreet · on-site | 6 风险资产与现金，7 两项风险资产，8 自相关与反向回归，9 交互项与衰减偏差 |

@@ -1,0 +1,330 @@
+---
+title: "怎么把推特上的帖子变成股票收益的预测信号"
+subtitle: "从原始帖子到每只股票每天一个数字：找代码、清洗机器人和转发、打情绪分、按交易日归组、汇总、检验。每一步都看数据长什么样；文献里的答案附在后面；Python 和 C++ 逐行注释"
+categories: [Headlands, on-site]
+---
+
+```{python}
+#| include: false
+import sys, re, subprocess
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+from scipy.stats import spearmanr
+import plotstyle as ps
+import nb
+import cpprun
+import tweets as tw
+N_DAYS = 250
+ROWS, RET = tw.simulate(n_days=N_DAYS)
+TAG_RE = r"\$[A-Za-z]{1,5}(?![A-Za-z])"
+def hhmm(m):
+    return f"{m // 60:02d}:{m % 60:02d}"
+```
+
+## 0 题目
+
+How can social media (Twitter) data be transformed into equity return predictors? 社交媒体（推特）上的数据怎么变成预测股票收益的信号？
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：把一堆杂乱的帖子，变成"每只股票每天一个数"
+预测收益的模型要的输入是一张表：行是日期，列是股票，格子里是一个数字。推特给你的是几千万条乱七八糟的短文本。中间要做的事，按顺序是：
+
+1. **这条帖子在说哪只股票？** 找 `$AAPL` 这样的"现金标签"（cashtag）。
+2. **这条帖子可信吗？** 去掉机器人、刷屏、转发、复制粘贴。真实的推特上，刷小盘股的机器人非常多，不清洗的话"看多"信号里混进去的就是"拉高出货"。
+3. **它是看多还是看空？** 用词典、机器学习模型或者大语言模型打分。
+4. **它属于哪一天？** 收盘前多久发的帖子才来得及用来交易？收盘后发的只能算第二天的。这一步做错就是"偷看未来"。
+5. **每只股票每天汇总成几个数**：看多程度、讨论量比平时多多少、大家的意见有多分歧。
+6. **检验**：每天在所有股票之间比较，信号高的股票第二天是不是涨得多；还要控制住过去的收益（人们常常是涨了才去发帖看多），看剩下的部分还有没有预测力。
+:::
+
+## 2 背景，从零讲起
+
+### 2.1 数据从哪里来
+
+- **推特（现在叫 X）**：帖子里用 `$代码` 标记股票。API 要付费，而且历史帖子会被删除、账号会被封，所以**当时能看到的**数据和事后回头下载的数据不一样（幸存者偏差）。
+- **StockTwits**：专门讨论股票的平台，用户发帖时可以自己选"看多（Bullish）"或"看空（Bearish）"标签，等于自带了情绪标注，学术研究用得很多。
+- **其他**：Reddit 的 r/wallstreetbets、Seeking Alpha 的文章和评论、新闻标题。处理流程是一样的。
+
+### 2.2 情绪打分的三种办法
+
+| 办法 | 怎么做 | 优点 | 缺点 |
+|---|---|---|---|
+| 词典 | 数看多词、看空词（`bullish`、`calls` 记 +1，`puts`、`dump` 记 −1），处理否定 | 透明、快、不需要标注 | 通用词典在金融里会错（见下） |
+| 有监督模型 | 用带标签的帖子（如 StockTwits 自带的看多/看空）训练分类器 | 学得到俚语和上下文 | 需要大量标注，标签本身有噪声 |
+| 大语言模型 | 让模型读帖子并打分 | 理解反讽、复杂句式 | 慢、贵、版本会变；要防止模型"知道"训练截止日之前的未来 |
+
+金融文本里通用词典的问题：Loughran 和 McDonald（2011）发现，通用的哈佛心理学词典里大约四分之三的"负面词"在财报语境下并不负面，比如 tax、cost、liability、mine。所以要用金融专用词典，或者在自己的数据上训练。
+
+### 2.3 几个常用的汇总特征
+
+对股票 $i$ 在第 $d$ 天：设看多帖子数 $B$、看空帖子数 $S$，总帖子数 $n$。
+
+- **看多程度**（Antweiler、Frank 2004）：$\ln\dfrac{1+B}{1+S}$。加 1 是为了没有帖子时不出现 $\ln 0$；取对数让"10 比 1"和"1 比 10"对称；帖子越多，同样的比例给出的数值越极端，等于自动考虑了"有多少人在说"。
+- **加权方向**：每条帖子方向是 $+1/-1/0$，用 $\ln(1+\text{粉丝数})$ 加权平均。取对数是为了不让一个大 V 说了算。
+- **分歧**：所有帖子方向的标准差。大家都看多时是 0，一半看多一半看空时最大。
+- **异常讨论量**：$\ln(1+n)$ 减去过去 20 天的平均，类似第 21 题的异常成交量。
+
+## 3 一步一步：在模拟数据上走一遍
+
+::: {.callout-note}
+帖子和收益都是模拟的，股票代码是虚构的（`ALFA`、`BRVO`……共 `{python} len(tw.TICKERS)` 只），共 `{python} N_DAYS` 个交易日、`{python} f"{len(ROWS):,}"` 条帖子。模拟时放进了两件事：普通用户的看多看空和一个隐藏的"信息"有关，这个信息第二天反映到收益里（少数"高手"用户和信息的关系更强）；另外大约 3% 的股票-天有机器人集中刷"to the moon"，当天把价格推高 1%，第二天跌 2%。数字只用来演示方法，不代表真实市场。
+:::
+
+### 3.1 原始数据长什么样
+
+每条帖子是：哪一天、几点几分、作者编号、作者粉丝数、账号注册了多少天、正文。挑几条有代表性的：
+
+```{python}
+#| output: asis
+pick = []
+def first(cond):
+    for k, r in enumerate(ROWS):
+        if cond(r) and k not in pick:
+            pick.append(k); return
+first(lambda r: r[0] == 3 and "bullish" in r[5] and not r[5].startswith("RT"))
+first(lambda r: r[0] == 3 and "bearish" in r[5] and not r[5].startswith("RT"))
+first(lambda r: r[0] == 3 and "not selling" in r[5] and not r[5].startswith("RT"))
+first(lambda r: r[0] == 3 and " and $" in r[5])
+first(lambda r: r[0] == 3 and r[5].startswith("RT @"))
+first(lambda r: r[0] >= 3 and r[3] < 20 and "moon" in r[5])
+first(lambda r: r[0] == 3 and r[1] >= tw.CLOSE_CUTOFF)
+nb.table(["天", "时间", "作者", "粉丝", "账号天数", "正文"],
+         [[ROWS[k][0], hhmm(ROWS[k][1]), ROWS[k][2], ROWS[k][3], ROWS[k][4], "`" + ROWS[k][5] + "`"] for k in pick],
+         ["r", "r", "r", "r", "r", "l"])
+```
+
+一眼能看出的问题：有转发（`RT @`），有新注册、几乎没有粉丝的账号在刷同一句话，有一条帖子同时提到两只股票，有收盘以后才发的帖子。
+
+### 3.2 第 1 步：找出提到了哪只股票
+
+规则：`$` 后面跟 1 到 5 个字母，而且后面不能再紧跟字母；转成大写；只要股票池里的；同一条里重复出现只算一次。
+
+```{python}
+#| output: asis
+ex = ["long $alfa and $BRVO, short $ALFA", "$ABCDEFG is not a ticker; $5 is a price", "$NOTINUNIVERSE $NOVA", "holding $KILO and $LIMA for now"]
+nb.table(["正文", "找到的代码"], [["`" + t + "`", ", ".join(tw.cashtags(t)) or "（没有）"] for t in ex], ["l", "l"])
+```
+
+为什么要这些规则：`$5` 是价格不是代码；`$ABCDEFG` 太长；`$NOTINUNIVERSE` 是先匹配到 5 个字母 `NOTIN`，但后面还是字母，所以不算。真实数据里还要处理代码和普通词重名（`$CAT`、`$ALL`）、和加密货币重名（`$LUNA`）、公司改代码等情况。
+
+### 3.3 第 2 步：分词、打情绪分、处理否定
+
+规则：全部小写，去掉撇号（`won't` 变成 `wont`），按非字母数字切开；看多词 +1、看空词 −1；如果前面 3 个词以内有否定词，符号反过来。一条帖子的方向是：看多词多于看空词记 +1，少于记 −1，相等记 0。
+
+```{python}
+#| output: asis
+ex = ["bullish on $ALFA, buying more", "not bullish on $ALFA", "not selling $ALFA, this will rally",
+      "$ALFA going to dump, not buying", "this won't crash", "I dont think this will crash", "anyone watching $ALFA today?"]
+rows = []
+for t in ex:
+    p, n = tw.sentiment(t)
+    rows.append(["`" + t + "`", " ".join(tw.tokens(t)), p, n, {1: "+1 看多", -1: "−1 看空", 0: "0 中性"}[(p > n) - (p < n)]])
+nb.table(["正文", "切出来的词", "看多词", "看空词", "方向"], rows, ["l", "l", "r", "r", "l"])
+```
+
+倒数第二行是词典方法的典型错误："I dont think this will crash"：`dont` 和 `crash` 之间隔了 4 个词，超出了 3 个词的窗口，于是被判成看空。窗口开大又会误伤别的句子。这类问题是用模型（包括大语言模型）取代词典的主要理由。
+
+### 3.4 第 3 步：清洗
+
+按顺序去掉三类帖子，看每一步去掉多少：
+
+```{python}
+#| output: asis
+tagged = [r for r in ROWS if tw.cashtags(r[5])]
+s1 = [r for r in tagged if not r[5].startswith("RT @")]
+s2 = [r for r in s1 if not tw.is_spam(r[3], r[4], len(re.findall(TAG_RE, r[5])))]
+seen, s3 = set(), []
+for r in s2:
+    key = (tw.signal_day(r[0], r[1]), " ".join(r[5].lower().split()))
+    if key not in seen:
+        seen.add(key); s3.append(r)
+nb.table(["步骤", "规则", "剩下的帖子", "去掉"],
+         [["开始", "提到了股票池里的代码", f"{len(tagged):,}", ""],
+          ["去转发", "正文以 `RT @` 开头", f"{len(s1):,}", f"{len(tagged) - len(s1):,}"],
+          ["去机器人和刷屏", "注册不到 30 天且粉丝不到 50；或一条里超过 3 个代码", f"{len(s2):,}", f"{len(s1) - len(s2):,}"],
+          ["去重复", "同一个信号日、内容完全一样（忽略大小写和空格）", f"{len(s3):,}", f"{len(s2) - len(s3):,}"]],
+         ["l", "l", "r", "r"])
+```
+
+为什么每一类都要去：**转发**不是新的观点，一条热门帖子被转发几十次，等于把一个人的看法重复算了几十遍；**机器人**的帖子是刻意制造出来的，Cresci 等人在推特上发现，可疑的股票推文作者里有 71% 被机器人检测算法判为机器人，它们会把冷门小盘股的代码和热门大盘股的代码绑在一起刷，借热门股的流量推广冷门股；**复制粘贴**也是刷屏的特征。这里的规则很粗糙，真实系统里会用账号的历史行为、发帖频率、网络结构训练一个专门的分类器。
+
+### 3.5 第 4 步：帖子属于哪一天
+
+**收盘前 15 分钟（15:45）之前**发的帖子，用来做当天收盘时的交易决定，预测的是**下一天**的收益；15:45 以后发的帖子，赶不上今天收盘交易，只能算作**下一个交易日**的信号。
+
+```{python}
+#| output: asis
+ex = [(10, 9 * 60 + 31), (10, 15 * 60 + 44), (10, 15 * 60 + 45), (10, 21 * 60 + 5)]
+nb.table(["发帖：第几天", "时间", "算哪一天的信号", "预测哪一天的收益"],
+         [[d, hhmm(m), tw.signal_day(d, m), tw.signal_day(d, m) + 1] for d, m in ex])
+late = sum(r[1] >= tw.CLOSE_CUTOFF for r in ROWS)
+print(f"模拟数据里有 {late / len(ROWS):.0%} 的帖子是 15:45 以后发的。\n")
+```
+
+为什么留 15 分钟：信号要算出来、组合要优化、订单要在收盘竞价截止前送到，都需要时间。如果把 16:30 的帖子算进当天的信号，而那时公司刚好在盘后发了财报，帖子里的情绪已经包含了第二天开盘会反映的消息，回测会显得非常好，实盘却做不到。这是社交媒体信号回测里最常见的"偷看未来"。时间戳还要统一时区（推特给的是 UTC），节假日的帖子要归到下一个交易日。
+
+### 3.6 第 5 步：每只股票每天汇总
+
+找一个被机器人刷过的股票-天，比较不清洗和清洗之后的汇总结果：
+
+```{python}
+#| output: asis
+RAW, CLEAN = tw.aggregate(ROWS, clean=False), tw.aggregate(ROWS, clean=True)
+bot = next(r for r in ROWS if r[2] >= 10000 and r[0] > 30)
+d0, tg0 = bot[0], tw.cashtags(bot[5])[0]
+j0 = tw.TICKERS.index(tg0)
+fields = ["n", "bull", "bear", "bullishness", "weighted", "disagreement"]
+names = ["帖子数", "看多", "看空", "看多程度", "加权方向", "分歧"]
+fmt = lambda v: f"{v:.3f}" if isinstance(v, float) else str(v)
+nb.table(["", *names], [["不清洗", *[fmt(RAW[(d0, tg0)][f]) for f in fields]],
+                        ["清洗后", *[fmt(CLEAN[(d0, tg0)][f]) for f in fields]]])
+print(f"这是第 {d0} 天的 ${tg0}。当天收益 {RET[d0, j0]:+.2%}，第二天收益 {RET[d0 + 1, j0]:+.2%}。\n")
+```
+
+不清洗时，几十条一模一样的机器人帖子把看多程度推得很高；清洗后剩下的是普通用户的真实看法。单独一天的第二天收益噪声很大（模拟里个股每天收益的标准差是 2%），所以把所有被机器人刷过的股票-天放在一起，和其余的股票-天比较平均值：
+
+```{python}
+#| output: asis
+pumped = {(tw.signal_day(r[0], r[1]), tw.cashtags(r[5])[0]) for r in ROWS if r[2] >= 10000}
+groups = {"被机器人刷过": [], "其余": []}
+for key in RAW:
+    d, tg = key
+    if d >= N_DAYS or key not in CLEAN:
+        continue
+    g = "被机器人刷过" if key in pumped else "其余"
+    groups[g].append((RAW[key]["bullishness"], CLEAN[key]["bullishness"], RET[d + 1, tw.TICKERS.index(tg)]))
+rows = []
+for g, L in groups.items():
+    a = np.array(L)
+    rows.append([g, f"{len(a):,}", f"{a[:, 0].mean():+.2f}", f"{a[:, 1].mean():+.2f}", f"{a[:, 2].mean():+.2%}"])
+nb.table(["股票-天", "个数", "不清洗的看多程度（平均）", "清洗后的看多程度（平均）", "第二天收益（平均）"], rows)
+```
+
+被刷过的股票-天，不清洗时看起来比其余的都"看多"得多，第二天却平均下跌（拉高出货后的回吐）；清洗以后，它们的看多程度回到和其余股票差不多的水平。
+
+### 3.7 第 6 步：检验每个特征的预测力
+
+每天在所有有帖子的股票之间算 rank IC（信号的排名和第二天收益排名的相关系数），再对所有天平均：
+
+```{python}
+#| output: asis
+def ic_series(M):
+    out = []
+    for d in range(20, N_DAYS):
+        ok = ~np.isnan(M[d])
+        out.append(spearmanr(M[d][ok], RET[d + 1][ok])[0] if ok.sum() > 5 else np.nan)
+    return np.array(out)
+feats = [("看多程度", "bullishness"), ("加权方向", "weighted"), ("分歧", "disagreement"), ("异常讨论量", "n")]
+IC = {}
+rows = []
+for name, f in feats:
+    row = [name]
+    for lab, agg in (("raw", RAW), ("clean", CLEAN)):
+        M = tw.to_matrix(agg, N_DAYS, f)
+        if f == "n":
+            M = tw.abnormal_count(M)
+        s = ic_series(M); ok = np.isfinite(s)
+        IC[(name, lab)] = s[ok].mean()
+        row += [f"{s[ok].mean():+.3f}", f"{s[ok].mean() / s[ok].std() * np.sqrt(ok.sum()):+.1f}"]
+    rows.append(row)
+nb.table(["特征", "不清洗 IC", "t 值", "清洗后 IC", "t 值"], rows, ["l", "r", "r", "r", "r"])
+```
+
+```{python}
+#| label: fig-ic
+#| fig-cap: "模拟数据：四个特征对第二天收益的平均 rank IC，清洗前（灰）和清洗后（蓝）。"
+fig, ax = ps.small((6.4, 2.8))
+x = np.arange(len(feats)); w = 0.36
+for k, (lab, col, txt) in enumerate([("raw", ps.MUTED, "不清洗"), ("clean", ps.BLUE, "清洗后")]):
+    vals = [IC[(name, lab)] for name, _ in feats]
+    ax.bar(x + (k - 0.5) * (w + 0.02), vals, w, color=col, label=txt)
+ax.axhline(0, color=ps.EDGE, lw=1)
+ax.set_xticks(x, [name for name, _ in feats]); ax.set_ylabel("平均 rank IC"); ax.legend(fontsize=8)
+plt.show()
+```
+
+**读法**：
+
+- **看多程度**和**加权方向**：清洗后 IC 明显变高。不清洗时，被机器人刷的股票看起来最"看多"，第二天却大跌，把真实的信号抵消掉了一部分。
+- **分歧**和**异常讨论量**：不清洗时它们居然也"有预测力"，但仔细看方向：讨论量突然暴增、意见高度一致（分歧低），第二天跌。它们其实是在**识别机器人刷单**。清洗之后这部分消失，剩下的接近 0（模拟里没有放进"分歧"本身的效应）。
+- 这引出一个实用的想法：机器人活动本身可以单独做成一个特征（比如"可疑账号占比"），而不是让它悄悄混进情绪信号里。
+
+### 3.8 第 7 步：变成能用的信号
+
+- **截面标准化**：每天把特征排名，或者减去当天均值再除以标准差。没有帖子的股票不是"情绪为 0"，而是"没有信息"，应该给 0 权重或者用行业平均填充，并单独记下"覆盖率"。
+- **控制已知因子**：对过去 1 天、5 天、20 天收益，规模、行业做回归，取残差。人们常常是股票涨了才去发帖看多，如果不控制过去收益，"情绪信号"可能只是在重复动量或反转。
+- **看衰减**：分别看对 1 天、5 天、20 天后收益的 IC，决定持有期和调仓频率。
+- **看覆盖率和容量**：推特讨论集中在少数热门股和散户股上，信号只覆盖一小部分股票，而且偏小盘。
+
+## 4 文献和博客里的答案
+
+- **Bollen、Mao、Zeng（2011）** 曾报告推特上整体的"平静"情绪能以 87.6% 的准确率预测道琼斯指数第二天的涨跌，引起很大关注。后来 Lachanski 和 Pav（2017）用更长的样本和更严格的方法重做，发现结果站不住。教训是：样本短、试了很多种情绪维度、只报告最好的那个，很容易得到假的高准确率。
+- **Sprenger、Tumasjan、Sandner、Welpe（2014）**：用 2010 年上半年约 25 万条关于标普 100 公司的推文，发现推文情绪和收益、讨论量、成交量、意见分歧、波动都相关，讨论量能预测第二天的成交量；给出更好建议的用户被转发更多、粉丝更多。Alpha Architect 的博客把这篇论文读得更冷静：情绪和收益的相关性只有 0.17 左右；控制住大盘之后，整体看多程度并不能预测第二天的收益；反而是大盘先涨、推文后变得看多，说明发推的人更多是在跟着市场走；只有特别强的信号（偏离过去 5 天均值 2 个标准差以上）第二天有约 24 个基点的收益，而且信号一天就失效；作者怀疑扣掉交易成本后还能不能赚钱。
+- **Renault（2017）**：用 StockTwits 的数据，发现开盘后前半小时投资者情绪的变化，能预测标普 500 ETF 收盘前最后半小时的收益，而且主要来自新手投资者，符合"噪声交易者推动价格"的解释。
+- **Chen、De、Hu、Hwang（2014）**：Seeking Alpha 上文章和评论里负面词的比例，能预测之后的股票收益和财报意外，说明社交媒体上的观点确实含有信息，不只是噪声。
+- **Lopez-Lira、Tang（2023）**：让 ChatGPT 判断新闻标题对公司是好是坏，这个打分能显著预测第二天的股票收益，效果好于传统的情绪方法，而且在小盘股和坏消息上更强。用大语言模型的时候要小心：模型如果在训练时见过这段时间的历史，回测就会偏乐观，所以要在模型训练截止日之后的数据上检验。
+- **Loughran、McDonald（2011）**：通用的负面词词典在金融文本里大量误判，金融文本要用专门的词典。
+- **Cresci 等人（2018、2019）**：推特上的股票讨论里有大量机器人，可疑推文的作者里 71% 被判为机器人，几个月后其中 37% 被推特封号；他们呼吁所有用社交媒体预测股市的研究都要先做机器人检测。
+
+## 5 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/tweets.py")
+```
+
+## 6 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/tweets.cpp")
+```
+
+拿第 3.6 节那一天的帖子喂给 C++ 程序，分别用 `raw` 和 `clean` 两种模式，输出 `{python} "$" + tg0` 那一行：
+
+```{python}
+exe = cpprun.compile_cpp("code/tweets.cpp")
+day_rows = [r for r in ROWS if tw.signal_day(r[0], r[1]) == d0]
+inp = "".join(f"{d}\t{m}\t{a}\t{f}\t{g}\t{t}\n" for d, m, a, f, g, t in day_rows)
+for mode in ("raw", "clean"):
+    out = subprocess.run([str(exe), mode], input=inp, capture_output=True, text=True, check=True).stdout
+    line = next(l for l in out.splitlines() if l.split()[1] == tg0)
+    print(f"{mode:5s} → {line}")
+```
+
+和 3.6 节 Python 的结果一样。测试（`tests/test_tweets.py`）在 30 天的全部帖子上逐项比较了两种模式下所有股票-天的六个特征，差别小于 $10^{-10}$。
+
+## 7 面试怎么答
+
+**中文版：** 我会把它拆成一条流水线。第一，实体识别：用 cashtag 找出帖子说的是哪只股票，处理和普通单词、加密货币重名的情况。第二，清洗：去掉转发、重复内容和机器人，机器人在股票推文里很多，会专门刷小盘股，不清洗的话情绪信号会被拉高出货污染。第三，打情绪分：词典方法要用金融专用词典并处理否定，更好的是用 StockTwits 自带的看多看空标签训练模型，或者用大语言模型。第四，时间对齐：只用收盘前某个截止时间之前的帖子来交易当天收盘，之后的算下一天，统一时区，这是最常见的偷看未来的地方。第五，汇总成股票-天的特征：看多程度 ln((1+B)/(1+S))、按粉丝对数加权的方向、分歧、异常讨论量。第六，截面标准化，控制过去收益、规模、行业，用 rank IC、分组收益和衰减来检验，再看覆盖率、换手和成本。文献上，推文情绪和同期收益关系很强，对未来收益的预测比较弱、短，集中在小盘股；大语言模型对新闻的打分是最近效果比较好的方法。
+
+**English version:** "I'd treat it as a pipeline. First, entity mapping: extract cashtags and handle collisions with ordinary words and crypto tickers. Second, cleaning: drop retweets, duplicates and bots — bot activity in stock tweets is heavy and targeted at small caps, so without filtering the sentiment signal gets contaminated by pump-and-dumps. Third, scoring: a finance-specific lexicon with negation handling as a baseline, or better, a classifier trained on StockTwits' self-labeled bullish/bearish posts, or an LLM. Fourth, timing: only posts before a cutoff ahead of the close can be traded at today's close; later ones belong to the next day, in exchange time — this is where most look-ahead bias comes from. Fifth, aggregate to stock-day features: bullishness ln((1+B)/(1+S)), follower-weighted direction, disagreement, abnormal message volume. Then cross-sectionally normalize, residualize against past returns, size and industry, and evaluate with rank IC, quantile spreads and decay, net of costs and given limited coverage. Empirically, tweet sentiment is strongly contemporaneous with returns, and the predictive part is weaker, short-lived and concentrated in small caps."
+
+## 8 追问
+
+- **为什么要控制过去的收益？** 情绪常常是"追涨"的：股票涨了，大家才发帖看多。如果过去收益本身能预测未来收益（短期反转、动量），情绪信号可能只是在间接地重复它。回归掉过去收益后剩下的部分才是新的信息。
+- **机器人的帖子是不是也可以当信号？** 可以，但要单独建模。模拟里"不清洗时异常讨论量的 IC 为负"正是拉高出货之后的回吐。把"可疑账号占比""复制粘贴比例"做成独立特征，比让它们混进情绪里更干净。
+- **大语言模型打分有什么陷阱？** 一是前视偏差：模型训练时可能见过那段时间的新闻和股价走势；二是不可复现：模型版本更新后打分会变；三是慢和贵，要考虑延迟和成本。
+- **怎么处理"高手"用户？** 用每个用户过去的帖子方向和随后收益的相关性，给用户打一个历史准确度分，作为权重（要用滚动的、只用过去数据的估计）。模拟里有 5% 的用户就是这种"高手"。
+- **信号能做多快？** 推特的帖子是实时的，可以做日内信号（Renault 的半小时结果就是日内的）；但日内需要更严格的时间戳和更低的延迟，成本也更高。
+
+## 9 面试时一分钟
+
+::: {.oneliner}
+把杂乱的帖子变成"每只股票每天一个数"：先用 cashtag 识别股票；再去掉转发、重复和机器人（股票推文里机器人很多，会污染情绪）；然后用金融词典、自带标签训练的模型或大语言模型打情绪分；按收盘前的截止时间把帖子归到交易日，之后的算下一天，避免偷看未来；每只股票每天汇总成看多程度 ln((1+B)/(1+S))、粉丝加权方向、分歧、异常讨论量；最后截面标准化、控制过去收益和规模行业，用 rank IC 和分组收益检验，看衰减、覆盖率和成本。文献里同期相关很强，预测部分较弱、短、集中在小盘股。
+:::
+
+## 参考资料
+
+- Antweiler, W. and Frank, M. Z., *Is All That Talk Just Noise? The Information Content of Internet Stock Message Boards*, Journal of Finance 59(3) (2004).
+- Sprenger, T. O., Tumasjan, A., Sandner, P. G. and Welpe, I. M., *Tweets and Trades: the Information Content of Stock Microblogs*, European Financial Management 20(5) (2014). <https://econpapers.repec.org/RePEc:bla:eufman:v:20:y:2014:i:5:p:926-957>
+- Alpha Architect, *Is Trading with Twitter Only for Twits?*（对 Sprenger 等人的博客总结）. <https://alphaarchitect.com/is-trading-with-twitter-only-for-twits/>
+- Renault, T., *Intraday online investor sentiment and return patterns in the U.S. stock market*, Journal of Banking & Finance 84 (2017). <https://ideas.repec.org/p/hal/journl/hal-03205113.html>
+- Chen, H., De, P., Hu, Y. and Hwang, B.-H., *Wisdom of Crowds: The Value of Stock Opinions Transmitted Through Social Media*, Review of Financial Studies 27(5) (2014)；Alpha Architect 的总结. <https://alphaarchitect.com/academic-research-insight-surprise-seeking-alpha-opinions-have-investment-value/>
+- Lopez-Lira, A. and Tang, Y., *Can ChatGPT Forecast Stock Price Movements? Return Predictability and Large Language Models* (2023). <https://arxiv.org/abs/2304.07619>
+- Bollen, J., Mao, H. and Zeng, X., *Twitter mood predicts the stock market*, Journal of Computational Science 2(1) (2011)；以及 Lachanski, M. and Pav, S., *Shy of the Character Limit: "Twitter Mood Predicts the Stock Market" Revisited*, Econ Journal Watch 14(3) (2017). <https://econjwatch.org/articles/shy-of-the-character-limit-twitter-mood-predicts-the-stock-market-revisited>
+- Loughran, T. and McDonald, B., *When Is a Liability Not a Liability? Textual Analysis, Dictionaries, and 10-Ks*, Journal of Finance 66(1) (2011). <https://papers.ssrn.com/abstract=1331573>
+- Cresci, S., Lillo, F., Regoli, D., Tardelli, S. and Tesconi, M., *Cashtag piggybacking: uncovering spam and bot activity in stock microblogs on Twitter*, ACM Transactions on the Web (2019). <https://arxiv.org/abs/1804.04406>
