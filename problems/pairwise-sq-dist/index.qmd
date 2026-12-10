@@ -1,6 +1,6 @@
 ---
 title: "优化所有样本对的平方距离之和"
-subtitle: "把 ‖x_i − x_j‖² 展开成 ‖x_i‖² + ‖x_j‖² − 2x_iᵀx_j 再对 i、j 求和，得到 Σ_iΣ_j‖x_i − x_j‖² = 2N·Σ_i‖x_i‖² − 2‖Σ_i x_i‖² = 2N·Σ_i‖x_i − x̄‖²。时间从 O(N²d) 降到 O(Nd)，额外空间从 O(Nd) 降到 O(d)。题目说均值\"大致\"为 0：只用第一项会差一个 2‖Σx_i‖²，完整的恒等式在均值很大时又会因为大数相减丢精度，所以推荐先减均值再累加。小例子逐步算，证明，实测时间和内存，演示精度问题，以及 numpy 里哪些写法会悄悄生成 N×d 的临时数组。Python 和 C++"
+subtitle: '把平方距离拆开再求和：$\sum_{i,j}\lVert x_i-x_j\rVert^2 = 2N\sum_i\lVert x_i\rVert^2-2\big\lVert\sum_i x_i\big\rVert^2 = 2N\sum_i\lVert x_i-\bar x\rVert^2$。时间 $O(N^2d)\to O(Nd)$，额外空间 $O(Nd)\to O(d)$；均值只是“大致”为 0，所以先减均值再算，既准确又不丢精度。'
 categories: [Headlands, 第一轮]
 ---
 
@@ -72,11 +72,65 @@ def sum_pairwise_squared_distances(X):
 ## 1 先看直觉
 
 ::: {.callout-tip}
-## 两两距离只取决于"每个点离中心多远"
-- 平方距离可以展开：$\lVert x_i - x_j\rVert^2 = \lVert x_i\rVert^2 + \lVert x_j\rVert^2 - 2x_i^\top x_j$。对所有 $i, j$ 求和，前两项各自出现 $N$ 次，交叉项变成 $-2(\sum_ix_i)^\top(\sum_jx_j)$。
-- 数据去过均值时 $\sum x_i = 0$，交叉项消失：所有两两距离之和就是 $2N$ 乘以"每个点到原点距离的平方和"。
-- 更一般地：平移所有点不改变两两距离，所以先把中心移到均值，答案是 $2N\sum\lVert x_i - \bar x\rVert^2$。这也说明它和总方差成正比：$\sum_{i,j}\lVert x_i-x_j\rVert^2 = 2N^2\cdot\operatorname{tr}(\hat\Sigma)$，$\hat\Sigma$ 是除以 $N$ 的样本协方差。
+## 一句话：所有人两两之间的距离，只取决于每个人离"中心"有多远
+
+**先想一个生活里的场景。** 操场上站着 $N$ 个同学，老师想知道这群人"站得有多散"。最笨的办法是让每两个人量一次距离，把距离的平方全部加起来。$(i, j)$ 和 $(j, i)$ 各算一次的话，100 个人要量 $100\times99 = 9900$ 次，人数翻倍，工作量翻四倍。
+
+聪明一点的办法：先找到全班的**重心**（所有人位置的平均值），再让每个人只量一次自己到重心的距离。100 个人只量 100 次。而且两种量法得到的数字有一个固定的关系：
+
+$$\text{两两距离平方之和} \;=\; 2N\times\text{每个人到重心的距离平方之和}.$$
+
+**用三个数手算一遍。** 三个人站在一条直线上，位置是 1、2、6（下图）。
+
+- 两两量：$(1-2)^2 = 1$，$(1-6)^2 = 25$，$(2-6)^2 = 16$。每一对正着、反着各算一次，总和是 $2\times(1 + 25 + 16) = 84$。
+- 到重心量：重心是 $(1 + 2 + 6)/3 = 3$。三个人到 3 的距离平方是 $4$、$1$、$9$，加起来 $14$。再乘 $2N = 6$，得到 $84$。一样。
+
+**为什么会这样？** 从 $i$ 走到 $j$，可以拆成两段：先从 $i$ 走到重心，再从重心走到 $j$。平方展开以后有三块：$i$ 到重心的平方、$j$ 到重心的平方、两段的交叉项。
+
+- 前两块：每个人在所有配对里作为 $i$ 出现 $N$ 次、作为 $j$ 出现 $N$ 次，一共 $2N$ 次，所以是 $2N\times$"到重心的平方和"。
+- 交叉项：加起来等于"所有人相对重心的偏移之和"的平方。按重心的定义，有人在左、有人在右，偏移正好抵消成 0，交叉项整个消失。
+
+**这和题目有什么关系？** 题目说每一列已经减过均值，重心"大致"就在原点，那么"到重心的距离"就是每一行自己的长度 $\lVert x_i\rVert$。原来的代码对每个点都把整张 $N\times d$ 的表减一遍再平方，一共 $N^2d$ 次运算，还要临时生成一张 $N\times d$ 的表；现在每个点只看一次，$Nd$ 次运算、几个长度为 $d$ 的临时向量就够了。$N = 10^4$ 时快一万倍。
+
+**要小心的地方。** "大致为 0"不等于"正好为 0"。重心离原点稍有偏差，交叉项就不会完全抵消，只用 $2N\sum\lVert x_i\rVert^2$ 会多算一点。另外，如果数据整体离原点很远（比如价格都在 $10^6$ 附近），先算出两个很大的数再相减，会把有效数字减没。所以最稳妥的写法是：**自己先把均值减掉，再用"到重心的平方和"那个公式。**
+
+**记住这一句：** 两两比较的总和，等于 $2N$ 乘以每个点到中心的距离平方之和；$N^2$ 次比较变成 $N$ 次测量。
 :::
+
+```{python}
+#| fig-cap: "位置 1、2、6 的三个点。左：两两量，3 对，每对正反各算一次，平方和 2 × (1 + 16 + 25) = 84，要量 N(N−1) 次。右：只量每个点到重心 3 的距离，平方和 4 + 1 + 9 = 14，乘 2N = 6 也是 84，只量 N 次。"
+pts, c = [1, 2, 6], 3
+sq = lambda v: f"({v})²" if v >= 0 else f"(−{-v})²"
+
+
+def arc(ax, a, b, h, color, label):
+    xs = np.linspace(a, b, 60)
+    ax.plot(xs, h * np.sin(np.pi * (xs - a) / (b - a)), color=color, lw=1.6)
+    ax.text((a + b) / 2, h + (0.15 if h > 0 else -0.45), label, ha="center", color=ps.TEXT, fontsize=9.5)
+
+
+fig, axs = plt.subplots(1, 2, figsize=(7.4, 2.6), layout="constrained")
+for ax in axs:
+    ax.axhline(0, color=ps.EDGE, lw=1, zorder=0)
+    ax.set_xlim(0.3, 6.7); ax.set_ylim(-1.45, 2.45); ax.grid(False); ax.set_xticks([]); ax.set_yticks([])
+    for side in ("left", "bottom"):
+        ax.spines[side].set_visible(False)
+    for p in pts:
+        ax.plot(p, 0, "o", color=ps.BLUE, ms=9, zorder=3)
+        ax.text(p, -0.28, f"{p}", ha="center", va="top", color=ps.TEXT2, fontsize=10)
+arc(axs[0], 1, 2, -0.7, ps.ORANGE, "1² = 1")          # 短的一对画在下面，免得和长弧挤在一起
+arc(axs[0], 2, 6, 1.1, ps.ORANGE, "4² = 16")
+arc(axs[0], 1, 6, 1.9, ps.ORANGE, "5² = 25")
+axs[0].set_title("两两量：3 对，正反各算一次，2 × 42 = 84", fontsize=10.5)
+ax = axs[1]
+ax.plot(c, 0, "D", color=ps.AQUA, ms=9, zorder=4)
+ax.text(c + 0.1, -0.28, "重心 3", ha="left", va="top", color=ps.AQUA, fontsize=10)
+arc(ax, 1, 3, 1.0, ps.VIOLET, f"{sq(1 - c)} = 4")
+arc(ax, 2, 3, -0.7, ps.VIOLET, f"{sq(2 - c)} = 1")
+arc(ax, 3, 6, 1.3, ps.VIOLET, f"{sq(6 - c)} = 9")
+ax.set_title("到重心量：4 + 1 + 9 = 14，乘 2N = 6 也是 84", fontsize=10.5)
+plt.show()
+```
 
 ## 2 工具箱：从零讲起
 
