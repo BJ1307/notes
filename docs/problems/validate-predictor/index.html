@@ -755,7 +755,7 @@ window.Quarto = {
 <header id="title-block-header" class="quarto-title-block default"><nav class="quarto-page-breadcrumbs quarto-title-breadcrumbs d-none d-lg-block" aria-label="路径"><ol class="breadcrumb"><li class="breadcrumb-item">Headlands · on-site</li><li class="breadcrumb-item"><a href="../../problems/validate-predictor/index.html">25 · 验证日频信号要多少数据</a></li></ol></nav>
 <div class="quarto-title">
 <h1 class="title">在 500 只股票上验证一个日频收益预测信号，需要多少数据</h1>
-<p class="subtitle lead">把问题变成一个检验力（power）计算：需要的天数 ≈ ((门槛 + z_β)·sd(IC)/IC)²。一步一步算出每个量，看清楚什么让需要的数据变多（信号弱、没中性化、持有期重叠、试过很多版本），再加上统计之外的要求；Python 和 C++ 逐行注释</p>
+<p class="subtitle lead">每天 500 只股票做一次截面实验，浓缩成一个 IC；股票独立时一天 IC 的标准差约 <span class="math inline">1/\sqrt{500}\approx0.045</span>。需要的天数 <span class="math inline">T\approx\big((c + z_\beta)\,\mathrm{sd}(\mathrm{IC})/\mathrm{IC}\big)^2</span>：IC = 0.02 时，刚好 <span class="math inline">t = 2</span> 约 20 天，80% 把握达到 <span class="math inline">t = 3</span> 约 75 天。实际要多得多：行业和市场倾斜让 sd 变大、多日持有期让有效样本变少、试过很多版本要提高门槛，而且要验证的是扣成本后在不同市场环境里都赚钱，这要以年计。</p>
   <div class="quarto-categories">
     <div class="quarto-category">Headlands</div>
     <div class="quarto-category">on-site</div>
@@ -788,16 +788,28 @@ window.Quarto = {
 <i class="callout-icon"></i>
 </div>
 <div class="callout-title-container flex-fill">
-<span class="screen-reader-only">提示</span>“多少数据”取决于信号有多强、噪声有多大、你要多大的把握
+<span class="screen-reader-only">提示</span>一句话：每个交易日是一次”考试”，给信号打一个分（IC）；单次考试噪声很大，要考很多次取平均，次数取决于”真实水平 ÷ 单次噪声”
 </div>
 </div>
 <div class="callout-body-container callout-body">
+<p><strong>先想一个生活里的场景。</strong> 你想知道一个学生是不是真的比平均水平强一点点。他每次考试都比平均分高几分，但单次考试的发挥波动很大，有时高 20 分、有时低 15 分。考一次说明不了问题；考很多次取平均，波动互相抵消，真实水平才会浮出来。<strong>需要考几次，取决于”真实优势”和”单次波动”的比。</strong></p>
+<p><strong>每天就是一次考试。</strong> 今天收盘后，500 只股票按信号排序；明天收盘后，看信号高的是不是涨得多。这一天的结果浓缩成一个数：信号和明天收益的相关系数，叫 <strong>IC</strong>。好的日频信号，IC 也只有 0.01 到 0.03。</p>
+<p><strong>单次考试有多大噪声？</strong> 500 只股票各自独立时，一天的 IC 纯靠运气也会在 0 上下晃，标准差约 <span class="math inline">1/\sqrt{500}\approx0.045</span>。这比信号本身（0.02）大一倍还多，所以单看一天几乎什么也说明不了。</p>
+<p><strong>手算需要的天数。</strong> <span class="math inline">T</span> 天平均以后，标准误缩到 <span class="math inline">0.045/\sqrt T</span>。要让平均 IC 比标准误大 <span class="math inline">c</span> 倍：</p>
+<p><span class="math display">T\approx\Big(\frac{c\times0.045}{0.02}\Big)^2.</span></p>
+<ul>
+<li>门槛 <span class="math inline">c = 2</span>（大约 5% 显著）：<span class="math inline">T\approx(4.5)^2\approx 20</span> 天。</li>
+<li>想有 80% 的把握达到 <span class="math inline">t = 3</span>：<span class="math inline">c</span> 换成 <span class="math inline">3 + 0.84</span>，<span class="math inline">T\approx(3.84\times2.25)^2\approx 75</span> 天。</li>
+</ul>
+<p><strong>但实际需要的远不止 75 天，原因有四个：</strong></p>
 <ol type="1">
-<li><strong>每天其实是一次”截面实验”</strong>：今天 500 只股票，按信号排序，看明天谁涨得多。这一天的结果浓缩成一个数：信号和明天收益的相关系数 IC。好的日频信号，IC 也只有 0.01 到 0.03。</li>
-<li><strong>一天的 IC 噪声有多大</strong>：500 只股票互相独立时，一天 IC 的标准差大约是 <span class="math inline">1/\sqrt{500}\approx0.045</span>，比信号本身大一倍以上。所以要靠很多天平均：<span class="math inline">T</span> 天平均以后标准差变成 <span class="math inline">0.045/\sqrt T</span>。</li>
-<li><strong>需要的天数</strong>：要让平均 IC 比它的标准误大 <span class="math inline">c</span> 倍（<span class="math inline">c</span> 是门槛，比如 2 或 3），需要 <span class="math inline">T\approx(c\cdot\mathrm{sd}/\mathrm{IC})^2</span>。想有 80% 的把握做到，把 <span class="math inline">c</span> 换成 <span class="math inline">c+0.84</span>。IC = 0.02、sd = 0.045 时：刚好达到 <span class="math inline">t=2</span> 要 20 天左右，80% 把握达到 <span class="math inline">t=3</span> 要 75 天左右。</li>
-<li><strong>但实际要多得多</strong>，原因有四个：信号带着行业、市场的倾斜（sd 变大）；持有期是多天（每天的 IC 相关，有效样本变少）；你试过很多版本（门槛要提高）；最重要的是要验证的不是”IC 不为 0”，而是”扣掉成本后能赚钱，而且在不同市场环境里都成立”。这要求以<strong>年</strong>计的数据。</li>
+<li><strong>噪声比假设的大。</strong>股票不是独立的：同一个行业、整个大盘一起动，如果信号带着行业或市场倾斜，一天 IC 的标准差会比 0.045 大好几倍。先对行业、市场中性化，能把它压下来。</li>
+<li><strong>持有期是多天时，相邻几天的结果重叠</strong>，有效的”考试次数”比天数少。</li>
+<li><strong>试过很多版本</strong>，挑出来的那个要过更高的门槛（多重检验）。</li>
+<li><strong>统计显著不等于能赚钱。</strong>真正要验证的是：扣掉交易成本后还赚钱，而且在牛市、熊市、高波动、低波动里都成立。市场环境几年才轮换一遍，所以要以<strong>年</strong>计的数据。</li>
 </ol>
+<p><strong>这和题目有什么关系？</strong> 面试官想看你能不能把”要多少数据”变成一个可以计算的问题（检验力计算），并且知道公式之外的现实因素会把需要的数据量放大多少。</p>
+<p><strong>记住这一句：</strong> 天数 <span class="math inline">\approx\big((c + 0.84)\times\mathrm{sd}/\mathrm{IC}\big)^2</span>；IC 0.02、sd 0.045 时 20 到 75 天，但中性化、重叠、多重检验和市场环境会把它拉到几年。</p>
 </div>
 </div>
 </section>
@@ -948,7 +960,7 @@ T=\Big(\frac{(c+z_{1-\beta})\,\mathrm{sd}}{\mathrm{IC}}\Big)^2,\qquad z_{0.8}=0.
 </section>
 <section id="第-0-天的-ic" class="level3">
 <h3 class="anchored" data-anchor-id="第-0-天的-ic">3.2 第 0 天的 IC</h3>
-<div id="13c9f471" class="cell" data-execution_count="3">
+<div id="48a5b9c4" class="cell" data-execution_count="3">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb2"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a>s0, r0 <span class="op">=</span> D[<span class="st">"signal"</span>][<span class="dv">0</span>], D[<span class="st">"ret"</span>][<span class="dv">0</span>]</span>
@@ -1647,7 +1659,7 @@ T=\Big(\frac{(c+z_{1-\beta})\,\mathrm{sd}}{\mathrm{IC}}\Big)^2,\qquad z_{0.8}=0.
 <span id="cb17-53"><a href="#cb17-53" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
 <p>拿模拟面板的前 250 天喂给 C++，输出：平均 IC、IC 标准差、t 值、Newey-West t 值（滞后 4）、期望 <span class="math inline">t=1.96</span> 需要的天数、80% 把握 <span class="math inline">t&gt;1.96</span> 和 <span class="math inline">t&gt;3</span> 需要的天数：</p>
-<div id="81655164" class="cell" data-execution_count="15">
+<div id="87e26970" class="cell" data-execution_count="15">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb18"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb18-1"><a href="#cb18-1" aria-hidden="true" tabindex="-1"></a>exe <span class="op">=</span> cpprun.compile_cpp(<span class="st">"code/power.cpp"</span>)</span>

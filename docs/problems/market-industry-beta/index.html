@@ -754,7 +754,7 @@ window.Quarto = {
 <header id="title-block-header" class="quarto-title-block default"><nav class="quarto-page-breadcrumbs quarto-title-breadcrumbs d-none d-lg-block" aria-label="路径"><ol class="breadcrumb"><li class="breadcrumb-item">Headlands · on-site</li><li class="breadcrumb-item"><a href="../../problems/market-industry-beta/index.html">23 · 市场 beta 和行业 beta</a></li></ol></nav>
 <div class="quarto-title">
 <h1 class="title">怎么估计一只股票的市场 beta 和行业 beta</h1>
-<p class="subtitle lead">从最小二乘的推导开始，一个一个解决实际会遇到的问题：估计误差、厚尾、交易不活跃、beta 随时间变化、市场和行业共线。在知道真值的模拟数据上比较各种方法；Python 和 C++ 逐行注释</p>
+<p class="subtitle lead">市场 beta 是个股收益对大盘收益回归的斜率：大盘动 1%，这只股票平均动多少；行业 beta 衡量对”去掉大盘以后的行业波动”的敏感度。难点全在细节：一年日数据的误差约 <span class="math inline">\pm0.1</span>–<span class="math inline">0.2</span>（向同行业平均收缩）、厚尾（截断异常值）、交易不活跃（加入前后几天的大盘收益）、beta 会变（指数加权）、市场和行业共线（先把行业指数对大盘正交化）。在知道真值的模拟数据上比较各种方法。</p>
   <div class="quarto-categories">
     <div class="quarto-category">Headlands</div>
     <div class="quarto-category">on-site</div>
@@ -787,22 +787,28 @@ window.Quarto = {
 <i class="callout-icon"></i>
 </div>
 <div class="callout-title-container flex-fill">
-<span class="screen-reader-only">提示</span>beta 就是”大盘动 1%，这只股票平均跟着动多少”
+<span class="screen-reader-only">提示</span>一句话：beta 就是”大盘动 1%，这只股票平均跟着动多少”；思路就是画一条回归直线，难的是数据里的各种干扰
 </div>
 </div>
 <div class="callout-body-container callout-body">
+<p><strong>先想一个生活里的场景。</strong> 一群人跟着领舞跳舞。领舞往左迈一步，有的人也迈一步，有的人迈一步半，有的人只迈半步。“跟着领舞动多少”就是 beta：迈一步半的人 beta 是 1.5。大盘就是领舞，个股就是跟着跳的人。</p>
+<p><strong>行业 beta 是第二个领舞。</strong> 除了跟着整个舞池的领舞，同一个小组（行业）的人还会一起动：油价涨了，石油股一起涨，和大盘无关。行业 beta 衡量的是”去掉大盘那部分以后，这只股票跟着行业自己的波动动多少”。</p>
+<p><strong>用 5 天的数据手算一遍。</strong> 大盘每天收益：+1%、−1%、+2%、0%、−2%。</p>
 <ul>
-<li><strong>市场 beta</strong>：大盘涨 1% 的日子里，这只股票平均涨 1.3%，它的市场 beta 就是 1.3。估计方法是把每天的个股收益对每天的大盘收益做一条回归直线，斜率就是 beta。</li>
-<li><strong>行业 beta</strong>：在大盘之外，同行业的股票还会一起动（油价涨了，石油股一起涨，和大盘无关）。行业 beta 衡量的是这只股票对”行业自己那部分波动”的敏感程度。</li>
+<li>如果个股每天正好是 +1.3%、−1.3%、+2.6%、0%、−2.6%，画一条直线，斜率就是 <strong>1.3</strong>：市场 beta = 1.3。</li>
+<li>真实数据不会这么整齐。个股还有自己的新闻、自己的噪声，点会散在直线两边，斜率只能<strong>估计</strong>。</li>
 </ul>
-<p>思路很简单，难点全在细节：</p>
+<p><strong>估计有多不准？</strong> 一年约 250 个交易日；如果个股自身的噪声每天 2%、大盘每天波动 1%，斜率的标准误约 <span class="math inline">\frac{2\%}{1\%\times\sqrt{250}}\approx 0.13</span>。也就是说算出 1.3，真实值在 1.05 到 1.55 之间都很正常。</p>
+<p><strong>于是有五个实际问题要处理：</strong></p>
 <ol type="1">
-<li><strong>估计误差很大</strong>：一年的日数据，beta 的误差大约是 ±0.1 到 ±0.2，所以要往一个合理的先验（比如同行业的平均）收缩。</li>
-<li><strong>厚尾</strong>：一次财报日的跳空就能把斜率拉偏，要截断异常值。</li>
-<li><strong>交易不活跃</strong>：小股票的价格对大盘的反应慢一天，只用当天的数据会低估 beta，要把前后几天的大盘收益也放进回归。</li>
-<li><strong>beta 会变</strong>：用指数加权，让近期数据权重更大。</li>
-<li><strong>市场和行业共线</strong>：行业指数里本身就有很多大盘的成分，直接把两个都放进回归，系数的意思就变了。要先把行业指数里和大盘相关的部分去掉（正交化）。</li>
+<li><strong>误差大 → 收缩。</strong>极端的估计（比如 2.5）多半有运气成分，往一个合理的先验（同行业平均、或者 1）拉回一点。</li>
+<li><strong>厚尾 → 截断。</strong>财报日一次 15% 的跳空，就能把斜率拉偏，要把极端日子截断或降权。</li>
+<li><strong>交易不活跃 → 加滞后项。</strong>小股票的价格对大盘的反应慢半拍，今天大盘涨了，它明天才跟上。只用当天数据会低估 beta，要把前一天、后一天的大盘收益也放进回归，系数加起来。</li>
+<li><strong>beta 会变 → 指数加权。</strong>公司业务变了、杠杆变了，beta 也变；让近期数据权重大一些。</li>
+<li><strong>市场和行业共线 → 正交化。</strong>行业指数里本身就有大量的大盘成分。直接把两个都放进回归，“市场 beta”的意思就变成了”控制住行业以后”的部分。先把行业指数对大盘回归、取残差，再用残差当行业因子，两个 beta 才各说各的。</li>
 </ol>
+<p><strong>这和题目有什么关系？</strong> 面试官想听的不只是”做个回归”，而是你知道每个干扰从哪来、怎么处理、怎么检验处理得对不对（在知道真值的模拟数据上比较）。</p>
+<p><strong>记住这一句：</strong> beta = 回归斜率；收缩、截断、加滞后、指数加权、行业对市场正交化。</p>
 </div>
 </div>
 </section>
@@ -954,7 +960,7 @@ r_t = a + \beta\, m_t + e_t ,
 <section id="最基本的最小二乘" class="level3">
 <h3 class="anchored" data-anchor-id="最基本的最小二乘">4.1 最基本的：最小二乘</h3>
 <p>拿第 0 只股票最后 250 天的数据：</p>
-<div id="3ddb6f25" class="cell" data-execution_count="3">
+<div id="431a36f0" class="cell" data-execution_count="3">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb2"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a>i0 <span class="op">=</span> <span class="dv">0</span></span>

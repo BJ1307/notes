@@ -753,7 +753,7 @@ window.Quarto = {
 <header id="title-block-header" class="quarto-title-block default"><nav class="quarto-page-breadcrumbs quarto-title-breadcrumbs d-none d-lg-block" aria-label="路径"><ol class="breadcrumb"><li class="breadcrumb-item">Headlands · on-site</li><li class="breadcrumb-item"><a href="../../problems/ridge-via-ols/index.html">27 · 用 OLS 求解器做岭回归</a></li></ol></nav>
 <div class="quarto-title">
 <h1 class="title">只有一个最小二乘求解器，怎么做岭回归</h1>
-<p class="subtitle lead">在 X 下面加 p 行 √λ·I、在 y 下面加 p 个 0，再做普通最小二乘，得到的就是岭回归。证明为什么、截距怎么处理、能推广到哪些情形（先验均值、不同惩罚、加权、p &gt; n），以及为什么这样做数值上更稳；Python 和 C++ 逐行注释</p>
+<p class="subtitle lead">在 <span class="math inline">X</span> 下面加 <span class="math inline">p</span> 行 <span class="math inline">\sqrt\lambda\,I_p</span>、在 <span class="math inline">y</span> 下面加 <span class="math inline">p</span> 个 0，再做普通最小二乘，得到的就是岭回归：<span class="math inline">\lVert\tilde y - \tilde X\beta\rVert^2 = \lVert y - X\beta\rVert^2 + \lambda\lVert\beta\rVert^2</span>。每一行假数据都在说”这个系数应该是 0”。截距不惩罚（先中心化，或增广行的截距列填 0）；推广到先验均值、不同惩罚、加权、<span class="math inline">p &gt; n</span>，并且比解正规方程数值上更稳。</p>
   <div class="quarto-categories">
     <div class="quarto-category">Headlands</div>
     <div class="quarto-category">on-site</div>
@@ -791,17 +791,30 @@ window.Quarto = {
 <i class="callout-icon"></i>
 </div>
 <div class="callout-title-container flex-fill">
-<span class="screen-reader-only">提示</span>岭回归 = 最小二乘 + p 个”假观测”，每个都说”这个系数应该是 0”
+<span class="screen-reader-only">提示</span>一句话：岭回归 = 普通最小二乘 + 几条”假数据”，每条都在说”这个系数应该是 0”
 </div>
 </div>
 <div class="callout-body-container callout-body">
+<p><strong>先想一个生活里的场景。</strong> 一个法官审案，桌上有一堆真实的证词。另外他心里还有一条”默认立场”：没有足够证据时，倾向于认为被告无罪。这条默认立场就像一份额外的证词，声音大小可以调：调大，就需要更多真实证据才能推翻它；调成 0，就完全只看真实证词。</p>
+<p>岭回归里的”默认立场”是：<strong>每个系数应该是 0</strong>。<span class="math inline">\lambda</span> 就是这份证词的音量。</p>
+<p><strong>为什么能写成”假数据”？</strong> 普通最小二乘最小化的是所有观测的误差平方和。岭回归多了一项惩罚 <span class="math inline">\lambda\sum_j\beta_j^2</span>。把这一项拆开看：第 <span class="math inline">j</span> 个系数的惩罚 <span class="math inline">\lambda\beta_j^2</span>，恰好等于一条假观测的误差平方——这条假观测的特征是”第 <span class="math inline">j</span> 个位置为 <span class="math inline">\sqrt\lambda</span>、其余为 0”，观测值是 0，它的误差是 <span class="math inline">0 - \sqrt\lambda\,\beta_j</span>，平方以后就是 <span class="math inline">\lambda\beta_j^2</span>。</p>
+<p>所以把这 <span class="math inline">p</span> 条假观测拼到真数据下面，交给任何一个只会做最小二乘的求解器，它最小化的就正好是岭回归的目标。</p>
+<p><strong>用两个点手算一遍。</strong> 一个自变量、不要截距：<span class="math inline">x = (1, 2)</span>，<span class="math inline">y = (1, 3)</span>，<span class="math inline">\lambda = 1</span>。</p>
 <ul>
-<li>最小二乘做的事：找一组系数，让所有观测的误差平方和最小。</li>
-<li>岭回归多了一项惩罚 <span class="math inline">\lambda\sum_j\beta_j^2</span>：系数离 0 越远，罚得越多。</li>
-<li>这项惩罚可以看成<strong>额外的观测</strong>：第 <span class="math inline">j</span> 个假观测的特征是”第 <span class="math inline">j</span> 个位置为 <span class="math inline">\sqrt\lambda</span>、其余为 0”，观测值是 0。它的误差是 <span class="math inline">0-\sqrt\lambda\beta_j</span>，平方以后正好是 <span class="math inline">\lambda\beta_j^2</span>。</li>
-<li>所以把这 <span class="math inline">p</span> 行假观测拼到真数据下面，交给任何一个最小二乘求解器，它最小化的就是岭回归的目标函数。<span class="math inline">\lambda</span> 越大，假观测越”响亮”，系数被拉向 0 越多。</li>
-<li>贝叶斯的看法：这些假观测就是先验 <span class="math inline">\beta_j\sim N(0,\sigma^2/\lambda)</span>，岭回归的解就是后验均值。</li>
+<li>普通最小二乘：<span class="math inline">\hat\beta = \dfrac{\sum xy}{\sum x^2} = \dfrac{1 + 6}{1 + 4} = 1.4</span>。</li>
+<li>岭回归公式：<span class="math inline">\hat\beta = \dfrac{\sum xy}{\sum x^2 + \lambda} = \dfrac{7}{6}\approx1.167</span>。</li>
+<li>增广：加一个假点 <span class="math inline">x = \sqrt1 = 1</span>、<span class="math inline">y = 0</span>，数据变成 <span class="math inline">x = (1, 2, 1)</span>，<span class="math inline">y = (1, 3, 0)</span>。普通最小二乘：<span class="math inline">\dfrac{1 + 6 + 0}{1 + 4 + 1} = \dfrac76</span>。和岭回归一模一样。</li>
 </ul>
+<p>假点在原点附近”拽”了一下直线，斜率从 1.4 被拉向 0。<span class="math inline">\lambda</span> 越大，假点的 <span class="math inline">x</span> 越大、拽得越狠。</p>
+<p><strong>要小心的地方。</strong></p>
+<ul>
+<li><strong>截距不应该被惩罚</strong>（否则把 <span class="math inline">y</span> 整体平移一下，结果就变了）。要么先把 <span class="math inline">X</span>、<span class="math inline">y</span> 都减去均值，要么在假数据的截距那一列填 0。</li>
+<li>想把系数拉向某个先验值 <span class="math inline">\beta_0</span> 而不是 0，就把假数据的 <span class="math inline">y</span> 填成 <span class="math inline">\sqrt\lambda\beta_0</span>。</li>
+<li>每个系数想用不同的惩罚，就把对角线上的 <span class="math inline">\sqrt\lambda</span> 换成各自的 <span class="math inline">\sqrt{\lambda_j}</span>。</li>
+<li>这样做数值上也更稳：增广后的矩阵条件数更好，用 QR 分解求解比直接解 <span class="math inline">(X^\top X + \lambda I)^{-1}</span> 更准。</li>
+</ul>
+<p><strong>贝叶斯的看法。</strong> 这些假观测就是先验 <span class="math inline">\beta_j\sim N(0, \sigma^2/\lambda)</span>，岭回归的解就是后验均值。</p>
+<p><strong>记住这一句：</strong> 在 <span class="math inline">X</span> 下面拼 <span class="math inline">\sqrt\lambda I</span>、在 <span class="math inline">y</span> 下面拼 0，做普通最小二乘，就是岭回归；截距别惩罚。</p>
 </div>
 </div>
 </section>
@@ -1334,7 +1347,7 @@ window.Quarto = {
 </section>
 <section id="pnols-无解增广-ols-照样能解" class="level2">
 <h2 class="anchored" data-anchor-id="pnols-无解增广-ols-照样能解">8 <span class="math inline">p&gt;n</span>：OLS 无解，增广 OLS 照样能解</h2>
-<div id="fd8408ad" class="cell" data-execution_count="10">
+<div id="c88f8228" class="cell" data-execution_count="10">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb9"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a>rng <span class="op">=</span> np.random.default_rng(<span class="dv">4</span>)</span>
@@ -1574,7 +1587,7 @@ window.Quarto = {
 <span id="cb14-113"><a href="#cb14-113" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
 <p>把第 3 节的 6 行数据喂给 C++（<span class="math inline">\lambda=1</span>）。三行依次是：增广数据 + Householder QR 的截距和系数；中心化 + 公式的截距和系数；增广 OLS 的残差平方和：</p>
-<div id="dd24a80e" class="cell" data-execution_count="13">
+<div id="c1a2e39b" class="cell" data-execution_count="13">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb15"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a>exe <span class="op">=</span> cpprun.compile_cpp(<span class="st">"code/ridge.cpp"</span>)</span>

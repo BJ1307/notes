@@ -746,7 +746,7 @@ window.Quarto = {
 <header id="title-block-header" class="quarto-title-block default"><nav class="quarto-page-breadcrumbs quarto-title-breadcrumbs d-none d-lg-block" aria-label="路径"><ol class="breadcrumb"><li class="breadcrumb-item">Headlands · on-site</li><li class="breadcrumb-item"><a href="../../problems/sliding-variance/index.html">19 · 最近 k 个数的方差</a></li></ol></nav>
 <div class="quarto-title">
 <h1 class="title">最近 k 个观测的方差：流式更新，以及内存不够时怎么近似</h1>
-<p class="subtitle lead">环形缓冲区 + 一进一出的 O(1) 更新；数值稳定的写法；三种省内存的近似（指数加权、分块摘要、指数直方图）。Python 和 C++ 逐行解释</p>
+<p class="subtitle lead">最近 <span class="math inline">k</span> 个数的方差只需要两个汇总：均值和离差平方和 <span class="math inline">M_2</span>。用长度 <span class="math inline">k</span> 的环形数组记住最老的数，新数进、老数出时 <span class="math inline">O(1)</span> 更新均值和 <span class="math inline">M_2</span>；不要用”平方的平均 − 平均的平方”，数大而波动小时会把有效数字减光。内存放不下 <span class="math inline">k</span> 个数时三种近似：指数加权（两个数）、分块摘要（<span class="math inline">k/b</span> 个摘要，可精确合并）、指数直方图（相对误差有保证）。</p>
   <div class="quarto-categories">
     <div class="quarto-category">Headlands</div>
     <div class="quarto-category">on-site</div>
@@ -779,22 +779,27 @@ window.Quarto = {
 <i class="callout-icon"></i>
 </div>
 <div class="callout-title-container flex-fill">
-<span class="screen-reader-only">提示</span>不用公式，先想清楚要记住什么
+<span class="screen-reader-only">提示</span>一句话：只记”平均”和”离平均多远的平方和”两个汇总，新数进来、最老的数出去时各改一下；要知道谁最老，就得把最近 <span class="math inline">k</span> 个数存在一个转圈的数组里
 </div>
 </div>
 <div class="callout-body-container callout-body">
+<p><strong>先想一个生活里的场景。</strong> 一家店想在屏幕上实时显示”最近 100 位顾客消费金额的波动”。每来一位新顾客，最笨的办法是把最近 100 个金额重新算一遍方差，每次 100 次运算。顾客多、窗口大的时候就太慢了。</p>
+<p>聪明的办法：方差只取决于两个”汇总”——<strong>窗口里的平均值</strong>，以及<strong>每个数离平均多远、平方后加起来</strong>（记作 <span class="math inline">M_2</span>，方差就是 <span class="math inline">M_2/k</span> 或 <span class="math inline">M_2/(k-1)</span>）。新数进来、最老的数出去时，这两个汇总都能用几次加减乘除改好，不用重算。</p>
+<p><strong>用 3 个数的窗口手算一遍。</strong> 窗口 <span class="math inline">k = 3</span>，数据依次来：2, 4, 6, 8。</p>
+<ol type="1">
+<li>前 3 个数 2, 4, 6：平均 4，离差平方和 <span class="math inline">4 + 0 + 4 = 8</span>，方差 <span class="math inline">8/3</span>。</li>
+<li>8 进来、2 出去：新平均 <span class="math inline">= 4 + (8 - 2)/3 = 6</span>。新窗口 4, 6, 8 的离差平方和是 <span class="math inline">4 + 0 + 4 = 8</span>。用更新公式：<span class="math inline">M_2</span> 的变化 <span class="math inline">= (8 - 2)\times\big[(8 - 6) + (2 - 4)\big] = 6\times0 = 0</span>，所以 <span class="math inline">M_2</span> 还是 8。一致。</li>
+<li>只用了常数次运算，不管窗口多大。</li>
+</ol>
+<p><strong>为什么要把最近 <span class="math inline">k</span> 个数存下来？</strong> 因为每次要”减掉最老的那个数”，就必须知道它是多少。用一个长度为 <span class="math inline">k</span> 的<strong>环形数组</strong>：新数覆盖最老的数，指针转圈走。内存 <span class="math inline">O(k)</span>，每步 <span class="math inline">O(1)</span>。</p>
+<p><strong>一个隐蔽的坑。</strong> 教科书公式”方差 = 平方的平均 − 平均的平方”在数很大、波动很小时会出错。比如价格在 10000.00 上下跳几分钱：平方的平均约 <span class="math inline">10^8</span>，平均的平方也约 <span class="math inline">10^8</span>，两个几乎相等的大数相减，把有效数字减光了，甚至算出负的方差。用”离差”的写法（上面的 <span class="math inline">M_2</span>）就没有这个问题。</p>
+<p><strong>内存放不下 <span class="math inline">k</span> 个数怎么办？</strong> 就不能精确地”让最老的数出去”，只能近似：</p>
 <ul>
-<li><strong>每次都把最近 <span class="math inline">k</span> 个数重新算一遍</strong>，每来一个数要 <span class="math inline">O(k)</span>。<span class="math inline">k</span> 很大、数据很快时太慢。</li>
-<li><strong>方差只需要两个”汇总”</strong>：窗口里数的平均值，和”每个数离平均值多远、平方后加起来”（记作 M2）。新数进来、最老的数出去，这两个汇总都能用几次加减乘除更新，不用重算。</li>
-<li><strong>但”最老的那个数”是谁，必须记得。</strong> 所以要把最近 <span class="math inline">k</span> 个数存下来：用一个长度为 <span class="math inline">k</span> 的<strong>环形数组</strong>，新数覆盖最老的数，指针转圈走。内存 <span class="math inline">O(k)</span>，每步 <span class="math inline">O(1)</span>。</li>
-<li><strong>有一个坑</strong>：教科书公式”平方的平均 − 平均的平方”在数很大、波动很小时（比如价格 10000.00 上下跳几分钱）会把有效数字减光，算出负的方差。要用”离差”的写法。</li>
-<li><strong>内存放不下 <span class="math inline">k</span> 个数时</strong>，就不能精确地”让最老的数出去”，只能近似：
-<ul>
-<li><strong>指数加权</strong>：只记一个平均和一个方差，老数据不是突然离开，而是权重慢慢变小。两个数的内存。</li>
-<li><strong>分块摘要</strong>：每 <span class="math inline">b</span> 个数压成一个摘要（个数、均值、M2），摘要可以精确合并；窗口按整块滑动，边缘粗一点。内存 <span class="math inline">k/b</span> 个摘要。</li>
-<li><strong>指数直方图</strong>：新数据用小块，老数据用大块（1、2、4、8……），只有最老的一块跨在窗口边上要估计。它是流式算法里的经典结构，按方差合并的版本能保证方差的相对误差。</li>
-</ul></li>
+<li><strong>指数加权</strong>：只记一个平均和一个方差，老数据不是突然离开，而是权重一天天变小。只要两个数。</li>
+<li><strong>分块摘要</strong>：每 <span class="math inline">b</span> 个数压成一个摘要（个数、均值、<span class="math inline">M_2</span>），摘要可以精确合并；窗口按整块滑动，边缘粗一点。</li>
+<li><strong>指数直方图</strong>：新数据用小块，老数据用大块（1、2、4、8……），只有最老的那一块跨在窗口边上需要估计，误差有保证。</li>
 </ul>
+<p><strong>记住这一句：</strong> 环形数组记住谁最老，均值和 <span class="math inline">M_2</span> 一进一出 <span class="math inline">O(1)</span> 更新；别用”平方的平均 − 平均的平方”。</p>
 </div>
 </div>
 </section>
@@ -1648,7 +1653,7 @@ window.Quarto = {
 <td style="text-align: right;">0.00%</td>
 <td style="text-align: right;">0.00%</td>
 <td style="text-align: right;">0.00%</td>
-<td style="text-align: right;">1.5</td>
+<td style="text-align: right;">1.1</td>
 </tr>
 <tr class="even">
 <td style="text-align: left;">指数加权（2 个数）</td>
@@ -1656,7 +1661,7 @@ window.Quarto = {
 <td style="text-align: right;">5.67%</td>
 <td style="text-align: right;">67.41%</td>
 <td style="text-align: right;">127.54%</td>
-<td style="text-align: right;">0.7</td>
+<td style="text-align: right;">0.5</td>
 </tr>
 <tr class="odd">
 <td style="text-align: left;">分块 b=100（20 个摘要）</td>
@@ -1664,7 +1669,7 @@ window.Quarto = {
 <td style="text-align: right;">0.27%</td>
 <td style="text-align: right;">2.26%</td>
 <td style="text-align: right;">34.23%</td>
-<td style="text-align: right;">9.1</td>
+<td style="text-align: right;">10.3</td>
 </tr>
 <tr class="even">
 <td style="text-align: left;">指数直方图 c=4</td>
@@ -1672,7 +1677,7 @@ window.Quarto = {
 <td style="text-align: right;">0.19%</td>
 <td style="text-align: right;">2.55%</td>
 <td style="text-align: right;">74.55%</td>
-<td style="text-align: right;">16.3</td>
+<td style="text-align: right;">19.6</td>
 </tr>
 </tbody>
 </table>

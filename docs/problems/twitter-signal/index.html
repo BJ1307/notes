@@ -747,7 +747,7 @@ window.Quarto = {
 <header id="title-block-header" class="quarto-title-block default"><nav class="quarto-page-breadcrumbs quarto-title-breadcrumbs d-none d-lg-block" aria-label="路径"><ol class="breadcrumb"><li class="breadcrumb-item">Headlands · on-site</li><li class="breadcrumb-item"><a href="../../problems/twitter-signal/index.html">22 · 推特帖子变成收益信号</a></li></ol></nav>
 <div class="quarto-title">
 <h1 class="title">怎么把推特上的帖子变成股票收益的预测信号</h1>
-<p class="subtitle lead">从原始帖子到每只股票每天一个数字：找代码、清洗机器人和转发、打情绪分、按交易日归组、汇总、检验。每一步都看数据长什么样；文献里的答案附在后面；Python 和 C++ 逐行注释</p>
+<p class="subtitle lead">从原始帖子到”每只股票每天一个数”：找现金标签（<code>$AAPL</code>）→ 去掉机器人、刷屏、转发 → 打情绪分（词典、模型或大语言模型）→ 按交易日归组（收盘后发的算下一天，否则就是偷看未来）→ 汇总成看多程度、讨论量异常、意见分歧 → 每天在股票之间做横截面检验，并控制过去的收益。每一步都看数据长什么样；文献结论附在后面。</p>
   <div class="quarto-categories">
     <div class="quarto-category">Headlands</div>
     <div class="quarto-category">on-site</div>
@@ -780,19 +780,27 @@ window.Quarto = {
 <i class="callout-icon"></i>
 </div>
 <div class="callout-title-container flex-fill">
-<span class="screen-reader-only">提示</span>一句话：把一堆杂乱的帖子，变成”每只股票每天一个数”
+<span class="screen-reader-only">提示</span>一句话：把几千万条乱七八糟的短帖，整理成一张”每只股票每天一个数”的表，而且每一个数都只能用当时已经能看到的帖子
 </div>
 </div>
 <div class="callout-body-container callout-body">
-<p>预测收益的模型要的输入是一张表：行是日期，列是股票，格子里是一个数字。推特给你的是几千万条乱七八糟的短文本。中间要做的事，按顺序是：</p>
+<p><strong>先想一个生活里的场景。</strong> 你想预测小区里哪家店下个月生意会变好，于是每天去听街坊议论。但议论里有很多噪音：有人是店主自己的托、有人把同一句话转述了十遍、有人说的是隔壁同名的店、有人的话是第二天才传到你耳朵里的。要想从议论里得到有用的判断，就得先把这些问题一一处理。推特信号就是在做这件事，只不过规模是几千万条。</p>
+<p><strong>用三条帖子手算一遍。</strong> 假设某天出现了这些关于苹果的帖子：</p>
 <ol type="1">
-<li><strong>这条帖子在说哪只股票？</strong> 找 <code>$AAPL</code> 这样的”现金标签”（cashtag）。</li>
-<li><strong>这条帖子可信吗？</strong> 去掉机器人、刷屏、转发、复制粘贴。真实的推特上，刷小盘股的机器人非常多，不清洗的话”看多”信号里混进去的就是”拉高出货”。</li>
-<li><strong>它是看多还是看空？</strong> 用词典、机器学习模型或者大语言模型打分。</li>
-<li><strong>它属于哪一天？</strong> 收盘前多久发的帖子才来得及用来交易？收盘后发的只能算第二天的。这一步做错就是”偷看未来”。</li>
-<li><strong>每只股票每天汇总成几个数</strong>：看多程度、讨论量比平时多多少、大家的意见有多分歧。</li>
-<li><strong>检验</strong>：每天在所有股票之间比较，信号高的股票第二天是不是涨得多；还要控制住过去的收益（人们常常是涨了才去发帖看多），看剩下的部分还有没有预测力。</li>
+<li>“<code>$AAPL</code> 新品太强了，明天必涨”——下午 2 点，真人账号，打分 +0.8（看多）。</li>
+<li>同一句”<code>$AAPL</code> to the moon”被 50 个新注册账号几乎同时发出——机器人刷屏，<strong>全部去掉</strong>。</li>
+<li>“<code>$AAPL</code> 财报不及预期，我清仓了”——下午 5 点（<strong>收盘后</strong>）发的，打分 −0.7（看空）。</li>
 </ol>
+<p>处理结果：当天能用的只有第 1 条；第 3 条是收盘后发的，只能算进<strong>第二天</strong>的信号。如果把它算进当天，就等于用收盘后的信息去”预测”当天的收益，回测会好得不真实。</p>
+<p><strong>整理成每只股票每天的几个数：</strong></p>
+<ul>
+<li><strong>看多程度</strong>：当天所有有效帖子情绪分的平均。</li>
+<li><strong>讨论热度</strong>：帖子数 ÷ 过去 30 天的平均帖子数，比平时多了几倍。</li>
+<li><strong>意见分歧</strong>：情绪分的标准差，大家吵得越凶，数越大。</li>
+</ul>
+<p><strong>最后检验。</strong> 每天在所有股票之间比较：信号高的股票，第二天是不是比信号低的涨得多？还要<strong>控制过去的收益</strong>：人们常常是看到涨了才去发帖看多，如果不控制，“看多帖子多的股票之后涨”可能只是”涨了的股票继续涨”（动量）换了个名字。</p>
+<p><strong>为什么要这么多步骤？</strong> 每一步都对应一个会让信号”看起来有用、实际没用”的陷阱：张冠李戴（找错股票）、被操纵（机器人拉高出货）、偷看未来（时间归错）、重复计数（转发）、和已知因子重复（动量）。</p>
+<p><strong>记住这一句：</strong> 找代码 → 清洗 → 打分 → 按交易日归组 → 汇总 → 横截面检验并控制过去收益；最容易出错的是时间归组。</p>
 </div>
 </div>
 </section>
@@ -1775,7 +1783,7 @@ window.Quarto = {
 <span id="cb13-135"><a href="#cb13-135" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
 <p>拿第 3.6 节那一天的帖子喂给 C++ 程序，分别用 <code>raw</code> 和 <code>clean</code> 两种模式，输出 $BOLT 那一行：</p>
-<div id="7af79093" class="cell" data-execution_count="13">
+<div id="578f0671" class="cell" data-execution_count="13">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb14"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a>exe <span class="op">=</span> cpprun.compile_cpp(<span class="st">"code/tweets.cpp"</span>)</span>
