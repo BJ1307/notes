@@ -1,0 +1,322 @@
+---
+title: "可配置的价格阶梯：走 n 个价位、数两个价格之间有几个价位"
+subtitle: "不同价格区间的最小变动价位不同（比如 10 元以下 0.01、10 元以上 0.02）。把每个合法价格编成一个整数序号，两个操作就都变成整数加减。用港交所式的价位表一步一步算，证明为什么对，以及这些在量化交易研究里用在哪里；Python 和 C++ 逐行注释"
+categories: [Headlands, on-site]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+from decimal import Decimal
+import plotstyle as ps
+import nb
+import cpprun
+import ladder as Lm
+L = Lm.Ladder(Lm.HKEX_TABLE, Lm.HKEX_MAX)
+```
+
+## 0 题目
+
+这道题也有两种说法，是同一道题：
+
+> **简短版**（Coding，Python/C++）：Implement a configurable tick-size system supporting price movement by a given number of ticks and counting valid price levels between two prices.
+>
+> **完整版**：Implement a configurable price ladder where the increment between valid prices varies across price ranges. Given a valid price and a signed number of ticks, return the resulting price. Given two valid prices, count the number of permissible price levels between them, including both endpoints. Both operations should handle crossing price-range boundaries.
+
+价格阶梯可以配置：不同价格区间，相邻两个合法价格之间的间隔（**最小变动价位**，tick）不一样。要实现两个操作：
+
+1. 给一个合法价格和一个带正负号的价位数 $n$，返回走 $n$ 格以后的价格；
+2. 给两个合法价格，数它们之间（含两端）一共有几个合法价位。
+
+两个操作都要能跨过区间的边界。
+
+**答案：** 给每个合法价格编一个整数**序号**：最低价是第 0 个，往上依次加 1。预先算出每个区间的下限是第几个价位（累加每个区间的格数）。这样：
+
+- 价格 → 序号：二分查找它在哪个区间，序号 = 区间下限的序号 + (价格 − 下限) ÷ 这个区间的价位；
+- 序号 → 价格：反过来，二分查找序号落在哪个区间；
+- `move(p, n)` = 序号加 $n$ 再换回价格；`count(p, q)` = |序号之差| + 1。
+
+价格一律换成"最小单位"的整数来存（比如 0.001 元记作 1），不用浮点数。每次查询 $O(\log K)$，$K$ 是区间个数。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 把价格阶梯拉直，变成一条整数数轴
+- 想象一架梯子，每一格是一个合法价格。下面几段的格子密（价位小），上面几段的格子疏（价位大）。
+- 问"从这一格往上爬 5 格是哪一格"，或者"这两格之间有几格"，和每格的高度无关，只和**格子的编号**有关。
+- 所以先给每一格编号：第 0 格、第 1 格……这个编号和价格一一对应、一起变大。爬 $n$ 格就是编号加 $n$；数格子就是编号相减再加 1。
+- 唯一要算的是"价格 ↔ 编号"的换算。每个区间内部格子是等距的，所以只要知道每个区间的起点是第几格就行。
+- **边界上的价格**（比如 10.00）同时是下面区间的最后一格和上面区间的第一格，只编一个号。从它往上走一格用上面的价位（10.02），往下走一格用下面的价位（9.99）。
+:::
+
+## 2 工具箱：用到的东西，从零讲起
+
+### 2.1 最小变动价位和价位表
+
+交易所规定价格只能是某个最小间隔的整数倍，这个间隔叫**最小变动价位**（tick size）。很多市场的间隔随价格分段：港交所、澳洲、新加坡、韩国、台湾用"价位表"，价格越高、价位越大；美国股票和 A 股则对所有价格用同一个价位。下面全页用港交所证券价位表（2025 年 8 月第一阶段下调之前的版本）作为例子：
+
+```{python}
+#| output: asis
+bounds = [a for a, _ in Lm.HKEX_TABLE] + [Lm.HKEX_MAX]
+rows = []
+for i, (a, t) in enumerate(Lm.HKEX_TABLE):
+    lo, hi = L.to_units(a), L.to_units(bounds[i + 1])
+    rows.append([f"{a} 至 {bounds[i + 1]}", t, (hi - lo) // L.to_units(t), L.idx[i], f"{float(t) / float(a) * 1e4:.0f} → {float(t) / float(bounds[i + 1]) * 1e4:.0f}"])
+nb.table(["价格区间（港元）", "价位", "区间里有几格", "区间下限的序号", "价位 / 价格（基点，区间两端）"], rows, ["l", "r", "r", "r", "r"])
+print(f"一共 {L.max_index + 1:,} 个合法价格（序号 0 到 {L.max_index:,}）。")
+```
+
+### 2.2 为什么不能用浮点数
+
+计算机的浮点数是二进制小数，0.1、0.005 这样的十进制小数存不准：`0.1 + 0.2` 得到 `0.30000000000000004`。价格要拿来比较、当成字典的键、判断"是不是价位的整数倍"，一点点误差就会出错。所以把所有价格乘以 $10^d$（$d$ 是配置里最多的小数位数，本例 $d=3$）变成整数再算：0.255 元记作 255，10.02 元记作 10020。读入时直接解析字符串，也不经过浮点数。
+
+### 2.3 前缀和
+
+第 $i$ 个区间下限的序号 = 前面所有区间的格数之和。这种"把前面的数逐个累加"的数组叫前缀和，预先算一次（$O(K)$），之后每次直接查。
+
+### 2.4 二分查找
+
+区间下限是递增的，要找"价格 $p$ 落在哪个区间"，就是找"最后一个下限 $\le p$ 的区间"。Python 的 `bisect.bisect_right(lo, p) - 1`、C++ 的 `upper_bound(lo, p) - 1` 都是 $O(\log K)$。`bisect_right` 在遇到相等时取右边，所以边界价格 10.00 会被分到上面的区间（10.00 至 20.00）；它在那个区间里是第 0 格，序号和"下面区间的最后一格"是同一个数，不会冲突。
+
+### 2.5 单调的一一对应
+
+如果一个函数把集合 $A$ 一一对应到集合 $B$，而且保持大小顺序，那么"在 $A$ 里往后数 $n$ 个"就等于"在 $B$ 里往后数 $n$ 个"，"$A$ 里两个元素之间有几个"也等于 $B$ 里对应的个数。第 4 节的证明就靠这一点。
+
+## 3 一步一步
+
+### 3.1 价格 → 序号
+
+```{python}
+#| output: asis
+rows = []
+for p in ["0.010", "0.250", "0.255", "9.980", "9.990", "10.000", "10.020", "10.040", "20.000", "9995.000"]:
+    u = L.to_units(p); s = L._seg_of_price(u)
+    rows.append([p, u, f"{Lm.HKEX_TABLE[s][0]} 起，价位 {Lm.HKEX_TABLE[s][1]}", L.idx[s], f"({u} − {L.lo[s]}) ÷ {L.tick[s]} = {(u - L.lo[s]) // L.tick[s]}", L.index(p)])
+nb.table(["价格", "整数单位", "所在区间", "区间下限的序号", "区间内第几格", "序号"], rows, ["r", "r", "l", "r", "l", "r"])
+```
+
+9.990 是第 1239 格，10.000 是第 1240 格，10.020 是第 1241 格：跨过 10 元边界，序号仍然连续。10.000 用上面的区间算是 1240 + 0，用下面的区间算是 290 + (10000 − 500) ÷ 10 = 1240，两种算法一样（第 4 节引理 1）。
+
+### 3.2 从 9.98 往上走 5 格
+
+```{python}
+#| output: asis
+i0 = L.index("9.98")
+rows = [[k, i0 + k, L.fmt(L.price_at(i0 + k)), "" if k == 0 else L.fmt(L.price_at(i0 + k) - L.price_at(i0 + k - 1))] for k in range(6)]
+nb.table(["走了几格", "序号", "价格", "这一格的价位"], rows)
+print(f"move(9.98, +5) = {L.move('9.98', 5)}；错误做法（浮点数、一直用起点的价位 0.01）得到 {Lm.naive_move('9.98', 5, Lm.HKEX_TABLE):.10g}，而 10.03 根本不是合法价格。")
+```
+
+### 3.3 从 10.04 往下走 4 格
+
+```{python}
+#| output: asis
+i0 = L.index("10.04")
+rows = [[k, i0 - k, L.fmt(L.price_at(i0 - k))] for k in range(5)]
+nb.table(["往下走了几格", "序号", "价格"], rows)
+print(f"move(10.04, −4) = {L.move('10.04', -4)}。前两格每格 0.02，过了 10.00 以后每格 0.01。")
+```
+
+### 3.4 数 9.95 到 10.10 之间有几个价位
+
+```{python}
+#| output: asis
+a, b = L.index("9.95"), L.index("10.10")
+listed = [L.fmt(L.price_at(i)) for i in range(a, b + 1)]
+print(f"序号 {a} 到 {b}：{b} − {a} + 1 = {L.count('9.95', '10.10')} 个。")
+print("逐个列出来：" + "、".join(listed))
+```
+
+9.95 到 10.00 有 6 个（每格 0.01），10.02 到 10.10 有 5 个（每格 0.02），一共 11 个。如果错误地用一个价位去除，$(10.10-9.95)/0.01+1=16$，多算了 5 个。
+
+### 3.5 一次跨过很多个区间
+
+```{python}
+#| output: asis
+rows = []
+for p, n in [("0.24", 1000), ("0.24", 5000), ("99.95", 3000), ("9990.00", 1), ("9990.00", 2), ("0.011", -2)]:
+    try:
+        r = L.move(p, n)
+    except Lm.LadderError:
+        r = "超出阶梯（报错）"
+    rows.append([p, f"{n:+d}", r])
+rows.append(["0.010 到 9995.000", "", f"count = {L.count('0.01', '9995'):,}"])
+nb.table(["起点", "走几格", "结果"], rows)
+```
+
+9990 往上 1 格正好是最高价 9995；往上 2 格、或者从 0.011 往下 2 格，都走出了阶梯，按约定报错（也可以设计成停在最高价或最低价，看业务需要）。
+
+### 3.6 看清楚"相对价位"的锯齿
+
+```{python}
+#| label: fig-ratio
+#| fig-cap: "每个合法价格上，价位占价格的比例（基点，对数坐标）。在每个区间内随价格上升而下降，跨过边界时跳上去：价格刚过 10 元的股票，相对价位比 9.99 元的股票大一倍。"
+pr = np.array([float(L.fmt(u)) for u in L.all_prices()[:-1]])
+up = np.array([float(L.tick_up(L.fmt(u))) for u in L.all_prices()[:-1]])
+fig, ax = ps.small((6.6, 3.0))
+ax.plot(pr, up / pr * 1e4, color=ps.BLUE, lw=1.2)
+ax.set_xscale("log"); ax.set_yscale("log")
+ax.set_xlabel("价格（港元，对数坐标）"); ax.set_ylabel("价位 / 价格（基点）")
+plt.show()
+```
+
+## 4 为什么对：严格证明
+
+设区间下限 $\ell_0<\ell_1<\dots<\ell_{K-1}$，最高价 $\ell_K$，第 $i$ 个区间 $[\ell_i,\ell_{i+1}]$ 的价位是 $\tau_i$，配置要求 $\tau_i$ 整除 $\ell_{i+1}-\ell_i$。合法价格的集合是
+
+$$
+V=\bigcup_{i}\{\ell_i+j\tau_i:\ 0\le j\le(\ell_{i+1}-\ell_i)/\tau_i\}.
+$$
+
+记 $c_i=\sum_{r<i}(\ell_{r+1}-\ell_r)/\tau_r$（前缀和），定义序号 $I(p)=c_s+(p-\ell_s)/\tau_s$，其中 $s$ 是最后一个满足 $\ell_s\le p$ 的区间。
+
+**引理 1（定义不依赖边界怎么分）**：边界价格 $p=\ell_{i+1}$ 按上面的区间算，$I(p)=c_{i+1}+0$；按下面的区间算，$I(p)=c_i+(\ell_{i+1}-\ell_i)/\tau_i=c_{i+1}$。两者相同。
+
+**引理 2（$I$ 是从 $V$ 到 $\{0,1,\dots,M\}$ 的单调递增一一对应，$M=c_K$）**：
+
+- 在区间 $i$ 内，$I$ 取 $c_i,c_i+1,\dots,c_{i+1}$，每个值恰好一次，而且随价格严格递增；
+- 相邻两个区间在边界上共享端点和序号 $c_{i+1}$（引理 1），所以拼起来正好是 $0,1,\dots,M$ 各一次；
+- 区间按价格从小到大排列，所以整体严格递增。$\square$
+
+**定理**：对合法价格 $p,q$：
+
+1. 价格从小到大排好以后，$p$ 后面第 $n$ 个合法价格是 $I^{-1}(I(p)+n)$（$0\le I(p)+n\le M$ 时存在）；
+2. $p,q$ 之间（含两端）的合法价格个数是 $|I(p)-I(q)|+1$。
+
+**证明**：由引理 2，$I$ 把 $V$ 的大小顺序原样搬到整数上。在整数 $0..M$ 里，$k$ 后面第 $n$ 个是 $k+n$，$a$ 到 $b$ 之间有 $|a-b|+1$ 个整数。$\square$
+
+**$I^{-1}$ 的计算**：给定 $k$，找最后一个 $c_s\le k$ 的区间 $s$（$c_i$ 递增，可以二分），则 $I^{-1}(k)=\ell_s+(k-c_s)\tau_s$。如果 $k=c_{s}$ 恰好是边界，二分会取上面的区间，得到 $\ell_s$，和取下面区间得到的 $\ell_{s-1}+(c_s-c_{s-1})\tau_{s-1}=\ell_s$ 一样。
+
+**复杂度**：预处理 $O(K)$，每次查询两次二分 $O(\log K)$，内存 $O(K)$。和价格总数 $M$ 无关。
+
+## 5 边界情况和实用的附加功能
+
+```{python}
+#| output: asis
+rows = [
+    ["10.01 合法吗", str(L.is_valid("10.01")), "10 元以上每格 0.02，10.01 不在网格上"],
+    ["10.00 往上一格的价位", L.tick_up("10.00"), "用上面区间的价位"],
+    ["10.00 往下一格的价位", L.tick_down("10.00"), "用下面区间的价位"],
+    ["10.01 向下取整（买单）", L.round_price("10.01", "down"), "买单报价不能高于想付的价"],
+    ["10.01 向上取整（卖单）", L.round_price("10.01", "up"), "卖单报价不能低于想收的价"],
+    ["0.25 往上一格", L.move("0.25", 1), "0.25 以上每格 0.005"],
+]
+nb.table(["问题", "结果", "说明"], rows, ["l", "r", "l"])
+```
+
+配置本身也要检查：区间下限要严格递增；每个区间的长度必须是它价位的整数倍，否则区间的终点（下一个区间的起点）从下面走不到，梯子在那里"断开"。例如 0.25 到 1.00 用价位 0.004：0.75 不是 0.004 的整数倍，构造时直接报错。
+
+## 6 常见的错误写法
+
+```{python}
+#| output: asis
+rows = []
+for p, n in [("9.98", 5), ("9.99", 2), ("10.00", -1), ("0.249", 2)]:
+    rows.append([f"move({p}, {n:+d})", L.move(p, n), f"{Lm.naive_move(p, n, Lm.HKEX_TABLE):.10g}"])
+nb.table(["操作", "正确结果", "错误写法：浮点数 + 一直用起点的价位"], rows)
+print(f"另外，浮点数的减法和加法：10.02 − 10.00 = {10.02 - 10.00!r}，0.1 + 0.2 = {0.1 + 0.2!r}。")
+```
+
+- **一直用起点所在区间的价位**：跨过边界以后每一步都走错。
+- **在循环里一格一格地走**：结果是对的，但 $n$ 很大时（比如从 0.01 走到 9995 要一万多步）很慢；按序号直接跳是 $O(\log K)$。
+- **用浮点数**：10.02 − 10.00 算出来不是 0.02，再除以 0.02 就不是整数，判断"是不是合法价格"、算第几格、当字典的键都会出错。
+- **边界价格算两次**：如果 10.00 在下面区间里算一次、上面区间里又算一次，`count` 会多 1。
+
+## 7 这些东西在量化交易研究里用在哪里
+
+**1. 回测里的撮合和成交模拟。** 策略算出来的"理想价格"往往不在价格网格上（比如中间价加 0.3 个价差），下单前必须取整到合法价位：买单向下取整、卖单向上取整（第 5 节的 `round_price`）。"在最优价往外第 2 档挂单""比对手价好 1 格"这样的规则，就是 `move(p, ±n)`。价格跨过区间边界时（比如股票从 9.99 涨到 10.02），如果回测用错了价位，挂单价格会落在根本不存在的价位上，成交模拟就失真了。
+
+**2. 以价位为单位的特征。** 买卖价差、排队长度、价格变动，常常以"几个价位"而不是"几元"来度量，这样不同价格的股票才可比。"价差是几个价位"就是 `count(买一, 卖一) − 1`。订单簿在内存里常用数组按价位序号存储，"价格 ↔ 序号"就是本题的两个函数。
+
+**3. 大价位和小价位的股票行为不同。** 价差几乎总是 1 个价位的股票叫"大价位"（tick-constrained，受价位限制）股票，它们的排队很长、价差反映不了真实的流动性。Dayri 和 Rosenbaum（2015）为这类资产提出了"隐含价差"，用来衡量价位到底大不大、什么样的价位最合适。第 3.6 节的图说明，同一张价位表下，价格刚过边界的股票相对价位突然翻倍，所以研究时要按"价位占价格的比例"给股票分组，而不是只按价格。
+
+**4. 价位变化是天然的实验。** 交易所调整价位表（港交所从 2025 年起分阶段下调价位：10 到 20 港元从 0.02 降到 0.01、20 到 50 港元从 0.05 降到 0.02，0.5 到 10 港元也计划从 0.01 降到 0.005），或者股票价格跨过边界，都会改变价差、深度、成交量。美国 SEC 在 2016 到 2018 年做过"价位试点"（Tick Size Pilot），把一部分小市值股票的价位从 1 美分提高到 5 美分；SEC 经济研究部的报告发现，试验组的市场质量平均变差，原本价差就小于 5 美分的股票变差得更多。做这类研究时，要按日期正确地使用当时的价位表（价位表本身也要"按时间分版本"），否则价差、价位数都会算错。
+
+**5. 风控和交易所规则。** 很多交易所限制委托价格不能偏离参考价超过若干个价位，或者用"价位数"定义涨跌停、熔断带。参考价附近正好跨过区间边界时，必须用本题的跨边界计数才能算对。期货的每跳盈亏（每个价位值多少钱）、期权在不同价格区间的不同价位，也都需要同一套换算。
+
+## 8 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/ladder.py")
+```
+
+## 9 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/ladder.cpp")
+```
+
+把港交所价位表和第 3 节的几个查询喂给 C++：
+
+```{python}
+exe = cpprun.compile_cpp("code/ladder.cpp")
+head = f"{len(Lm.HKEX_TABLE)} {Lm.HKEX_MAX}\n" + "\n".join(f"{a} {t}" for a, t in Lm.HKEX_TABLE) + "\n"
+cmds = ["move 9.98 5", "move 10.04 -4", "count 9.95 10.10", "move 0.24 1000", "move 0.011 -2", "count 0.01 9995", "valid 10.01", "round 10.01 up", "round 10.01 down"]
+for c, r in zip(cmds, cpprun.run(exe, head + "\n".join(cmds) + "\n").split()):
+    print(f"{c:22s} → {r}")
+```
+
+测试（`tests/test_ladder.py`）把港交所价位表的 1 万多个合法价格全部列出来，随机做 3000 次 `move` 和 `count`，和"在列表里数位置"的暴力解逐一比较；再随机生成 200 个不同的价位表重复同样的检查；C++ 的 500 次查询和 Python 完全一致。
+
+## 10 考场上最简洁的写法
+
+```python
+from bisect import bisect_right
+class Ladder:
+    def __init__(self, lo, tick, hi):                  # 价格都已换成整数单位
+        self.lo, self.tick, self.c = lo, tick, [0]
+        for i in range(len(lo) - 1):
+            self.c.append(self.c[-1] + (lo[i + 1] - lo[i]) // tick[i])   # 前缀和：区间起点的序号
+    def idx(self, p):
+        s = bisect_right(self.lo, p) - 1
+        return self.c[s] + (p - self.lo[s]) // self.tick[s]
+    def price(self, k):
+        s = bisect_right(self.c, k) - 1
+        return self.lo[s] + (k - self.c[s]) * self.tick[s]
+    def move(self, p, n): return self.price(self.idx(p) + n)
+    def count(self, p, q): return abs(self.idx(p) - self.idx(q)) + 1
+```
+
+```cpp
+// lo, tick, c 都是 vector<long long>，价格是整数单位
+long long idx(long long p) {
+    size_t s = upper_bound(lo.begin(), lo.end(), p) - lo.begin() - 1;
+    return c[s] + (p - lo[s]) / tick[s];
+}
+long long price(long long k) {
+    size_t s = upper_bound(c.begin(), c.end(), k) - c.begin() - 1;
+    return lo[s] + (k - c[s]) * tick[s];
+}
+long long move(long long p, long long n) { return price(idx(p) + n); }
+long long count(long long p, long long q) { return llabs(idx(p) - idx(q)) + 1; }
+```
+
+## 11 追问
+
+- **能不能做到 $O(1)$？** 把所有合法价格预先存进一个数组（序号 → 价格），再建一个哈希表（价格 → 序号），两个操作都是 $O(1)$。港交所只有一万多个价格，完全可以；但有的品种价位极小、价格范围极大（比如某些加密资产），全部列出来内存不够，二分做法只需要 $O(K)$。
+- **价位表会随时间变怎么办？** 把价位表做成"按生效日期分版本"，查询时先按日期选版本。回测跨过调整日期时，同一个"走 1 格"在前后两天含义不同。
+- **价格可以是负数吗？** 原油期货 2020 年 4 月出现过负价格。只要配置里允许负的下限，整数单位的做法照样成立；注意 C++ 里负数除法向零取整，取整函数要单独处理负数。
+- **不同交易所之间怎么比？** 统一换算成"价位占价格的比例"（基点）。A 股、美股对所有价格同一个价位，港股、日股、澳股分段，所以同样 10 元左右的股票，相对价位可能差好几倍。
+- **`count` 为什么含两端？** 题目要求。如果要的是"价差几个价位"，就是 `count − 1`。
+
+## 12 面试时一分钟
+
+::: {.oneliner}
+把每个合法价格编成一个整数序号：最低价是 0，往上依次加 1。价格先换成最小单位的整数，避免浮点误差。预先算每个区间下限的序号（各区间格数的前缀和）。价格 → 序号：二分找到最后一个下限 ≤ 价格的区间，序号 = 区间起点序号 + (价格 − 下限) ÷ 价位；序号 → 价格反过来二分。move(p, n) 就是序号加 n 再换回来，count(p, q) 就是序号差的绝对值加 1，跨边界自动正确，因为边界价格在上下两个区间里算出同一个序号。每次查询 $O(\log K)$。还要检查配置：每个区间长度必须是价位的整数倍。实际用在回测里把价格取整到合法价位、按价位数构造价差和排队特征、研究价位表调整的影响。
+:::
+
+**English version:** "Map every valid price to an integer index — the lowest price is 0 and each step up adds 1 — working in integer units of the smallest increment to avoid floating-point error. Precompute the index of each band's lower bound as a prefix sum of the number of ticks per band. To convert a price, binary-search the last band whose lower bound is at most the price and add (price − bound) / tick; to convert back, binary-search the band by index. Then move(p, n) is index plus n converted back, and count(p, q) is the absolute index difference plus one. Boundaries are handled automatically because a boundary price gets the same index from either band. Each query is O(log K). Validate the configuration — each band's length must be a multiple of its tick. In research this shows up in rounding simulated orders onto the price grid, measuring spreads and queues in ticks, and studying tick-size changes."
+
+## 参考资料
+
+- 香港交易所，*Review of Minimum Spreads*（2024 年 6 月咨询文件与 2024 年 12 月咨询总结，含现行价位表和各价格区间的价位占价格比例）. <https://www.hkex.com.hk/News/Market-Consultations/2016-to-Present/June-2024-Review-of-Minimum-Spreads/Conclusions_Dec_2024?sc_lang=en>
+- 香港交易所，*Reduction of Minimum Spreads*（2025 年价位下调的具体变化）. <https://www.hkex.com.hk/Services/Trading/Securities/Overview/Trading-Mechanism/Reduction-of-Minimum-Spreads>
+- Dayri, K. and Rosenbaum, M., *Large tick assets: implicit spread and optimal tick size*, Market Microstructure and Liquidity 1(1) (2015). <https://arxiv.org/abs/1207.6325>
+- Hu, E., Hughes, P., Ritter, J., Vegella, P. and Zhang, H., *Tick Size Pilot Plan and Market Quality*, SEC DERA White Paper (2018). <https://www.sec.gov/about/divisions-offices/division-economic-risk-analysis/staff-papers-analyses/dera_wp_tick_size-market_quality>
+- Barardehi, Y. H., Dixon, P., Liu, Q. and Lohr, A., *Tick Sizes and Market Quality: Revisiting the Tick Size Pilot*, SEC DERA Working Paper (2022). <https://www.sec.gov/files/dera_wp_ticksize-pilot-revisit.pdf>
+- Python 文档，*decimal — Decimal fixed point and floating point arithmetic*；C++ 参考，`std::upper_bound`.
