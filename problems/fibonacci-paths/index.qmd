@@ -1,0 +1,364 @@
+---
+title: "有向图里的 Fibonacci 路径计数"
+subtitle: "\"至少有一处\"难数，就数\"一处都没有\"再相减；条件只涉及连续三个点，所以动态规划的状态取\"最后一条边\"。在无环图上按拓扑序递推，再把进入每个点的边按前一个点的值分组放进哈希表，做到 O(V + E)。先把题意问清楚（路径能不能重复走、有环怎么办），从小例子的 26 条路径逐条列起，一步一步填表，给出证明、复杂度、溢出处理；有环时按简单路径计数是 #P 完全问题，给一个状态压缩的指数算法。Python 和 C++"
+categories: [Headlands, 第一轮]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+from collections import defaultdict
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import fib_paths as F
+
+EXE = cpprun.compile_cpp("code/fib_paths.cpp")
+EX = F.EXAMPLE
+N, VAL, EDGES = EX["n"], EX["value"], EX["edges"]
+INP = f"{N} {len(EDGES)}\n{' '.join(map(str, VAL))}\n" + "".join(f"{u} {v}\n" for u, v in EDGES)
+```
+
+## 0 题目
+
+> **Count Fibonacci Paths in a Directed Graph.** You are given a directed graph $G=(V,E)$, where each vertex $u$ has an integer value $\text{value}[u]$. A path is called a Fibonacci path if either: it consists of exactly one edge; or it contains at least one sequence of three consecutive vertices $u_i, u_{i+1}, u_{i+2}$ such that $\text{value}[u_i]+\text{value}[u_{i+1}]=\text{value}[u_{i+2}]$. Count the total number of distinct Fibonacci paths in the graph.
+
+中文：有向图里每个点有一个整数值。一条路径如果只有一条边，或者路上存在连续三个点 $a \to b \to c$ 满足 $\text{value}[a] + \text{value}[b] = \text{value}[c]$，就叫 Fibonacci 路径。数一共有多少条不同的 Fibonacci 路径。
+
+**答案**：
+
+1. **先问清楚题意**。路径能重复经过同一个点吗？图里有没有环？有环而且允许重复走，路径就有无穷多条，所以通常的设定是**图无环（DAG）**。
+2. **DAG 上**：以"最后一条边"为状态，记 $f(e)$ = 以边 $e$ 结尾的路径数，$g(e)$ = 以 $e$ 结尾、而且**一个三元组都没有**的路径数。按拓扑序递推：
+   $$f(v\to w) = 1 + \sum_{u\to v} f(u\to v),\qquad g(v\to w) = 1 + \sum_{\substack{u\to v\\ \text{value}[u]+\text{value}[v]\ne\text{value}[w]}} g(u\to v).$$
+   答案 $= |E| + \sum_e \big(f(e) - g(e)\big)$。
+3. **加速**：把进入 $v$ 的边按 $\text{value}[u]$ 分组求和存进哈希表，$g(v\to w)$ 就是"总和减去 $\text{value}[u] = \text{value}[w]-\text{value}[v]$ 那一组"，每条边 $O(1)$。总时间 $O(V+E)$（期望），空间 $O(V+E)$。
+4. **路径数会指数增长**，要么用大整数，要么按题目要求取模。
+5. **有环、按简单路径（不重复顶点）计数**：一般图上数简单路径是 #P 完全问题，只能用指数算法，比如状态压缩 $O(2^n\cdot n\cdot E)$。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## "至少有一处"难数，就数"一处都没有"；条件只看连续三个点，状态就记最后两个点
+- 一条路径里可能有好几处满足条件，直接数"至少一处"会重复。换个方向：**所有路径数 − 一处都不满足的路径数**。后者容易：沿路往前走，每走一步只要保证"新形成的三元组"不满足条件就行。
+- 新形成的三元组是"倒数第二个点、最后一个点、新的点"。所以只要知道路径**最后一条边**是哪条，就能决定下一步能不能走。状态就是边。
+- 图无环时，按拓扑序（每条边都从前往后）处理点，处理 $v$ 的时候，所有进入 $v$ 的路径都已经数好了。
+:::
+
+```{python}
+#| fig-cap: "例子：6 个点、8 条边，圆圈里是点的编号，下面是它的值。橙色是一条 Fibonacci 路径 0→1→2→3→4（值 1, 2, 3, 5, 8，处处满足 a + b = c）。"
+pos = {0: (0, 1), 1: (1, 2), 2: (1.6, 0.6), 3: (2.8, 1.8), 5: (2.8, 0), 4: (4, 1)}
+hl = {(0, 1), (1, 2), (2, 3), (3, 4)}
+fig, ax = plt.subplots(figsize=(7.2, 3.2), layout="constrained")
+for u, v in EDGES:
+    (x1, y1), (x2, y2) = pos[u], pos[v]
+    ax.annotate("", (x2, y2), (x1, y1), arrowprops=dict(arrowstyle="-|>", color=ps.ORANGE if (u, v) in hl else ps.EDGE,
+                lw=2.2 if (u, v) in hl else 1.2, shrinkA=16, shrinkB=16))
+for k, (x, y) in pos.items():
+    ax.add_patch(plt.Circle((x, y), 0.2, facecolor=ps.FILL, edgecolor=ps.EDGE, lw=1))
+    ax.text(x, y, str(k), ha="center", va="center", color=ps.on(ps.FILL), fontsize=11)
+    ax.text(x, y - 0.36, f"值 {VAL[k]}", ha="center", va="center", color=ps.TEXT2, fontsize=9)
+ax.set_xlim(-0.5, 4.5); ax.set_ylim(-0.6, 2.5); ax.set_aspect("equal"); ax.axis("off")
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 有向图、路径、有向无环图
+
+- **有向图**：点和带方向的边，边 $u\to v$ 只能从 $u$ 走到 $v$。
+- **路径**：顶点序列 $v_0\to v_1\to\cdots\to v_k$，每一步都是图里的一条边，$k\ge1$ 是边数。
+- **有向无环图（DAG）**：沿着边走永远回不到出发点。DAG 里任何路径都不会重复经过同一个点，路径总数有限。
+
+### 2.2 拓扑排序（Kahn 算法）
+
+把 DAG 的点排成一列，使每条边都从前面的点指向后面的点：
+
+1. 算出每个点的入度（有几条边指向它）。
+2. 把入度为 0 的点放进队列。
+3. 反复取出队首 $u$ 放进结果；对每条 $u\to v$，把 $v$ 的入度减 1，减到 0 就放进队列。
+
+结果不足 $n$ 个点，说明有环。时间 $O(V+E)$。
+
+### 2.3 在 DAG 上数路径
+
+经典的递推：设 $P(v)$ = 以 $v$ 结尾的路径数（至少一条边），则 $P(w) = \sum_{v\to w}(1 + P(v))$。按拓扑序算，处理 $w$ 时所有 $P(v)$ 都已经算好。这道题在此基础上多记了"最后一条边"和"有没有出现过三元组"。
+
+### 2.4 补集计数
+
+"至少满足一次"的计数 = 总数 − "一次都不满足"的计数。后者往往可以一步一步递推，因为每一步只需要检查新出现的那一处。
+
+### 2.5 哈希表
+
+按键快速查找、插入的表，平均 $O(1)$。Python 是 `dict`，`collections.defaultdict(int)` 在键不存在时自动给 0；C++ 是 `std::unordered_map<long long, T>`，`m.find(k)` 返回迭代器，等于 `m.end()` 表示没有这个键；`m[k]` 不存在时会插入一个 0。
+
+### 2.6 大数和取模
+
+路径数可以指数增长（第 11 节）。Python 的整数没有上限；C++ 的 `unsigned long long` 最大约 $1.8\times10^{19}$，`unsigned __int128` 约 $3.4\times10^{38}$，超出就**悄悄回绕**，不报错。通常题目会要求对 $10^9+7$ 取模。取模下做减法要写成 `((a - b) % MOD + MOD) % MOD`，因为 C++ 的 `%` 对负数给出负的结果。
+
+### 2.7 状态压缩和 #P 完全
+
+- **状态压缩**：用一个整数的二进制位表示"哪些点已经走过"，`mask >> w & 1` 检查第 $w$ 位，`mask | 1 << w` 加入第 $w$ 个点。
+- **#P 完全**：一类计数问题，如果有多项式算法，就能推出 P = NP。Valiant（1979）证明了"数一般有向图里两点之间的简单路径"属于这一类。
+
+## 3 先把题意问清楚
+
+面试时先问这几件事，每一件都会改变算法：
+
+| 问题 | 不同回答的后果 |
+|:---|:---|
+| 路径能不能重复经过同一个点？图里有没有环？ | 有环且允许重复：可能无穷多条。通常设定是 DAG；有环时多半指简单路径（第 10 节） |
+| 有没有重边、自环？ | "不同的路径"按顶点序列算，重边要去重；自环只在允许重复时有意义 |
+| 值的范围？ | 和可能超过 32 位，用 64 位整数 |
+| 答案多大？要不要取模？ | 路径数可以是指数级（第 11 节） |
+| 只有一个点算不算路径？ | 按题意"恰好一条边"才是最短的，0 条边不算 |
+
+下面按 **DAG、路径不重复顶点、答案用精确整数（C++ 另给取模版本）** 来做。
+
+## 4 暴力：把例子的路径全部列出来
+
+```{python}
+#| output: asis
+paths = F.all_paths(N, EDGES)
+rows = []
+for p in paths:
+    vals = [VAL[i] for i in p]
+    trip = [f"{vals[i]}+{vals[i+1]}={vals[i+2]}" for i in range(len(p) - 2) if vals[i] + vals[i + 1] == vals[i + 2]]
+    ok = F.is_fib_path(p, VAL)
+    rows.append(["→".join(map(str, p)), ", ".join(map(str, vals)), len(p) - 1,
+                 "单边" if len(p) == 2 else ("、".join(trip) if trip else "—"), "✓" if ok else ""])
+nb.table(["路径", "值", "边数", "满足条件的三元组", "Fibonacci"], rows, ["l", "l", "r", "l", "c"])
+print(f"一共 {len(paths)} 条路径，其中 **{sum(F.is_fib_path(p, VAL) for p in paths)}** 条是 Fibonacci 路径"
+      f"（8 条单边 + {sum(F.is_fib_path(p, VAL) for p in paths if len(p) > 2)} 条含三元组的长路径）。\n")
+```
+
+暴力 DFS 的时间和路径总数成正比，而路径总数可以是指数级，只能用来核对。
+
+## 5 第一步：数所有路径，状态是"最后一条边"
+
+$f(v\to w)$ = 以边 $v\to w$ 结尾的路径数。这样的路径要么就是这一条边，要么是"某条以 $u\to v$ 结尾的路径"再接上 $w$：
+
+$$f(v\to w) = 1 + \sum_{u\to v} f(u\to v).$$
+
+拓扑序是 0, 1, 2, 3, 5, 4（每条边都从前往后）。按这个顺序处理每个点的出边：
+
+```{python}
+#| output: asis
+tr = []
+ans = F.count_dag(N, VAL, EDGES, tr)
+fmap = {(v, w): f for v, w, f, g in tr}
+rows = []
+for v, w, f, g in tr:
+    ins = [(u, x) for (u, x) in fmap if x == v]
+    rows.append([f"{v}→{w}", " + ".join([f"f({u}→{v})={fmap[(u, v)]}" for u, _ in ins]) or "（起点没有入边）", f])
+nb.table(["边", "1 + 进入起点的边的 f", "f"], rows, ["l", "l", "r"])
+print(f"$\\sum f = {sum(f for _, _, f, _ in tr)}$，正好是第 4 节列出的路径总数 26。\n")
+```
+
+## 6 第二步：补集，数"一个三元组都没有"的路径
+
+$g(v\to w)$ = 以 $v\to w$ 结尾、一个三元组都没有的路径数。它要么是单边（没有三元组），要么是"以 $u\to v$ 结尾、没有三元组的路径"接上 $w$，而且新形成的 $(u, v, w)$ **不能**满足条件：
+
+$$g(v\to w) = 1 + \sum_{\substack{u\to v\\ \text{value}[u]+\text{value}[v]\ne\text{value}[w]}} g(u\to v).$$
+
+```{python}
+#| output: asis
+gmap = {(v, w): g for v, w, f, g in tr}
+rows = []
+for v, w, f, g in tr:
+    ins = [u for (u, x) in gmap if x == v]
+    parts = []
+    for u in ins:
+        bad = VAL[u] + VAL[v] == VAL[w]
+        parts.append(f"~~g({u}→{v})={gmap[(u, v)]}~~（{VAL[u]}+{VAL[v]}={VAL[w]}）" if bad else f"g({u}→{v})={gmap[(u, v)]}")
+    rows.append([f"{v}→{w}", "1 + " + " + ".join(parts) if parts else "1", g, f, f - g])
+nb.table(["边", "计算（划掉的会形成三元组）", "g", "f", "f − g"], rows, ["l", "l", "r", "r", "r"])
+s = sum(f - g for _, _, f, g in tr)
+print(f"$\\sum (f-g) = {s}$：含至少一个三元组的路径数。答案 $= |E| + \\sum(f-g) = 8 + {s} = {ans}$，和暴力一致。\n")
+```
+
+为什么单边路径要单独加：单边路径在 $f$ 里算了一次，在 $g$ 里也算了一次（它没有三元组），$f - g$ 把它减掉了；而按题意它是 Fibonacci 路径，所以最后加回 $|E|$。
+
+## 7 第三步：去掉"入度 × 出度"
+
+第 6 节的写法，对每条出边 $v\to w$ 都要扫一遍所有进入 $v$ 的边，代价是 $\sum_v \text{入度}(v)\cdot\text{出度}(v)$。一个点有 $d$ 条入边和 $d$ 条出边时就是 $d^2$。
+
+观察：要划掉的是 $\text{value}[u] = \text{value}[w] - \text{value}[v]$ 的那些 $u$。把进入 $v$ 的边**按 $\text{value}[u]$ 分组**求和：
+
+$$S[v] = \sum_{u\to v} g(u\to v),\qquad G[v][a] = \sum_{u\to v,\ \text{value}[u]=a} g(u\to v),$$
+
+$$g(v\to w) = 1 + S[v] - G[v]\big[\text{value}[w]-\text{value}[v]\big].$$
+
+同样 $F[v] = \sum_{u\to v} f(u\to v)$，$f(v\to w) = 1 + F[v]$。每条边只做 $O(1)$ 次哈希表操作。处理完 $v\to w$，把 $f, g$ 加进 $w$ 的汇总：$F[w] \mathrel{+}= f$，$S[w] \mathrel{+}= g$，$G[w][\text{value}[v]] \mathrel{+}= g$。
+
+例子里点 2 的汇总（进入 2 的边是 0→2 和 1→2）：
+
+```{python}
+#| output: asis
+F_, S_, G_ = defaultdict(int), defaultdict(int), defaultdict(lambda: defaultdict(int))
+for v, w, f, g in tr:
+    F_[w] += f; S_[w] += g; G_[w][VAL[v]] += g
+print(f"- $F[2] = {F_[2]}$，$S[2] = {S_[2]}$，$G[2]$ = {dict(G_[2])}（键是前一个点的值）。")
+print(f"- 边 2→3：要划掉 value[u] = 5 − 3 = 2 的组，$g(2\\to3) = 1 + {S_[2]} - {G_[2].get(2, 0)} = {gmap[(2, 3)]}$。")
+print(f"- 边 2→5：要划掉 value[u] = 4 − 3 = 1 的组，$g(2\\to5) = 1 + {S_[2]} - {G_[2].get(1, 0)} = {gmap[(2, 5)]}$。\n")
+```
+
+## 8 证明
+
+**引理.** 按拓扑序处理时，对每条边 $e = v\to w$，算法给出的 $f(e)$ 等于以 $e$ 结尾的路径数，$g(e)$ 等于其中不含满足条件的三元组的路径数。
+
+**证明.** 对 $v$ 在拓扑序中的位置归纳。以 $v\to w$ 结尾的路径分两类：
+
+- 只有一条边 $v\to w$：恰好 1 条，不含三元组。
+- 至少两条边：去掉最后一个点 $w$，得到一条以某条 $u\to v$ 结尾的路径 $P'$。这是一一对应：每条以 $u\to v$ 结尾的路径接上 $w$ 都是以 $v\to w$ 结尾的路径（DAG 里接上 $w$ 不会重复顶点，因为 $w$ 在 $v$ 之后，而 $P'$ 的点都在 $v$ 之前或等于 $v$）。
+
+所有 $u\to v$ 的 $u$ 在拓扑序中都在 $v$ 之前，它们的 $f(u\to v)$、$g(u\to v)$ 在处理 $v$ 之前已经算好，由归纳假设是正确的。第一类贡献 1，第二类贡献 $\sum_u f(u\to v)$，所以 $f$ 正确。
+
+对 $g$：路径 $P' + w$ 的连续三元组，是 $P'$ 的所有三元组再加上新的 $(u, v, w)$。所以 $P'+w$ 不含满足条件的三元组，当且仅当 $P'$ 不含、且 $\text{value}[u]+\text{value}[v]\ne\text{value}[w]$。按 $u$ 分组求和就是递推式。哈希表的写法只是把这个求和换成"总和减去一组"，值相等。$\square$
+
+**定理.** 答案 $= |E| + \sum_e (f(e) - g(e))$。
+
+**证明.** 每条路径按最后一条边归到唯一的 $e$。$f(e) - g(e)$ 是以 $e$ 结尾、至少含一个满足条件的三元组的路径数，这些路径至少两条边，都是 Fibonacci 路径。剩下的 Fibonacci 路径恰好是单边路径，共 $|E|$ 条。两部分不重叠。$\blacksquare$
+
+## 9 复杂度
+
+- **时间**：拓扑排序 $O(V+E)$；每条边一次 $f$、一次哈希查询、三次更新，期望 $O(1)$。总计期望 $O(V+E)$。不用哈希、逐对检查是 $O(V + \sum_v \text{入度}\cdot\text{出度})$，最坏 $O(E^2)$ 量级。
+- **空间**：$F, S$ 各 $O(V)$，所有哈希表的键数之和不超过 $E$，总计 $O(V+E)$。
+
+C++ 程序在随机 DAG 上的实测（20 万个点）：
+
+```{python}
+#| output: asis
+rows = []
+for m in [100000, 1000000, 4000000]:
+    o = cpprun.run(EXE, f"big 200000 {m} 1\n").split()
+    rows.append([f"{int(o[3]):,}", f"{float(o[7]):.0f} ms", f"{float(o[7]) / int(o[3]) * 1e6:.0f} ns"])
+nb.table(["边数", "用时", "每条边"], rows)
+```
+
+每条边的用时大致不变，是线性的（常数主要花在哈希表上）。
+
+## 10 有环怎么办
+
+**如果允许重复经过点**：只要有一个环，就能绕任意多圈，路径（严格说是"途径"）有无穷多条，题目没有意义，除非限定长度。限定长度 $L$ 时，可以把"层数"加进状态，$O(L\cdot E)$。
+
+**如果要求不重复经过点（简单路径）**：DAG 的递推不再成立，因为接上 $w$ 时要知道 $w$ 有没有在前面出现过，这需要记住整条路径的点集。一般有向图里数简单路径是 #P 完全问题（Valiant, 1979），没有已知的多项式算法。小图可以用状态压缩：状态 = (走过的点集 mask, 倒数第二个点, 最后一个点, 是否已有三元组)，时间 $O(2^n\cdot n\cdot E)$。
+
+```{python}
+#| output: asis
+cyc_edges = EDGES + [(4, 0), (3, 1)]
+inp_c = f"{N} {len(cyc_edges)}\n{' '.join(map(str, VAL))}\n" + "".join(f"{u} {v}\n" for u, v in cyc_edges)
+print(f"在例子上加两条边 4→0、3→1 形成环：拓扑排序失败（C++ 输出 `{cpprun.run(EXE, 'count' + chr(10) + inp_c).strip()}`）；"
+      f"按简单路径计数，状态压缩得到 **{F.count_simple_bitmask(N, VAL, cyc_edges)}** 条，暴力 DFS 得到 {F.brute_simple(N, VAL, cyc_edges)} 条，"
+      f"C++ 的 `simple` 模式输出 `{cpprun.run(EXE, 'simple' + chr(10) + inp_c).strip()}`。\n")
+```
+
+## 11 路径数会爆炸
+
+$L$ 层、每层 3 个点、相邻两层全连接的 DAG，路径数大约按 $3^L$ 增长：
+
+```{python}
+#| output: asis
+rows = []
+for L in [10, 30, 60, 200]:
+    n_, v_, e_ = F.layered(L, 3)
+    exact = F.count_dag(n_, v_, e_)
+    o = cpprun.run(EXE, f"layered {L} 3\n").split()
+    rows.append([L, len(e_), f"{exact:.3e}" if exact > 1e15 else f"{exact:,}", "✓" if int(o[7]) == exact else "**溢出，结果错误**",
+                 "✓" if int(o[9]) == exact % (10 ** 9 + 7) else "✗"])
+nb.table(["层数 L", "边数", "Fibonacci 路径数（Python 精确）", "C++ 128 位整数", "C++ 取模 1e9+7"], rows)
+```
+
+200 层时答案约 $10^{95}$，128 位整数已经回绕，**不报错，只是给出错的数**；取模的版本仍然正确。所以要先问清楚答案是否取模，C++ 里不要默认 64 位"够用"。
+
+## 12 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/fib_paths.py")
+```
+
+```{python}
+print("例子：DP =", F.count_dag(N, VAL, EDGES), " 逐对检查 =", F.count_dag_naive(N, VAL, EDGES),
+      " 暴力 =", F.brute(N, VAL, EDGES), " 状态压缩 =", F.count_simple_bitmask(N, VAL, EDGES))
+```
+
+## 13 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/fib_paths.cpp")
+```
+
+例子分别用三种模式：
+
+```{python}
+for mode in ["count", "brute", "simple"]:
+    print(cpprun.run(EXE, mode + "\n" + INP).strip())
+```
+
+## 14 考场上最简洁的写法
+
+```python
+from collections import defaultdict, deque
+def count_fib_paths(n, value, edges):
+    out = [[] for _ in range(n)]; indeg = [0] * n
+    for u, v in edges: out[u].append(v); indeg[v] += 1
+    q = deque(i for i in range(n) if indeg[i] == 0); order = []
+    while q:
+        u = q.popleft(); order.append(u)
+        for v in out[u]:
+            indeg[v] -= 1
+            if indeg[v] == 0: q.append(v)
+    F = [0] * n; S = [0] * n; G = [defaultdict(int) for _ in range(n)]
+    ans = len(edges)                                    # 单边路径
+    for v in order:
+        for w in out[v]:
+            f = 1 + F[v]                                # 以 v→w 结尾的所有路径
+            g = 1 + S[v] - G[v][value[w] - value[v]]    # 其中没有三元组的
+            ans += f - g
+            F[w] += f; S[w] += g; G[w][value[v]] += g
+    return ans
+```
+
+C++（取模版本，核心循环）：
+
+```cpp
+for (int v : order)
+    for (int w : out[v]) {
+        long long f = (1 + F[v]) % MOD;
+        auto it = G[v].find(value[w] - value[v]);
+        long long bad = it == G[v].end() ? 0 : it->second;
+        long long g = ((1 + S[v] - bad) % MOD + MOD) % MOD;
+        ans = ((ans + f - g) % MOD + MOD) % MOD;
+        F[w] = (F[w] + f) % MOD; S[w] = (S[w] + g) % MOD;
+        G[w][value[v]] = (G[w][value[v]] + g) % MOD;
+    }
+// ans 初始化为 |E| % MOD
+```
+
+## 15 追问
+
+- **只数从某个起点 $s$ 出发的？**把"单边路径的 1"只给从 $s$ 出发的边，其他边的 $f, g$ 初值为 0。
+- **条件换成 $\text{value}[a]\cdot\text{value}[b] = \text{value}[c]$，或者任意只依赖最后两个点和新点的条件？**一样的递推，只要把"划掉哪一组"换掉；能不能用哈希加速，要看条件能不能写成"$u$ 的某个键等于由 $v, w$ 算出的某个值"。
+- **条件涉及连续四个点？**状态要变成最后三个点（两条边），数量是 $\sum_v \text{入度}\cdot\text{出度}$。
+- **要求至少两处三元组？**状态里多记"已经出现几处"（0、1、≥2）。
+- **图很大存不下哈希表？**按值排序进入每个点的边，用双指针或二分代替哈希。
+- **为什么不能直接数"至少一处"？**一条路径可能有好几处满足条件，按"第一处出现的位置"分类也可以做，但状态里要记"之前一处都没有"，本质上就是在算 $g$。
+
+## 16 面试时一分钟
+
+::: {.oneliner}
+我先确认路径不能重复经过点、图是无环的，否则有环就会有无穷多条。直接数"至少有一个三元组"会重复，所以用补集：所有路径减去一个三元组都没有的路径。条件只涉及连续三个点，所以状态取路径的最后一条边：$f(v\to w)$ 是以它结尾的路径数，等于 1 加上所有 $f(u\to v)$；$g(v\to w)$ 是其中没有三元组的，等于 1 加上那些 $\text{value}[u]+\text{value}[v]\ne\text{value}[w]$ 的 $g(u\to v)$。按拓扑序算，答案是边数加上所有 $f-g$。为了不对每对入边出边都检查，我把进入每个点的 $g$ 按前一个点的值分组放进哈希表，$g$ 就是总和减去值等于 $\text{value}[w]-\text{value}[v]$ 的那一组，总时间 $O(V+E)$。路径数会指数增长，要用大整数或取模。如果图有环、要数简单路径，那是 #P 完全问题，只能对小图用状态压缩。
+:::
+
+**English version:** "First I'd confirm that paths can't revisit vertices and that the graph is acyclic; otherwise a cycle would give infinitely many paths. Counting 'at least one triple' directly double-counts, so I count the complement: all paths minus paths with no valid triple. The condition only involves three consecutive vertices, so my state is the last edge of the path. f(v→w), the number of paths ending with that edge, is 1 plus the sum of f(u→v). g(v→w), the number of those with no triple, is 1 plus the sum of g(u→v) over u with value[u] + value[v] ≠ value[w]. Processing vertices in topological order, the answer is the number of edges plus the sum of f − g. To avoid checking every in-edge/out-edge pair, I group the incoming g values at each vertex by the predecessor's value in a hash map, so g is the total minus the group whose value equals value[w] − value[v]. That's O(V + E) overall. Counts grow exponentially, so I'd use big integers or a modulus. If the graph has cycles and we want simple paths, the problem is #P-complete, and for small graphs I'd use a bitmask DP."
+
+## 参考资料
+
+- Valiant, L. G., *The Complexity of Enumeration and Reliability Problems*, SIAM J. Computing 1979（证明数简单路径等问题是 #P 完全的）. <https://www.math.cmu.edu/~af1p/Teaching/MCC17/Papers/enumerate.pdf>
+- IISc 计算复杂性讲义 *Complexity of Counting*（列出 #PATH：数两点之间的简单路径，在有向图和无向图上都是 #P 完全的）. <https://www.csa.iisc.ac.in/~chandan/courses/complexity24/lectures/lec21.pdf>
+- Horace He, *Counting walks of length K*（允许重复经过点时，用矩阵快速幂数长度为 $K$ 的途径；和第 10 节"限定长度"的情形对应）. <https://horace.io/walks.html>
+- Wikipedia, *Topological sorting*（Kahn 算法）. <https://en.wikipedia.org/wiki/Topological_sorting>
+- Wikipedia, *Path (graph theory)*（路径、途径、简单路径的定义区别）. <https://en.wikipedia.org/wiki/Path_(graph_theory)>

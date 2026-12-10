@@ -1,0 +1,379 @@
+---
+title: "主观题：滚动训练，目标和预测的标准差随时间变化很大、量级也差很多"
+subtitle: "10 年日频数据，每次用 1 年训练、预测下 1 个月，滚动向前。把每个测试月的目标标准差和预测标准差画成时序图：两条线都上下大幅变化，而且预测的标准差只有目标的一小部分。用一个可控的模拟市场一步一步复现这张图，解释为什么（全方差公式：最优预测的波动只有目标的 √R²；波动聚集；1 年窗口的估计噪声；危机进入训练窗口后的\"回声\"），判断哪些正常、哪些是问题，再比较波动标准化、岭回归、更长窗口的效果。Python 和 C++"
+categories: [Headlands, 第一轮]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+from math import sqrt
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import rolling as R
+
+EXE = cpprun.compile_cpp("code/rolling.cpp")
+PP = R.P()
+SIG, F, Y, X = R.market(PP)
+COEF = []
+ROWS = R.rolling(PP, coefs=COEF)
+COEF = np.array(COEF)
+A = np.array(ROWS)
+SUM = R.summary(ROWS)
+FIXED_ROWS = R.rolling(R.P(train=1008), mode="volnorm", ridge=2.0)
+FA = np.array(FIXED_ROWS)
+```
+
+## 0 题目和回答框架
+
+> 比如 10 年数据，每次一年训练，一个月测试，滑动着做。plot target 和 prediction 的标准差的时序图，发现数值变化差异很大，以及两者 magnitude 有差异。
+
+题目描述了一个现象，要回答的是：为什么会这样，正常吗，要不要改、怎么改。
+
+**量级差很多（预测的标准差远小于目标）：基本是正常的。**
+
+- 由全方差公式，$\operatorname{Var}(y) = \operatorname{Var}(\mathbb E[y\mid x]) + \mathbb E[\operatorname{Var}(y\mid x)]$。最好的预测 $\hat y = \mathbb E[y\mid x]$ 的方差只占 $R^2$ 那一部分，所以 $\operatorname{sd}(\hat y)/\operatorname{sd}(y) = \sqrt{R^2} = \operatorname{corr}(\hat y, y)$。日收益预测的 $R^2$ 通常不到 1%，预测的标准差只有目标的 10% 左右。
+- 真正要查的是这个比值**和相关系数对不对得上**。比值明显大于相关系数，说明预测里有很多噪声（过拟合），校准斜率 $\operatorname{Cov}(y,\hat y)/\operatorname{Var}(\hat y)$ 会小于 1。模拟里比值约 0.19、相关系数只有 0.05，校准斜率 0.27，样本外 $R^2$ 为负。
+
+**随时间变化很大：有正常的部分，也有问题。**
+
+- 目标的标准差变化来自**波动聚集**（市场有平静期和危机期），这是数据本身的性质。
+- 预测的标准差变化来自三处：(1) 部分特征（比如滞后收益）的量级随波动变化；(2) 每个月用 252 天重新估计系数，系数本身噪声很大；(3) 危机那几天进入训练窗口以后，最小二乘被少数大波动的日子主导，系数被带偏，接下来一整年预测都偏大，危机移出窗口才恢复（"回声"）。
+- 两条线不同步：预测主要靠一个方差恒定的信号，它不会随市场波动变大，而目标会。这到底对不对，取决于预期收益是否随波动同比例变化，是个实证问题。
+
+**怎么做**：
+
+1. 用不受量级影响的指标评估：每月的相关系数（IC）、整体的校准斜率、样本外 $R^2$。单月只有 21 个点，月度 IC 的标准误约 $1/\sqrt{21}\approx 0.22$，要看很多个月的平均。
+2. 目标和随波动变化的特征先除以事先估计的波动（只用过去的数据），预测的是"风险调整后的收益"，需要时再乘回去。
+3. 收缩估计噪声：岭回归、减少特征、更长或按指数加权的训练窗口。模拟里 4 年窗口加岭回归，校准斜率从 0.27 变成约 1.1，样本外 $R^2$ 由负转正。
+
+这道题在那段 GPT 对话里没有出现，这一页按题目本身来写。相关：[第 45 题](../regression-confidence/index.qmd)（回归的 confidence 与样本量）。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 好的预测本来就"胆小"；麻烦在于噪声让它不够胆小，而且噪声随时间变
+- 明天的收益绝大部分是猜不到的。一个诚实的预测只会给出"比平均好一点点"的数，所以它的波动远小于收益本身的波动。预测的波动等于收益的波动乘以相关系数，相关系数 0.1，预测的波动就是收益的十分之一。
+- 如果预测的波动比这个还大，多出来的部分不是信息，是估计误差。1 年只有 252 天，估计 5 个系数，误差带来的波动可以和真信号一样大。
+- 市场的波动会变：危机时收益的波动可以是平时的好几倍。预测的波动会不会跟着变，取决于用了什么特征；而且危机那几天会在训练窗口里待满一年，把系数扭歪一整年。
+:::
+
+## 2 工具箱：从零讲起
+
+### 2.1 滚动（walk-forward）验证
+
+把时间切成段：用第 1 年训练、预测第 13 个月；整体往后挪一个月，用第 2–13 个月训练、预测第 14 个月；依此类推。每次只用过去的数据，模拟"实盘时会是什么样"。10 年数据、1 年训练、1 个月测试，大约 100 多个测试月。
+
+### 2.2 全方差公式和 $R^2$
+
+$$\operatorname{Var}(y) = \underbrace{\operatorname{Var}(\mathbb E[y\mid x])}_{\text{能预测的}} + \underbrace{\mathbb E[\operatorname{Var}(y\mid x)]}_{\text{预测不了的}}.$$
+
+最好的预测 $\hat y = \mathbb E[y\mid x]$ 的方差就是第一项，占总方差的比例就是 $R^2$。又因为最优预测满足 $\operatorname{Cov}(y, \hat y) = \operatorname{Var}(\hat y)$（预测误差和预测不相关），有
+
+$$\operatorname{corr}(y, \hat y) = \frac{\operatorname{Var}(\hat y)}{\operatorname{sd}(y)\operatorname{sd}(\hat y)} = \frac{\operatorname{sd}(\hat y)}{\operatorname{sd}(y)} = \sqrt{R^2}.$$
+
+### 2.3 校准斜率（Mincer–Zarnowitz 回归）
+
+把实际值对预测值做回归 $y = \alpha + s\,\hat y + u$。好的预测应该 $\alpha = 0$、$s = 1$（Mincer & Zarnowitz, 1969）。斜率和标准差之比有一个恒等式：
+
+$$s = \frac{\operatorname{Cov}(y,\hat y)}{\operatorname{Var}(\hat y)} = \operatorname{corr}(y,\hat y)\cdot\frac{\operatorname{sd}(y)}{\operatorname{sd}(\hat y)}.$$
+
+所以 $\operatorname{sd}(\hat y)/\operatorname{sd}(y)$ 比相关系数大 $k$ 倍，斜率就是 $1/k$：预测"太激进"了。
+
+### 2.4 估计噪声对预测波动的贡献
+
+用 $n$ 个样本估计 $p$ 个系数，系数误差的协方差约为 $\sigma^2(X^\top X)^{-1}$。对一个新的特征向量 $x$，误差带来的预测波动 $\approx \sigma^2\,p/n$（特征标准化以后）。$n = 252$、$p = 5$：$\sqrt{5/252}\approx 0.14$，也就是噪声单独就能让预测的标准差达到目标的 14%。
+
+### 2.5 波动聚集和 EWMA 波动估计
+
+收益的波动会成团出现：大波动之后往往还是大波动。常用的估计方法是指数加权移动平均：$v_t^2 = \lambda v_{t-1}^2 + (1-\lambda)y_{t-1}^2$，日频常用 $\lambda = 0.94$（RiskMetrics），相当于主要看最近 17 天左右。注意第 $t$ 天的估计只用到 $t-1$ 为止，不能偷看当天。
+
+### 2.6 岭回归
+
+最小化"残差平方和 + $\lambda\times$ 系数平方和"，把系数往 0 收缩，用一点偏差换取更小的方差。特征要先标准化，截距不惩罚。
+
+### 2.7 Python 和 C++ 里用到的东西
+
+- 随机数：splitmix64 + Box–Muller，两种语言数字一致。
+- `np.linalg.solve(M, b)`：解 $Mw = b$。C++ 用楚列斯基分解（$M$ 对称正定）。
+- `x.std(ddof=1)`：样本标准差（除以 $n-1$）；`np.std` 默认 `ddof=0`（除以 $n$），标准化特征时用的是这个，C++ 版本也按 $n$ 除。
+- `np.cov(a, b)[0, 1]`：样本协方差。
+- 切片 `y[s - 252 : s]` 是训练集，`y[s : s + 21]` 是测试集，切片左闭右开。
+
+## 3 模拟的数据
+
+真实数据看不到"正确答案"，所以先造一个知道答案的市场：
+
+- 波动 $\sigma_t$：对数波动是慢变的 AR(1)，第 1300 天起有一次危机，波动放大 3 倍、持续 60 天、再慢慢回落。
+- 信号 $f_t$：AR(1)，日自相关 0.9，方差恒为 1，和波动无关。
+- 目标（日收益）$y_t = \sigma_t(\beta f_{t-1} + \varepsilon_t)$，$\beta = 0.12$：标准化后的真实 $R^2 = \beta^2/(1+\beta^2) \approx 1.4\%$。
+- 预测 $y_t$ 时能用的 5 个特征：$f_{t-1}$（有用）、$y_{t-1}$、$y_{t-2}$（滞后收益，量级随波动变化，没有预测力）、两个纯噪声。
+
+```{python}
+#| output: asis
+rows = []
+for t in [500, 501, 502, 1320, 1321]:
+    rows.append([t, f"{SIG[t]:.4f}", f"{F[t - 1]:+.3f}", f"{X[t, 1]:+.4f}", f"{X[t, 2]:+.4f}", f"{X[t, 3]:+.3f}", f"{X[t, 4]:+.3f}", f"{Y[t]:+.4f}"])
+nb.table(["第几天", "σ_t", "f_{t−1}", "y_{t−1}", "y_{t−2}", "噪声 1", "噪声 2", "目标 y_t"], rows)
+```
+
+第 1320、1321 天在危机里，$\sigma$ 和收益的量级明显变大，而信号 $f$ 的量级不变。
+
+## 4 一步一步：第一个窗口
+
+第一个测试月从第 300 天开始：用第 48–299 天（252 天）训练，预测第 300–320 天。
+
+```{python}
+#| output: asis
+s = 300
+pred, w = R.fit_predict(X[s - 252:s], Y[s - 252:s], X[s:s + 21])
+names = ["截距", "f_{t−1}", "y_{t−1}", "y_{t−2}", "噪声 1", "噪声 2"]
+nb.table(["系数（特征已标准化）"] + names, [["估计值"] + [f"{v * 1e4:+.2f} bp" for v in w]])
+print(f"真实情况：只有 $f_{{t-1}}$ 有用，它的真实系数约 $\\beta\\,\\sigma \\approx {PP.beta * SIG[s - 252:s].mean() * 1e4:.1f}$ bp，其余都应是 0。"
+      f"估计出来的噪声特征系数和真系数同一个量级——这就是 252 天的估计噪声。\n")
+rows = [[s + i, f"{Y[s + i] * 100:+.3f}%", f"{pred[i] * 100:+.4f}%", f"{SIG[s + i] * PP.beta * F[s + i - 1] * 100:+.4f}%"] for i in range(6)]
+nb.table(["第几天", "目标", "模型预测", "真正的条件期望"], rows)
+r0 = ROWS[0]
+print(f"这一个月：目标的标准差 {r0[1] * 100:.3f}%，预测的标准差 {r0[2] * 100:.4f}%，真正条件期望的标准差 {r0[3] * 100:.4f}%；"
+      f"月度相关系数 {r0[4]:+.2f}，校准斜率 {r0[5]:+.2f}。只有 21 个点，这两个数几乎没有意义（第 8 节）。\n")
+```
+
+## 5 时序图
+
+对每个测试月重复第 4 节，画出两条标准差：
+
+```{python}
+#| fig-cap: "每个测试月的标准差（对数刻度）。橙色：目标（日收益）；蓝色：模型预测；青色虚线：真正的条件期望（知道真实模型时的最好预测）。浅色区域是危机；虚线框是危机还留在 1 年训练窗口里的那段时间。"
+yrs = A[:, 0] / 252
+fig, ax = ps.small((8.6, 3.6))
+ax.plot(yrs, A[:, 1] * 100, color=ps.ORANGE, lw=1.4, label="目标的标准差")
+ax.plot(yrs, A[:, 2] * 100, color=ps.BLUE, lw=1.4, label="预测的标准差")
+ax.plot(yrs, A[:, 3] * 100, color=ps.AQUA, lw=1.1, ls="--", label="最优预测的标准差")
+c0, clen, _ = PP.crisis
+ax.axvspan(c0 / 252, (c0 + clen + 80) / 252, color=ps.FILL, alpha=0.5, lw=0)
+ax.axvspan(c0 / 252, (c0 + clen + 252) / 252, fill=False, edgecolor=ps.EDGE, ls=":", lw=1)
+ax.set_yscale("log"); ax.set_xlabel("时间（年）"); ax.set_ylabel("日收益的标准差（%）")
+ax.legend(loc="upper center", bbox_to_anchor=(0.5, 1.16), fontsize=8, ncol=3)
+plt.show()
+```
+
+```{python}
+#| output: asis
+nb.table(["", "最小", "最大", "最大 / 最小"],
+         [["目标的标准差（月度）", f"{SUM['sy_min'] * 100:.3f}%", f"{SUM['sy_max'] * 100:.3f}%", f"{SUM['sy_max'] / SUM['sy_min']:.1f} 倍"],
+          ["预测的标准差（月度）", f"{SUM['sp_min'] * 100:.4f}%", f"{SUM['sp_max'] * 100:.4f}%", f"{SUM['sp_max'] / SUM['sp_min']:.1f} 倍"]])
+print(f"- 预测标准差 / 目标标准差 的中位数：**{SUM['ratio_med']:.3f}**；如果用的是真正的条件期望：{SUM['oracle_ratio_med']:.3f}。")
+print(f"- 两条线（月度标准差）之间的相关系数：{SUM['corr_sy_sp']:.2f}。\n")
+```
+
+题目描述的两个现象都出现了：两条线都变化很大（各自相差十倍左右），而且预测的量级只有目标的十几分之一。
+
+## 6 为什么量级差这么多
+
+### 6.1 正常的部分：好的预测本来就小
+
+```{python}
+#| output: asis
+print(f"由第 2.2 节，最好的预测的标准差是目标的 $\\sqrt{{R^2}}$ 倍。这里标准化后的 $R^2 \\approx 1.4\\%$，$\\sqrt{{1.4\\%}} \\approx 0.12$；"
+      f"再加上信号在一个月内变化不大（日自相关 0.9），月内的最优预测标准差只有目标的约 {SUM['oracle_ratio_med']:.2f} 倍（青色虚线）。"
+      "**一个预测的波动如果和目标一样大，反而说明它在乱猜。**\n")
+```
+
+### 6.2 不正常的部分：模型的预测比最优预测还"激进"一倍
+
+```{python}
+#| output: asis
+print(f"模型预测的比值中位数约 {SUM['ratio_med']:.2f}，是最优预测的 {SUM['ratio_med'] / SUM['oracle_ratio_med']:.1f} 倍。")
+```
+
+多出来的来自估计噪声。第 2.4 节的估算：5 个特征、252 天，噪声带来的预测标准差约为目标的 $\sqrt{5/252}\approx 0.14$。真信号和噪声不相关，合起来约 $\sqrt{0.08^2 + 0.14^2}\approx 0.16$，和观察到的中位数一致。
+
+把所有测试月的预测拼起来看：
+
+```{python}
+#| output: asis
+q = R.pooled(PP)
+print(f"- 相关系数（IC）：{q['ic']:+.3f}")
+print(f"- 预测标准差 / 目标标准差：{q['ratio']:.3f}，是相关系数的 {q['ratio'] / q['ic']:.1f} 倍")
+print(f"- 校准斜率：{q['slope']:.2f}（= 相关系数 × 目标标准差 / 预测标准差，应该是 1）")
+print(f"- 样本外 $R^2$：{q['oos_r2']:+.4f}（为负：直接预测 0 都比它好）\n")
+```
+
+方向大体是对的（IC 为正），但幅度大了将近 4 倍。用这个预测直接下单，仓位会大约 4 倍于合理水平，多出来的部分全是噪声。
+
+## 7 为什么随时间变化这么大
+
+### 7.1 目标：波动聚集
+
+日收益的波动有平静期也有危机期，月度标准差差了将近 10 倍。这是市场的性质，不是模型的问题。
+
+### 7.2 预测：三个来源
+
+1. **特征的量级在变**：滞后收益 $y_{t-1}, y_{t-2}$ 的量级随波动变化，它们的系数哪怕只是噪声，乘上危机时的大数，预测的波动也会变大。
+2. **系数每个月都在变**：每次只用 252 天，系数估计的噪声很大（第 4 节），相邻两个月的窗口有 11 个月重叠，系数缓慢漂移。
+3. **危机的"回声"**：最小二乘最小化平方误差，危机那几十天的收益量级是平时的好几倍，在训练集里的权重是平时的几十倍。危机进入训练窗口后，系数被这几十天带偏；它会在窗口里待满一年，然后突然移出。
+
+```{python}
+#| fig-cap: "每个窗口估计出来的系数（特征已标准化，单位：基点）。危机（浅色区域）进入训练窗口后，滞后收益 y_{t−1} 的系数和截距都被带偏，持续约一年（虚线框），危机移出窗口后才回落。y_{t−1} 的系数和截距的真实值都是 0。"
+fig, ax = ps.small((8.6, 3.3))
+ax.plot(yrs, COEF[:, 2] * 1e4, color=ps.ORANGE, lw=1.4, label="y_{t−1} 的系数")
+ax.plot(yrs, COEF[:, 0] * 1e4, color=ps.VIOLET, lw=1.2, label="截距")
+ax.plot(yrs, COEF[:, 1] * 1e4, color=ps.BLUE, lw=1.2, label="f_{t−1} 的系数（真实值约 β·σ ≈ 10 bp）")
+ax.axhline(0, color=ps.EDGE, lw=0.8)
+ax.axvspan(c0 / 252, (c0 + clen + 80) / 252, color=ps.FILL, alpha=0.5, lw=0)
+ax.axvspan(c0 / 252, (c0 + clen + 252) / 252, fill=False, edgecolor=ps.EDGE, ls=":", lw=1)
+ax.set_xlabel("时间（年）"); ax.set_ylabel("系数（bp）"); ax.legend(fontsize=8, loc="upper left")
+plt.show()
+```
+
+```{python}
+#| output: asis
+st = A[:, 0]
+m_before = (st > 1000) & (st < 1290); m_during = (st > 1400) & (st < 1540); m_after = (st > 1700)
+nb.table(["时期", "y_{t−1} 系数的平均（bp）", "预测标准差 / 目标标准差（中位数）"],
+         [["危机前（训练窗口里没有危机）", f"{COEF[m_before, 2].mean() * 1e4:+.1f}", f"{np.median(A[m_before, 2] / A[m_before, 1]):.3f}"],
+          ["危机在训练窗口里，测试月已经平静", f"{COEF[m_during, 2].mean() * 1e4:+.1f}", f"{np.median(A[m_during, 2] / A[m_during, 1]):.3f}"],
+          ["危机移出训练窗口以后", f"{COEF[m_after, 2].mean() * 1e4:+.1f}", f"{np.median(A[m_after, 2] / A[m_after, 1]):.3f}"]])
+```
+
+### 7.3 两条线为什么不同步
+
+有用的信号 $f$ 方差恒定，它对预测的贡献不随市场波动变化；目标的波动却会变。于是危机里比值掉下去，危机过后（回声期）比值又冲上来。两条月度标准差之间的相关系数只有 0.45 左右（第 5 节的表）。
+
+这算不算错，取决于真实世界：**预期收益是否随波动同比例变化**。这个模拟里是（$y = \sigma_t(\beta f + \varepsilon)$），所以预测应该跟着波动变大。但实证上，Moreira 和 Muir（2017）发现过去的波动能很好地预测未来的波动，却几乎预测不了未来的平均收益，也就是说预期收益并不随波动同比例上升。如果是那样，预测不跟着波动走反而是对的。所以不要追求"两条线贴在一起"，要用校准斜率和样本外表现来判断。
+
+## 8 怎么诊断：别看单月
+
+单个测试月只有 21 个点，月度相关系数的标准误约 $1/\sqrt{21}\approx 0.22$，比真实的 IC（约 0.05）大得多：
+
+```{python}
+#| output: asis
+ic = A[:, 4]
+nb.table(["", "数值"], [["月度 IC 的平均", f"{ic.mean():+.3f}"], ["月度 IC 的标准差", f"{ic.std(ddof=1):.3f}"],
+                         ["IC 为负的月份比例", f"{(ic < 0).mean():.0%}"], ["月度校准斜率的范围", f"{A[:, 5].min():+.1f} 到 {A[:, 5].max():+.1f}"]], ["l", "r"])
+```
+
+所以：
+
+1. 把所有测试月拼起来算整体的 IC、校准斜率、样本外 $R^2$（第 6.2 节），或者看几个月的滚动平均。
+2. 比较"预测标准差 / 目标标准差"和"相关系数"：应该差不多大。前者大很多就是过拟合，要收缩。
+3. 看系数随时间的路径（第 7.2 节的图），找出被少数日子主导的窗口。
+4. 量级本身不说明好坏：两条标准差线贴得很近反而要警惕。
+
+## 9 怎么改
+
+```{python}
+#| output: asis
+variants = [("原始：1 年窗口", R.P(), "raw", 0.0), ("波动标准化：1 年", R.P(), "volnorm", 0.0),
+            ("波动标准化 + 岭回归：1 年", R.P(), "volnorm", 2.0), ("波动标准化：4 年", R.P(train=1008), "volnorm", 0.0),
+            ("波动标准化 + 岭回归：4 年", R.P(train=1008), "volnorm", 2.0)]
+rows = []
+for name, p_, mode, rg in variants:
+    q = R.pooled(p_, mode=mode, ridge=rg)
+    rows.append([name, f"{q['ic']:+.3f}", f"{q['ratio']:.3f}", f"{q['slope']:.2f}", f"{q['oos_r2'] * 100:+.2f}%"])
+nb.table(["做法", "IC", "预测标准差 / 目标标准差", "校准斜率（应为 1）", "样本外 R²"], rows)
+print(f"参照：真实模型的 $R^2$ 约 {PP.beta ** 2 / (1 + PP.beta ** 2) * 100:.1f}%（样本外能达到的上限）。\n")
+```
+
+```{python}
+#| fig-cap: "预测标准差 / 目标标准差（每个测试月）。橙色：原始做法，大部分时间高于最优（青色虚线），危机后的回声期尤其高；蓝色：波动标准化 + 岭回归 + 4 年窗口，平稳，而且比最优预测还小——系数本身有估计误差时，校准好的预测应该比\"知道真实模型\"的预测更保守；这里岭回归收缩得略多（整体校准斜率 1.15 > 1）。"
+fig, ax = ps.small((8.6, 3.3))
+ax.plot(yrs, A[:, 2] / A[:, 1], color=ps.ORANGE, lw=1.3, label="原始（1 年窗口）")
+ax.plot(FA[:, 0] / 252, FA[:, 2] / FA[:, 1], color=ps.BLUE, lw=1.3, label="波动标准化 + 岭回归（4 年）")
+ax.plot(yrs, A[:, 3] / A[:, 1], color=ps.AQUA, lw=1.0, ls="--", label="最优预测")
+ax.axvspan(c0 / 252, (c0 + clen + 80) / 252, color=ps.FILL, alpha=0.5, lw=0)
+ax.set_xlabel("时间（年）"); ax.set_ylabel("比值"); ax.legend(fontsize=8, loc="upper left")
+plt.show()
+```
+
+每一步的作用：
+
+- **波动标准化**：目标和滞后收益先除以事先估计的波动，模型学的是"风险调整后的收益"，危机那几天不再主导最小二乘；预测乘回当时的波动，量级自然跟着市场走。IC 有所提高，两条标准差线更同步。但单独做这一步时，预测在高波动时期被放大，里面的噪声也被放大，样本外 $R^2$ 反而更差；它要和下面的收缩一起用。
+- **岭回归**：直接压缩噪声带来的那部分预测波动，校准斜率明显向 1 靠拢，样本外 $R^2$ 转正。
+- **更长的窗口**：估计噪声按 $p/n$ 减少；代价是关系变化时反应慢（第 45 题第 8.4 节）。也可以用指数加权，近的样本权重大。
+- **直接按校准斜率缩放**：在验证集上估计斜率 $s$，把预测乘以 $s$。这是最粗的收缩，但很有效。
+
+## 10 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/rolling.py")
+```
+
+```{python}
+print({k: round(float(v), 4) for k, v in R.summary(R.rolling()).items()})
+print({k: round(v, 4) for k, v in R.pooled(R.P(train=1008), mode="volnorm", ridge=2.0).items()})
+```
+
+## 11 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/rolling.cpp")
+```
+
+```{python}
+out = cpprun.run(EXE, "months\n").splitlines()
+print("\n".join(out[:5] + ["..."] + out[-3:]))
+print()
+print(cpprun.run(EXE, "variants\n"))
+```
+
+## 12 考场上最简洁的写法
+
+口头骨架：
+
+1. 量级差：最优预测的标准差 = 目标标准差 × 相关系数（全方差公式），日收益 $R^2$ 不到 1%，十分之一是正常的；要查的是这个比值是否远大于 IC（校准斜率 < 1 = 过拟合）。
+2. 变化大：目标的是波动聚集；预测的来自随波动变化的特征、1 年窗口的系数噪声、危机进入训练窗口后的一年回声；两者不同步取决于预期收益是否随波动变化。
+3. 怎么办：用 IC、校准斜率、样本外 $R^2$ 评估，别看单月；目标和特征先按事先估计的波动标准化；岭回归 / 少特征 / 长窗口收缩噪声。
+
+诊断代码：
+
+```python
+import numpy as np
+def diagnose(y, pred):                    # y、pred：所有测试月拼起来
+    ic = np.corrcoef(y, pred)[0, 1]
+    ratio = pred.std() / y.std()          # 应约等于 ic
+    slope = np.cov(y, pred)[0, 1] / pred.var(ddof=1)   # = ic / ratio，应约等于 1
+    oos_r2 = 1 - ((y - pred) ** 2).sum() / ((y - y.mean()) ** 2).sum()
+    return ic, ratio, slope, oos_r2
+```
+
+```cpp
+// 校准斜率 = Cov(y, ŷ) / Var(ŷ)
+double calib_slope(const std::vector<double>& y, const std::vector<double>& p) {
+    double my = 0, mp = 0; for (std::size_t i = 0; i < y.size(); ++i) { my += y[i]; mp += p[i]; }
+    my /= y.size(); mp /= p.size();
+    double c = 0, v = 0; for (std::size_t i = 0; i < y.size(); ++i) { c += (y[i] - my) * (p[i] - mp); v += (p[i] - mp) * (p[i] - mp); }
+    return c / v;
+}
+```
+
+## 13 追问
+
+- **预测和目标的标准差一样大可以吗？**只有在 $R^2$ 接近 1 时才对。否则说明预测过于激进，均方误差会比"预测为 0"还大。
+- **为什么不直接把预测放大到和目标一样大？**放大 $k$ 倍会让均方误差变成 $\operatorname{Var}(y) - 2k\operatorname{Cov} + k^2\operatorname{Var}(\hat y)$，最优的 $k$ 正好是校准斜率。在交易里，仓位大小应该由"预测 / 风险"决定，而不是让预测去模仿收益的量级。
+- **训练窗口取多长？**在噪声和过时之间平衡（第 45 题），可以用滚动样本外表现挑，也可以多个窗口的预测取平均。
+- **危机数据要不要删掉？**不要简单删除，它们是真实会发生的；用波动标准化、稳健回归（如 Huber 损失）降低少数极端日子的权重，更合理。
+- **怎么判断预测的波动变化是信号还是噪声？**看预测波动大的月份，实际的 IC 和校准斜率是否也更好；如果预测波动大的时候 IC 反而更差，就是噪声。
+- **目标换成横截面（很多股票同一天）呢？**每天的截面标准差也会随市场状态变化，常见做法是每天对目标和特征做截面标准化或排序，再看 rank IC。
+
+## 14 面试时一分钟
+
+::: {.oneliner}
+预测的标准差比目标小很多，本身是正常的：由全方差公式，最好的预测的标准差等于目标的标准差乘以相关系数，日收益的 R² 往往不到 1%，预测只有目标的十分之一左右。要查的是这个比值和 IC 对不对得上：如果比值明显大于 IC，校准斜率就小于 1，说明预测里很多是噪声，1 年 252 天估 5 个系数，噪声单独就能贡献目标 14% 的波动。随时间变化大有几个原因：目标那边是波动聚集；预测那边是特征里有随波动变化的滞后收益、系数每个月用一年数据重估噪声很大，以及危机那几天进入训练窗口后主导最小二乘，把系数扭歪一整年，移出窗口才恢复。两条线不同步也不一定错，要看预期收益是否随波动同比例变化，实证上并不明显。所以我不会看单月的标准差，而是把所有测试月拼起来看 IC、校准斜率和样本外 R²；改进上，目标和特征先除以事先估计的波动，再用岭回归或更长的窗口收缩估计噪声，必要时按校准斜率缩放预测。
+:::
+
+**English version:** "That the prediction's standard deviation is much smaller than the target's is normal in itself. By the law of total variance, the best predictor's standard deviation equals the target's times the correlation, and daily return R² is often below 1%, so predictions are about a tenth of the target's scale. What I'd check is whether that ratio matches the IC. If the ratio is well above the IC, the calibration slope is below one and much of the prediction is noise. Estimating five coefficients on 252 days, estimation noise alone can contribute about 14% of the target's volatility. The large variation over time has several sources. On the target side, it's volatility clustering. On the prediction side, some features like lagged returns scale with volatility, coefficients re-estimated monthly on one year of data are noisy, and when a crisis enters the training window those few days dominate least squares and distort the coefficients for a full year until they roll out. The two lines not moving together isn't necessarily wrong either — it depends on whether expected returns scale with volatility, which empirically they largely don't. So I wouldn't judge single months; I'd pool all test months and look at IC, calibration slope and out-of-sample R². To improve, I'd scale the target and the volatility-driven features by an ex-ante volatility estimate, shrink estimation noise with ridge or a longer window, and if needed rescale predictions by the calibration slope."
+
+## 参考资料
+
+- Mincer, J. & Zarnowitz, V., *The Evaluation of Economic Forecasts*, NBER 1969（把实际值对预测值回归来评估预测：截距 0、斜率 1）. <https://www.nber.org/chapters/c1214.pdf>
+- Hansen, B., Econ 390 讲义 *Forecast evaluation*（Mincer–Zarnowitz 回归；最优预测的方差、预测误差与预测不相关）. <https://www.ssc.wisc.edu/~bhansen/390/2010/390Lecture23.pdf>
+- J.P. Morgan / Reuters, *RiskMetrics — Technical Document*, 1996（EWMA 波动估计，日频 $\lambda = 0.94$）. <https://www.msci.com/research-and-insights/paper/1996-riskmetrics-technical-document>
+- Moreira, A. & Muir, T., *Volatility-Managed Portfolios*, Journal of Finance 2017（过去的波动能预测未来的波动，却几乎预测不了未来的平均收益）. <https://www.nber.org/papers/w22208>
+- Campbell, J. Y. & Thompson, S. B., *Predicting Excess Stock Returns Out of Sample*, RFS 2008（样本外 $R^2$ 很小；对系数和预测施加限制能改善样本外表现）. <https://dash.harvard.edu/entities/publication/73120378-7dd1-6bd4-e053-0100007fdf3b>
