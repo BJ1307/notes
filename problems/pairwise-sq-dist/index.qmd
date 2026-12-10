@@ -1,0 +1,323 @@
+---
+title: "优化所有样本对的平方距离之和"
+subtitle: "把 ‖x_i − x_j‖² 展开成 ‖x_i‖² + ‖x_j‖² − 2x_iᵀx_j 再对 i、j 求和，得到 Σ_iΣ_j‖x_i − x_j‖² = 2N·Σ_i‖x_i‖² − 2‖Σ_i x_i‖² = 2N·Σ_i‖x_i − x̄‖²。时间从 O(N²d) 降到 O(Nd)，额外空间从 O(Nd) 降到 O(d)。题目说均值\"大致\"为 0：只用第一项会差一个 2‖Σx_i‖²，完整的恒等式在均值很大时又会因为大数相减丢精度，所以推荐先减均值再累加。小例子逐步算，证明，实测时间和内存，演示精度问题，以及 numpy 里哪些写法会悄悄生成 N×d 的临时数组。Python 和 C++"
+categories: [Headlands, 第一轮]
+---
+
+```{python}
+#| include: false
+import sys
+import tracemalloc
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import pairdist as P
+
+EXE = cpprun.compile_cpp("code/pairdist.cpp")
+
+
+def peak_bytes(f, *a):
+    tracemalloc.start(); tracemalloc.reset_peak()
+    f(*a)
+    p = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    return p
+```
+
+## 0 题目
+
+```python
+# 5. Optimize the sum of squared distances over all ordered sample pairs.
+# X: shape (N, d), with one sample per row
+# X has already been demeaned column-wise:
+#     np.mean(X, axis=0) is approximately zero.
+# Both (i, j) and (j, i) are counted; self-pairs contribute zero.
+# Avoid constructing an (N, N) distance matrix.
+# Analyze time and auxiliary space complexity before and after optimization.
+def sum_pairwise_squared_distances(X):
+    return float(
+        sum(np.sum([(X - x) ** 2]) for x in X)
+    )
+```
+
+中文：$X$ 是 $N\times d$，每行一个样本，已经按列去过均值（均值**大致**为 0）。求所有有序样本对的平方距离之和，$(i,j)$ 和 $(j,i)$ 都算，自己和自己是 0。不能构造 $N\times N$ 的距离矩阵。分析优化前后的时间和额外空间。
+
+**答案**：
+
+$$\sum_{i=1}^N\sum_{j=1}^N\lVert x_i - x_j\rVert^2 = 2N\sum_i\lVert x_i\rVert^2 - 2\Big\lVert\sum_ix_i\Big\rVert^2 = 2N\sum_i\lVert x_i - \bar x\rVert^2.$$
+
+```python
+def sum_pairwise_squared_distances(X):
+    N = X.shape[0]
+    if N == 0:
+        return 0.0
+    D = X - X.mean(axis=0)                     # 平移不改变距离；减掉残余的均值
+    return float(2 * N * np.einsum("ij,ij->", D, D))
+```
+
+| | 原写法 | 优化后 |
+|:---|:---|:---|
+| 时间 | 对每个样本算一遍和所有样本的差：$O(N^2d)$ | 求均值 + 一遍平方和：$O(Nd)$ |
+| 额外空间 | 每一轮生成 $N\times d$ 的临时数组（`X - x`、`**2`、列表转数组），$O(Nd)$ | 均值 $O(d)$；上面的写法为了简洁生成了 $D$（$O(Nd)$），分块或用完整恒等式可降到 $O(d)$（第 7 节） |
+
+- 均值"大致"为 0，只用 $2N\sum\lVert x_i\rVert^2$ 会多算 $2\lVert\sum x_i\rVert^2$。浮点去均值后残余在 $10^{-16}$ 量级，影响可以忽略；但要是"去均值"是在别的样本上做的、或者调用者忘了，就会出错。**完整的恒等式不需要这个假设。**
+- 完整恒等式 $2N\sum\lVert x\rVert^2 - 2\lVert\sum x\rVert^2$ 在均值很大时是两个大数相减，会丢掉有效数字；先减均值再平方就没有这个问题（第 6 节）。
+- $O(Nd)$ 是最优量级：每个元素都会影响结果，必须读一遍。
+
+这道题和第 48–50 题是同一组。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 两两距离只取决于"每个点离中心多远"
+- 平方距离可以展开：$\lVert x_i - x_j\rVert^2 = \lVert x_i\rVert^2 + \lVert x_j\rVert^2 - 2x_i^\top x_j$。对所有 $i, j$ 求和，前两项各自出现 $N$ 次，交叉项变成 $-2(\sum_ix_i)^\top(\sum_jx_j)$。
+- 数据去过均值时 $\sum x_i = 0$，交叉项消失：所有两两距离之和就是 $2N$ 乘以"每个点到原点距离的平方和"。
+- 更一般地：平移所有点不改变两两距离，所以先把中心移到均值，答案是 $2N\sum\lVert x_i - \bar x\rVert^2$。这也说明它和总方差成正比：$\sum_{i,j}\lVert x_i-x_j\rVert^2 = 2N^2\cdot\operatorname{tr}(\hat\Sigma)$，$\hat\Sigma$ 是除以 $N$ 的样本协方差。
+:::
+
+## 2 工具箱：从零讲起
+
+### 2.1 平方距离的展开
+
+$\lVert a - b\rVert^2 = (a-b)^\top(a-b) = a^\top a - 2a^\top b + b^\top b$。
+
+### 2.2 平移不变
+
+对所有点同时减去同一个向量 $c$，$\lVert(x_i - c) - (x_j - c)\rVert^2 = \lVert x_i - x_j\rVert^2$，两两距离不变。所以可以任选中心，选均值 $\bar x$ 时 $\sum(x_i - \bar x) = 0$，公式最简单，数值也最好。
+
+### 2.3 大数相减丢精度（灾难性抵消）
+
+`float64` 只有约 16 位有效数字。两个几乎相等的大数相减，前面相同的位都抵消了，剩下的位里舍入误差占的比例就大了。比如 $1{,}000{,}000.123 - 1{,}000{,}000.000$：两个数各自的误差约 $10^{-10}$，差值是 0.123，相对误差约 $10^{-9}$；如果两数是 $10^{16}$ 量级，差值的有效数字就全没了。
+
+### 2.4 numpy 里哪些写法会生成临时数组
+
+- `X - x`：生成新的 $N\times d$ 数组（广播：`x` 是长度 $d$ 的行，被"复制"到每一行再相减）。
+- `(...) ** 2`：再生成一个 $N\times d$ 数组。
+- `np.sum([arr])`：外面套的列表会被先转成形状 $(1, N, d)$ 的新数组，又复制一份。
+- `(X ** 2).sum()`：生成 $X^2$ 这个临时数组。
+- `np.einsum("ij,ij->", X, X)`：直接累加 $\sum x_{ij}^2$，不生成临时数组。`np.vdot(X, X)` 也可以（对实数矩阵等价）。
+
+### 2.5 内存测量
+
+Python 的 `tracemalloc` 能记录 numpy 数组的内存分配，`get_traced_memory()[1]` 是峰值。第 7 节用它看各种写法实际分配了多少临时内存。
+
+### 2.6 C++ 的两遍算法
+
+第一遍求每一维的均值（$d$ 个数），第二遍累加 $(x_{ij} - \mu_j)^2$。不需要任何 $N\times d$ 的临时数组，额外空间 $O(d)$。
+
+## 3 一步一步：3 个二维样本
+
+```{python}
+#| output: asis
+X = np.array([[1.0, 2.0], [-1.0, 0.0], [0.0, -2.0]])
+rows = []
+for i in range(3):
+    for j in range(3):
+        dif = X[i] - X[j]
+        rows.append([f"({i}, {j})", f"({X[i][0]:g}, {X[i][1]:g}) − ({X[j][0]:g}, {X[j][1]:g}) = ({dif[0]:g}, {dif[1]:g})", f"{dif @ dif:g}"])
+nb.table(["有序对", "差", "平方距离"], rows, ["c", "l", "r"])
+print(f"按定义：9 项加起来 = **{P.brute_matrix(X):g}**（对角线是 0，其余每个距离出现两次：$2\\times(8 + 5 + 17) = 60$）。\n")
+sq = (X ** 2).sum(axis=1)
+print(f"用恒等式：均值 $\\bar x = ({X.mean(0)[0]:g}, {X.mean(0)[1]:g})$，每个点的 $\\lVert x_i\\rVert^2$ = {sq[0]:g}、{sq[1]:g}、{sq[2]:g}，"
+      f"和为 {sq.sum():g}；$2N\\sum\\lVert x_i\\rVert^2 = 2\\times3\\times{sq.sum():g} = {2 * 3 * sq.sum():g}$。一致。\n")
+```
+
+## 4 证明
+
+**命题.** 对任意 $x_1,\dots,x_N\in\mathbb R^d$，
+
+$$S := \sum_{i=1}^N\sum_{j=1}^N\lVert x_i - x_j\rVert^2 = 2N\sum_{i}\lVert x_i\rVert^2 - 2\Big\lVert\sum_ix_i\Big\rVert^2 = 2N\sum_i\lVert x_i - \bar x\rVert^2.$$
+
+**证明.** 展开：
+
+$$S = \sum_i\sum_j\big(\lVert x_i\rVert^2 + \lVert x_j\rVert^2 - 2x_i^\top x_j\big) = N\sum_i\lVert x_i\rVert^2 + N\sum_j\lVert x_j\rVert^2 - 2\Big(\sum_ix_i\Big)^\top\Big(\sum_jx_j\Big),$$
+
+即第一个等号。第二个等号：$S$ 在平移下不变，把每个 $x_i$ 换成 $x_i - \bar x$，这时 $\sum_i(x_i - \bar x) = 0$，第一个等号的第二项消失。$\blacksquare$
+
+**推论（和方差的关系）.** $\sum_i\lVert x_i - \bar x\rVert^2 = N\operatorname{tr}(\hat\Sigma)$（$\hat\Sigma$ 除以 $N$），所以 $S = 2N^2\operatorname{tr}(\hat\Sigma)$。随机抽两个样本（可重复），平方距离的期望是 $2\operatorname{tr}(\hat\Sigma)$。
+
+**下界.** $\partial S/\partial x_{ij} = 4N(x_{ij} - \bar x_j)$，一般不为 0，每个元素都会影响结果，至少要读一遍：$\Omega(Nd)$。
+
+## 5 复杂度和实测
+
+**原写法**：`for x in X` 循环 $N$ 次；每次 `X - x`、`** 2`、`np.sum` 各处理 $N\times d$ 个数。时间 $O(N^2d)$；每一轮同时存在两三个 $N\times d$ 的临时数组，额外空间 $O(Nd)$。注意它**没有**构造 $N\times N$ 矩阵，但用 $O(N^2d)$ 的时间做了 $O(Nd)$ 就能做完的事。
+
+**优化后**：均值 $O(Nd)$ 时间、$O(d)$ 空间；平方和 $O(Nd)$ 时间。总时间 $O(Nd)$。
+
+```{python}
+#| output: asis
+rows, py = [], []
+for N in [500, 1000, 2000, 4000]:
+    X_ = P.make(N, 50)
+    t0 = P.best_time(P.sum_pairwise_squared_distances, X_, repeat=1)
+    t1 = P.best_time(P.fast_centered, X_)
+    py.append((N, t0, t1))
+    rows.append([f"{N:,}", f"{t0 * 1e3:.1f} ms", f"{t1 * 1e3:.3f} ms", f"{t0 / t1:,.0f} 倍", f"{P.sum_pairwise_squared_distances(X_):.6f}", f"{P.fast_centered(X_):.6f}"])
+nb.table(["N（d = 50）", "原写法", "优化后", "快了", "原写法结果", "优化后结果"], rows)
+Xb = P.make(10 ** 6, 50)
+print(f"优化后的写法在 $N = 10^6$、$d = 50$ 上用时 {P.best_time(P.fast_centered, Xb) * 1e3:.0f} ms；原写法估计要 "
+      f"{py[-1][1] * (10 ** 6 / 4000) ** 2 / 3600:.0f} 小时（按 $N^2$ 外推）。\n")
+del Xb
+```
+
+C++（手写循环，单线程）：
+
+```{python}
+#| output: asis
+rows = []
+for N in [1000, 2000, 4000]:
+    v = cpprun.run(EXE, f"bench {N} 50\n").split()
+    rows.append([f"{N:,}", f"{float(v[5]):.1f} ms", f"{float(v[7]):.3f} ms", v[9], v[11]])
+nb.table(["N（d = 50）", "两两相减 O(N²d)", "先求均值 O(Nd)", "两两相减的结果", "先求均值的结果"], rows)
+```
+
+C++ 的两两相减循环不需要临时数组（额外空间 $O(1)$），慢只是因为 $O(N^2d)$。numpy 的原写法慢在同样的地方，而且每一轮还要分配内存。
+
+## 6 精度：均值不为 0 时会怎样
+
+三种 $O(Nd)$ 写法：
+
+- **A. 只用 $2N\sum\lVert x\rVert^2$**：假设均值恰好为 0。
+- **B. 完整恒等式 $2N\sum\lVert x\rVert^2 - 2\lVert\sum x\rVert^2$**：不需要假设，但均值大时两个大数相减。
+- **C. 先减均值再平方，乘 $2N$**：推荐。
+
+**情形 1：均值残余不同大小**（$N = 300$、$d = 5$，每列先精确去均值，再加上残余 $\varepsilon$）：
+
+```{python}
+#| output: asis
+rows = []
+for eps in [0.0, 1e-3, 1e-2, 1e-1]:
+    X_ = P.make(300, 5, seed=4) + eps
+    e = P.exact_fsum(X_)
+    rows.append([f"{eps:g}", f"{abs(P.fast_assume_zero_mean(X_) - e) / e:.1e}", f"{abs(P.fast_identity(X_) - e) / e:.1e}", f"{abs(P.fast_centered(X_) - e) / e:.1e}"])
+nb.table(["每列均值残余 ε", "A 的相对误差", "B 的相对误差", "C 的相对误差"], rows)
+```
+
+A 的误差约等于 $\lVert\bar x\rVert^2/\operatorname{tr}(\hat\Sigma)$：残余 0.1、方差 1 时约 1%。浮点去均值后残余只有 $10^{-16}$ 量级（第一行），A 也没问题。
+
+**情形 2：数据根本没去均值，而且均值很大**（每列加上同一个大常数 $c$）：
+
+```{python}
+#| output: asis
+rows = []
+for c in [0.0, 1e3, 1e6]:
+    X_ = P.make(300, 5, seed=4, offset=c)
+    e = P.exact_fsum(X_)
+    rows.append([f"{c:g}", f"{abs(P.fast_assume_zero_mean(X_) - e) / e:.1e}", f"{abs(P.fast_identity(X_) - e) / e:.1e}", f"{abs(P.fast_centered(X_) - e) / e:.1e}",
+                 f"{abs(P.sum_pairwise_squared_distances(X_) - e) / e:.1e}"])
+nb.table(["偏移 c", "A", "B", "C", "原写法（两两相减）"], rows)
+```
+
+C++ 里用 80 位的 `long double` 两两相减作为参照，结果一样：
+
+```{python}
+#| output: asis
+rows = []
+for c in ["0", "1e3", "1e6", "1e8"]:
+    v = cpprun.run(EXE, f"offset 500 5 {c}\n").split()
+    rows.append([v[1], v[5], v[7], v[9]])
+nb.table(["偏移", "C：先减均值", "B：完整恒等式", "两两相减（double）"], rows)
+```
+
+B 在偏移 $10^6$ 时相对误差已经到千分之几，偏移 $10^8$ 时完全错误：$2N\sum\lVert x\rVert^2$ 和 $2\lVert\sum x\rVert^2$ 都是 $10^{22}$ 量级，真正的答案只有 $10^5$–$10^6$，被相减抵消掉了。C 先减均值，所有中间量都是正常大小，误差始终在 $10^{-14}$ 以下。
+
+## 7 额外空间：numpy 里要小心临时数组
+
+```{python}
+#| output: asis
+X_ = P.make(20000, 50)
+x0 = X_[0]
+rows = [["原写法的一轮：np.sum([(X - x) ** 2])", f"{peak_bytes(lambda: float(np.sum([(X_ - x0) ** 2]))) / 1e6:.1f} MB", "O(Nd)"],
+        ["(X ** 2).sum()", f"{peak_bytes(lambda: float((X_ ** 2).sum())) / 1e6:.1f} MB", "O(Nd)"],
+        ["A：2N·einsum('ij,ij->', X, X)", f"{peak_bytes(P.fast_assume_zero_mean, X_) / 1e3:.1f} KB", "O(1)"],
+        ["B：einsum + X.sum(axis=0)", f"{peak_bytes(P.fast_identity, X_) / 1e3:.1f} KB", "O(d)"],
+        ["C：分块减均值（每块 4096 行）", f"{peak_bytes(P.fast_centered, X_) / 1e6:.1f} MB", "O(块大小·d)"],
+        ["C：分块减均值（每块 256 行）", f"{peak_bytes(P.fast_centered, X_, 256) / 1e3:.0f} KB", "O(块大小·d)"]]
+nb.table(["写法（N = 20000，d = 50，X 本身 8 MB）", "峰值临时内存", "量级"], rows, ["l", "r", "l"])
+```
+
+- 原写法每一轮约 16 MB，正好是两个 $N\times d$ 数组：`X - x` 的结果，再加上 `**2` 或列表转数组时的那一份。
+- `einsum` 直接在原数组上累加，几乎不分配内存。
+- 推荐的写法 C 要减均值，如果一次对整个 $X$ 做 `X - mean` 就会生成 $N\times d$ 的副本；分块处理把临时内存限制在"块大小 × $d$"，块大小是常数时就是 $O(d)$。C++ 的两遍循环不需要任何临时数组。
+
+## 8 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/pairdist.py")
+```
+
+```{python}
+X = np.array([[1.0, 2.0], [-1.0, 0.0], [0.0, -2.0]])
+print("小例子：", P.sum_pairwise_squared_distances(X), P.fast_assume_zero_mean(X), P.fast_identity(X), P.fast_centered(X))
+X_ = P.make(1000, 8, seed=9)
+print("N = 1000：原写法", P.sum_pairwise_squared_distances(X_), " 优化后", P.fast_centered(X_))
+```
+
+## 9 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/pairdist.cpp")
+```
+
+```{python}
+print(cpprun.run(EXE, "example\n").strip())
+print(cpprun.run(EXE, "bench 2000 50\n").strip())
+print(cpprun.run(EXE, "offset 500 5 1e6\n").strip())
+```
+
+## 10 考场上最简洁的写法
+
+```python
+def sum_pairwise_squared_distances(X):
+    # Σ_iΣ_j‖x_i−x_j‖² = 2N·Σ‖x_i‖² − 2‖Σx_i‖² = 2N·Σ‖x_i − x̄‖²（平移不变）
+    # 原来：O(N²d) 时间，O(Nd) 额外空间（每轮 X - x 等临时数组）
+    # 现在：O(Nd) 时间，O(d) 额外空间（若用分块或 einsum；下面一行为简洁生成了 D）
+    N = X.shape[0]
+    if N == 0: return 0.0
+    D = X - X.mean(axis=0)            # 不依赖"均值恰好为 0"，也避免大数相减
+    return float(2 * N * np.einsum("ij,ij->", D, D))
+```
+
+C++：
+
+```cpp
+double sum_pairwise_sq(const std::vector<double>& X, int N, int d) {   // X 按行存
+    if (N == 0) return 0.0;
+    std::vector<double> mu(d, 0.0);
+    for (int i = 0; i < N; ++i) for (int j = 0; j < d; ++j) mu[j] += X[i * d + j];
+    for (double& m : mu) m /= N;
+    double s = 0;
+    for (int i = 0; i < N; ++i) for (int j = 0; j < d; ++j) { double c = X[i * d + j] - mu[j]; s += c * c; }
+    return 2.0 * N * s;
+}
+```
+
+## 11 追问
+
+- **只算无序对（$i<j$）？**除以 2：$N\sum\lVert x_i - \bar x\rVert^2$。
+- **不平方的距离之和 $\sum\lVert x_i - x_j\rVert$？**没有这样的恒等式（开方不是线性的）。一维时可以排序后 $O(N\log N)$：排序后第 $k$ 小的数 $x_{(k)}$ 在无序对距离之和里的系数是 $2k - N - 1$（它比前面 $k-1$ 个数大、比后面 $N-k$ 个数小）；高维一般要 $O(N^2d)$ 或近似算法。
+- **两组样本之间的平方距离之和 $\sum_{i\in A}\sum_{j\in B}\lVert a_i - b_j\rVert^2$？**$\lvert B\rvert\sum\lVert a_i\rVert^2 + \lvert A\rvert\sum\lVert b_j\rVert^2 - 2(\sum a_i)^\top(\sum b_j)$，同样 $O((\lvert A\rvert+\lvert B\rvert)d)$；要防抵消就先都减去同一个中心。
+- **加权的版本 $\sum_{ij}w_iw_j\lVert x_i-x_j\rVert^2$？**$2W\sum w_i\lVert x_i - \bar x_w\rVert^2$，$W = \sum w_i$，$\bar x_w$ 是加权均值。
+- **数据太大放不进内存？**流式计算：一遍读，同时用 Welford 算法更新均值和平方和（数值稳定），$O(d)$ 内存。
+- **这个量有什么用？**它等于 $2N^2$ 倍的总方差；聚类里"簇内两两距离之和 = $2\lvert C\rvert$ × 簇内平方误差"，k-means 的目标函数就可以这样换算。
+
+## 12 面试时一分钟
+
+::: {.oneliner}
+把平方距离展开成 $\lVert x_i\rVert^2 + \lVert x_j\rVert^2 - 2x_i^\top x_j$，对所有有序对求和，前两项各出现 N 次，交叉项变成 $-2\lVert\sum x_i\rVert^2$，所以总和等于 $2N\sum\lVert x_i\rVert^2 - 2\lVert\sum x_i\rVert^2$。距离在平移下不变，等价地写成 $2N\sum\lVert x_i - \bar x\rVert^2$，也就是 $2N^2$ 乘总方差。原写法对每个样本都和全部样本相减，时间 $O(N^2d)$，每一轮还生成 N×d 的临时数组，额外空间 $O(Nd)$；新写法求一次均值再算一遍平方和，时间 $O(Nd)$，额外空间 $O(d)$，每个元素都要读，已经最优。题目说均值大致为 0，我不会直接丢掉第二项，而是先减掉实际的均值再平方：这样不依赖这个假设，也避免了均值很大时两个大数相减丢精度。numpy 里用 einsum 求平方和可以不生成临时数组，减均值可以分块做。
+:::
+
+**English version:** "Expanding the squared distance gives ‖x_i‖² + ‖x_j‖² − 2x_iᵀx_j. Summing over all ordered pairs, the first two terms each appear N times and the cross term becomes −2‖Σx_i‖², so the total is 2N·Σ‖x_i‖² − 2‖Σx_i‖². Since distances are translation-invariant, it equals 2N·Σ‖x_i − x̄‖², which is 2N² times the total variance. The original code subtracts every sample from all samples: O(N²d) time, and each iteration allocates N-by-d temporaries, so O(Nd) auxiliary space. The new version computes the mean once and then one pass of squared norms: O(Nd) time and O(d) auxiliary space, which is optimal since every entry must be read. Because the problem only says the mean is approximately zero, I wouldn't just drop the second term. I'd subtract the actual mean before squaring, which removes the assumption and avoids cancellation between two huge numbers when the mean is large. In numpy, einsum computes the sum of squares without a temporary, and the centering can be done in blocks."
+
+## 参考资料
+
+- Wikipedia, *Variance*（方差可以等价地写成所有成对差的平方的平均的一半，和本题的恒等式是同一件事）. <https://en.wikipedia.org/wiki/Variance>
+- Wikipedia, *Catastrophic cancellation*（两个相近的大数相减丢失有效数字）. <https://en.wikipedia.org/wiki/Catastrophic_cancellation>
+- Wikipedia, *Algorithms for calculating variance*（"先求平方和再减去均值平方"的公式数值不稳定；两遍算法和 Welford 在线算法）. <https://en.wikipedia.org/wiki/Algorithms_for_calculating_variance>
+- NumPy 文档 *numpy.einsum*（用下标记号表达求和，`"ij,ij->"` 直接得到两个数组逐元素乘积之和）. <https://numpy.org/doc/stable/reference/generated/numpy.einsum.html>
+- Python 文档 *tracemalloc*（跟踪内存分配、取峰值）. <https://docs.python.org/3/library/tracemalloc.html>

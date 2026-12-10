@@ -1,0 +1,291 @@
+---
+title: "优化 A @ B 所有元素之和"
+subtitle: "所有元素之和是 1ᵀ(AB)1，按结合律改成 (1ᵀA)(B1)：A 的列和点乘 B 的行和。时间从 O(n³) 降到 O(n²)，额外空间从 O(n²) 降到 O(n)，按列遍历时甚至 O(1)。从\"交换求和顺序\"讲起，小例子逐项展开，给出证明和下界，实测 numpy 和 C++，讨论 O(1) 额外空间为什么反而更慢（缓存）、浮点精度、返回 Python float，以及迹、加权和、三个矩阵连乘等推广。Python 和 C++"
+categories: [Headlands, 第一轮]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import sumab as S
+
+EXE = cpprun.compile_cpp("code/sumab.cpp")
+```
+
+## 0 题目
+
+```python
+# 4. Optimize the sum of all entries of A @ B.
+# A, B: shape (n, n), dense matrices with no special structure
+# Return a Python float.
+# Analyze time and auxiliary space complexity before and after optimization.
+def sum_matrix_product(A, B):
+    return float(np.sum(A @ B))
+```
+
+中文：$A$、$B$ 是稠密、没有特殊结构的 $n\times n$ 矩阵。优化"$AB$ 所有元素之和"的计算，返回 Python 的 `float`，分析优化前后的时间和额外空间。
+
+**答案**：
+
+```python
+def sum_matrix_product(A, B):
+    return float(A.sum(axis=0) @ B.sum(axis=1))   # A 的列和 · B 的行和
+```
+
+$$\sum_{i,j}(AB)_{ij} = \mathbf 1^\top(AB)\mathbf 1 = (\mathbf 1^\top A)(B\mathbf 1) = \sum_k\Big(\sum_iA_{ik}\Big)\Big(\sum_jB_{kj}\Big).$$
+
+| | 原来 | 优化后 |
+|:---|:---|:---|
+| 做了什么 | 算出 $n\times n$ 的 $AB$，再求和 | 算 $A$ 的 $n$ 个列和、$B$ 的 $n$ 个行和，再点乘 |
+| 时间 | $n^3$ 次乘法 + $n^2$ 次加法，$O(n^3)$ | 约 $2n^2$ 次加法 + $n$ 次乘法，$O(n^2)$ |
+| 额外空间 | 临时矩阵 $AB$，$O(n^2)$ | 两个长度 $n$ 的向量，$O(n)$；按列遍历可做到 $O(1)$ |
+
+$O(n^2)$ 是最优量级：$A$、$B$ 的每个元素一般都会影响结果，至少要读一遍。返回值用 `float(...)` 把 numpy 的 `float64` 转成 Python 的 `float`。
+
+这道题和第 48、49 题是同一组。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 每一对 A_ik·B_kj 只出现一次，按中间的下标 k 归类
+- $AB$ 的每个元素是一个点积：$(AB)_{ij} = \sum_k A_{ik}B_{kj}$。把所有 $(i, j)$ 加起来，就是把所有三元组 $(i, k, j)$ 的 $A_{ik}B_{kj}$ 加起来。
+- 换个顺序加：先固定中间的 $k$，把 $i$ 和 $j$ 都加完。$A_{ik}$ 只依赖 $i$，$B_{kj}$ 只依赖 $j$，所以 $\sum_i\sum_j A_{ik}B_{kj} = (\sum_i A_{ik})(\sum_j B_{kj})$：$A$ 第 $k$ 列的和乘以 $B$ 第 $k$ 行的和。
+- 和第 48 题是同一个道理：$\mathbf 1^\top A B\,\mathbf 1$ 是一条矩阵连乘，两头都是向量，从两头往中间乘，永远不需要算出 $n\times n$ 的 $AB$。
+:::
+
+## 2 工具箱：从零讲起
+
+### 2.1 全 1 向量
+
+$\mathbf 1 = (1, \dots, 1)^\top$。$M\mathbf 1$ 是 $M$ 每一行的和（一个列向量），$\mathbf 1^\top M$ 是每一列的和（一个行向量），$\mathbf 1^\top M\mathbf 1$ 是所有元素之和。
+
+### 2.2 交换求和顺序
+
+有限个数相加，按什么顺序加结果都一样（数学上）。$\sum_i\sum_j\sum_k$ 可以改成 $\sum_k\sum_i\sum_j$。如果被加的项能拆成"只依赖 $i$ 的部分 × 只依赖 $j$ 的部分"，内层两个求和就能分开：$\sum_i\sum_j a_ib_j = (\sum_ia_i)(\sum_jb_j)$。这一步把 $n^2$ 项的和变成 $2n$ 项的和加一次乘法。
+
+### 2.3 numpy 的 `axis`
+
+- `A.sum(axis=0)`：沿第 0 维（行的方向）加，结果是每一**列**的和，长度 $n$。
+- `B.sum(axis=1)`：沿第 1 维加，结果是每一**行**的和。
+- 两个一维数组 `u @ v` 是点积，返回 numpy 标量 `np.float64`；`float(...)` 转成 Python 的 `float`。
+
+### 2.4 额外空间和缓存
+
+- **额外空间**：除了输入、输出以外临时用的内存。原写法的 $AB$ 是 $n^2$ 个 `float64`，$n = 10^4$ 时 800 MB。
+- **缓存**：CPU 从内存读数据时一次读一整块（通常 64 字节 = 8 个 `double`）。按行存的矩阵，沿着行读是连续的，一块里的 8 个数都用上；沿着列读每次跳 $n$ 个数，每读一个数都可能要从内存取一整块。理论上同样是 $O(n^2)$ 次访问，按列走可以慢好几倍（第 7 节）。
+
+### 2.5 浮点求和
+
+浮点加法有舍入误差，顺序不同结果的最后几位可能不同。`np.sum` 用分块的两两相加，误差比逐个累加小。`math.fsum` 用额外的修正项保证结果是"先精确求和、最后只舍入一次"，可以当作精确值来对照。
+
+## 3 一步一步：小例子
+
+```{python}
+#| output: asis
+A = np.array([[1., 2], [3, 4]]); B = np.array([[5., 6], [7, 8]])
+fm = lambda M: "$\\begin{pmatrix}" + " \\\\ ".join(" & ".join(f"{v:g}" for v in row) for row in M) + "\\end{pmatrix}$"
+print(f"$A$ = {fm(A)}，$B$ = {fm(B)}。\n")
+print(f"**原写法**：$AB$ = {fm(A @ B)}（8 次乘法），元素之和 $19 + 22 + 43 + 50 = {(A @ B).sum():g}$。\n")
+c, r = A.sum(axis=0), B.sum(axis=1)
+print(f"**优化后**：$A$ 的列和 $({c[0]:g}, {c[1]:g})$（$1+3$、$2+4$），$B$ 的行和 $({r[0]:g}, {r[1]:g})$（$5+6$、$7+8$），"
+      f"点积 ${c[0]:g}\\times{r[0]:g} + {c[1]:g}\\times{r[1]:g} = {c[0] * r[0]:g} + {c[1] * r[1]:g} = {c @ r:g}$（2 次乘法）。\n")
+```
+
+把 8 项乘积按中间下标 $k$ 分组看得更清楚：
+
+```{python}
+#| output: asis
+rows = []
+for k in range(2):
+    terms = [f"A[{i}][{k}]·B[{k}][{j}] = {A[i, k]:g}×{B[k, j]:g} = {A[i, k] * B[k, j]:g}" for i in range(2) for j in range(2)]
+    rows.append([k, "<br>".join(terms), f"{sum(A[i, k] * B[k, j] for i in range(2) for j in range(2)):g}",
+                 f"({A[:, k].sum():g}) × ({B[k, :].sum():g}) = {A[:, k].sum() * B[k, :].sum():g}"])
+nb.table(["中间下标 k", "这一组的 4 项", "这一组之和", "列和 × 行和"], rows, ["c", "l", "r", "l"])
+```
+
+每一组的 4 项之和恰好等于"$A$ 第 $k$ 列的和 × $B$ 第 $k$ 行的和"。两组加起来 $44 + 90 = 134$。
+
+## 4 证明和下界
+
+**命题.** 对任意 $A\in\mathbb R^{m\times p}$、$B\in\mathbb R^{p\times q}$，$\sum_{i,j}(AB)_{ij} = \sum_k c_k r_k$，其中 $c_k = \sum_i A_{ik}$，$r_k = \sum_j B_{kj}$。
+
+**证明.**
+
+$$\sum_{i=1}^m\sum_{j=1}^q(AB)_{ij} = \sum_i\sum_j\sum_k A_{ik}B_{kj} = \sum_k\Big(\sum_iA_{ik}\Big)\Big(\sum_jB_{kj}\Big) = \sum_k c_kr_k.$$
+
+第二个等号交换了有限求和的顺序，并把与 $j$ 无关的 $A_{ik}$ 提出到对 $j$ 的求和之外。$\blacksquare$
+
+（不需要 $A$、$B$ 是方阵。矩阵形式：$\mathbf 1_m^\top(AB)\mathbf 1_q = (\mathbf 1_m^\top A)(B\mathbf 1_q)$，就是结合律。）
+
+**下界.** 结果对 $A_{ik}$ 的导数是 $r_k$，对 $B_{kj}$ 的导数是 $c_k$。一般情况下它们都不为 0，改动任何一个输入元素都会改变结果，所以任何算法都必须读完全部 $2n^2$ 个元素，时间 $\Omega(n^2)$。优化后的写法已经是最优量级。
+
+## 5 复杂度
+
+```{python}
+#| output: asis
+rows = []
+for n in [100, 1000, 10000]:
+    rows.append([f"{n:,}", f"{n ** 3:.0e}", f"{n * n * 8 / 1e6:.3g} MB", f"{2 * n * n:.0e}", f"{2 * n * 8 / 1e3:.3g} KB"])
+nb.table(["n", "原来的乘法次数 n³", "原来的临时矩阵", "优化后的加法次数约 2n²", "优化后的两个向量"], rows)
+```
+
+- **原写法**：`A @ B` 做 $n^3$ 次乘法（和差不多同样多的加法），生成 $n\times n$ 的临时矩阵；`np.sum` 再做 $n^2$ 次加法。时间 $O(n^3)$，额外空间 $O(n^2)$。
+- **优化后**：两个 `sum` 各 $n^2$ 次加法，点积 $n$ 次乘法。时间 $O(n^2)$；两个长度 $n$ 的数组，额外空间 $O(n)$。
+
+## 6 实测
+
+numpy：
+
+```{python}
+#| output: asis
+rows, py = [], []
+for n in [200, 500, 1000, 2000, 4000]:
+    A_, B_ = S.make(n, seed=n)
+    t0 = S.best_time(S.sum_matrix_product, A_, B_, repeat=2)
+    t1 = S.best_time(S.sum_fast, A_, B_, repeat=5)
+    py.append((n, t0, t1))
+    rows.append([f"{n:,}", f"{t0 * 1e3:.2f} ms", f"{t1 * 1e3:.3f} ms", f"{t0 / t1:.0f} 倍", f"{S.sum_matrix_product(A_, B_):.6f}", f"{S.sum_fast(A_, B_):.6f}"])
+nb.table(["n", "原写法", "优化后", "快了", "原写法结果", "优化后结果"], rows)
+```
+
+C++（手写循环，单线程；原写法只跑到 $n = 1000$）：
+
+```{python}
+#| output: asis
+out = cpprun.run(EXE, "bench 200 500 1000 2000 4000 8000\n").strip().splitlines()
+rows, cpp = [], []
+for ln in out:
+    v = ln.split()
+    n, t0, t1, t2 = int(v[1]), v[3], float(v[5]), float(v[7])
+    cpp.append((n, float(t0) / 1e3 if t0 != "nan" else None, t1 / 1e3, t2 / 1e3))
+    rows.append([f"{n:,}", f"{float(t0):.2f} ms" if t0 != "nan" else "—", f"{t1:.3f} ms", f"{t2:.3f} ms", v[13]])
+nb.table(["n", "原写法 O(n³)", "O(n) 额外空间（按行扫）", "O(1) 额外空间（按列扫）", "结果"], rows)
+```
+
+```{python}
+#| fig-cap: "用时随 n 的变化（双对数坐标）。原写法斜率约 3，优化后斜率约 2。C++ 里按列扫的 O(1) 额外空间写法（虚线）在 n 大到矩阵放不进缓存以后明显变慢。"
+fig, ax = ps.small((6.6, 3.4))
+ax.plot([d[0] for d in py], [d[1] for d in py], "-o", color=ps.ORANGE, ms=4, label="numpy 原写法")
+ax.plot([d[0] for d in py], [d[2] for d in py], "-o", color=ps.BLUE, ms=4, label="numpy 优化后")
+cc = [d for d in cpp if d[1] is not None]
+ax.plot([d[0] for d in cc], [d[1] for d in cc], "-s", color=ps.ORANGE, alpha=0.6, ms=4, label="C++ 原写法")
+ax.plot([d[0] for d in cpp], [d[2] for d in cpp], "-s", color=ps.BLUE, alpha=0.6, ms=4, label="C++ O(n) 额外空间")
+ax.plot([d[0] for d in cpp], [d[3] for d in cpp], "--s", color=ps.AQUA, ms=4, label="C++ O(1) 额外空间")
+ax.set_xscale("log"); ax.set_yscale("log"); ax.set_xlabel("n"); ax.set_ylabel("用时（秒）"); ax.legend(fontsize=8)
+plt.show()
+```
+
+## 7 额外空间 O(1) 可以，但不一定更快
+
+列和可以不存：对每个 $k$，现算 $A$ 第 $k$ 列的和、$B$ 第 $k$ 行的和，乘起来累加，只用三个标量。这是 $O(1)$ 额外空间、$O(n^2)$ 时间。
+
+但按行存储的 $A$，"走一列"每一步跳过 $n$ 个数，每次访问都要重新取一个缓存块，读进来的另外 7 个数这一轮用不上。上表 C++ 的两列对比：$n$ 小时两者差不多，$n = 4000$ 以后按列扫慢了好几倍。$O(n)$ 的写法按行扫 $A$，把每个元素加到对应的列和上，内存访问是连续的。**$O(n)$ 的额外空间（$n = 8000$ 时 64 KB）换来几倍的速度，通常是值得的。**如果非要 $O(1)$ 又要快，可以分块：一次处理连续的若干列。
+
+## 8 精度
+
+两种写法做的加法顺序完全不同，结果的最后几位可能不同。和 `math.fsum` 算出的近似精确值对照（$n = 1000$，加不同的常数偏移让元素有大的公共部分）：
+
+```{python}
+#| output: asis
+rows = []
+for off in [0, 1, 1000]:
+    A_, B_ = S.make(1000, 1, off)
+    e = S.sum_fsum(A_, B_)
+    rows.append([off, f"{e:.6e}", f"{abs(S.sum_matrix_product(A_, B_) - e) / abs(e):.1e}", f"{abs(S.sum_fast(A_, B_) - e) / abs(e):.1e}"])
+nb.table(["元素偏移", "精确值（fsum）", "原写法的相对误差", "优化后的相对误差"], rows)
+```
+
+两者都在 $10^{-15}$ 量级。优化后的写法总加法次数少得多，不会更差。需要更高精度时，列和、行和、点积都换成 `math.fsum`（代码里的 `sum_fsum`），仍是 $O(n^2)$。
+
+## 9 推广
+
+| 要算的量 | 公式 | 时间 |
+|:---|:---|:---|
+| 加权和 $\sum_{ij}u_i(AB)_{ij}v_j$ | $(u^\top A)(Bv)$ | $O(n^2)$ |
+| $AB$ 每一行的和 | $A(B\mathbf 1)$ | $O(n^2)$ |
+| $ABC$ 所有元素之和 | $(\mathbf 1^\top A)\,B\,(C\mathbf 1)$ | $O(n^2)$ |
+| 迹 $\operatorname{tr}(AB)$ | $\sum_{ik}A_{ik}B_{ki}$，numpy 写 `np.sum(A * B.T)` 或 `np.einsum('ik,ki->', A, B)` | $O(n^2)$ |
+| 所有元素的平均 | 和除以 $n^2$ | $O(n^2)$ |
+| $AB$ 的最大元素 | 没有捷径，一般要算出 $AB$ | $O(n^3)$（或快速矩阵乘法） |
+| $\lVert AB\rVert_F^2$（元素平方和） | $\operatorname{tr}(B^\top A^\top AB)$，一般仍需 $O(n^3)$ | $O(n^3)$ |
+
+规律：结果是 $AB$ 的**线性**函数（每个元素乘一个固定权重再相加）时，可以把权重从两头乘进去，变成矩阵乘向量；结果是非线性的（最大值、平方和）时，一般没有这个捷径。
+
+## 10 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/sumab.py")
+```
+
+```{python}
+A_, B_ = S.make(300, seed=7)
+print("原写法:", S.sum_matrix_product(A_, B_), " 优化后:", S.sum_fast(A_, B_), " fsum:", S.sum_fsum(A_, B_),
+      " 类型:", type(S.sum_fast(A_, B_)).__name__)
+```
+
+## 11 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/sumab.cpp")
+```
+
+```{python}
+print(cpprun.run(EXE, "bench 200 1000 4000\n"))
+```
+
+## 12 考场上最简洁的写法
+
+```python
+def sum_matrix_product(A, B):
+    # sum(AB) = 1ᵀ(AB)1 = (1ᵀA)(B1)：A 的列和 · B 的行和
+    # 原来：O(n^3) 时间，O(n^2) 额外空间（临时矩阵 A @ B）
+    # 现在：O(n^2) 时间，O(n) 额外空间（两个长度 n 的向量）；必须读完所有元素，已是最优
+    return float(A.sum(axis=0) @ B.sum(axis=1))
+```
+
+C++：
+
+```cpp
+double sum_ab(const std::vector<double>& A, const std::vector<double>& B, int n) {
+    std::vector<double> col(n, 0.0);                       // A 的列和：按行扫，内存连续
+    for (int i = 0; i < n; ++i) for (int k = 0; k < n; ++k) col[k] += A[i * n + k];
+    double s = 0;
+    for (int k = 0; k < n; ++k) {
+        double row = 0; for (int j = 0; j < n; ++j) row += B[k * n + j];
+        s += col[k] * row;
+    }
+    return s;
+}
+```
+
+## 13 追问
+
+- **为什么返回 Python `float`？**`np.float64` 是 `float` 的子类，大多数场合能直接用，但 JSON 序列化、类型检查、和别的库交互时，返回纯 Python `float` 更干净。`float(np.float64(x))` 不损失精度。
+- **$A$、$B$ 是整数矩阵呢？**原写法 `A @ B` 在 `int64` 下可能溢出（悄悄回绕）；优化后的中间结果小得多，但最后的点积也可能溢出。稳妥的做法是先转成浮点或 Python 整数（`int(...)` 求和不会溢出）。
+- **能做到 $O(1)$ 额外空间吗？**可以（第 7 节），但按列访问对缓存不友好，实测更慢；分块可以兼顾。
+- **$A$、$B$ 是稀疏的？**列和、行和的代价变成非零元个数，$O(\text{nnz})$。
+- **只给你一个"算 $AB$"的黑盒和一个"求和"的黑盒？**那就是原写法；能优化的前提是知道要的只是 $AB$ 的一个线性函数。
+- **和第 48 题的关系？**都是"矩阵连乘，两头有向量，就从两头往中间乘"。
+
+## 14 面试时一分钟
+
+::: {.oneliner}
+所有元素之和等于全 1 向量左乘右乘：$\mathbf 1^\top AB\mathbf 1$。原写法先算出 AB，是 $n^3$ 次乘法和一个 $n^2$ 的临时矩阵，时间 $O(n^3)$、额外空间 $O(n^2)$。按结合律改成 $(\mathbf 1^\top A)(B\mathbf 1)$：$\mathbf 1^\top A$ 是 A 的每一列的和，$B\mathbf 1$ 是 B 的每一行的和，结果就是这两个长度为 n 的向量的点积。用求和来看，就是把三重和按中间下标 k 分组，$A_{ik}$ 只依赖 i、$B_{kj}$ 只依赖 j，可以分开加。时间 $O(n^2)$、额外空间 $O(n)$，而且每个元素都可能影响结果，必须读一遍，所以已经是最优量级。代码就是 float(A.sum(axis=0) @ B.sum(axis=1))。如果要 $O(1)$ 额外空间，可以对每个 k 现算列和与行和，但按列访问对缓存不友好，实际更慢。
+:::
+
+**English version:** "The sum of all entries is 1ᵀ(AB)1. The original code forms AB first, which is n³ multiplications and an n² temporary, so O(n³) time and O(n²) auxiliary space. By associativity I rewrite it as (1ᵀA)(B1). 1ᵀA is the vector of column sums of A and B1 is the vector of row sums of B, so the answer is the dot product of two length-n vectors. In summation terms, I group the triple sum by the middle index k: A_ik depends only on i and B_kj only on j, so they can be summed separately. That's O(n²) time and O(n) space, and since every entry can affect the result we must read all of them, so it's optimal in order. The code is float(A.sum(axis=0) @ B.sum(axis=1)). For O(1) space I could compute each column sum on the fly, but column-wise access is cache-unfriendly and is slower in practice."
+
+## 参考资料
+
+- NumPy 文档 *numpy.sum*（`axis` 参数的含义；对浮点数用两两相加，误差比逐个累加小）. <https://numpy.org/doc/stable/reference/generated/numpy.sum.html>
+- Python 文档 *math.fsum*（通过追踪中间的部分和避免精度损失的浮点求和）. <https://docs.python.org/3/library/math.html#math.fsum>
+- Wikipedia, *Matrix multiplication*（定义、结合律、计算代价）. <https://en.wikipedia.org/wiki/Matrix_multiplication>
+- Wikipedia, *Locality of reference*（连续访问为什么比跨步访问快：缓存按块读取）. <https://en.wikipedia.org/wiki/Locality_of_reference>
