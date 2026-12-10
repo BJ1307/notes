@@ -737,7 +737,7 @@ window.Quarto = {
 <header id="title-block-header" class="quarto-title-block default"><nav class="quarto-page-breadcrumbs quarto-title-breadcrumbs d-none d-lg-block" aria-label="路径"><ol class="breadcrumb"><li class="breadcrumb-item">Three Red Partners</li><li class="breadcrumb-item"><a href="../../problems/lob-code-test/index.html">4 · 订单簿 code test</a></li><li class="breadcrumb-item"><a href="../../problems/lob-code-test/part1.html">Part 1：C++ 重建订单簿</a></li></ol></nav>
 <div class="quarto-title">
 <h1 class="title">Part 1：用 C++ 从逐单更新重建订单簿</h1>
-<p class="subtitle lead">从 10 行的小例子讲起：一本”编号 → 订单”的账，加上买卖两张按价格排好序的表；考场版和完整版逐行解释，并和 Python 逐行对拍</p>
+<p class="subtitle lead">一本”编号 → 订单”的账（删除、修改只给编号）加买卖两张按价格排好序的表（价格 → 总手数），每读一行加加减减，减到 0 就删掉这一档，再取两边最前面的 5 档输出。修改 = 先撤下再挂上。要在 Part 2 推断成交，还要在每个价格上存一条按先来后到排的队伍。从 10 行的小例子讲起，考场版和完整版逐行解释，并和 Python 逐行对拍。</p>
 </div>
 
 
@@ -799,18 +799,65 @@ window.Quarto = {
 <i class="callout-icon"></i>
 </div>
 <div class="callout-title-container flex-fill">
-<span class="screen-reader-only">提示</span>不用任何术语，先把这道题想清楚
+<span class="screen-reader-only">提示</span>一句话：一本”几号单子在哪、多少手”的账，加两排按价格排好的柜台，每来一行就加加减减
 </div>
 </div>
 <div class="callout-body-container callout-body">
+<p><strong>先想一个生活里的场景。</strong> 银行有两排柜台：左边一排是”买方”，按出价从高到低排；右边一排是”卖方”，按要价从低到高排。每个柜台代表一个价格，柜台前排着一队单子。所谓”最优 5 档”，就是每排最前面 5 个柜台的价格，以及每个柜台前一共排着多少手。</p>
+<p>数据是一行行”变化”：</p>
 <ul>
-<li><strong>订单簿就是两排柜台。</strong> 买方的柜台按价格从高到低排，卖方的从低到高排；每个价格上排着一队单子。“最优 5 档”就是每排柜台最前面的 5 个价格，以及每个价格上一共有多少手。</li>
-<li><strong>每一行只动一张单。</strong> 新增：在某个价格上多了一张单。删除：某张单没了。修改：某张单的数量（或价格）变了。</li>
-<li><strong>删除和修改只给编号，所以要一本账：编号 → 这张单挂在哪个价格、多少手。</strong> 有了这本账，看到”删 2 号”，就知道去 15 元那一档减掉 5 手。</li>
-<li><strong>每个价格只记一个总数。</strong> 每读一行就把对应价格的总数加加减减；减到 0，这一档就从柜台上撤掉，否则它会以”0 手”的样子占住前 5 档的位置。</li>
-<li><strong>修改 = 先整张撤下，再按新价格、新数量挂上。</strong> 对”每个价格一共多少手”来说，这两件事完全等价。</li>
-<li><strong>想在 Part 2 推断成交，还要知道每张单排在队伍第几。</strong> 那就在每个价格上再存一条按先来后到排的队伍。前者是考场最简洁版（第 4 节），后者是完整版（第 5 节）。</li>
+<li><strong>新增</strong>：某个价格的柜台前多了一张单。</li>
+<li><strong>删除</strong>：某张单没了。</li>
+<li><strong>修改</strong>：某张单的数量（或价格）变了。</li>
 </ul>
+<p><strong>麻烦在于删除和修改只给编号。</strong> 看到”删 2 号”，你得知道 2 号在哪个柜台、有多少手。所以要一本账：<strong>编号 → (价格, 数量, 买卖方向)</strong>。新增时记一笔，删除时查账、再划掉。</p>
+<p><strong>用 4 行数据手算一遍。</strong></p>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: left;">行</th>
+<th style="text-align: left;">消息</th>
+<th style="text-align: left;">账本</th>
+<th style="text-align: left;">买方柜台</th>
+<th style="text-align: left;">卖方柜台</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">1</td>
+<td style="text-align: left;">新增 买 1 号 100 元 5 手</td>
+<td style="text-align: left;">1 号 → (100, 5)</td>
+<td style="text-align: left;">100: 5</td>
+<td style="text-align: left;"></td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">2</td>
+<td style="text-align: left;">新增 卖 2 号 101 元 3 手</td>
+<td style="text-align: left;">加 2 号 → (101, 3)</td>
+<td style="text-align: left;">100: 5</td>
+<td style="text-align: left;">101: 3</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">3</td>
+<td style="text-align: left;">修改 2 号 → 101 元 1 手</td>
+<td style="text-align: left;">2 号 → (101, 1)</td>
+<td style="text-align: left;">100: 5</td>
+<td style="text-align: left;">101: 1</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">4</td>
+<td style="text-align: left;">删除 1 号</td>
+<td style="text-align: left;">划掉 1 号</td>
+<td style="text-align: left;">（空）</td>
+<td style="text-align: left;">101: 1</td>
+</tr>
+</tbody>
+</table>
+<p>第 3 行”修改”的做法是：先把 2 号原来的 3 手从 101 元柜台减掉，再按新的价格、新的数量加上去。对”每个柜台一共多少手”来说，这和”撤下重挂”完全一样。第 4 行把 100 元柜台减到 0，这一档就要整个删掉，否则它会以”0 手”占住前 5 档的位置。</p>
+<p><strong>为什么要”排好序的表”？</strong> 每读一行都要输出最优 5 档。如果柜台是乱放的，每次都要把所有价格排一遍；用一张始终按价格排好的表（C++ 的 <code>std::map</code>），加、减、找最前面 5 个都很快，每行只花 <span class="math inline">O(\log L)</span>（<span class="math inline">L</span> 是价格档数）加上取 5 档的时间。</p>
+<p><strong>这和 Part 2 有什么关系？</strong> Part 2 要从”哪张单消失了”推断成交，就需要知道每张单在队伍里排第几（排第一的消失才可能是成交）。所以完整版在每个柜台再存一条<strong>按先来后到排的队伍</strong>；考场版只存每个价格的总手数就够了。</p>
+<p><strong>要小心的地方。</strong> 同一个编号在买卖两边可能各有一张（编号是”每天每边唯一”）；修改可能改价格，柜台就换了；每天开盘从空的订单簿开始；输出一行对应输入一行，不要漏掉中间状态。</p>
+<p><strong>记住这一句：</strong> 账本管”编号 → 单子”，两张排好序的表管”价格 → 总手数”，减到 0 就删档，修改 = 撤下再挂。</p>
 </div>
 </div>
 </section>
@@ -1144,7 +1191,7 @@ window.Quarto = {
 </tbody>
 </table>
 <p>同样的 10 行喂给完整版 C++ 程序（第 5 节），它输出的部分列：</p>
-<div id="ca85e77f" class="cell" data-execution_count="5">
+<div id="3b37c61a" class="cell" data-execution_count="5">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb4"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a>out_toy <span class="op">=</span> run_cpp(<span class="st">"book"</span>, toy)</span>
@@ -1735,43 +1782,43 @@ window.Quarto = {
 <tr class="odd">
 <td style="text-align: left;">6/10</td>
 <td style="text-align: right;">138,813</td>
-<td style="text-align: right;">0.24</td>
-<td style="text-align: right;">0.17</td>
-<td style="text-align: right;">1716</td>
+<td style="text-align: right;">0.22</td>
+<td style="text-align: right;">0.19</td>
+<td style="text-align: right;">1613</td>
 </tr>
 <tr class="even">
 <td style="text-align: left;">6/11</td>
 <td style="text-align: right;">225,670</td>
-<td style="text-align: right;">0.31</td>
-<td style="text-align: right;">0.29</td>
-<td style="text-align: right;">1386</td>
+<td style="text-align: right;">0.36</td>
+<td style="text-align: right;">0.30</td>
+<td style="text-align: right;">1581</td>
 </tr>
 <tr class="odd">
 <td style="text-align: left;">6/12</td>
 <td style="text-align: right;">273,808</td>
-<td style="text-align: right;">0.41</td>
-<td style="text-align: right;">0.33</td>
-<td style="text-align: right;">1480</td>
+<td style="text-align: right;">0.42</td>
+<td style="text-align: right;">0.38</td>
+<td style="text-align: right;">1537</td>
 </tr>
 <tr class="even">
 <td style="text-align: left;">6/13</td>
 <td style="text-align: right;">264,467</td>
-<td style="text-align: right;">0.49</td>
+<td style="text-align: right;">0.40</td>
 <td style="text-align: right;">0.35</td>
-<td style="text-align: right;">1836</td>
+<td style="text-align: right;">1514</td>
 </tr>
 <tr class="odd">
 <td style="text-align: left;">6/14</td>
 <td style="text-align: right;">277,307</td>
-<td style="text-align: right;">0.52</td>
-<td style="text-align: right;">0.44</td>
-<td style="text-align: right;">1874</td>
+<td style="text-align: right;">0.45</td>
+<td style="text-align: right;">0.37</td>
+<td style="text-align: right;">1605</td>
 </tr>
 </tbody>
 </table>
-<p>作为对比，Python 参考实现 <code>code/book.py</code> 跑第一天要 1.8 秒。</p>
+<p>作为对比，Python 参考实现 <code>code/book.py</code> 跑第一天要 1.6 秒。</p>
 <p>真实数据的输出（第一天，前 3 行，部分列）：</p>
-<div id="cac4888a" class="cell" data-execution_count="10">
+<div id="28b43af7" class="cell" data-execution_count="10">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb13"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a>full0 <span class="op">=</span> pd.read_csv(StringIO(subprocess.run([<span class="bu">str</span>(BIN <span class="op">/</span> <span class="st">"book"</span>)], stdin<span class="op">=</span><span class="bu">open</span>(<span class="ss">f"data/res_</span><span class="sc">{</span>DAYS[<span class="dv">0</span>]<span class="sc">}</span><span class="ss">.csv"</span>), capture_output<span class="op">=</span><span class="va">True</span>, text<span class="op">=</span><span class="va">True</span>, check<span class="op">=</span><span class="va">True</span>).stdout))</span>

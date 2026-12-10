@@ -690,7 +690,7 @@ window.Quarto = {
 <header id="title-block-header" class="quarto-title-block default"><nav class="quarto-page-breadcrumbs quarto-title-breadcrumbs d-none d-lg-block" aria-label="路径"><ol class="breadcrumb"><li class="breadcrumb-item">Three Red Partners</li><li class="breadcrumb-item"><a href="../../problems/lob-code-test/index.html">4 · 订单簿 code test</a></li><li class="breadcrumb-item"><a href="../../problems/lob-code-test/index.html">题目与总览</a></li></ol></nav>
 <div class="quarto-title">
 <h1 class="title">订单簿 code test</h1>
-<p class="subtitle lead">从逐单更新重建订单簿，再用 Lasso 做一个短期预测信号</p>
+<p class="subtitle lead">Part 1（C++）：一本”编号 → 订单”的账加买卖两张按价格排序的表，把逐单的新增 / 删除 / 修改变成每一刻的最优 5 档。Part 2（Python）：数据里没有成交，但”最优价队首的那张单消失”就是一笔成交；每笔成交记一个样本，预测从能下单那一刻起的 markout，用 Lasso 合成信号，落到跟不跟、挂不挂、撤不撤。</p>
   <div class="quarto-categories">
     <div class="quarto-category">Three Red Partners</div>
   </div>
@@ -740,12 +740,23 @@ window.Quarto = {
 <i class="callout-icon"></i>
 </div>
 <div class="callout-title-container flex-fill">
-<span class="screen-reader-only">提示</span>这道题到底在考什么
+<span class="screen-reader-only">提示</span>一句话：Part 1 是记账，Part 2 是从账本的变化里看出”刚刚有人买走了货”，再猜价格接下来往哪走
 </div>
 </div>
 <div class="callout-body-container callout-body">
-<p><strong>Part 1 是纯 C++ 编程题</strong>：把一行行”新增 / 删除 / 修改某张单”的消息，变成每一刻买卖双方最好的 5 个价位、每个价位一共多少手。核心是一本”编号 → 订单”的账（删除和修改只给编号）加两张按价格排好序的表。</p>
-<p><strong>Part 2 是研究题，面试官真正想看的是一条线</strong>：数据里没有成交记录，但有订单编号；同一价格上的单按先来后到排队，成交只能先吃队首，所以”最优价队首的那张单消失了”就是一笔成交。高频策略在事件发生时做决定，所以每发生一笔成交记一个样本，预测成交之后价格顺着成交方向还会走多少（markout），用 Lasso 合成信号，最后落到”跟不跟、挂不挂、撤不撤”。</p>
+<p><strong>先想一个生活里的场景。</strong> 菜市场里有两排摊位：一排是想买菜的人举着牌子”我出 100 元收 5 斤”，另一排是卖菜的人举着牌子”101 元卖 3 斤”。每个价格前面排着一队人，先来的站前面。<strong>订单簿</strong>就是把这两排牌子按价格排好：买方出价从高到低，卖方要价从低到高。“最优 5 档”就是每排最前面的 5 个价格，以及每个价格上一共有多少斤。</p>
+<p><strong>数据长什么样。</strong> 数据不是一张张”订单簿的照片”，而是一条条”变化”：某人新举了一块牌子（新增）、某人放下了牌子（删除）、某人改了牌子上的数（修改）。删除和修改只告诉你”几号牌子”，不告诉你在哪个价格，所以要一本账：<strong>编号 → 这张单在哪个价格、多少手</strong>。</p>
+<p><strong>用几行数据手算一遍。</strong></p>
+<ol type="1">
+<li>新增：买方 1 号，100 元，5 手。买方最优：100 元 5 手。</li>
+<li>新增：卖方 2 号，101 元，3 手；卖方 3 号，101 元，2 手。卖方最优：101 元 5 手，队伍是”2 号在前、3 号在后”。</li>
+<li>删除：卖方 2 号。查账知道它在 101 元、3 手，于是 101 元那一档变成 2 手。</li>
+</ol>
+<p>这就是 Part 1：每读一行，更新账本和两张表，输出当前的最优 5 档。</p>
+<p><strong>Part 2 的关键一步：从删除里认出成交。</strong> 数据里没有”成交”这一行。但同一价格上的单按先来后到排队，有人来买，只能先吃排在最前面的那张。上面第 3 步，被删掉的 2 号恰好是<strong>最优价格、排在第一</strong>的那张——最可能的解释是有人主动买走了 3 手。如果被删的是排在中间的单，那一定是它自己撤的。</p>
+<p><strong>为什么在成交时刻做预测？</strong> 高频交易不是每秒醒来看一眼，而是”一有动静就决定”；最重要的动静就是”刚有人成交”。要预测的是：成交之后，价格顺着成交方向还会走多少（markout），而且要从”我看到消息、算完、单子发出去”的那一刻开始算，因为之前的变化我拿不到。再用 Lasso 把几样信息（这笔多大、有没有吃空一档、两边各排了多少、之前的成交往哪边）合成一个预测。</p>
+<p><strong>要小心的地方。</strong> 数量减到 0 的价格要从表里删掉，否则会以”0 手”占住前 5 档；修改可以当成”先删再加”；最后的信号要扣掉吃单的半个价差，挂单还要看自己排在队伍第几。</p>
+<p><strong>记住这一句：</strong> 账本（编号 → 订单）+ 两张排序表重建订单簿；“最优价队首消失 = 成交”，在成交时刻预测从能行动时起的 markout。</p>
 </div>
 </div>
 </section>
