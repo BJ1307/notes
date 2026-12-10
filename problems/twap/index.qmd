@@ -98,6 +98,37 @@ TWAP（按时间平均下单）的母单就是这路公交车。一个人想买�
 **记住这一句：** 先按方向和数量分组，再在组里找等间隔的长链；链够长才不是巧合，结束要等下一笔没来才知道。
 :::
 
+```{python}
+#| fig-cap: "手算例子里\"买方、20 手\"这一组的成交（第二行），以及其他组（第一、三行，灰色）。0、6.5、13、19.5、26 秒这 5 笔间隔都是 6.5 秒，连成一条链（橙）；3.1 和 15.2 接不进任何长链，是背景成交。下一笔应在 32.5 秒出现，没出现，链在 26 秒结束。"
+def _intuition_fig():
+    import sys
+    sys.path.insert(0, "../../shared")
+    import numpy as np
+    import matplotlib.pyplot as plt
+    import plotstyle as ps
+
+    fig, ax = ps.small((7.0, 2.6))
+    chain = [0, 6.5, 13.0, 19.5, 26.0]
+    bg = [3.1, 15.2]
+    others = {0: [1.2, 4.8, 9.9, 17.3, 22.4, 29.0], 2: [2.5, 7.7, 11.1, 20.6, 24.9, 31.4]}
+    for row, ts in others.items():
+        ax.plot(ts, [row] * len(ts), "|", color=ps.MUTED, ms=16, mew=2)
+    ax.plot(chain, [1] * 5, "-", color=ps.ORANGE, lw=1.5)
+    ax.plot(chain, [1] * 5, "o", color=ps.ORANGE, ms=8)
+    ax.plot(bg, [1] * 2, "o", color=ps.BLUE, ms=8)
+    for a, b in zip(chain[:-1], chain[1:]):
+        ax.text((a + b) / 2, 1.18, "6.5 s", ha="center", color=ps.ORANGE, fontsize=8)
+    ax.plot([32.5], [1], "o", mfc="none", mec=ps.TEXT2, ms=9, ls="none")
+    ax.text(32.5, 0.72, "该来没来", ha="center", color=ps.TEXT2, fontsize=8.5)
+    ax.set_yticks([0, 1, 2]); ax.set_yticklabels(["卖方、50 手", "买方、20 手", "买方、5 手"])
+    ax.set_ylim(-0.6, 2.6); ax.set_xlim(-1.5, 35); ax.set_xlabel("时间（秒）")
+    ax.grid(axis="y", visible=False)
+    plt.show()
+
+
+_intuition_fig()
+```
+
 ## 1 第 40 题：TWAP 是什么，为什么有人用
 
 **TWAP** 是 time-weighted average price（时间加权平均价）的缩写。一个人要买一大笔，比如 600 手，如果一次性用市价单买，会把卖一、卖二、卖三一路吃上去，越买越贵（这叫**市场冲击**，第 4 题里看到过：卖一常常只有几十手）。TWAP 算法的做法是把这张**母单**（parent order）拆成很多张小的**子单**（child order），按时间均匀地执行：每 6.5 秒买 20 手，30 次买完，大约 3 分钟。

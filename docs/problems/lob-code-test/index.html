@@ -26,6 +26,41 @@ ul.task-list li input[type="checkbox"] {
   margin: 0 0.8em 0.2em -1em; /* quarto-specific, see https://github.com/quarto-dev/quarto-cli/issues/4556 */ 
   vertical-align: middle;
 }
+/* CSS for syntax highlighting */
+html { -webkit-text-size-adjust: 100%; }
+pre > code.sourceCode { white-space: pre; position: relative; }
+pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+pre > code.sourceCode > span:empty { height: 1.2em; }
+.sourceCode { overflow: visible; }
+code.sourceCode > span { color: inherit; text-decoration: inherit; }
+div.sourceCode { margin: 1em 0; }
+pre.sourceCode { margin: 0; }
+@media screen {
+div.sourceCode { overflow: auto; }
+}
+@media print {
+pre > code.sourceCode { white-space: pre-wrap; }
+pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+}
+pre.numberSource code
+  { counter-reset: source-line 0; }
+pre.numberSource code > span
+  { position: relative; left: -4em; counter-increment: source-line; }
+pre.numberSource code > span > a:first-child::before
+  { content: counter(source-line);
+    position: relative; left: -1em; text-align: right; vertical-align: baseline;
+    border: none; display: inline-block;
+    -webkit-touch-callout: none; -webkit-user-select: none;
+    -khtml-user-select: none; -moz-user-select: none;
+    -ms-user-select: none; user-select: none;
+    padding: 0 4px; width: 4em;
+  }
+pre.numberSource { margin-left: 3em;  padding-left: 4px; }
+div.sourceCode
+  {   }
+@media screen {
+pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+}
 </style>
 
 
@@ -757,6 +792,50 @@ window.Quarto = {
 <p><strong>为什么在成交时刻做预测？</strong> 高频交易不是每秒醒来看一眼，而是”一有动静就决定”；最重要的动静就是”刚有人成交”。要预测的是：成交之后，价格顺着成交方向还会走多少（markout），而且要从”我看到消息、算完、单子发出去”的那一刻开始算，因为之前的变化我拿不到。再用 Lasso 把几样信息（这笔多大、有没有吃空一档、两边各排了多少、之前的成交往哪边）合成一个预测。</p>
 <p><strong>要小心的地方。</strong> 数量减到 0 的价格要从表里删掉，否则会以”0 手”占住前 5 档；修改可以当成”先删再加”；最后的信号要扣掉吃单的半个价差，挂单还要看自己排在队伍第几。</p>
 <p><strong>记住这一句：</strong> 账本（编号 → 订单）+ 两张排序表重建订单簿；“最优价队首消失 = 成交”，在成交时刻预测从能行动时起的 markout。</p>
+</div>
+</div>
+<div id="6493893f" class="cell" data-execution_count="1">
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb1"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> _intuition_fig():</span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a>    <span class="im">import</span> sys</span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a>    sys.path.insert(<span class="dv">0</span>, <span class="st">"../../shared"</span>)</span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a>    <span class="im">import</span> numpy <span class="im">as</span> np</span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a>    <span class="im">import</span> matplotlib.pyplot <span class="im">as</span> plt</span>
+<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a>    <span class="im">import</span> plotstyle <span class="im">as</span> ps</span>
+<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-8"><a href="#cb1-8" aria-hidden="true" tabindex="-1"></a>    fig, ax <span class="op">=</span> plt.subplots(figsize<span class="op">=</span>(<span class="fl">7.0</span>, <span class="fl">2.8</span>), layout<span class="op">=</span><span class="st">"constrained"</span>)</span>
+<span id="cb1-9"><a href="#cb1-9" aria-hidden="true" tabindex="-1"></a>    bids <span class="op">=</span> [(<span class="dv">100</span>, [(<span class="dv">1</span>, <span class="dv">5</span>), (<span class="dv">4</span>, <span class="dv">2</span>)]), (<span class="dv">99</span>, [(<span class="dv">5</span>, <span class="dv">6</span>)]), (<span class="dv">98</span>, [(<span class="dv">6</span>, <span class="dv">3</span>), (<span class="dv">7</span>, <span class="dv">4</span>)])]</span>
+<span id="cb1-10"><a href="#cb1-10" aria-hidden="true" tabindex="-1"></a>    asks <span class="op">=</span> [(<span class="dv">101</span>, [(<span class="dv">2</span>, <span class="dv">3</span>), (<span class="dv">3</span>, <span class="dv">2</span>)]), (<span class="dv">102</span>, [(<span class="dv">8</span>, <span class="dv">4</span>)]), (<span class="dv">103</span>, [(<span class="dv">9</span>, <span class="dv">6</span>)])]</span>
+<span id="cb1-11"><a href="#cb1-11" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> side, book, col <span class="kw">in</span> [(<span class="op">-</span><span class="dv">1</span>, bids, ps.BLUE), (<span class="dv">1</span>, asks, ps.ORANGE)]:</span>
+<span id="cb1-12"><a href="#cb1-12" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> row, (price, queue) <span class="kw">in</span> <span class="bu">enumerate</span>(book):</span>
+<span id="cb1-13"><a href="#cb1-13" aria-hidden="true" tabindex="-1"></a>            x <span class="op">=</span> <span class="fl">0.0</span></span>
+<span id="cb1-14"><a href="#cb1-14" aria-hidden="true" tabindex="-1"></a>            <span class="cf">for</span> oid, q <span class="kw">in</span> queue:</span>
+<span id="cb1-15"><a href="#cb1-15" aria-hidden="true" tabindex="-1"></a>                hi <span class="op">=</span> (side <span class="op">==</span> <span class="dv">1</span> <span class="kw">and</span> row <span class="op">==</span> <span class="dv">0</span> <span class="kw">and</span> oid <span class="op">==</span> <span class="dv">2</span>)</span>
+<span id="cb1-16"><a href="#cb1-16" aria-hidden="true" tabindex="-1"></a>                ax.barh(row, side <span class="op">*</span> q, left<span class="op">=</span>side <span class="op">*</span> x, height<span class="op">=</span><span class="fl">0.62</span>, color<span class="op">=</span>ps.AQUA <span class="cf">if</span> hi <span class="cf">else</span> col, edgecolor<span class="op">=</span>ps.BG, lw<span class="op">=</span><span class="dv">2</span>)</span>
+<span id="cb1-17"><a href="#cb1-17" aria-hidden="true" tabindex="-1"></a>                ax.text(side <span class="op">*</span> (x <span class="op">+</span> q <span class="op">/</span> <span class="dv">2</span>), row, <span class="ss">f"</span><span class="sc">{</span>oid<span class="sc">}</span><span class="ss">号 </span><span class="sc">{</span>q<span class="sc">}</span><span class="ss">手"</span>, ha<span class="op">=</span><span class="st">"center"</span>, va<span class="op">=</span><span class="st">"center"</span>, fontsize<span class="op">=</span><span class="fl">8.5</span>,</span>
+<span id="cb1-18"><a href="#cb1-18" aria-hidden="true" tabindex="-1"></a>                        color<span class="op">=</span>ps.on(ps.AQUA) <span class="cf">if</span> hi <span class="cf">else</span> <span class="st">"#ffffff"</span>)</span>
+<span id="cb1-19"><a href="#cb1-19" aria-hidden="true" tabindex="-1"></a>                x <span class="op">+=</span> q</span>
+<span id="cb1-20"><a href="#cb1-20" aria-hidden="true" tabindex="-1"></a>            ax.text(side <span class="op">*</span> <span class="fl">0.3</span> <span class="op">-</span> (<span class="fl">0.3</span> <span class="cf">if</span> side <span class="op">&lt;</span> <span class="dv">0</span> <span class="cf">else</span> <span class="op">-</span><span class="fl">0.3</span>) <span class="op">*</span> <span class="dv">0</span>, row, <span class="st">""</span>, fontsize<span class="op">=</span><span class="dv">1</span>)</span>
+<span id="cb1-21"><a href="#cb1-21" aria-hidden="true" tabindex="-1"></a>            ax.text(<span class="op">-</span><span class="fl">13.5</span> <span class="cf">if</span> side <span class="op">&lt;</span> <span class="dv">0</span> <span class="cf">else</span> <span class="fl">13.5</span>, row, <span class="ss">f"</span><span class="sc">{</span>price<span class="sc">}</span><span class="ss"> 元"</span>, ha<span class="op">=</span><span class="st">"center"</span>, va<span class="op">=</span><span class="st">"center"</span>, color<span class="op">=</span>col, fontsize<span class="op">=</span><span class="fl">9.5</span>)</span>
+<span id="cb1-22"><a href="#cb1-22" aria-hidden="true" tabindex="-1"></a>    ax.axvline(<span class="dv">0</span>, color<span class="op">=</span>ps.EDGE, lw<span class="op">=</span><span class="dv">1</span>)</span>
+<span id="cb1-23"><a href="#cb1-23" aria-hidden="true" tabindex="-1"></a>    ax.text(<span class="op">-</span><span class="fl">6.5</span>, <span class="op">-</span><span class="fl">0.85</span>, <span class="st">"买方：出价从高到低"</span>, ha<span class="op">=</span><span class="st">"center"</span>, color<span class="op">=</span>ps.BLUE, fontsize<span class="op">=</span><span class="dv">9</span>)</span>
+<span id="cb1-24"><a href="#cb1-24" aria-hidden="true" tabindex="-1"></a>    ax.text(<span class="fl">6.5</span>, <span class="op">-</span><span class="fl">0.85</span>, <span class="st">"卖方：要价从低到高"</span>, ha<span class="op">=</span><span class="st">"center"</span>, color<span class="op">=</span>ps.ORANGE, fontsize<span class="op">=</span><span class="dv">9</span>)</span>
+<span id="cb1-25"><a href="#cb1-25" aria-hidden="true" tabindex="-1"></a>    ax.annotate(<span class="st">"删除 2 号 = 队首消失</span><span class="ch">\n</span><span class="st">→ 很可能是一笔成交"</span>, xy<span class="op">=</span>(<span class="fl">1.5</span>, <span class="fl">0.32</span>), xytext<span class="op">=</span>(<span class="fl">6.5</span>, <span class="fl">1.45</span>), color<span class="op">=</span>ps.AQUA, fontsize<span class="op">=</span><span class="dv">9</span>,</span>
+<span id="cb1-26"><a href="#cb1-26" aria-hidden="true" tabindex="-1"></a>                arrowprops<span class="op">=</span><span class="bu">dict</span>(arrowstyle<span class="op">=</span><span class="st">"-|&gt;"</span>, color<span class="op">=</span>ps.AQUA))</span>
+<span id="cb1-27"><a href="#cb1-27" aria-hidden="true" tabindex="-1"></a>    ax.set_xlim(<span class="op">-</span><span class="dv">15</span>, <span class="dv">15</span>)<span class="op">;</span> ax.set_ylim(<span class="op">-</span><span class="fl">1.2</span>, <span class="fl">2.6</span>)<span class="op">;</span> ax.invert_yaxis()<span class="op">;</span> ax.axis(<span class="st">"off"</span>)</span>
+<span id="cb1-28"><a href="#cb1-28" aria-hidden="true" tabindex="-1"></a>    plt.show()</span>
+<span id="cb1-29"><a href="#cb1-29" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-30"><a href="#cb1-30" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb1-31"><a href="#cb1-31" aria-hidden="true" tabindex="-1"></a>_intuition_fig()</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="cell-output cell-output-display">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><img src="index_files/figure-html/cell-2-output-1.png" width="782" height="320" class="figure-img"></p>
+<figcaption>一个玩具订单簿。左边是买方（出价从高到低），右边是卖方（要价从低到高），每个价格上是一队单子，先来的排在前面（靠近中间）。卖一价 101 上排着 2 号（3 手）和 3 号（2 手）；如果下一行是”删除 2 号”，被删的是最优价队首，多半是有人主动买走了 3 手。</figcaption>
+</figure>
+</div>
 </div>
 </div>
 </section>

@@ -84,6 +84,38 @@ $$\text{(P)}\quad \min_\beta\ \|y - X\beta\|^2 + \lambda\|\beta\|^2 \qquad\qquad
 **记住这一句：** 惩罚的 $\lambda$ = 约束的拉格朗日乘子 = 预算的影子价格；$0 < t < \lVert\beta_{\text{OLS}}\rVert^2$ 与 $\lambda > 0$ 一一对应，且对应关系随数据而变。
 :::
 
+```{python}
+#| fig-cap: "两个系数时的图。椭圆是平方误差的等高线，中心是 OLS 解；虚线圆是预算 ‖β‖² ≤ t。每个预算下的最优点是椭圆和圆相切的地方（橙点），这些点连起来就是岭回归的解随 λ 变化的路径（从 OLS 一直缩到原点）。"
+def _intuition_fig():
+    import sys
+    sys.path.insert(0, "../../shared")
+    import numpy as np
+    import matplotlib.pyplot as plt
+    import plotstyle as ps
+
+    XtX = np.array([[2.0, 1.2], [1.2, 1.5]])
+    b_ols = np.array([2.0, 1.0]); Xty = XtX @ b_ols
+    g1, g2 = np.meshgrid(np.linspace(-0.6, 3.2, 300), np.linspace(-1.2, 2.6, 300))
+    D = np.stack([g1 - b_ols[0], g2 - b_ols[1]], -1)
+    Q = np.einsum("...i,ij,...j->...", D, XtX, D)
+    fig, ax = plt.subplots(figsize=(5.2, 4.2), layout="constrained")
+    ax.contour(g1, g2, Q, levels=[0.2, 0.8, 1.8, 3.2, 5.0], colors=[ps.EDGE], linewidths=0.9)
+    lams = np.concatenate([[0], np.geomspace(0.05, 50, 60)])
+    path = np.array([np.linalg.solve(XtX + l * np.eye(2), Xty) for l in lams])
+    ax.plot(path[:, 0], path[:, 1], color=ps.BLUE, lw=2, label="岭回归路径（λ 从 0 到 ∞）")
+    th = np.linspace(0, 2 * np.pi, 200)
+    for l in [0.5, 2.0]:
+        b = np.linalg.solve(XtX + l * np.eye(2), Xty); r = np.linalg.norm(b)
+        ax.plot(r * np.cos(th), r * np.sin(th), "--", color=ps.MUTED, lw=1)
+        ax.plot(*b, "o", color=ps.ORANGE, ms=7, zorder=3); ax.text(b[0] + 0.08, b[1] - 0.18, f"λ = {l:g}", color=ps.ORANGE, fontsize=9)
+    ax.plot(*b_ols, "*", color=ps.AQUA, ms=12); ax.text(b_ols[0] + 0.08, b_ols[1] + 0.1, "OLS", color=ps.AQUA, fontsize=9)
+    ax.set_aspect("equal"); ax.set_xlabel("β₁"); ax.set_ylabel("β₂"); ax.legend(fontsize=8, loc="lower right")
+    plt.show()
+
+
+_intuition_fig()
+```
+
 ## 2 工具箱：从零讲起
 
 ### 2.1 两种写法，以及常见的变体
