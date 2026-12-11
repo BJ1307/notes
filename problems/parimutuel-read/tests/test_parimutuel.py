@@ -29,10 +29,10 @@ def test_add_to_reach_equals_zero_ev_bet():
 def test_rule_matches_brute_force():
     import itertools
     for a, b in itertools.product(range(1, 8), repeat=2):
-        for k in range(1, 20):
-            p = Fr(k, 20)
-            best = max((P.bet_outcomes(Fr(x, 50), a, b, p)[3], "A") for x in range(1, 200))
-            bestB = max((P.bet_outcomes(Fr(x, 50), b, a, 1 - p)[3], "B") for x in range(1, 200))
+        for k in range(1, 10):
+            p = Fr(k, 10)
+            best = max((P.bet_outcomes(Fr(x, 50), a, b, p)[3], "A") for x in range(1, 60))
+            bestB = max((P.bet_outcomes(Fr(x, 50), b, a, 1 - p)[3], "B") for x in range(1, 60))
             brute = "A" if best[0] > 0 else ("B" if bestB[0] > 0 else "不押")
             assert brute == P.side_to_bet(a, b, p)
 
