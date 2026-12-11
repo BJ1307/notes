@@ -23,11 +23,11 @@ import sliding_var as sv
 ## 1 先看直觉
 
 ::: {.callout-tip}
-## 一句话：只记"平均"和"离平均多远的平方和"两个汇总，新数进来、最老的数出去时各改一下；要知道谁最老，就得把最近 $k$ 个数存在一个转圈的数组里
+## 一句话：只记“平均”和“离平均多远的平方和”两个汇总，新数进来、最老的数出去时各改一下；要知道谁最老，就得把最近 $k$ 个数存在一个转圈的数组里
 
-**先想一个生活里的场景。** 一家店想在屏幕上实时显示"最近 100 位顾客消费金额的波动"。每来一位新顾客，最笨的办法是把最近 100 个金额重新算一遍方差，每次 100 次运算。顾客多、窗口大的时候就太慢了。
+**先想一个生活里的场景。** 一家店想在屏幕上实时显示“最近 100 位顾客消费金额的波动”。每来一位新顾客，最笨的办法是把最近 100 个金额重新算一遍方差，每次 100 次运算。顾客多、窗口大的时候就太慢了。
 
-聪明的办法：方差只取决于两个"汇总"——**窗口里的平均值**，以及**每个数离平均多远、平方后加起来**（记作 $M_2$，方差就是 $M_2/k$ 或 $M_2/(k-1)$）。新数进来、最老的数出去时，这两个汇总都能用几次加减乘除改好，不用重算。
+聪明的办法：方差只取决于两个“汇总”——**窗口里的平均值**，以及**每个数离平均多远、平方后加起来**（记作 $M_2$，方差就是 $M_2/k$ 或 $M_2/(k-1)$）。新数进来、最老的数出去时，这两个汇总都能用几次加减乘除改好，不用重算。
 
 **用 3 个数的窗口手算一遍。** 窗口 $k = 3$，数据依次来：2, 4, 6, 8。
 
@@ -35,17 +35,17 @@ import sliding_var as sv
 2. 8 进来、2 出去：新平均 $= 4 + (8 - 2)/3 = 6$。新窗口 4, 6, 8 的离差平方和是 $4 + 0 + 4 = 8$。用更新公式：$M_2$ 的变化 $= (8 - 2)\times\big[(8 - 6) + (2 - 4)\big] = 6\times0 = 0$，所以 $M_2$ 还是 8。一致。
 3. 只用了常数次运算，不管窗口多大。
 
-**为什么要把最近 $k$ 个数存下来？** 因为每次要"减掉最老的那个数"，就必须知道它是多少。用一个长度为 $k$ 的**环形数组**：新数覆盖最老的数，指针转圈走。内存 $O(k)$，每步 $O(1)$。
+**为什么要把最近 $k$ 个数存下来？** 因为每次要“减掉最老的那个数”，就必须知道它是多少。用一个长度为 $k$ 的**环形数组**：新数覆盖最老的数，指针转圈走。内存 $O(k)$，每步 $O(1)$。
 
-**一个隐蔽的坑。** 教科书公式"方差 = 平方的平均 − 平均的平方"在数很大、波动很小时会出错。比如价格在 10000.00 上下跳几分钱：平方的平均约 $10^8$，平均的平方也约 $10^8$，两个几乎相等的大数相减，把有效数字减光了，甚至算出负的方差。用"离差"的写法（上面的 $M_2$）就没有这个问题。
+**一个隐蔽的坑。** 教科书公式“方差 = 平方的平均 − 平均的平方”在数很大、波动很小时会出错。比如价格在 10000.00 上下跳几分钱：平方的平均约 $10^8$，平均的平方也约 $10^8$，两个几乎相等的大数相减，把有效数字减光了，甚至算出负的方差。用“离差”的写法（上面的 $M_2$）就没有这个问题。
 
-**内存放不下 $k$ 个数怎么办？** 就不能精确地"让最老的数出去"，只能近似：
+**内存放不下 $k$ 个数怎么办？** 就不能精确地“让最老的数出去”，只能近似：
 
 - **指数加权**：只记一个平均和一个方差，老数据不是突然离开，而是权重一天天变小。只要两个数。
 - **分块摘要**：每 $b$ 个数压成一个摘要（个数、均值、$M_2$），摘要可以精确合并；窗口按整块滑动，边缘粗一点。
 - **指数直方图**：新数据用小块，老数据用大块（1、2、4、8……），只有最老的那一块跨在窗口边上需要估计，误差有保证。
 
-**记住这一句：** 环形数组记住谁最老，均值和 $M_2$ 一进一出 $O(1)$ 更新；别用"平方的平均 − 平均的平方"。
+**记住这一句：** 环形数组记住谁最老，均值和 $M_2$ 一进一出 $O(1)$ 更新；别用“平方的平均 − 平均的平方”。
 :::
 
 ```{python}
@@ -109,9 +109,9 @@ $$M_2'-M_2=(x_\text{new}^2-x_\text{old}^2)-\frac{S'^2-S^2}{k}=\Delta(x_\text{new
 
 ### 2.4 环形缓冲区
 
-要知道"最老的数"是谁，就得存最近 $k$ 个数。用一个长度 $k$ 的数组 `buf` 和一个指针 `head`：`head` 指着下一个要写的位置；窗口满了以后，它指的正好是最老的那个数。写入新数后 `head = (head + 1) % k`，走到末尾就绕回 0。不用移动任何数据，每步 $O(1)$。
+要知道“最老的数”是谁，就得存最近 $k$ 个数。用一个长度 $k$ 的数组 `buf` 和一个指针 `head`：`head` 指着下一个要写的位置；窗口满了以后，它指的正好是最老的那个数。写入新数后 `head = (head + 1) % k`，走到末尾就绕回 0。不用移动任何数据，每步 $O(1)$。
 
-### 2.5 为什么不能用"平方的平均 − 平均的平方"
+### 2.5 为什么不能用“平方的平均 − 平均的平方”
 
 $s^2=\frac{Q-S^2/n}{n-1}$ 在代数上完全正确，但 $Q$ 和 $S^2/n$ 都是很大的数，差却很小时，浮点数（约 16 位有效数字）相减会把有效数字全部丢光：
 
@@ -196,7 +196,7 @@ nb.show_code("code/sliding_var.cpp")
 |---|---|
 | `struct Summary { double n = 0, mean = 0, M2 = 0; };` | 一组数的摘要。`= 0` 是默认值，`Summary{}` 就是空的摘要 |
 | `Summary merge(const Summary& a, const Summary& b)` | `const &`：按引用传入、不复制，也保证函数不会改它们 |
-| `double sample_var(double n, double M2) { return n >= 2 ? M2 / (n - 1) : NAN; }` | `NAN` 来自 `<cmath>`，表示"不是一个数" |
+| `double sample_var(double n, double M2) { return n >= 2 ? M2 / (n - 1) : NAN; }` | `NAN` 来自 `<cmath>`，表示“不是一个数” |
 | `class SlidingVariance { vector<double> buf; size_t head = 0, n = 0; ... }` | `class` 里默认是 `private`，外面不能直接改内部状态；`public:` 以下是接口 |
 | `explicit SlidingVariance(size_t k) : buf(k) {}` | 构造函数，`: buf(k)` 在进入函数体之前把 `buf` 初始化成 $k$ 个 0。`explicit` 禁止 `SlidingVariance s = 100;` 这种隐式转换 |
 | `mean += d / n;` | `n` 是 `size_t`（无符号整数），`d / n` 里 `n` 会先转成 `double`，结果正确 |
@@ -210,7 +210,7 @@ nb.show_code("code/sliding_var.cpp")
 
 ### 6.1 指数加权（O(1) 内存）
 
-不再要求"最近 $k$ 个数权重都一样、再老的权重为 0"，改成**越老的数权重越小**：年龄为 $a$ 的数权重 $\alpha(1-\alpha)^a$。更新只要两个数：
+不再要求“最近 $k$ 个数权重都一样、再老的权重为 0”，改成**越老的数权重越小**：年龄为 $a$ 的数权重 $\alpha(1-\alpha)^a$。更新只要两个数：
 
 $$d=x-m,\qquad m'=m+\alpha d,\qquad v'=(1-\alpha)\,(v+\alpha d^2).$$
 
@@ -227,7 +227,7 @@ ax.set_xlabel("数据的年龄（多少步以前）"); ax.set_ylabel("权重"); 
 plt.show()
 ```
 
-**代价**：它回答的不是"最近 $k$ 个数的方差"，而是一个平滑版本；波动率突然变化时，它反应得更平滑，没有窗口那种"$k$ 步后突然忘掉"的跳变（第 6.4 节）。在量化里它其实常常比硬窗口更受欢迎（比如 RiskMetrics 的日度 $\lambda=1-\alpha=0.94$）。
+**代价**：它回答的不是“最近 $k$ 个数的方差”，而是一个平滑版本；波动率突然变化时，它反应得更平滑，没有窗口那种“$k$ 步后突然忘掉”的跳变（第 6.4 节）。在量化里它其实常常比硬窗口更受欢迎（比如 RiskMetrics 的日度 $\lambda=1-\alpha=0.94$）。
 
 ### 6.2 分块摘要（O(k/b) 内存）
 
@@ -267,7 +267,7 @@ for t in range(24):
 nb.table(["时间 t", "窗口", "桶：大小［覆盖的时间］，从老到新", "桶数"], rows, ["r", "l", "l", "r"])
 ```
 
-**误差和内存（$c\ge2$）。** 合并规则保证每种大小最多 $c$ 个桶；稳定以后，除了最大的那种大小，每种大小有 $c-1$ 或 $c$ 个。设最大的桶大小是 $2^J$，比它新的桶全部在窗口内，至少有 $(c-1)(1+2+\dots+2^{J-1})=(c-1)(2^J-1)$ 个数，不超过 $k$。所以跨边界的桶最多约占窗口的 $\frac1{c-1}$，误差只来自它；桶数最多 $c\,(J+1)=O(c\log(k/c))$。这里的近似只保证"位置的误差"小，**不保证方差的相对误差**：如果跨边界那个桶在窗口外的部分方差特别大（比如一段剧烈波动刚好要离开窗口），按比例缩小会高估。Babcock、Datar、Motwani、O'Callaghan（2003）改了合并规则（按方差而不是按个数决定何时合并），可以保证相对误差 $\varepsilon$，内存 $O(\frac1{\varepsilon^2}\log N)$。
+**误差和内存（$c\ge2$）。** 合并规则保证每种大小最多 $c$ 个桶；稳定以后，除了最大的那种大小，每种大小有 $c-1$ 或 $c$ 个。设最大的桶大小是 $2^J$，比它新的桶全部在窗口内，至少有 $(c-1)(1+2+\dots+2^{J-1})=(c-1)(2^J-1)$ 个数，不超过 $k$。所以跨边界的桶最多约占窗口的 $\frac1{c-1}$，误差只来自它；桶数最多 $c\,(J+1)=O(c\log(k/c))$。这里的近似只保证“位置的误差”小，**不保证方差的相对误差**：如果跨边界那个桶在窗口外的部分方差特别大（比如一段剧烈波动刚好要离开窗口），按比例缩小会高估。Babcock、Datar、Motwani、O'Callaghan（2003）改了合并规则（按方差而不是按个数决定何时合并），可以保证相对误差 $\varepsilon$，内存 $O(\frac1{\varepsilon^2}\log N)$。
 
 ### 6.4 在模拟数据上比较
 
@@ -314,7 +314,7 @@ nb.table(["方法", "存几个数", "标准差相对误差：中位数", "95% �
 
 **读法**：两种硬窗口近似的误差集中在同一种时刻：一段高波动的数据正要离开窗口（第 10,000 步之前，波动率为 3 的那段数据离开）。这时谁对窗口边缘处理得粗，谁就错得多：分块少算了最老的最多 99 个数；指数直方图把跨边界的桶按比例缩小，而那个桶里混着高波动的旧数据，于是高估。其余时间两者的误差都很小（中位数都在 0.3% 以内）。指数加权不是同一个量：它在跳变后平滑过渡，误差大是因为反应方式不同，不是算错了。
 
-**选哪个**：内存够就用精确的（$k$ 个 double，$k=10^6$ 也才 8 MB）。真正内存紧张时（比如在 FPGA 上，或者同时给上百万个品种维护），如果只要"一个平滑的波动率"，用指数加权。必须是按个数的硬窗口、数据平稳到来时，**分块就够了**：块大小取 $b=\varepsilon k$，窗口边缘的误差约 $\varepsilon$，内存约 $3/\varepsilon$ 个数，和 $k$ 无关；这里的简化版指数直方图在这种情况下并不比分块省（上表它存的数反而更多）。指数直方图的价值在别处：Babcock 等人的版本按方差决定何时合并，保证**方差本身**的相对误差（一段剧烈波动正要离开窗口时，分块和简化版都没有这个保证）；同样的结构也适用于按时间的窗口和计数类的统计量。还有两种简单办法：缓冲区存 `float` 而不是 `double`（内存减半，精度约 7 位有效数字，对方差通常够用）；或者每隔 $m$ 个数只存一个（方差估计仍然无偏，但噪声变大）。
+**选哪个**：内存够就用精确的（$k$ 个 double，$k=10^6$ 也才 8 MB）。真正内存紧张时（比如在 FPGA 上，或者同时给上百万个品种维护），如果只要“一个平滑的波动率”，用指数加权。必须是按个数的硬窗口、数据平稳到来时，**分块就够了**：块大小取 $b=\varepsilon k$，窗口边缘的误差约 $\varepsilon$，内存约 $3/\varepsilon$ 个数，和 $k$ 无关；这里的简化版指数直方图在这种情况下并不比分块省（上表它存的数反而更多）。指数直方图的价值在别处：Babcock 等人的版本按方差决定何时合并，保证**方差本身**的相对误差（一段剧烈波动正要离开窗口时，分块和简化版都没有这个保证）；同样的结构也适用于按时间的窗口和计数类的统计量。还有两种简单办法：缓冲区存 `float` 而不是 `double`（内存减半，精度约 7 位有效数字，对方差通常够用）；或者每隔 $m$ 个数只存一个（方差估计仍然无偏，但噪声变大）。
 
 ## 7 近似算法的代码（逐行）
 
@@ -330,7 +330,7 @@ print("```{.python filename=\"sliding_var.py（近似部分）\"}\n" + "\n".join
 | `self.alpha = alpha if alpha is not None else 2.0 / (k + 1)` | 可以直接给 $\alpha$，也可以给窗口长度 $k$（6.1 节） |
 | `if self.mean is None: self.mean, self.var = x, 0.0` | 第一个数：均值就是它，方差先记 0（只有一个数，没有方差） |
 | `self.mean += a * d` / `self.var = (1 - a) * (self.var + a * d * d)` | 6.1 节的递推；注意 `d` 是用**旧**均值算的 |
-| `self.cur = merge(self.cur, (1, x, 0.0))` | 分块：把新数当成"1 个数、均值 x、M2 = 0"的摘要，并进当前块（就是 Welford） |
+| `self.cur = merge(self.cur, (1, x, 0.0))` | 分块：把新数当成“1 个数、均值 x、M2 = 0”的摘要，并进当前块（就是 Welford） |
 | `if self.cur[0] == self.b: self.blocks.append(self.cur); ...` | 当前块满了，存进队列；超过 $k/b$ 块就从左边丢掉最老的 |
 | `if self.cur[0] > 0 and len(blocks) == self.m: blocks = blocks[1:]` | 当前块里已经有数时，再加上 $k/b$ 个完整块就超过 $k$ 了，丢掉最老的一整块 |
 | `self.buckets.append([1, x, 0.0, self.t])` | 指数直方图：新数是一个大小 1 的桶，记下它的时间 |
@@ -352,26 +352,34 @@ C++ 版（第 5 节的同一个文件）里，`deque<Bucket>` 对应 Python 的 
 
 **指数加权的递推等于加权方差**：权重 $w_0=(1-\alpha)^t$（第一个数）、$w_i=\alpha(1-\alpha)^{t-i}$（$i\ge1$），总和为 1。对 $t$ 归纳：新数进来后，旧数据的权重整体乘 $(1-\alpha)$、新数权重 $\alpha$；加权均值 $m'=(1-\alpha)m+\alpha x=m+\alpha d$。加权方差按合并公式的同样拆法：$(1-\alpha)[v+(m-m')^2]+\alpha(x-m')^2=(1-\alpha)[v+\alpha^2d^2]+\alpha(1-\alpha)^2d^2=(1-\alpha)(v+\alpha d^2)$。测试里和直接按权重计算的结果逐步比较，一致。
 
-**分块**：查询时合并的是若干个完整块和当前块，覆盖的数恰好是"最近 $L$ 个"，$k-b+1\le L\le k$；由合并公式，结果是这 $L$ 个数的精确样本方差。测试里逐步核对。
+**分块**：查询时合并的是若干个完整块和当前块，覆盖的数恰好是“最近 $L$ 个”，$k-b+1\le L\le k$；由合并公式，结果是这 $L$ 个数的精确样本方差。测试里逐步核对。
 
 **指数直方图**：覆盖的个数精确等于窗口大小（时间戳精确，跨边界桶按窗口内个数计）；每种大小最多 $c$ 个桶、大小都是 2 的幂、从老到新不增（合并只发生在同一大小的最老两个之间）；测试逐步检查这三条结构性质，并检查误差随 $c$ 增大而减小。误差上界的论证见 6.3 节。
 
 ## 9 追问
 
-- **窗口按时间而不是按个数（比如最近 5 分钟）？** 缓冲区里连同时间戳一起存，用双端队列：新数从右边进，左边超过 5 分钟的全部弹出（每弹出一个就做一次"减去一个数"的反向 Welford：$m'=m-\frac{x-m}{n-1}$，$M_2'=M_2-(x-m)(x-m')$）。指数直方图天然支持按时间的窗口。
+- **窗口按时间而不是按个数（比如最近 5 分钟）？** 缓冲区里连同时间戳一起存，用双端队列：新数从右边进，左边超过 5 分钟的全部弹出（每弹出一个就做一次“减去一个数”的反向 Welford：$m'=m-\frac{x-m}{n-1}$，$M_2'=M_2-(x-m)(x-m')$）。指数直方图天然支持按时间的窗口。
 - **同时要均值、方差、偏度、峰度？** 高阶矩也有类似的增量公式和合并公式（Pébay 2008）。
 - **多台机器各算一部分？** 每台机器给出 (个数, 均值, M2)，用 6.2 节的合并公式合成，结果精确；这也是 pandas/Spark 里分布式方差的做法。
 - **需要标准差？** 对方差开根号。注意 M2 可能因舍入成为极小的负数，开根号前截成 0。
 - **怕异常值？** 方差对异常值很敏感，可以改用中位数绝对偏差（MAD）；但滑动中位数要两个堆或有序多重集合，每步 $O(\log k)$。
 - **pandas 怎么做的？** `Series.rolling(k).var()` 用的是逐个加入、逐个移除的在线更新（Welford 式）；`Series.ewm(alpha=a, adjust=False).var(bias=True)` 和 6.1 节的递推逐项相同（实测差 $10^{-14}$ 量级），默认参数下它还多做两处修正。
 
-## 10 面试时一分钟
+## 10 在高频交易和量化研究里的应用
+
+- **滚动波动率**：每个品种最近 $k$ 笔（或 $k$ 秒）收益的方差，用来设止损、仓位上限、做市的报价宽度；行情一来就要 $O(1)$ 更新，正是本页的环形数组 + 均值和离差平方和。
+- **信号的 z 分数**：信号常常要标准化成 (当前值 − 滚动均值) / 滚动标准差，每个 tick 都要更新；用“平方的均值 − 均值的平方”在价格很大、波动很小时会算出负方差，这是线上真实出现过的问题。
+- **指数加权**：不想存 $k$ 个数时，用指数加权的均值和方差（EWMA），一个衰减系数代替窗口长度，内存 $O(1)$，RiskMetrics 就是这样算波动率的。
+- **异常检测**：成交量、价差、延迟偏离滚动均值几个标准差时报警（例如行情源卡住、交易所异常）。
+- **多品种**：几千个品种各维护一份滚动统计，内存和每次更新的常数都要小——这就是为什么要讲内存不够时的近似方法。
+
+## 11 面试时一分钟
 
 ::: {.oneliner}
-精确做法：用长度 $k$ 的环形缓冲区存最近 $k$ 个数，维护均值和离差平方和 M2。没满时用 Welford：$d=x-m$，$m\mathrel{+}=d/n$，$M_2\mathrel{+}=d(x-m')$；满了以后新数换掉最老的数：$m'=m+(x_\text{new}-x_\text{old})/k$，$M_2'=M_2+(x_\text{new}-x_\text{old})(x_\text{new}-m'+x_\text{old}-m)$，每步 $O(1)$，内存 $O(k)$。不要用"平方的平均减平均的平方"，数大方差小时会灾难性抵消；我还会减去一个参考值、每 $k$ 步从头重算一次清掉舍入误差。内存不够时：要平滑的波动率就用指数加权，$\alpha=2/(k+1)$ 让平均年龄和窗口一样，两个数的内存；要硬窗口就每 $b$ 个数存一个 (个数, 均值, M2) 摘要，用 Chan 的合并公式精确合并，块大小取 $\varepsilon k$ 时边缘误差约 $\varepsilon$、内存约 $3/\varepsilon$，和 $k$ 无关；如果要求方差本身的相对误差有保证，用 Babcock 等人的指数直方图：新数据小桶、老数据大桶，按方差决定何时合并，内存 $O(\frac1{\varepsilon^2}\log N)$。
+精确做法：用长度 $k$ 的环形缓冲区存最近 $k$ 个数，维护均值和离差平方和 M2。没满时用 Welford：$d=x-m$，$m\mathrel{+}=d/n$，$M_2\mathrel{+}=d(x-m')$；满了以后新数换掉最老的数：$m'=m+(x_\text{new}-x_\text{old})/k$，$M_2'=M_2+(x_\text{new}-x_\text{old})(x_\text{new}-m'+x_\text{old}-m)$，每步 $O(1)$，内存 $O(k)$。不要用“平方的平均减平均的平方”，数大方差小时会灾难性抵消；我还会减去一个参考值、每 $k$ 步从头重算一次清掉舍入误差。内存不够时：要平滑的波动率就用指数加权，$\alpha=2/(k+1)$ 让平均年龄和窗口一样，两个数的内存；要硬窗口就每 $b$ 个数存一个 (个数, 均值, M2) 摘要，用 Chan 的合并公式精确合并，块大小取 $\varepsilon k$ 时边缘误差约 $\varepsilon$、内存约 $3/\varepsilon$，和 $k$ 无关；如果要求方差本身的相对误差有保证，用 Babcock 等人的指数直方图：新数据小桶、老数据大桶，按方差决定何时合并，内存 $O(\frac1{\varepsilon^2}\log N)$。
 :::
 
-**English version:** "Exact: keep the last $k$ values in a ring buffer and maintain the mean and M2, the sum of squared deviations. Until the window fills, use Welford's update; after that the new value replaces the oldest: $m'=m+(x_\text{new}-x_\text{old})/k$ and $M_2'=M_2+(x_\text{new}-x_\text{old})(x_\text{new}-m'+x_\text{old}-m)$, O(1) per step and O(k) memory. Avoid the sum-of-squares formula, which cancels catastrophically when the mean is large relative to the spread; I also subtract a reference value and recompute from the buffer once every $k$ steps to clear rounding drift. With limited memory: if a smooth volatility is fine, an exponentially weighted variance with $\alpha=2/(k+1)$ matches the window's mean age in two numbers; for a hard window, keep one (count, mean, M2) summary per block of $b$ values and merge them exactly with Chan's formula; with $b=\varepsilon k$ the edge error is about $\varepsilon$ in roughly $3/\varepsilon$ numbers, independent of $k$. If I need a guaranteed relative error on the variance itself, Babcock et al.'s exponential histogram keeps small buckets for recent data and large ones for old data and merges based on variance, using $O(\varepsilon^{-2}\log N)$ memory."
+**English version:** “Exact: keep the last $k$ values in a ring buffer and maintain the mean and M2, the sum of squared deviations. Until the window fills, use Welford's update; after that the new value replaces the oldest: $m'=m+(x_\text{new}-x_\text{old})/k$ and $M_2'=M_2+(x_\text{new}-x_\text{old})(x_\text{new}-m'+x_\text{old}-m)$, O(1) per step and O(k) memory. Avoid the sum-of-squares formula, which cancels catastrophically when the mean is large relative to the spread; I also subtract a reference value and recompute from the buffer once every $k$ steps to clear rounding drift. With limited memory: if a smooth volatility is fine, an exponentially weighted variance with $\alpha=2/(k+1)$ matches the window's mean age in two numbers; for a hard window, keep one (count, mean, M2) summary per block of $b$ values and merge them exactly with Chan's formula; with $b=\varepsilon k$ the edge error is about $\varepsilon$ in roughly $3/\varepsilon$ numbers, independent of $k$. If I need a guaranteed relative error on the variance itself, Babcock et al.'s exponential histogram keeps small buckets for recent data and large ones for old data and merges based on variance, using $O(\varepsilon^{-2}\log N)$ memory.”
 
 ## 参考资料
 

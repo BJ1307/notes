@@ -58,9 +58,9 @@ def matrix_matrix_vector(A, B, X):
 ::: {.callout-tip}
 ## 一句话：矩阵连乘时，先乘让中间结果最小的那一对；右边是一个向量，就从右往左乘，永远不产生 $n\times n$ 的大矩阵
 
-**先想一个生活里的场景。** 你有 100 美元，要先按一张汇率表换成欧元，再按另一张表换成日元。你会怎么做？当然是拿着这 100 美元一步一步换：先换成欧元，再换成日元。你不会先把"美元 → 欧元"和"欧元 → 日元"两张完整的汇率表乘在一起，做出一张"美元 → 日元"的新表，再查表——那张新表要算很多你根本用不上的格子。
+**先想一个生活里的场景。** 你有 100 美元，要先按一张汇率表换成欧元，再按另一张表换成日元。你会怎么做？当然是拿着这 100 美元一步一步换：先换成欧元，再换成日元。你不会先把“美元 → 欧元”和“欧元 → 日元”两张完整的汇率表乘在一起，做出一张“美元 → 日元”的新表，再查表——那张新表要算很多你根本用不上的格子。
 
-`A @ B @ X` 就是这个情况：$X$ 是一个向量（"100 美元"），$A$、$B$ 是两张大表。Python 的 `@` 从左往右算，先算 $AB$（把两张大表乘在一起），再乘 $X$，做了很多无用功。
+`A @ B @ X` 就是这个情况：$X$ 是一个向量（“100 美元”），$A$、$B$ 是两张大表。Python 的 `@` 从左往右算，先算 $AB$（把两张大表乘在一起），再乘 $X$，做了很多无用功。
 
 **用 2×2 的例子手算一遍。** $A = \begin{pmatrix}1&2\\3&4\end{pmatrix}$，$B = \begin{pmatrix}5&6\\7&8\end{pmatrix}$，$X = \begin{pmatrix}1\\1\end{pmatrix}$。
 
@@ -259,7 +259,7 @@ for n in [10, 100, 1000, 3000]:
 nb.table(["n", "结果的最大绝对值", "两种顺序的最大差", "相对差", "逐位相同？"], rows)
 ```
 
-相对差在 $10^{-15}$ 量级，也就是 `float64` 的精度（约 $2.2\times10^{-16}$）乘上一个随 $n$ 缓慢增长的因子。面试时要说清楚："保持结果"指数学上相同；如果下游要求**逐位**复现（比如和一个参考结果做精确比较），换顺序会改变最后几位，要用容差比较（`np.allclose`）。
+相对差在 $10^{-15}$ 量级，也就是 `float64` 的精度（约 $2.2\times10^{-16}$）乘上一个随 $n$ 缓慢增长的因子。面试时要说清楚：“保持结果”指数学上相同；如果下游要求**逐位**复现（比如和一个参考结果做精确比较），换顺序会改变最后几位，要用容差比较（`np.allclose`）。
 
 ## 7 推广
 
@@ -374,13 +374,20 @@ std::vector<double> amv(const std::vector<double>& A, const std::vector<double>&
 - **用 Strassen 算法加速 $AB$？**那是 $O(n^{2.81})$，仍远慢于 $O(n^2)$。换顺序是量级上的改进。
 - **数值稳定性会变差吗？**对一般的稠密矩阵，两种顺序的误差都在舍入误差量级（第 6 节）。如果 $A$、$B$ 本身病态，两种顺序都可能误差大，要单独分析。
 
-## 13 面试时一分钟
+## 13 在高频交易和量化研究里的应用
+
+- **组合风险的计算顺序**：因子模型下协方差 $\Sigma = BFB^\top + D$（$B$ 是 $n\times k$ 的因子暴露）。算组合方差 $w^\top\Sigma w$ 时先算 $B^\top w$（$k$ 维），再算 $(B^\top w)^\top F (B^\top w) + \sum_i D_{ii}w_i^2$，是 $O(nk + k^2)$；先把 $\Sigma$ 拼成 $n\times n$ 再乘是 $O(n^2 k)$。几千只股票时差几百倍。
+- **风险的边际贡献**：$\Sigma w = B(F(B^\top w)) + Dw$，同样从右往左乘，避免形成 $n\times n$ 的矩阵。
+- **批量信号计算**：信号 = 权重矩阵 × 特征矩阵 × 某个向量，先乘向量能省掉中间的大矩阵。
+- **内存就是速度**：在线系统里，避免创建 $n\times n$ 的临时矩阵不只是省时间，还避免了内存分配带来的延迟尖峰。
+
+## 14 面试时一分钟
 
 ::: {.oneliner}
 Python 的 @ 是左结合的，所以 A @ B @ X 先算 A 乘 B，是 n×n 乘 n×n，要 $n^3$ 次乘法，还要存一个 $n^2$ 的临时矩阵，然后再乘向量，又是 $n^2$ 次。时间 $O(n^3)$，额外空间 $O(n^2)$。矩阵乘法满足结合律，$(AB)X = A(BX)$，所以改成先算 B @ X，得到一个 n×1 的向量，再用 A 乘它，两次矩阵乘向量一共 $2n^2$ 次乘法，时间 $O(n^2)$，额外空间只有 $BX$ 这 $n$ 个数，$O(n)$，输出还是 n×1。这已经是最优量级，因为至少要把 A 和 B 读一遍。浮点数下两种顺序的结果只差舍入误差，相对 $10^{-15}$ 左右。如果同一对 A、B 要乘超过 $n$ 个向量，预先算一次 AB 反而更省；一般的矩阵连乘可以用动态规划选顺序，numpy 的 multi_dot 就是这么做的。
 :::
 
-**English version:** "Python's @ is left-associative, so A @ B @ X first computes A times B. That's an n-by-n times n-by-n product, n³ multiplications plus an n² temporary, and then a matrix–vector product with n² more, so O(n³) time and O(n²) auxiliary space. Matrix multiplication is associative, (AB)X = A(BX), so I'd compute B @ X first, which gives an n-by-1 vector, and then multiply it by A. Two matrix–vector products cost 2n² multiplications, so O(n²) time, and the only temporary is BX, so O(n) auxiliary space. The output is still n-by-1. That's optimal in order, since we have to read every entry of A and B anyway. In floating point the two orders differ only by rounding, around 1e-15 relative. If the same A and B are reused for more than n vectors, precomputing AB once is actually cheaper. For a general chain of matrices, dynamic programming picks the order — that's what numpy's multi_dot does."
+**English version:** “Python's @ is left-associative, so A @ B @ X first computes A times B. That's an n-by-n times n-by-n product, n³ multiplications plus an n² temporary, and then a matrix–vector product with n² more, so O(n³) time and O(n²) auxiliary space. Matrix multiplication is associative, (AB)X = A(BX), so I'd compute B @ X first, which gives an n-by-1 vector, and then multiply it by A. Two matrix–vector products cost 2n² multiplications, so O(n²) time, and the only temporary is BX, so O(n) auxiliary space. The output is still n-by-1. That's optimal in order, since we have to read every entry of A and B anyway. In floating point the two orders differ only by rounding, around 1e-15 relative. If the same A and B are reused for more than n vectors, precomputing AB once is actually cheaper. For a general chain of matrices, dynamic programming picks the order — that's what numpy's multi_dot does.”
 
 ## 参考资料
 

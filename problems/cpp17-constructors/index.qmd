@@ -1,0 +1,323 @@
+---
+title: "C++17 有什么新特性；这一行调用的是哪个构造函数"
+subtitle: 'C++17：结构化绑定、if 初始化、if constexpr、折叠表达式、类模板参数推导、inline 变量、保证的复制省略；库里有 optional、variant、string_view、from_chars、try_emplace、并行算法、pmr。哪个构造函数：没参数 → 默认；同类型左值 → 拷贝；右值（std::move）→ 移动，但 const 对象退化成拷贝；同类型纯右值 → C++17 保证省略，什么都不调用；已存在的对象 → 赋值运算符；大括号优先 initializer_list；移动构造不是 noexcept 时 vector 扩容只能拷贝。'
+categories: [Headlands, 第一轮]
+---
+
+```{python}
+#| include: false
+import sys, subprocess
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+from matplotlib.patches import FancyBboxPatch
+import plotstyle as ps
+import nb
+import cpprun
+import ctorlog as L
+
+EXE_CTORS = cpprun.compile_cpp("code/ctors.cpp")
+EXE_17 = cpprun.compile_cpp("code/cpp17.cpp")
+LOG = cpprun.run(EXE_CTORS, "")
+SCENES = L.parse_log(LOG)
+```
+
+## 0 题目
+
+> While writing code they ask general C++ questions, e.g. what features does C++17 have, which constructor is being called here, etc.
+
+中文：写代码的中途会问一些一般性的 C++ 问题，比如 C++17 有什么特性、你这里调用的是哪个构造函数之类的。（同一轮的代码题见[第 80 题](../asof-join/index.qmd)。）
+
+这一问不在之前那段 GPT 对话里（那段对话只有 on-site 的 1–6 题），放在 Headlands · 第一轮。
+
+**答案一：C++17 的主要新特性**
+
+| 类别 | 特性 | 一句话 |
+|:---|:---|:---|
+| 语言 | 结构化绑定 `auto [k, v] = pair;` | 把 pair / tuple / 结构体直接拆成几个名字 |
+| 语言 | `if (init; cond)`、`switch (init; x)` | 变量的作用域只到 if 结束 |
+| 语言 | `if constexpr` | 编译期分支，没选中的分支不实例化 |
+| 语言 | 折叠表达式 `(xs + ...)` | 对参数包做二元运算 |
+| 语言 | 类模板参数推导（CTAD）`std::pair p{1, 2.5};` | 不用写模板参数 |
+| 语言 | 保证的复制省略 | 用纯右值初始化同类型对象时，不调用拷贝/移动，连这两个函数都可以不存在 |
+| 语言 | `inline` 变量、嵌套命名空间 `a::b::c`、`[[nodiscard]]`、`[[maybe_unused]]`、`[[fallthrough]]`、`constexpr` lambda | 小而常用 |
+| 库 | `std::optional`、`std::variant` + `std::visit`、`std::any` | 可能没有的值；类型安全的联合体 |
+| 库 | `std::string_view` | 不拷贝的只读字符串视图（指针 + 长度） |
+| 库 | `std::from_chars` / `std::to_chars` | 不分配内存、不受 locale 影响的数字解析，最快 |
+| 库 | `try_emplace`、`insert_or_assign`、`extract` / `merge` | map 的高效插入和节点搬移 |
+| 库 | 并行算法 `std::sort(std::execution::par, …)`、`std::reduce` | 一行变并行 |
+| 库 | `std::pmr` 内存资源、`std::shared_mutex`、`std::scoped_lock`、`std::filesystem`、`std::clamp`、`std::gcd` | 分配器、锁、文件、数学小工具 |
+
+**答案二：哪个构造函数**（第 1 节的图是判断流程）
+
+- 创建新对象：没有参数 → **默认构造**；用同类型的**左值**（有名字的对象）→ **拷贝构造**；用**右值**（`std::move(a)`、将亡值）→ **移动构造**，但 `const` 对象的 `std::move` 匹配不了 `T&&`，退化成拷贝；用同类型的**纯右值**（`T{}`、按值返回的临时对象）→ C++17 **保证省略**，只有一次构造；用别的类型 → **转换构造**（`explicit` 时 `T x = 7;` 不能编译，要写 `T x{7};`）。
+- 给已存在的对象 `b = …`：**拷贝赋值**或**移动赋值**，不是构造。
+- 大括号 `{}`：如果有 `std::initializer_list` 构造函数，**优先用它**——`std::vector<int>(3, 1)` 是三个 1，`std::vector<int>{3, 1}` 是两个元素。
+- 返回局部变量：NRVO 通常省掉；省不掉时自动用移动。`return std::move(local);` 反而禁止了省略，多一次移动。
+- `push_back(T{})` = 构造临时 + 移动 + 析构临时；`emplace_back(args…)` = 原地构造一次。
+- vector 扩容时，元素的移动构造是 `noexcept` 才会移动，否则为了异常安全只能**拷贝**。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：看“新对象从哪儿来”——从无到有是默认，从有名字的东西复印是拷贝，从要扔掉的东西搬家是移动，本来就是给它的就什么都不做
+
+**先想一个生活里的场景。** 你要一份文件。
+
+- 自己新写一份——**默认构造**。
+- 同事桌上有一份（他还要用），你复印一份——**拷贝**：原件不动，多了一份。
+- 同事说“这份我不要了，你拿走”——**移动**：直接把那份拿过来，不用复印，同事那份变成空的。`std::move` 就是同事说“我不要了”这句话，它本身什么都不做，只是允许你拿走。
+- 但如果那份文件是**锁在玻璃柜里的（const）**，同事说“不要了”你也拿不走，只能复印——`const` 对象的 `std::move` 退化成拷贝。
+- 打印机直接打到你桌上——**复制省略**：文件从一开始就在你那里生成，既没有复印也没有搬家。
+- 你桌上已经有一份旧的，用新内容覆盖——**赋值**，不是构造。
+
+**用一段代码“手算”一遍。**
+
+```cpp
+Tracer a;                    // 默认构造 #1
+Tracer b = a;                // a 是左值 → 拷贝构造 #2
+Tracer e = std::move(a);     // 右值 → 移动构造 #3（a 还活着，但内容可能被拿走了）
+b = Tracer{};                // b 已存在：构造临时 #4 → 移动赋值给 b → 析构 #4
+Tracer p = make();           // make() 返回 Tracer{}：纯右值，C++17 保证只有一次默认构造
+```
+
+**为什么 C++17 要“保证”省略？** C++11/14 里 `T x = T{};` 理论上是“构造临时 + 移动”，编译器**可以**省掉但不保证，所以要求类必须有可用的移动/拷贝构造。C++17 改了规则：纯右值不再是“临时对象”，而是“初始化某个对象的配方”，直接在目标位置执行，于是不可移动的类型（比如 `std::mutex`、`std::atomic`）也能被函数按值返回。
+
+**这和题目有什么关系？** 面试官指着一行问“这里调用了什么”，就是在问：这是新对象还是已有对象？源头是左值、右值还是纯右值？有没有 const？有没有 explicit、initializer_list？
+
+**要小心的地方。** `std::move` 不移动任何东西，它只是一个类型转换；`Tracer t();` 不是创建对象，而是声明了一个函数（“最令人烦恼的解析”）；返回局部变量不要写 `std::move`。
+
+**记住这一句：** 先问“新的还是已有的”，再问“源头是什么值类别”，最后看 const、explicit 和大括号。
+:::
+
+```{python}
+#| fig-cap: "判断“这一行调用了什么”的流程。先分是创建新对象还是给已有对象赋值；创建新对象时，看初始化它的东西是什么：没有、同类型纯右值、同类型左值、右值（std::move）、别的类型、大括号列表。"
+fig, ax = plt.subplots(figsize=(8.6, 4.6), layout="constrained")
+ax.set_xlim(0, 10); ax.set_ylim(0, 10); ax.axis("off")
+def box(x, y, w, h, text, color, fs=8.5):
+    ax.add_patch(FancyBboxPatch((x - w / 2, y - h / 2), w, h, boxstyle="round,pad=0.08,rounding_size=0.15", fc=color, ec=ps.EDGE, lw=1.2, alpha=0.95))
+    ax.text(x, y, text, ha="center", va="center", fontsize=fs, color=ps.TEXT)
+def arrow(x1, y1, x2, y2, label=None):
+    ax.annotate("", xy=(x2, y2), xytext=(x1, y1), arrowprops=dict(arrowstyle="->", color=ps.MUTED, lw=1.2))
+box(1.2, 5.0, 2.0, 1.2, "这一行在\n做什么？", ps.FILL)
+box(3.9, 8.6, 2.6, 1.0, "给已存在的对象赋值\nb = …", ps.FILL_SOFT)
+box(3.9, 4.2, 2.6, 1.0, "创建新对象\n（声明、传参、返回、放进容器）", ps.FILL_SOFT, fs=8)
+arrow(2.2, 5.4, 2.6, 8.4); arrow(2.2, 4.8, 2.6, 4.3)
+box(7.7, 9.3, 4.2, 0.75, "源头是左值 → 拷贝赋值 operator=(const T&)", ps.FILL, fs=8)
+box(7.7, 8.2, 4.2, 0.75, "源头是右值 → 移动赋值 operator=(T&&)", ps.FILL, fs=8)
+arrow(5.2, 8.7, 5.6, 9.25); arrow(5.2, 8.5, 5.6, 8.2)
+leaves = [
+    (7.0, "没有初始值：T x;  T x{};  → 默认构造"),
+    (6.0, "同类型纯右值：T x = T{};  T x = f(); → 保证省略，只构造一次"),
+    (5.0, "同类型左值：T x = a;  T x(a); → 拷贝构造"),
+    (4.0, "右值：T x = std::move(a); → 移动构造（a 是 const → 拷贝）"),
+    (3.0, "别的类型：T x{7}; → 转换构造（explicit 时不能写 T x = 7;）"),
+    (2.0, "大括号且有 initializer_list 构造 → 优先它：vector{3, 1} 是两个元素"),
+    (1.0, "返回局部变量：NRVO 省略，否则移动；return std::move(x) 反而多一次移动"),
+]
+for y, t in leaves:
+    box(7.7, y, 4.2, 0.75, t, ps.FILL, fs=7.3)
+    arrow(5.2, 4.2, 5.6, y)
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 值类别：左值、纯右值、将亡值
+
+- **左值**（lvalue）：有名字、能取地址的东西，例如变量 `a`。用它初始化新对象，只能拷贝（它之后还要用）。
+- **纯右值**（prvalue）：没有名字的“值”，例如 `Tracer{}`、`f()` 按值返回的结果、`1 + 2`。C++17 起它是“初始化的配方”。
+- **将亡值**（xvalue）：有身份但“马上不要了”的东西，例如 `std::move(a)` 的结果。纯右值和将亡值合称**右值**，可以绑定到 `T&&`，于是匹配移动构造。
+- `std::move(a)` 就是 `static_cast<T&&>(a)`，本身不移动任何东西。
+
+### 2.2 六个特殊成员函数
+
+默认构造 `T()`、拷贝构造 `T(const T&)`、移动构造 `T(T&&)`、拷贝赋值、移动赋值、析构。**零法则**：成员都是会自己管理资源的类型（`std::vector`、`std::string`、智能指针）时，一个都不写，编译器生成的就对。**五法则**：自己管理资源（裸指针、文件句柄）时，写了其中一个就要把五个都考虑清楚。声明了拷贝操作或析构，编译器就**不再自动生成移动操作**（移动会退化成拷贝）。
+
+### 2.3 初始化的写法
+
+| 写法 | 名字 | 特点 |
+|:---|:---|:---|
+| `T x;` | 默认初始化 | 内置类型的成员是垃圾值 |
+| `T x{};` | 值初始化 | 内置类型清零 |
+| `T x(a);` | 直接初始化 | 可以用 explicit 构造 |
+| `T x = a;` | 拷贝初始化 | 不能用 explicit 构造 |
+| `T x{a, b};` | 列表初始化 | 优先 initializer_list；禁止窄化（`int{2.5}` 报错） |
+| `T x();` | —— | 这是函数声明，不是对象 |
+
+### 2.4 复制省略：RVO、NRVO、C++17 的保证
+
+- **RVO**（返回纯右值）：`return T{};`，C++17 起**保证**省略。
+- **NRVO**（返回具名局部变量）：`T t; return t;`，编译器通常省略但**不保证**；省略不了时，返回语句里的局部变量会被当作右值，自动用移动。
+- `return std::move(t);` 把表达式变成了将亡值，不再是“返回局部变量”，NRVO 不适用，于是必然多一次移动（GCC 会给出 `-Wpessimizing-move` 警告）。
+
+### 2.5 `noexcept` 和 `std::vector`
+
+`vector` 扩容要把旧元素搬到新内存。为了“强异常保证”（扩容失败时原 vector 不变），它用 `std::move_if_noexcept`：移动构造标了 `noexcept` 才移动，否则拷贝（拷贝失败时旧元素还在）。所以**移动构造和移动赋值要标 `noexcept`**。
+
+## 3 一步一步：每一行到底发生了什么
+
+下面是 `ctors.cpp` 实际运行的结果（每个场景发生的调用，按出现顺序计数）：
+
+```{python}
+#| output: asis
+NOTES = [
+    ("Tracer a;", "Tracer a;", "没有初始值：默认构造"),
+    ("Tracer b = a;", "Tracer b = a;", "用左值做拷贝初始化"),
+    ("Tracer c(a);", "Tracer c(a);  Tracer d{a};", "直接初始化、列表初始化，源头都是左值"),
+    ("Tracer e = std::move(a);", "Tracer e = std::move(a);", "右值：移动构造"),
+    ("b = c;", "b = c;", "b 已存在：是赋值，不是构造"),
+    ("b = std::move(c);", "b = std::move(c);", "移动赋值"),
+    ("b = Tracer{};", "b = Tracer{};", "先构造临时对象，移动赋值，再析构临时对象"),
+    ("const Tracer k;", "const Tracer k; Tracer m = std::move(k);", "const 对象：移动退化成拷贝"),
+    ("Tracer x{7};", "Tracer x{7};", "explicit 的 int 构造；写 Tracer x = 7; 编译不过"),
+    ("Tracer p = make_prvalue();", "Tracer p = make_prvalue();", "返回纯右值：C++17 保证省略，只有一个对象"),
+    ("Tracer q = make_named();", "Tracer q = make_named();", "返回具名局部变量：NRVO 省略了"),
+    ("Tracer r = make_moved();", "Tracer r = make_moved();", "return std::move(局部变量)：禁止了 NRVO，多一次移动"),
+    ("auto s = Tracer{};", "auto s = Tracer{};", "C++17：没有临时对象，也没有移动"),
+    ("take_by_value(p);", "take_by_value(p);", "按值传参：拷贝进参数，函数结束时析构"),
+    ("take_by_value(std::move(p));", "take_by_value(std::move(p));", "移动进参数"),
+    ("take_by_value(Tracer{});", "take_by_value(Tracer{});", "纯右值直接初始化参数"),
+    ("take_by_ref(q);", "take_by_ref(q);", "按引用传：不创建对象"),
+    ("v.push_back(Tracer{});", "v.push_back(Tracer{});", "构造临时对象、移动进 vector、析构临时对象"),
+    ("v.emplace_back();", "v.emplace_back();", "原地构造"),
+    ("v.emplace_back(5);", "v.emplace_back(5);", "把 5 转发给 int 构造，原地构造"),
+    ("Tracer w;", "Tracer w;", "默认构造"),
+    ("v.push_back(w);", "v.push_back(w);", "左值：拷贝进 vector"),
+    ("v.push_back(Tracer{}) when full", "v.push_back(Tracer{});（已满）", "扩容：新元素 + 4 个旧元素各移动一次（移动是 noexcept）"),
+    ("vector growth when move ctor", "u.emplace_back();（已满，移动不是 noexcept）", "扩容：旧元素只能拷贝"),
+]
+rows = []
+for s, c in SCENES:
+    for prefix, code, note in NOTES:
+        if s.startswith(prefix):
+            rows.append([f"`{code}`", L.summarize(c), note])
+            break
+nb.table(["代码", "发生的调用", "说明"], rows)
+```
+
+几个值得看完整日志的场景：
+
+```{python}
+want = ["b = Tracer{};", "Tracer r = make_moved();", "v.push_back(Tracer{}) when full", "vector growth when move ctor is NOT noexcept", "std::vector<int> v1(3, 1);"]
+for s, c in SCENES:
+    if any(s.startswith(w) for w in want):
+        print("==", s)
+        for x in c:
+            print("  ", x)
+```
+
+扩容那一段：容量从 4 变成 8，libstdc++ 先在新内存里构造新元素（#25），再把旧的 4 个元素逐个**移动**过去、析构旧的。换成移动构造不是 `noexcept` 的类型，旧元素就被**拷贝**过去。
+
+## 4 规则的依据（标准里怎么说）
+
+- **左值选拷贝、右值选移动**：重载决议时，右值绑定到 `T&&` 比绑定到 `const T&` 更好（[over.ics.rank]），所以有移动构造时右值选它；左值不能绑定到 `T&&`，只能选拷贝。
+- **const 的 std::move 变拷贝**：`std::move(k)` 的类型是 `const T&&`，不能绑定到 `T&&`（会丢掉 const），只能绑定到 `const T&`，于是选中拷贝构造。
+- **保证的复制省略**：C++17 [dcl.init]：用同类型的纯右值初始化对象时，直接用这个纯右值的初始化器初始化目标对象，不产生临时对象。所以 `auto s = Tracer{};` 只有一次默认构造，`make_prvalue()` 也是。
+- **大括号优先 initializer_list**：[over.match.list]：列表初始化时，先只考虑 `initializer_list` 构造函数，匹配不上才考虑其他构造函数。所以 `vector<int>{3, 1}` 是 {3, 1} 两个元素，`string{3, 'a'}` 是字符 3 和 'a'。
+- **NRVO 的退路**：[class.copy.elision]：返回语句里的表达式是函数的局部变量时，先把它当作右值做重载决议（“隐式移动”），所以不需要手写 `std::move`。
+- **vector 扩容**：[vector.modifiers] 要求插入时满足强异常保证，实现上用 `std::move_if_noexcept`：移动构造可能抛异常且有拷贝构造时，选拷贝。
+
+```{python}
+#| output: asis
+nb.table(["Python 里对应的事情", "创建过的对象数 / 内容", "是不是同一个对象"], [[a, str(b), str(c)] for a, b, c in L.python_analog()])
+```
+
+Python 的对比：赋值 `b = a` 只是让名字 `b` 指向同一个对象，**从不拷贝**；要拷贝必须显式 `copy.copy`（浅拷贝，内部的列表仍共享）或 `copy.deepcopy`。C++ 默认是值语义（`T b = a;` 就是拷贝），所以才需要移动语义来避免不必要的拷贝。
+
+## 5 实测：C++17 的特性和解析速度
+
+```{python}
+print(cpprun.run(EXE_17, ""))
+```
+
+把 100 万个价格字符串解析成 `double`，三种方法（第一列是结果是否完全相同）：
+
+```{python}
+#| output: asis
+out = subprocess.run([EXE_17, "bench", "1000000"], capture_output=True, text=True).stdout.split()
+d = dict(zip(out[0::2], out[1::2]))
+nb.table(["结果一致", "std::stringstream（毫秒）", "std::stod（毫秒）", "std::from_chars（毫秒）"],
+         [["是" if d["sum_equal"] == "1" else "否", d["ms_stringstream"], d["ms_stod"], d["ms_from_chars"]]])
+```
+
+`from_chars` 不分配内存、不查 locale、不抛异常，比 `stringstream` 快一个数量级以上——解析行情文本（CSV、FIX 消息）时很有用。
+
+## 6 在高频交易和量化研究里的应用
+
+- **少拷贝**：订单、行情消息在系统里传来传去，按值传 + `std::move`、`emplace_back`、`reserve`、`string_view` 都是为了少一次分配和拷贝；在热路径上，一次多余的 `std::string` 拷贝就是几十纳秒。
+- **noexcept 的移动**：装订单的 `vector` 扩容时如果退化成拷贝，延迟会出现尖峰；所以移动操作要标 `noexcept`，热路径上更要提前 `reserve`。
+- **解析**：交易所的文本协议（FIX、CSV 回放）用 `from_chars` 加 `string_view` 解析，不分配内存（第 80 题的 as-of join、第 66 题的订单队列都会碰到）。
+- **消息类型**：行情处理器里“加单 / 撤单 / 成交”几种消息用 `std::variant` + `std::visit`，比虚函数少一次间接调用，编译器还能检查漏掉的类型。
+- **编译期配置**：`if constexpr` 和模板让“这个策略用不用某个功能”在编译期决定，运行时没有分支。
+- **内存**：`std::pmr` 的内存资源可以接上第 67 题的内存池；`std::hardware_destructive_interference_size` 给出缓存行大小，用来对齐，避免第 68 题里的伪共享。
+- **查询结果**：`std::optional` 表示“可能没有”，例如第 80 题的 as-of 查询；`[[nodiscard]]` 防止忽略下单接口返回的错误码。
+
+## 7 Python 代码（逐行注释）
+
+Python 部分负责解析 C++ 的日志，并演示 Python 自己的对象模型：
+
+```{python}
+#| output: asis
+nb.show_code("code/ctorlog.py")
+```
+
+## 8 C++ 代码（逐行注释）
+
+**哪个构造函数**：
+
+```{python}
+#| output: asis
+nb.show_code("code/ctors.cpp")
+```
+
+**C++17 特性和解析测速**：
+
+```{python}
+#| output: asis
+nb.show_code("code/cpp17.cpp")
+```
+
+## 9 考场上最简洁的写法
+
+面试官指着一行问的时候，按这个顺序说：
+
+1. “这是新对象还是已有对象？”——已有的就是赋值。
+2. “源头是什么？”——没有 → 默认；同类型纯右值 → 省略；左值 → 拷贝；`std::move` → 移动（const 则拷贝）；别的类型 → 转换（看 explicit）；大括号 → 先看 initializer_list。
+3. “有没有隐藏的临时对象？”——`push_back(T{})`、`b = T{}`、按值传参。
+
+被问“C++17 有什么”时，挑和手上代码有关的说，例如：
+
+```cpp
+if (auto it = book.find(id); it != book.end()) { auto& [px, qty] = it->second; /* … */ }  // if 初始化 + 结构化绑定
+std::optional<Row> query(int64_t t0);           // 可能没有
+double px; std::from_chars(s.data(), s.data() + s.size(), px);   // 快速解析
+```
+
+## 10 追问
+
+- **`std::move` 之后原对象还能用吗？**能，但状态是“有效但未指定”（标准库类型一般是空的）；只能给它赋新值或者析构。
+- **什么时候编译器不生成移动构造？**用户声明了拷贝构造、拷贝赋值、移动赋值或析构中的任何一个时。这时 `std::move` 会悄悄变成拷贝。
+- **`T x = 7;` 和 `T x(7);` 有什么区别？**前者是拷贝初始化，不能用 explicit 构造函数；后者是直接初始化，可以。
+- **`auto x = {1, 2};` 是什么类型？**`std::initializer_list<int>`；`auto x{1};` 在 C++17 是 `int`（规则在 C++17 改过）。
+- **按值传参还是 const 引用？**只读、不保存：`const T&`；要在函数里保存一份：按值传再 `std::move` 进成员（调用方传临时对象时零拷贝，传左值时拷贝一次）。
+- **`emplace_back` 一定比 `push_back` 快吗？**对已经构造好的对象，两者一样（都是拷贝或移动）；只有传构造参数时 `emplace_back` 省掉临时对象。另外 `emplace_back` 会调用 explicit 构造，可能意外地编译通过。
+- **C++20 呢？**概念（concepts）、范围（ranges）、协程、模块、`std::span`、三路比较 `<=>`、`consteval`、`std::format`。
+
+## 11 面试时一分钟
+
+::: {.oneliner}
+C++17 我常用的有：结构化绑定和 if 里带初始化，遍历 map 或者查找时很方便；if constexpr 做编译期分支；折叠表达式和类模板参数推导；inline 变量；还有保证的复制省略。库里有 optional 表示可能没有的结果，variant 加 visit 做类型安全的消息类型，string_view 做不拷贝的字符串视图，from_chars 做最快的数字解析，map 的 try_emplace 和 insert_or_assign，以及并行算法和 pmr 内存资源。至于调用的是哪个构造函数，我会先看是创建新对象还是给已有对象赋值，已有对象就是拷贝赋值或移动赋值；新对象就看源头：没有初始值是默认构造，同类型的左值是拷贝构造，std::move 或将亡值是移动构造，但如果原对象是 const，std::move 匹配不了右值引用，会退化成拷贝；同类型的纯右值，比如函数按值返回一个临时对象，C++17 保证省略，只构造一次；别的类型走转换构造，explicit 的话只能直接初始化；大括号初始化优先匹配 initializer_list，所以 vector 用大括号放 3 和 1 是两个元素。另外返回局部变量不要写 std::move，会阻止 NRVO；移动构造要标 noexcept，否则 vector 扩容时只能拷贝。这些在低延迟系统里都直接影响热路径上的分配和拷贝。
+:::
+
+**English version:** “From C++17 I regularly use structured bindings and if-with-initializer — handy for iterating or looking up maps; if constexpr for compile-time branching; fold expressions and class template argument deduction; inline variables; and guaranteed copy elision. In the library: optional for results that may not exist, variant with visit for type-safe message types, string_view for non-owning strings, from_chars for the fastest number parsing, try_emplace and insert_or_assign on maps, parallel algorithms and pmr memory resources. For which constructor is called, I first ask whether it's a new object or assignment to an existing one — existing means copy or move assignment. For a new object, look at the source: nothing means default construction; a same-type lvalue means copy; std::move or an xvalue means move — but if the source is const, std::move can't bind to an rvalue reference and falls back to copy; a same-type prvalue, like a temporary returned by value, is guaranteed elided in C++17, so there's one construction; another type uses a converting constructor, direct-initialization only if it's explicit; and brace-init prefers the initializer_list constructor, so a vector braced with 3 and 1 has two elements. Also, don't write std::move when returning a local — it blocks NRVO — and mark move constructors noexcept or vector reallocation will copy. In low-latency systems these directly affect allocations and copies on the hot path.”
+
+## 参考资料
+
+- cppreference，*C++17*（新特性的完整列表）. <https://en.cppreference.com/w/cpp/17>
+- cppreference，*Copy elision*（RVO、NRVO、C++17 的保证）. <https://en.cppreference.com/w/cpp/language/copy_elision>
+- cppreference，*Value categories*（左值、纯右值、将亡值）. <https://en.cppreference.com/w/cpp/language/value_category>
+- cppreference，*List-initialization*（initializer_list 的优先规则）. <https://en.cppreference.com/w/cpp/language/list_initialization>
+- cppreference，*std::move_if_noexcept*（vector 扩容为什么要 noexcept）. <https://en.cppreference.com/w/cpp/utility/move_if_noexcept>
+- cppreference，*std::from_chars*. <https://en.cppreference.com/w/cpp/utility/from_chars>
+- 相关的题：第 63 题（C++ 和 Python）、第 64 题（智能指针）、第 67 题（内存池）、第 68 题（无锁数据结构）、第 80 题（as-of join）。

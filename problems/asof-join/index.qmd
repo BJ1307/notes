@@ -1,0 +1,273 @@
+---
+title: "C++：实现 as-of join（找满足条件的、时间戳不晚于 t₀ 的最新一行）"
+subtitle: '暴力是每次查询从头扫，$O(n)$。把“查询用到的列”的取值拼成键，建哈希表：键 → 按 (时间戳, 行号) 排好序的数组；查询 = 一次哈希 + 一次 upper_bound 二分，$O(\log n)$；按时间到达的插入是 $O(1)$ 追加。查询的列组合不固定时，按列集合懒惰地建索引。离线批量时把行和查询一起按时间排序扫一遍，就是 pandas 的 merge_asof。'
+categories: [Headlands, 第一轮]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import asof as A
+
+EXE = cpprun.compile_cpp("code/asof.cpp")
+```
+
+## 0 题目
+
+> Coding at this firm requires C++. The on-site has two HackerRank rounds where your code must compile live. During coding they ask general C++ questions (what's new in C++17, which constructor is being called here, …). One round gives you a struct API representing a row of a CSV table — a timestamp and several columns — and asks you to implement something like an as-of join: given a query with timestamp $t_0$, col_1 = x, col_2 = y, find the latest row with $t \le t_0$ and col_1 == x (and so on).
+
+中文：这家的代码题都要求 C++，on-site 有两轮 HackerRank，要能现场编译；写代码中途会问一些一般性的 C++ 问题（C++17 有什么新特性、这里调用的是哪个构造函数……，见[第 81 题](../cpp17-constructors/index.qmd)）。其中一轮给了一个 struct 的 API，表示一张 CSV 表里的一行：一个时间戳和好几列；要实现类似 as-of join 的功能：给一个查询（时间戳 $t_0$，col_1 = x，col_2 = y），找到满足 $t \le t_0$、col_1 == x……的最新一行。
+
+这一问不在之前那段 GPT 对话里（那段对话只有 on-site 的 1–6 题），放在 Headlands · 第一轮。
+
+**先问清楚的问题**（面试时要问）：
+
+- 行是不是按时间顺序到达？会不会有相同的时间戳（相同时取哪一行）？
+- 查询用到的列是固定的（比如总是“代码 + 交易所”），还是每次不同？
+- 行和查询是交替到来（在线），还是先给全部数据再批量查询（离线）？
+- 规模多大？要不要支持删除、只保留最近一段时间？
+
+**答案：**
+
+| 情形 | 做法 | 查询 | 插入 |
+|:---|:---|:---|:---|
+| 暴力 | 从头扫一遍 | $O(n)$ | $O(1)$ |
+| 列固定、按时间到达 | 哈希表：键（列的取值）→ 按时间排序的 (ts, 行号) 数组；二分 | $O(\log n)$ | $O(1)$ 追加 |
+| 列组合不固定 | 按“列集合”懒惰地建上面的索引，第一次遇到某个组合时建 | $O(\log n)$（建索引 $O(n)$ 一次） | 每个已有索引 $O(1)$ |
+| 乱序到达 | 二分找到位置插入（数组 $O(n)$）；或每个键用 `std::map`（$O(\log n)$） | $O(\log n)$ | $O(\log n)$～$O(n)$ |
+| 离线批量 | 行和查询一起按时间排序扫一遍，维护“每个键最新的一行”（merge_asof） | 摊销 $O(1)$ | 排序 $O((n+q)\log)$ |
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：先按“条件”分成一条条时间线，再在自己那条时间线上往回找最近的一个
+
+**先想一个生活里的场景。** 你有一个大文件柜，里面是全公司所有人的报销单，按日期排着。有人问：“张三在 3 月 15 日之前最后一张报销单是哪张？”笨办法是把整个柜子翻一遍。聪明的办法是每个人一个文件夹，文件夹里按日期排好——找到张三的文件夹，翻到 3 月 15 日，往前看一张就是答案。“文件夹”就是哈希表的键，“按日期排好往回找”就是二分。
+
+**用五行数据手算一遍。** 表：
+
+| 行号 | 时间 | 代码 | 交易所 |
+|:---|:---|:---|:---|
+| 0 | 1 | AAPL | NYSE |
+| 1 | 3 | AAPL | BATS |
+| 2 | 5 | MSFT | NYSE |
+| 3 | 7 | AAPL | NYSE |
+| 4 | 7 | AAPL | NYSE |
+
+- 查询“时间 ≤ 6、代码 = AAPL”：按代码分组，AAPL 的时间线是 $[(1, 0), (3, 1), (7, 3), (7, 4)]$；第一个时间 > 6 的位置是 $(7, 3)$，往前一个是 $(3, 1)$ → **行 1**。
+- 查询“时间 ≤ 6、代码 = AAPL、交易所 = NYSE”：键 (AAPL, NYSE) 的时间线 $[(1, 0), (7, 3), (7, 4)]$ → **行 0**。
+- 查询“时间 ≤ 7、(AAPL, NYSE)”：第一个 > $(7, \infty)$ 的位置在末尾，往前一个是 $(7, 4)$ → **行 4**（时间相同取后插入的）。
+- 查询“时间 ≤ 0、AAPL”：时间线上第一个就 > 0 → **没有**。
+
+**为什么要用 (时间, 行号) 一起排？** 时间相同时，行号大的排后面，“往前一个”自然取到最后插入的那一行；二分时用 $(t_0, \infty)$ 当上界，保证所有时间等于 $t_0$ 的都算“不晚于”。
+
+**这和题目有什么关系？** 题目要的就是：把“满足条件”变成“找到对的那条时间线”（哈希），把“时间不晚于、最新”变成“有序数组里的二分”。
+
+**要小心的地方。** 不要把每个查询都写成全表扫描；不要忘了“没有满足的行”（返回 `std::optional` 的空值）；拼键时要加分隔符（否则 “AB”+“C” 和 “A”+“BC” 会撞成同一个键）。
+
+**记住这一句：** 哈希分时间线，二分找最近；离线就一起排序扫一遍。
+:::
+
+```{python}
+#| fig-cap: "左：每个键（代码 + 交易所）是一条时间线，点是表里的行。查询“时间 ≤ 6、AAPL + NYSE”：竖线是 t₀，只看 AAPL·NYSE 这一条线，往左找到最近的一个点（行 0）；其他时间线上更晚的点不相关。行 3、4 的时间都是 7，晚于 t₀。右：C++ 实测每个查询的平均耗时（对数坐标），暴力扫描随行数线性增长；哈希 + 二分的查询（索引建好之后）只随 log n 缓慢增长。"
+fig, axs = plt.subplots(1, 2, figsize=(8.6, 3.4), layout="constrained")
+ax = axs[0]
+lanes = ["AAPL·NYSE", "AAPL·BATS", "MSFT·NYSE"]
+for t, y, lab in [(1, 0, "行 0"), (3, 1, "行 1"), (5, 2, "行 2"), (7, 0, "行 3、4")]:
+    ax.scatter([t], [y], s=70, color=ps.BLUE if y == 0 else ps.MUTED, zorder=3, edgecolor=ps.BG, linewidth=1.5)
+    ax.annotate(lab, (t, y), xytext=(0, 10), textcoords="offset points", ha="center", fontsize=8, color=ps.TEXT2)
+ax.axvline(6, color=ps.ORANGE, lw=1.8, ls="--")
+ax.text(6.1, 2.35, "t₀ = 6", color=ps.ORANGE, fontsize=9)
+ax.annotate("", xy=(1.15, 0), xytext=(6, 0), arrowprops=dict(arrowstyle="->", color=ps.ORANGE, lw=1.8))
+ax.set_yticks(range(3)); ax.set_yticklabels(lanes); ax.set_ylim(-0.6, 2.6); ax.set_xlim(0, 8.5)
+ax.set_xlabel("时间")
+ax.grid(axis="y", visible=False)
+ax = axs[1]
+ns = [1000, 3000, 10000, 30000]
+ti, tb = [], []
+for n in ns:
+    out = cpprun.run(EXE, f"BENCH {n} 2000 1 0.0\n").split()
+    d = dict(zip(out[0::2], out[1::2]))
+    ti.append(float(d["ms_query"]) * 1000 / 2000); tb.append(float(d["ms_brute"]) * 1000 / 2000)
+ax.plot(ns, tb, marker="o", color=ps.ORANGE, lw=1.8, label="暴力扫描")
+ax.plot(ns, ti, marker="o", color=ps.BLUE, lw=1.8, label="哈希 + 二分（不含一次性的建表）")
+ax.set_xscale("log"); ax.set_yscale("log"); ax.set_xlabel("表的行数 n"); ax.set_ylabel("微秒 / 查询")
+ax.legend(frameon=False, fontsize=7.5, loc="upper left")
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 哈希表（`std::unordered_map`）
+
+把键算成一个整数（哈希值），放进对应的桶；平均 $O(1)$ 找到键对应的值。键可以是字符串，所以把几列的值拼成一个字符串当键。
+
+### 2.2 有序数组上的二分：`std::upper_bound`
+
+`upper_bound(first, last, x)` 返回第一个**大于** `x` 的位置；它前面一个就是“最后一个 ≤ x 的”。如果它就是开头，说明没有 ≤ x 的元素。`lower_bound` 返回第一个**不小于** `x` 的位置。`std::pair` 按字典序比较：先比第一个，相同再比第二个。
+
+### 2.3 `std::optional`（C++17）
+
+表示“可能有值、可能没有”：`return std::nullopt;` 表示没有，`if (auto r = f())` 判断是否有值，`*r` 取值。比返回 −1 或指针更清楚。
+
+### 2.4 结构化绑定和 `if` 初始化（C++17）
+
+`for (auto& [key, value] : map)` 直接把 pair 拆成两个名字；`if (auto r = table.query(...)) { ... }` 在 `if` 里声明变量，作用域只到 `if` 结束。
+
+### 2.5 as-of join
+
+两张按时间排序的表，左表的每一行，去右表找“时间不晚于它、（同一个键的）最近一行”拼上去。经典用法：给每笔成交配上当时最新的报价（trade-quote matching）。pandas 的 `merge_asof(left, right, on="ts", by=[...], direction="backward")` 就是这个，还可以设 `tolerance`（太旧的报价不要）和 `allow_exact_matches`（是否允许时间相等）。
+
+## 3 一步一步
+
+```{python}
+t = A.AsofTable()
+for ts, c in [(1, ["AAPL", "NYSE"]), (3, ["AAPL", "BATS"]), (5, ["MSFT", "NYSE"]), (7, ["AAPL", "NYSE"]), (7, ["AAPL", "NYSE"])]:
+    t.insert(ts, c)
+for q in [(6, [(0, "AAPL")]), (6, [(0, "AAPL"), (1, "NYSE")]), (7, [(0, "AAPL"), (1, "NYSE")]), (0, [(0, "AAPL")]), (9, [(1, "IEX")])]:
+    print(f"查询 t0={q[0]}, 条件 {q[1]} → 行 {t.query(*q)}")
+print("\n建好的索引（列集合 → 键 → [(时间, 行号)]）：")
+for cs, idx in t.index.items():
+    print(" ", cs, {k.replace(A.SEP, '|'): v for k, v in idx.items()})
+```
+
+第一次查询只用到第 0 列，于是建了“列集合 (0,)”的索引；第二次用到第 0、1 列，又建了 (0, 1) 的索引。之后再插入新行时，两个索引都会更新。
+
+随机的 3,000 行（10% 乱序到达）和 2,000 个查询，索引版、暴力版、C++ 版完全一致：
+
+```{python}
+R = A.random_rows(3000, 1, 0.1)
+Q = A.random_queries(2000, 2, R[-1][0] + 50)
+a, b = A.run(R, Q, A.AsofTable), A.run(R, Q, A.BruteTable)
+print("Python 索引版 == 暴力版：", a == b, "；没有匹配的查询：", sum(x is None for x in a))
+print("Python 校验和：", sum(x + 1 for x in a if x is not None))
+print("C++：", cpprun.run(EXE, "BENCH 3000 2000 1 0.1\n").strip())
+```
+
+**和 pandas 的 `merge_asof` 对一下**（查询都用“代码 + 交易所”两列时）：
+
+```{python}
+#| output: asis
+R2 = A.random_rows(2000, 11)
+Q2 = [(t0, eq) for t0, eq in A.random_queries(3000, 12, R2[-1][0] + 50) if len(eq) == 2 and eq[1][0] == 1]
+right = pd.DataFrame({"ts": [r[0] for r in R2], "sym": [r[1][0] for r in R2], "venue": [r[1][1] for r in R2], "row": range(len(R2))})
+left = pd.DataFrame({"ts": [q[0] for q in Q2], "sym": [q[1][0][1] for q in Q2], "venue": [q[1][1][1] for q in Q2]})
+left["qid"] = range(len(left))
+m = pd.merge_asof(left.sort_values("ts"), right.sort_values("ts", kind="stable"), on="ts", by=["sym", "venue"], direction="backward").sort_values("qid")
+ours = A.run(R2, Q2, A.AsofTable)
+same = all((None if np.isnan(x) else int(x)) == y for x, y in zip(m["row"], ours))
+nb.table(["查询数", "merge_asof 和本页的结果是否完全相同"], [[len(Q2), "是" if same else "否"]])
+print("\n前 5 个查询的结果：\n")
+nb.table(["t0", "代码", "交易所", "找到的行", "那一行的时间"], [[int(r.ts), r.sym, r.venue, "无" if np.isnan(r.row) else int(r.row), "" if np.isnan(r.row) else R2[int(r.row)][0]] for r in m.head(5).itertuples()])
+```
+
+## 4 证明（正确性和复杂度）
+
+**正确性。**索引里键 $k$ 的数组恰好包含所有“这些列的取值等于 $k$”的行，按 (时间, 行号) 升序。`upper_bound` 找到第一个 $> (t_0, \infty)$ 的位置 $p$：$p$ 之前的元素时间都 $\le t_0$，$p$ 及之后的都 $> t_0$。所以 $p - 1$ 处是“满足条件、时间 $\le t_0$”的行里 (时间, 行号) 最大的——时间最晚，时间相同时行号最大（最后插入）。这正是题目要的行。插入时把新元素放在保持有序的位置，这个不变量一直成立。$\blacksquare$
+
+**复杂度。**按时间到达时，新元素的 (时间, 行号) 不小于数组末尾（时间不减，行号递增），直接 `push_back`，摊销 $O(1)$；每个已有索引各一次哈希。查询：哈希平均 $O(1)$，二分 $O(\log n_k)$（$n_k$ 是这个键的行数）。第一次遇到一个列组合时建索引 $O(n\log n)$，之后摊销掉。内存：每个索引 $O(n)$。$\blacksquare$
+
+**离线扫描。**把行和查询放在一起按时间排序，时间相同时行排在查询前面。扫描时维护“每个键最近一次出现的行”。轮到一个查询时，所有时间 $\le t_0$ 的行都已经扫过，而且对每个键记录的是其中最后一个，就是答案。$\blacksquare$
+
+## 5 实测
+
+```{python}
+#| output: asis
+rows = []
+for n, q in [(10000, 2000), (50000, 5000)]:
+    for shuffle in (0.0, 0.2):
+        out = cpprun.run(EXE, f"BENCH {n} {q} 3 {shuffle}\n").split()
+        d = dict(zip(out[0::2], out[1::2]))
+        rows.append([f"{n:,}", f"{q:,}", f"{shuffle:.0%}", "一致" if d["checksum_indexed"] == d["checksum_brute"] else "不一致",
+                     f"{float(d['ms_indexed']):.1f}", f"{float(d['ms_brute']):.1f}", f"{float(d['ms_brute']) / max(float(d['ms_indexed']), 1e-9):.0f}×"])
+nb.table(["行数", "查询数", "乱序比例", "对拍", "索引版（建表 + 全部查询，毫秒）", "暴力版（毫秒）", "加速"], rows)
+```
+
+（具体的毫秒数和机器有关，生成网站时现跑；比例关系是稳定的。）
+
+## 6 在高频交易和量化研究里的应用
+
+- **成交配报价**：每笔成交找“成交时刻之前、同一品种同一交易所的最新报价”，用来判断成交方向（Lee–Ready：成交价高于中间价算买）、计算有效价差、滑点——这就是 as-of join（第 76 题）。
+- **特征对齐和防止未来数据**：把不同频率的数据（新闻、基本面、另类数据、其他品种的行情）对齐到交易时刻，必须只用“那一刻已经知道的”最新值。as-of join 的 $t \le t_0$ 正是防止前视偏差的关键；还要注意数据的**发布时间**和**事件时间**的区别。
+- **延迟模拟**：回测里把信号对齐到 $t_0 - \text{延迟}$ 的行情（第 60 题的 500ms 延迟），就是在 as-of 查询里把 $t_0$ 减去延迟。
+- **订单簿回放**：查询“某时刻某价位的挂单状态”，是在每个价位的事件时间线上做 as-of 查询。
+- **工程实现**：kdb+/q 的 `aj`、pandas 的 `merge_asof`、Polars 的 `join_asof`、ClickHouse 的 `ASOF JOIN` 都是同一个算法；数据量大时一律是“按键分组 + 按时间排序 + 扫描/二分”。
+
+## 7 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/asof.py")
+```
+
+## 8 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/asof.cpp")
+```
+
+```{python}
+cmds = "ROW 1 AAPL NYSE\nROW 3 AAPL BATS\nROW 5 MSFT NYSE\nROW 7 AAPL NYSE\nROW 7 AAPL NYSE\nQRY 6 1 0 AAPL\nQRY 6 2 0 AAPL 1 NYSE\nQRY 7 2 1 NYSE 0 AAPL\nQRY 0 1 0 AAPL\nQRY 9 1 1 IEX\n"
+print(cmds + "---- 输出 ----")
+print(cpprun.run(EXE, cmds))
+```
+
+## 9 考场上最简洁的写法
+
+列固定（比如总是代码 + 交易所）、按时间到达时，HackerRank 上最快写完的版本：
+
+```cpp
+struct Row { long long ts; std::vector<std::string> cols; };
+
+class Asof {
+    std::vector<Row> rows;
+    std::unordered_map<std::string, std::vector<std::pair<long long, int>>> idx;   // 键 → (ts, 行号)
+    static std::string key(const std::string& a, const std::string& b) { return a + '\x1f' + b; }
+public:
+    void add(Row r) {
+        idx[key(r.cols[0], r.cols[1])].emplace_back(r.ts, (int)rows.size());   // 按时间到达：直接追加
+        rows.push_back(std::move(r));
+    }
+    const Row* query(long long t0, const std::string& x, const std::string& y) const {
+        auto it = idx.find(key(x, y));
+        if (it == idx.end()) return nullptr;
+        auto& v = it->second;
+        auto p = std::upper_bound(v.begin(), v.end(), std::make_pair(t0, INT_MAX));
+        return p == v.begin() ? nullptr : &rows[std::prev(p)->second];
+    }
+};
+```
+
+## 10 追问
+
+- **行乱序到达怎么办？**每个键的数组用 `upper_bound` 找位置插入（数组插入 $O(n)$），或者换成 `std::map<pair<ts, 行号>, …>`（插入、查询都是 $O(\log n)$）；如果只是轻微乱序，可以先缓冲一小段时间再排序。
+- **查询的列组合有很多种？**按列集合懒惰建索引；组合太多时，只对最常用的组合建，其余用“最有选择性的单列索引 + 往回扫并检查其他列”。
+- **只要最近一段时间的数据（滑动窗口）？**每个键的数组换成 `std::deque`，从前面弹出过期的行。
+- **要“最近的一行”（前后都可以）或“之后的第一行”？**分别用 `lower_bound` 往前往后各看一个比较，或者直接用 `lower_bound`（pandas 的 `direction="nearest"` / `"forward"`）。
+- **太旧的行不要（tolerance）？**找到之后检查 $t_0 - ts \le$ 容忍值，否则当作没有。
+- **多线程：一边写一边读？**读多写少用 `std::shared_mutex`；只有一个写线程时可以每个键用无锁的追加结构（第 68 题）。
+- **`insert(Row r)` 为什么按值传再 `std::move`？**调用方传临时对象时只发生移动、没有拷贝；传左值时拷贝一次——一个接口同时照顾两种情况（第 81 题）。
+
+## 11 面试时一分钟
+
+::: {.oneliner}
+我会先问行是不是按时间到达、时间相同取哪一行、查询的列是不是固定的、是在线还是批量。暴力做法是每次查询扫全表，O(n)。更好的做法是把查询用到的列的取值拼成一个键，加上分隔符防止撞键，建一个哈希表，键对应一个按时间戳和行号排好序的数组；查询时先哈希找到这条时间线，再用 upper_bound 找第一个大于 t0 的位置，往前一个就是时间不晚于 t0 的最新一行，时间相同时行号大的排后面，自然取到最后插入的；如果在开头就说明没有，返回 std::optional 的空值。按时间到达的插入就是数组末尾追加，O(1)；查询是一次哈希加一次二分，O(log n)。如果查询的列组合不固定，就按列集合懒惰地建索引；乱序到达就二分插入或者换成 map；如果是离线批量，把行和查询一起按时间排序扫一遍，维护每个键最新的一行，这就是 pandas 的 merge_asof 和 kdb 的 aj。在交易里最典型的用法是给每笔成交配上当时最新的报价，以及对齐特征时只用当时已知的数据，防止未来数据泄漏。
+:::
+
+**English version:** “I'd first ask whether rows arrive in time order, which row wins on equal timestamps, whether the query columns are fixed, and whether it's online or batch. Brute force scans the table per query, O(n). Better: concatenate the queried columns' values with a separator into a key and keep a hash map from key to an array of (timestamp, row id) sorted ascending. A query hashes to its timeline, then upper_bound finds the first entry greater than t0; the one before it is the latest row with timestamp ≤ t0, and on ties the larger row id sorts last so we get the most recent insert. If it's the beginning, there's no match — return an empty std::optional. In-order inserts are O(1) appends, queries are one hash plus one binary search, O(log n). If query column sets vary, build an index per column set lazily; for out-of-order arrival, binary-insert or use a std::map. For offline batches, sort rows and queries together by time and sweep, tracking the latest row per key — that's pandas' merge_asof and kdb's aj. In trading the classic use is matching each trade to the prevailing quote, and aligning features using only information known at the time to avoid look-ahead.”
+
+## 参考资料
+
+- pandas 文档，*pandas.merge_asof*（by、direction、tolerance、allow_exact_matches 参数）. <https://pandas.pydata.org/docs/reference/api/pandas.merge_asof.html>
+- cppreference，*std::upper_bound*. <https://en.cppreference.com/w/cpp/algorithm/upper_bound>
+- cppreference，*std::optional*. <https://en.cppreference.com/w/cpp/utility/optional>
+- KX 文档，*aj, aj0, ajf, ajf0（as-of join）*. <https://code.kx.com/q/ref/aj/>
+- 相关的题：第 60 题（行情延迟）、第 66 题（订单队列）、第 76 题（微观结构信号）、第 81 题（C++17 和构造函数）。

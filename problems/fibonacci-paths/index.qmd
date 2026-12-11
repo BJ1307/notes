@@ -30,35 +30,35 @@ INP = f"{N} {len(EDGES)}\n{' '.join(map(str, VAL))}\n" + "".join(f"{u} {v}\n" fo
 **答案**：
 
 1. **先问清楚题意**。路径能重复经过同一个点吗？图里有没有环？有环而且允许重复走，路径就有无穷多条，所以通常的设定是**图无环（DAG）**。
-2. **DAG 上**：以"最后一条边"为状态，记 $f(e)$ = 以边 $e$ 结尾的路径数，$g(e)$ = 以 $e$ 结尾、而且**一个三元组都没有**的路径数。按拓扑序递推：
+2. **DAG 上**：以“最后一条边”为状态，记 $f(e)$ = 以边 $e$ 结尾的路径数，$g(e)$ = 以 $e$ 结尾、而且**一个三元组都没有**的路径数。按拓扑序递推：
    $$f(v\to w) = 1 + \sum_{u\to v} f(u\to v),\qquad g(v\to w) = 1 + \sum_{\substack{u\to v\\ \text{value}[u]+\text{value}[v]\ne\text{value}[w]}} g(u\to v).$$
    答案 $= |E| + \sum_e \big(f(e) - g(e)\big)$。
-3. **加速**：把进入 $v$ 的边按 $\text{value}[u]$ 分组求和存进哈希表，$g(v\to w)$ 就是"总和减去 $\text{value}[u] = \text{value}[w]-\text{value}[v]$ 那一组"，每条边 $O(1)$。总时间 $O(V+E)$（期望），空间 $O(V+E)$。
+3. **加速**：把进入 $v$ 的边按 $\text{value}[u]$ 分组求和存进哈希表，$g(v\to w)$ 就是“总和减去 $\text{value}[u] = \text{value}[w]-\text{value}[v]$ 那一组”，每条边 $O(1)$。总时间 $O(V+E)$（期望），空间 $O(V+E)$。
 4. **路径数会指数增长**，要么用大整数，要么按题目要求取模。
 5. **有环、按简单路径（不重复顶点）计数**：一般图上数简单路径是 #P 完全问题，只能用指数算法，比如状态压缩 $O(2^n\cdot n\cdot E)$。
 
 ## 1 先看直觉
 
 ::: {.callout-tip}
-## 一句话："至少有一处"难数，就数"一处都没有"再从总数里减；条件只看连续三个点，所以只要记住路径的最后一条边
+## 一句话：“至少有一处”难数，就数“一处都没有”再从总数里减；条件只看连续三个点，所以只要记住路径的最后一条边
 
-**先想一个生活里的场景。** 统计"至少包含一个数字的 6 位密码有多少个"。直接数很麻烦：一个密码可能在好几个位置都有数字，容易重复计数。换个方向：**所有密码的个数 − 一个数字都没有的密码个数**。后者好数得多：每一位都只能是字母。
+**先想一个生活里的场景。** 统计“至少包含一个数字的 6 位密码有多少个”。直接数很麻烦：一个密码可能在好几个位置都有数字，容易重复计数。换个方向：**所有密码的个数 − 一个数字都没有的密码个数**。后者好数得多：每一位都只能是字母。
 
-这道题一样："至少有一处连续三个点满足 $a + b = c$"的路径，等于**所有路径数减去一处都不满足的路径数**（只有一条边的路径按定义直接算 Fibonacci 路径，单独加上）。
+这道题一样：“至少有一处连续三个点满足 $a + b = c$”的路径，等于**所有路径数减去一处都不满足的路径数**（只有一条边的路径按定义直接算 Fibonacci 路径，单独加上）。
 
 **用两张小图手算一遍。**
 
 - 链 $1\to2\to3\to5$（点上写的是值）。路径：3 条单边；$1\to2\to3$（$1 + 2 = 3$ ✓）；$2\to3\to5$（$2 + 3 = 5$ ✓）；$1\to2\to3\to5$ ✓。一共 6 条，全是 Fibonacci 路径。
-- 链 $1\to2\to4$。路径：2 条单边；$1\to2\to4$（$1 + 2 = 3\ne4$ ✗）。所有路径 3 条，"一处都没有、且至少两条边"的 1 条，答案 $3 - 1 = 2$。
+- 链 $1\to2\to4$。路径：2 条单边；$1\to2\to4$（$1 + 2 = 3\ne4$ ✗）。所有路径 3 条，“一处都没有、且至少两条边”的 1 条，答案 $3 - 1 = 2$。
 
-**为什么状态是"最后一条边"？** 沿着一条路径往前走，每走一步会形成一个新的三元组："倒数第二个点、最后一个点、新的点"。要判断这一步会不会"第一次满足条件"，只需要知道最后两个点是谁——也就是最后一条边。前面怎么走过来的不重要。所以对每条边 $e$ 记两个数：
+**为什么状态是“最后一条边”？** 沿着一条路径往前走，每走一步会形成一个新的三元组：“倒数第二个点、最后一个点、新的点”。要判断这一步会不会“第一次满足条件”，只需要知道最后两个点是谁——也就是最后一条边。前面怎么走过来的不重要。所以对每条边 $e$ 记两个数：
 
 - $f(e)$：以 $e$ 结尾的所有路径数；
 - $g(e)$：其中一个三元组都没有的路径数。
 
-图没有环时，按"每条边都从前往后"的顺序（拓扑序）处理，算到某条边时，所有能接到它前面的边都已经算好了。
+图没有环时，按“每条边都从前往后”的顺序（拓扑序）处理，算到某条边时，所有能接到它前面的边都已经算好了。
 
-**怎么做到 $O(V + E)$？** 算 $g(v\to w)$ 时，要把所有进入 $v$ 的边 $u\to v$ 里"不满足 $\text{value}[u] + \text{value}[v] = \text{value}[w]$"的加起来。等价于"全部加起来，再减去 $\text{value}[u] = \text{value}[w] - \text{value}[v]$ 的那一组"。所以对每个点 $v$，把进入它的边按 $\text{value}[u]$ 分组求和、存进哈希表，每条出边查一次表就行。
+**怎么做到 $O(V + E)$？** 算 $g(v\to w)$ 时，要把所有进入 $v$ 的边 $u\to v$ 里“不满足 $\text{value}[u] + \text{value}[v] = \text{value}[w]$”的加起来。等价于“全部加起来，再减去 $\text{value}[u] = \text{value}[w] - \text{value}[v]$ 的那一组”。所以对每个点 $v$，把进入它的边按 $\text{value}[u]$ 分组求和、存进哈希表，每条出边查一次表就行。
 
 **要小心的地方。** 先问清楚能不能重复走、有没有环：有环又能重复走，路径就有无穷多条；有环但只数不重复的路径，是一个公认没有多项式算法的难题，只能用指数级的状态压缩。路径数会指数级增长，要用大整数或者按要求取模。
 
@@ -102,11 +102,11 @@ plt.show()
 
 ### 2.3 在 DAG 上数路径
 
-经典的递推：设 $P(v)$ = 以 $v$ 结尾的路径数（至少一条边），则 $P(w) = \sum_{v\to w}(1 + P(v))$。按拓扑序算，处理 $w$ 时所有 $P(v)$ 都已经算好。这道题在此基础上多记了"最后一条边"和"有没有出现过三元组"。
+经典的递推：设 $P(v)$ = 以 $v$ 结尾的路径数（至少一条边），则 $P(w) = \sum_{v\to w}(1 + P(v))$。按拓扑序算，处理 $w$ 时所有 $P(v)$ 都已经算好。这道题在此基础上多记了“最后一条边”和“有没有出现过三元组”。
 
 ### 2.4 补集计数
 
-"至少满足一次"的计数 = 总数 − "一次都不满足"的计数。后者往往可以一步一步递推，因为每一步只需要检查新出现的那一处。
+“至少满足一次”的计数 = 总数 − “一次都不满足”的计数。后者往往可以一步一步递推，因为每一步只需要检查新出现的那一处。
 
 ### 2.5 哈希表
 
@@ -118,8 +118,8 @@ plt.show()
 
 ### 2.7 状态压缩和 #P 完全
 
-- **状态压缩**：用一个整数的二进制位表示"哪些点已经走过"，`mask >> w & 1` 检查第 $w$ 位，`mask | 1 << w` 加入第 $w$ 个点。
-- **#P 完全**：一类计数问题，如果有多项式算法，就能推出 P = NP。Valiant（1979）证明了"数一般有向图里两点之间的简单路径"属于这一类。
+- **状态压缩**：用一个整数的二进制位表示“哪些点已经走过”，`mask >> w & 1` 检查第 $w$ 位，`mask | 1 << w` 加入第 $w$ 个点。
+- **#P 完全**：一类计数问题，如果有多项式算法，就能推出 P = NP。Valiant（1979）证明了“数一般有向图里两点之间的简单路径”属于这一类。
 
 ## 3 先把题意问清楚
 
@@ -128,10 +128,10 @@ plt.show()
 | 问题 | 不同回答的后果 |
 |:---|:---|
 | 路径能不能重复经过同一个点？图里有没有环？ | 有环且允许重复：可能无穷多条。通常设定是 DAG；有环时多半指简单路径（第 10 节） |
-| 有没有重边、自环？ | "不同的路径"按顶点序列算，重边要去重；自环只在允许重复时有意义 |
+| 有没有重边、自环？ | “不同的路径”按顶点序列算，重边要去重；自环只在允许重复时有意义 |
 | 值的范围？ | 和可能超过 32 位，用 64 位整数 |
 | 答案多大？要不要取模？ | 路径数可以是指数级（第 11 节） |
-| 只有一个点算不算路径？ | 按题意"恰好一条边"才是最短的，0 条边不算 |
+| 只有一个点算不算路径？ | 按题意“恰好一条边”才是最短的，0 条边不算 |
 
 下面按 **DAG、路径不重复顶点、答案用精确整数（C++ 另给取模版本）** 来做。
 
@@ -154,9 +154,9 @@ print(f"一共 {len(paths)} 条路径，其中 **{sum(F.is_fib_path(p, VAL) for 
 
 暴力 DFS 的时间和路径总数成正比，而路径总数可以是指数级，只能用来核对。
 
-## 5 第一步：数所有路径，状态是"最后一条边"
+## 5 第一步：数所有路径，状态是“最后一条边”
 
-$f(v\to w)$ = 以边 $v\to w$ 结尾的路径数。这样的路径要么就是这一条边，要么是"某条以 $u\to v$ 结尾的路径"再接上 $w$：
+$f(v\to w)$ = 以边 $v\to w$ 结尾的路径数。这样的路径要么就是这一条边，要么是“某条以 $u\to v$ 结尾的路径”再接上 $w$：
 
 $$f(v\to w) = 1 + \sum_{u\to v} f(u\to v).$$
 
@@ -175,9 +175,9 @@ nb.table(["边", "1 + 进入起点的边的 f", "f"], rows, ["l", "l", "r"])
 print(f"$\\sum f = {sum(f for _, _, f, _ in tr)}$，正好是第 4 节列出的路径总数 26。\n")
 ```
 
-## 6 第二步：补集，数"一个三元组都没有"的路径
+## 6 第二步：补集，数“一个三元组都没有”的路径
 
-$g(v\to w)$ = 以 $v\to w$ 结尾、一个三元组都没有的路径数。它要么是单边（没有三元组），要么是"以 $u\to v$ 结尾、没有三元组的路径"接上 $w$，而且新形成的 $(u, v, w)$ **不能**满足条件：
+$g(v\to w)$ = 以 $v\to w$ 结尾、一个三元组都没有的路径数。它要么是单边（没有三元组），要么是“以 $u\to v$ 结尾、没有三元组的路径”接上 $w$，而且新形成的 $(u, v, w)$ **不能**满足条件：
 
 $$g(v\to w) = 1 + \sum_{\substack{u\to v\\ \text{value}[u]+\text{value}[v]\ne\text{value}[w]}} g(u\to v).$$
 
@@ -199,7 +199,7 @@ print(f"$\\sum (f-g) = {s}$：含至少一个三元组的路径数。答案 $= |
 
 为什么单边路径要单独加：单边路径在 $f$ 里算了一次，在 $g$ 里也算了一次（它没有三元组），$f - g$ 把它减掉了；而按题意它是 Fibonacci 路径，所以最后加回 $|E|$。
 
-## 7 第三步：去掉"入度 × 出度"
+## 7 第三步：去掉“入度 × 出度”
 
 第 6 节的写法，对每条出边 $v\to w$ 都要扫一遍所有进入 $v$ 的边，代价是 $\sum_v \text{入度}(v)\cdot\text{出度}(v)$。一个点有 $d$ 条入边和 $d$ 条出边时就是 $d^2$。
 
@@ -234,7 +234,7 @@ print(f"- 边 2→5：要划掉 value[u] = 4 − 3 = 1 的组，$g(2\\to5) = 1 +
 
 所有 $u\to v$ 的 $u$ 在拓扑序中都在 $v$ 之前，它们的 $f(u\to v)$、$g(u\to v)$ 在处理 $v$ 之前已经算好，由归纳假设是正确的。第一类贡献 1，第二类贡献 $\sum_u f(u\to v)$，所以 $f$ 正确。
 
-对 $g$：路径 $P' + w$ 的连续三元组，是 $P'$ 的所有三元组再加上新的 $(u, v, w)$。所以 $P'+w$ 不含满足条件的三元组，当且仅当 $P'$ 不含、且 $\text{value}[u]+\text{value}[v]\ne\text{value}[w]$。按 $u$ 分组求和就是递推式。哈希表的写法只是把这个求和换成"总和减去一组"，值相等。$\square$
+对 $g$：路径 $P' + w$ 的连续三元组，是 $P'$ 的所有三元组再加上新的 $(u, v, w)$。所以 $P'+w$ 不含满足条件的三元组，当且仅当 $P'$ 不含、且 $\text{value}[u]+\text{value}[v]\ne\text{value}[w]$。按 $u$ 分组求和就是递推式。哈希表的写法只是把这个求和换成“总和减去一组”，值相等。$\square$
 
 **定理.** 答案 $= |E| + \sum_e (f(e) - g(e))$。
 
@@ -260,7 +260,7 @@ nb.table(["边数", "用时", "每条边"], rows)
 
 ## 10 有环怎么办
 
-**如果允许重复经过点**：只要有一个环，就能绕任意多圈，路径（严格说是"途径"）有无穷多条，题目没有意义，除非限定长度。限定长度 $L$ 时，可以把"层数"加进状态，$O(L\cdot E)$。
+**如果允许重复经过点**：只要有一个环，就能绕任意多圈，路径（严格说是“途径”）有无穷多条，题目没有意义，除非限定长度。限定长度 $L$ 时，可以把“层数”加进状态，$O(L\cdot E)$。
 
 **如果要求不重复经过点（简单路径）**：DAG 的递推不再成立，因为接上 $w$ 时要知道 $w$ 有没有在前面出现过，这需要记住整条路径的点集。一般有向图里数简单路径是 #P 完全问题（Valiant, 1979），没有已知的多项式算法。小图可以用状态压缩：状态 = (走过的点集 mask, 倒数第二个点, 最后一个点, 是否已有三元组)，时间 $O(2^n\cdot n\cdot E)$。
 
@@ -289,7 +289,7 @@ for L in [10, 30, 60, 200]:
 nb.table(["层数 L", "边数", "Fibonacci 路径数（Python 精确）", "C++ 128 位整数", "C++ 取模 1e9+7"], rows)
 ```
 
-200 层时答案约 $10^{95}$，128 位整数已经回绕，**不报错，只是给出错的数**；取模的版本仍然正确。所以要先问清楚答案是否取模，C++ 里不要默认 64 位"够用"。
+200 层时答案约 $10^{95}$，128 位整数已经回绕，**不报错，只是给出错的数**；取模的版本仍然正确。所以要先问清楚答案是否取模，C++ 里不要默认 64 位“够用”。
 
 ## 12 Python 代码（逐行注释）
 
@@ -359,25 +359,32 @@ for (int v : order)
 
 ## 15 追问
 
-- **只数从某个起点 $s$ 出发的？**把"单边路径的 1"只给从 $s$ 出发的边，其他边的 $f, g$ 初值为 0。
-- **条件换成 $\text{value}[a]\cdot\text{value}[b] = \text{value}[c]$，或者任意只依赖最后两个点和新点的条件？**一样的递推，只要把"划掉哪一组"换掉；能不能用哈希加速，要看条件能不能写成"$u$ 的某个键等于由 $v, w$ 算出的某个值"。
+- **只数从某个起点 $s$ 出发的？**把“单边路径的 1”只给从 $s$ 出发的边，其他边的 $f, g$ 初值为 0。
+- **条件换成 $\text{value}[a]\cdot\text{value}[b] = \text{value}[c]$，或者任意只依赖最后两个点和新点的条件？**一样的递推，只要把“划掉哪一组”换掉；能不能用哈希加速，要看条件能不能写成“$u$ 的某个键等于由 $v, w$ 算出的某个值”。
 - **条件涉及连续四个点？**状态要变成最后三个点（两条边），数量是 $\sum_v \text{入度}\cdot\text{出度}$。
-- **要求至少两处三元组？**状态里多记"已经出现几处"（0、1、≥2）。
+- **要求至少两处三元组？**状态里多记“已经出现几处”（0、1、≥2）。
 - **图很大存不下哈希表？**按值排序进入每个点的边，用双指针或二分代替哈希。
-- **为什么不能直接数"至少一处"？**一条路径可能有好几处满足条件，按"第一处出现的位置"分类也可以做，但状态里要记"之前一处都没有"，本质上就是在算 $g$。
+- **为什么不能直接数“至少一处”？**一条路径可能有好几处满足条件，按“第一处出现的位置”分类也可以做，但状态里要记“之前一处都没有”，本质上就是在算 $g$。
 
-## 16 面试时一分钟
+## 16 在高频交易和量化研究里的应用
+
+- **状态序列的计数**：市场状态（涨、跌、平）构成一个转移图，“满足某种模式的状态路径有多少条”、“长度为 $n$ 的合法序列有多少种”，都是图上的路径计数，用动态规划或矩阵幂。
+- **补集计数**：“至少有一处满足”难数时数“一处都没有”再相减，这个技巧在风控规则的组合计数、回测里“至少触发一次”的概率计算中都很常用。
+- **依赖图上的动态规划**：按拓扑序在有向无环图上传递计数，和第 2 题的依赖排序是同一个结构；任务流水线里计算“每个节点有多少条上游路径”也是这样。
+- **数值溢出**：路径数增长极快（Fibonacci 是指数增长），实际计算要取模或用大整数；交易系统里累计量的溢出同样是真实风险。
+
+## 17 面试时一分钟
 
 ::: {.oneliner}
-我先确认路径不能重复经过点、图是无环的，否则有环就会有无穷多条。直接数"至少有一个三元组"会重复，所以用补集：所有路径减去一个三元组都没有的路径。条件只涉及连续三个点，所以状态取路径的最后一条边：$f(v\to w)$ 是以它结尾的路径数，等于 1 加上所有 $f(u\to v)$；$g(v\to w)$ 是其中没有三元组的，等于 1 加上那些 $\text{value}[u]+\text{value}[v]\ne\text{value}[w]$ 的 $g(u\to v)$。按拓扑序算，答案是边数加上所有 $f-g$。为了不对每对入边出边都检查，我把进入每个点的 $g$ 按前一个点的值分组放进哈希表，$g$ 就是总和减去值等于 $\text{value}[w]-\text{value}[v]$ 的那一组，总时间 $O(V+E)$。路径数会指数增长，要用大整数或取模。如果图有环、要数简单路径，那是 #P 完全问题，只能对小图用状态压缩。
+我先确认路径不能重复经过点、图是无环的，否则有环就会有无穷多条。直接数“至少有一个三元组”会重复，所以用补集：所有路径减去一个三元组都没有的路径。条件只涉及连续三个点，所以状态取路径的最后一条边：$f(v\to w)$ 是以它结尾的路径数，等于 1 加上所有 $f(u\to v)$；$g(v\to w)$ 是其中没有三元组的，等于 1 加上那些 $\text{value}[u]+\text{value}[v]\ne\text{value}[w]$ 的 $g(u\to v)$。按拓扑序算，答案是边数加上所有 $f-g$。为了不对每对入边出边都检查，我把进入每个点的 $g$ 按前一个点的值分组放进哈希表，$g$ 就是总和减去值等于 $\text{value}[w]-\text{value}[v]$ 的那一组，总时间 $O(V+E)$。路径数会指数增长，要用大整数或取模。如果图有环、要数简单路径，那是 #P 完全问题，只能对小图用状态压缩。
 :::
 
-**English version:** "First I'd confirm that paths can't revisit vertices and that the graph is acyclic; otherwise a cycle would give infinitely many paths. Counting 'at least one triple' directly double-counts, so I count the complement: all paths minus paths with no valid triple. The condition only involves three consecutive vertices, so my state is the last edge of the path. f(v→w), the number of paths ending with that edge, is 1 plus the sum of f(u→v). g(v→w), the number of those with no triple, is 1 plus the sum of g(u→v) over u with value[u] + value[v] ≠ value[w]. Processing vertices in topological order, the answer is the number of edges plus the sum of f − g. To avoid checking every in-edge/out-edge pair, I group the incoming g values at each vertex by the predecessor's value in a hash map, so g is the total minus the group whose value equals value[w] − value[v]. That's O(V + E) overall. Counts grow exponentially, so I'd use big integers or a modulus. If the graph has cycles and we want simple paths, the problem is #P-complete, and for small graphs I'd use a bitmask DP."
+**English version:** “First I'd confirm that paths can't revisit vertices and that the graph is acyclic; otherwise a cycle would give infinitely many paths. Counting 'at least one triple' directly double-counts, so I count the complement: all paths minus paths with no valid triple. The condition only involves three consecutive vertices, so my state is the last edge of the path. f(v→w), the number of paths ending with that edge, is 1 plus the sum of f(u→v). g(v→w), the number of those with no triple, is 1 plus the sum of g(u→v) over u with value[u] + value[v] ≠ value[w]. Processing vertices in topological order, the answer is the number of edges plus the sum of f − g. To avoid checking every in-edge/out-edge pair, I group the incoming g values at each vertex by the predecessor's value in a hash map, so g is the total minus the group whose value equals value[w] − value[v]. That's O(V + E) overall. Counts grow exponentially, so I'd use big integers or a modulus. If the graph has cycles and we want simple paths, the problem is #P-complete, and for small graphs I'd use a bitmask DP.”
 
 ## 参考资料
 
 - Valiant, L. G., *The Complexity of Enumeration and Reliability Problems*, SIAM J. Computing 1979（证明数简单路径等问题是 #P 完全的）. <https://www.math.cmu.edu/~af1p/Teaching/MCC17/Papers/enumerate.pdf>
 - IISc 计算复杂性讲义 *Complexity of Counting*（列出 #PATH：数两点之间的简单路径，在有向图和无向图上都是 #P 完全的）. <https://www.csa.iisc.ac.in/~chandan/courses/complexity24/lectures/lec21.pdf>
-- Horace He, *Counting walks of length K*（允许重复经过点时，用矩阵快速幂数长度为 $K$ 的途径；和第 10 节"限定长度"的情形对应）. <https://horace.io/walks.html>
+- Horace He, *Counting walks of length K*（允许重复经过点时，用矩阵快速幂数长度为 $K$ 的途径；和第 10 节“限定长度”的情形对应）. <https://horace.io/walks.html>
 - Wikipedia, *Topological sorting*（Kahn 算法）. <https://en.wikipedia.org/wiki/Topological_sorting>
 - Wikipedia, *Path (graph theory)*（路径、途径、简单路径的定义区别）. <https://en.wikipedia.org/wiki/Path_(graph_theory)>
