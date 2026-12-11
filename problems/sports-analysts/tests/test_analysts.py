@@ -1,0 +1,54 @@
+import re
+import subprocess
+import sys
+import warnings
+from pathlib import Path
+
+import numpy as np
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE.parent / "code")); sys.path.insert(0, str(HERE.parents[2] / "shared"))
+import analysts as S  # noqa: E402
+import importlib.util as _ilu  # noqa: E402
+_spec = _ilu.spec_from_file_location("exam_sports_analysts", str(HERE.parent / "code" / "exam.py"))
+exam = _ilu.module_from_spec(_spec); _spec.loader.exec_module(exam)  # 按路径加载，避免和其他题的 exam.py 同名
+warnings.filterwarnings("ignore")
+TRAIN, TEST, TRUTH = S.simulate(0)
+
+
+def test_data_and_features():
+    assert (TRAIN.sport == "basketball").sum() == 3 and (TEST.sport == "basketball").sum() == 1
+    assert TRUTH["train"].year.is_monotonic_increasing and "year" not in TRAIN.columns
+    city = S.home_cities(TRAIN)
+    right = sum(city[t] == TRUTH["city"][t] for t in city.index)
+    assert right >= len(city) - 2                                   # 只有比赛极少的队可能猜错
+    d = S.add_at_home(TRAIN, city)
+    rate = d.groupby("at_home").home_win.mean()
+    assert rate[1] > rate[0] > rate[-1]                             # 主场优势只在主队城市
+
+
+def test_method_ranking():
+    city = S.home_cities(TRAIN)
+    tr, te = S.add_at_home(TRAIN, city), S.add_at_home(TEST, city)
+    h, scores = S.choose_half_life(tr)
+    acc = {k: (v == te.home_win.to_numpy()).mean() for k, v in S.predict_all(tr, te, h).items()}
+    oracle = ((TRUTH["test"].gap > 0).to_numpy() == te.home_win.to_numpy()).mean()
+    naive = max(acc["多数票（10 人里 ≥ 5 人看好主队）"], acc["只信 60 年总命中率最高的人"])
+    timed = acc[f"逻辑回归，半衰期 {h:g} 年加权"]
+    assert naive < 0.60 < acc["逻辑回归，60 年同等权重"] < timed < oracle and timed > 0.66
+    assert scores[None] < scores[h]                                 # 验证集上也是加权更好
+
+
+def test_exam_and_cpp(tmp_path):
+    pred, best, _ = exam.solve(TRAIN, TEST)
+    assert (pred == TEST.home_win.to_numpy()).mean() > 0.66 and best < 100
+    import cpprun
+    exe = cpprun.compile_cpp(HERE.parent / "code" / "analysts.cpp")
+    TRAIN.to_csv(tmp_path / "train.csv", index=False); TEST.to_csv(tmp_path / "test.csv", index=False)
+    out = subprocess.run([str(exe), str(tmp_path / "train.csv"), str(tmp_path / "test.csv"), str(best)],
+                         capture_output=True, text=True, check=True).stdout
+    flat, decay = [float(x) for x in re.findall(r"测试命中率 ([\d.]+)", out)]
+    city = S.home_cities(TRAIN)
+    tr, te = S.add_at_home(TRAIN, city), S.add_at_home(TEST, city)
+    py = (S.fit_logit(tr, best).predict(S.features(te)) == te.home_win.to_numpy()).mean()
+    assert abs(decay - py) < 0.003 and flat < decay
