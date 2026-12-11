@@ -382,21 +382,50 @@ nb.show_code("code/dice.cpp")
 
 **第四问的剪枝正确。** 见第 6 节：被剪掉的行，它的真实最小值不超过跳出时的 `worst`，而 `worst` $\le$ `best`，所以它不会让 `best` 变大；`best` 为 $+1$ 时已经是可能的最大值。
 
-## 10 追问
+## 10 考场上最简洁的写法
+
+Python（四问共用“排序 + 二分数赢面”，和 1/2 比较时用整数）：
+
+```{python}
+#| output: asis
+nb.show_code("code/exam.py")
+```
+
+C++：
+
+```{python}
+#| output: asis
+nb.show_code("code/exam.cpp")
+```
+
+```{python}
+import subprocess as _sp, tempfile as _tf
+from pathlib import Path as _P
+_exe = _P(_tf.mkdtemp()) / "exam"
+_sp.run(["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror", "code/exam.cpp", "-o", str(_exe)], check=True)
+print('$ ./exam   # 三颗互相克制的骰子（输出：第一问  第二问  第三问  第四问）')
+print(_sp.run([str(_exe)], input='3\n3 2 4 9\n3 1 6 8\n3 3 5 7\n', capture_output=True, text=True, check=True).stdout)
+```
+
+- **边界**：平局算 Bob 赢，所以数的是“严格大于”，用 `bisect_left` / `lower_bound`；和 1/2 比较写成 `2·wins` 和 `n·m` 的整数比较，避免浮点误差；第二问恰好 1/2 返回 False；面数乘积可能很大，C++ 用 `long long`。
+- **复杂度**：一次两骰比较 $O((n + m)\log m)$（另一颗预先排好序后是 $O(n\log m)$）；第二问 $O(k)$ 次比较；第三、四问 $O(k^2)$ 次。
+- **口头框架**：“排序后二分数赢面；擂台赛一遍找候选、再一遍验证；先手取 max、后手取 min。”
+
+## 11 追问
 
 - **要精确的 1/3 而不是 0.333…？** 把返回值换成 `Fraction(wins, m * n)`（`from fractions import Fraction`），会自动约分。第二、四问已经用整数不等式比较，不受浮点误差影响。
 - **最优选择有好几颗时全部返回？** 先存下每一行的最小值 `row_min`，`best = max(row_min)`，返回 `[i for i in range(k) if row_min[i] == best]`。
 - **Bob 先选呢？** 用同一张表，把 max 和 min 交换：$\min_j\max_{i\ne j}$。
 - **双指针写法。** 两颗都排好序，按从小到大遍历 Alice 的面，用一个指针记“Bob 有几个面比当前面小”，指针只往右走。排序之后只要 $O(m+n)$，但排序本身仍是 $O(n\log n)$。
 
-## 11 在高频交易和量化研究里的应用
+## 12 在高频交易和量化研究里的应用
 
 - **策略的两两比较不传递**：A 策略在大多数日子里赢 B、B 赢 C，不代表 A 赢 C（非传递骰子就是例子）。用“两两胜率”给策略或模型排名时要小心，最好看整体分布和期望，而不是两两的胜负。
 - **排序 + 二分算胜率**：两组样本 $X$、$Y$，$P(X > Y)$ 就是本页第一问的算法，也就是 Mann–Whitney $U$ 统计量（AUC）。评估信号“高分组的收益是否大于低分组”、分类模型的 AUC 都是这个，$O(n\log n)$。
 - **后手优势**：对手看到你的选择再行动（例如别人看到你的挂单再决定是否吃单），后手可以挑一个专门克制你的选项——这是做市里逆向选择的直观版本。
 - **擂台赛找候选**：在很多候选里用 $O(k)$ 次比较淘汰，再验证一遍，是锦标赛选择的思路，可以用于在大量参数组合里快速淘汰明显较差的。
 
-## 12 面试时一分钟
+## 13 面试时一分钟
 
 ::: {.oneliner}
 第一问：把 Bob 的面排序，对 Alice 的每个面用 bisect_left 数出 Bob 有几个面严格比它小，加起来除以 $mn$，$O((m+n)\log n)$；平局算 Bob，所以用 left 不用 right。第二问：两颗骰子不可能互相都赢超过一半，所以每次比较至少淘汰一颗；擂台赛扫一遍得到唯一候选，再验证一遍，最多 $2(k-1)$ 次比较，用 $2\cdot\text{wins}>mn$ 避免浮点误差。第三问：Bob 后选，取每行最小；Alice 先选，取这些最小值的最大，这个值必须把所有对都算出来。第四问同一张表换成符号，可以剪枝，但因为两颗骰子能互相平局，擂台赛不再适用。

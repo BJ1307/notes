@@ -317,36 +317,34 @@ for c, r in zip(cmds, cpprun.run(exe, head + "\n".join(cmds) + "\n").split()):
 
 ## 10 考场上最简洁的写法
 
-```python
-from bisect import bisect_right
-class Ladder:
-    def __init__(self, lo, tick, hi):                  # 价格都已换成整数单位
-        self.lo, self.tick, self.c = lo, tick, [0]
-        for i in range(len(lo) - 1):
-            self.c.append(self.c[-1] + (lo[i + 1] - lo[i]) // tick[i])   # 前缀和：区间起点的序号
-    def idx(self, p):
-        s = bisect_right(self.lo, p) - 1
-        return self.c[s] + (p - self.lo[s]) // self.tick[s]
-    def price(self, k):
-        s = bisect_right(self.c, k) - 1
-        return self.lo[s] + (k - self.c[s]) * self.tick[s]
-    def move(self, p, n): return self.price(self.idx(p) + n)
-    def count(self, p, q): return abs(self.idx(p) - self.idx(q)) + 1
+价格先换成整数单位（比如 0.001 元 = 1），不用浮点数。Python：
+
+```{python}
+#| output: asis
+nb.show_code("code/exam.py")
 ```
 
-```cpp
-// lo, tick, c 都是 vector<long long>，价格是整数单位
-long long idx(long long p) {
-    size_t s = upper_bound(lo.begin(), lo.end(), p) - lo.begin() - 1;
-    return c[s] + (p - lo[s]) / tick[s];
-}
-long long price(long long k) {
-    size_t s = upper_bound(c.begin(), c.end(), k) - c.begin() - 1;
-    return lo[s] + (k - c[s]) * tick[s];
-}
-long long move(long long p, long long n) { return price(idx(p) + n); }
-long long count(long long p, long long q) { return llabs(idx(p) - idx(q)) + 1; }
+C++：
+
+```{python}
+#| output: asis
+nb.show_code("code/exam.cpp")
 ```
+
+```{python}
+import subprocess as _sp, tempfile as _tf
+from pathlib import Path as _P
+_exe = _P(_tf.mkdtemp()) / "exam"
+_sp.run(["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror", "code/exam.cpp", "-o", str(_exe)], check=True)
+_inp = "3 2000\n10 1\n250 5\n500 10\nM 245 3\nM 500 -2\nC 240 260\nM 247 1\nM 1990 5\n"
+print("$ ./exam   # 区间 [10, 250) 价位 1、[250, 500) 价位 5、[500, 2000] 价位 10")
+print(_sp.run([str(_exe)], input=_inp, capture_output=True, text=True, check=True).stdout)
+```
+
+（245 走 3 格：246、247、248，还在价位 1 的区间里；500 往下 2 格：下面那个区间的价位是 5，所以是 495、490；240 到 260（含两端）：240…250 有 11 个，再加 255、260，共 13 个；247 往上 1 格是 248；1990 往上 5 格超出最高价 2000，报错。）
+
+- **边界**：价格不在网格上（报错）；价格或结果超出阶梯两端（报错）；边界价格（如 250）同时在两个网格上，算上面那个区间；$n$ 可正可负；`count` 包含两端、和顺序无关；配置要检查：下限严格递增、价位为正、每个区间长度是它的价位的整数倍。
+- **复杂度**：预处理 $O(K)$；每次 `idx`、`price`、`move`、`count` 都是 $O(\log K)$（二分查找）。
 
 ## 11 追问
 

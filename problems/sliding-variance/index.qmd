@@ -1,6 +1,6 @@
 ---
 title: "最近 k 个观测的方差：流式更新，以及内存不够时怎么近似"
-subtitle: '最近 $k$ 个数的方差只需要两个汇总：均值和离差平方和 $M_2$。用长度 $k$ 的环形数组记住最老的数，新数进、老数出时 $O(1)$ 更新均值和 $M_2$；不要用"平方的平均 − 平均的平方"，数大而波动小时会把有效数字减光。内存放不下 $k$ 个数时三种近似：指数加权（两个数）、分块摘要（$k/b$ 个摘要，可精确合并）、指数直方图（相对误差有保证）。'
+subtitle: 'onsite 的 Moving Average 是它的简化版（第 8、9 节）。最近 $k$ 个数的方差只需要两个汇总：均值和离差平方和 $M_2$。用长度 $k$ 的环形数组记住最老的数，新数进、老数出时 $O(1)$ 更新均值和 $M_2$；不要用"平方的平均 − 平均的平方"，数大而波动小时会把有效数字减光。内存放不下 $k$ 个数时三种近似：指数加权（两个数）、分块摘要（$k/b$ 个摘要，可精确合并）、指数直方图（相对误差有保证）。'
 categories: [Headlands, on-site]
 ---
 
@@ -19,6 +19,8 @@ import sliding_var as sv
 ## 0 题目
 
 数据一个接一个地来：$x_1,x_2,\dots$。每来一个新数，都要输出**最近 $k$ 个数**的方差。实现这个流式算法；追问：如果内存放不下 $k$ 个数，怎么近似？
+
+另一份面经（onsite 编程）：**Moving Average**——数据流的移动平均（LeetCode 346）。面试官会追问代码是否干净、复杂度、边界情况和 C++ STL 的熟练度。它是本题去掉方差的简化版，第 8 节专门讲，第 9 节给出两题的考场写法。
 
 ## 1 先看直觉
 
@@ -344,7 +346,122 @@ print("```{.python filename=\"sliding_var.py（近似部分）\"}\n" + "\n".join
 
 C++ 版（第 5 节的同一个文件）里，`deque<Bucket>` 对应 Python 的 `deque`，`buckets.erase(buckets.begin() + (j + 2))` 对应 `del`；桶数只有几十个，在中间删除的代价可以忽略。
 
-## 8 严格证明
+## 8 Onsite 追问：Moving Average（数据流的移动平均）
+
+**题目。**实现 `MovingAverage(size)`，每次 `next(val)` 返回最近 `size` 个数的平均（不足 `size` 个时，返回已有的数的平均）。追问：复杂度、边界情况、按时间的窗口、指数平均、C++ 里用什么容器。
+
+**一句话。**和方差一样：环形数组记住最近 $k$ 个数，再维护一个累计和；新数进来时加上它、减掉被挤出去的最老的数，除以当前个数。每次 $O(1)$ 时间，$O(k)$ 内存。
+
+**最小例子（$k = 3$，数据 1, 2, 3, 4, 5）：**
+
+```{python}
+#| output: asis
+import movavg as M
+m3 = M.MovingAverage(3)
+rows = []
+for x in (1, 2, 3, 4, 5):
+    old = m3.buf[m3.i] if m3.n == m3.k else None
+    avg = m3.next(x)
+    rows.append([x, "—" if old is None else f"{old:g}", str([float(v) for v in m3.buf]), m3.n, f"{m3.s:g}", f"{avg:.4f}"])
+nb.table(["新数", "被挤出的数", "缓冲区（写完以后）", "个数 n", "累计和", "平均"], rows)
+```
+
+**边界情况和实现细节（面试官要听到的）：**
+
+- **不足 $k$ 个**：除以当前个数 $n$，不是 $k$；$k \le 0$ 直接报错。
+- **整数溢出**：成交量、价格（以分或 tick 计）用 32 位整数求和很容易溢出，累计和用 64 位整数或 `double`。
+- **浮点误差累积**：只做“加新减旧”时，舍入误差会留在累计和里——尤其是先来过一批很大的数（比如以美元计的成交额），它们全部出窗口以后误差仍在。补救：每走完一圈（$k$ 次）从缓冲区重算一次和，均摊仍是 $O(1)$；或者价格用整数 tick；或者像方差那样先减去一个参考值。
+- **容器**：C++ 里用一次分配好的 `std::vector` 做环形数组（连续内存，缓存友好，不再申请内存）；`std::queue`/`std::deque` 也能写，但每次 push/pop 可能触发分块分配，热路径上不如环形数组。
+- **按时间的窗口**（最近 $T$ 秒，时间不等间隔）：个数不固定，用 `deque` 存（时间, 数），新数从后面进，从前面弹出所有时间 $\le t - T$ 的；每个数进出各一次，均摊 $O(1)$。要约定时间戳不能倒退、窗口是 $(t - T, t]$ 还是 $[t - T, t]$。
+- **指数移动平均（EMA）**：$m \leftarrow m + \alpha(x - m)$，$O(1)$ 内存、没有硬窗口；时间不等间隔时用 $\alpha = 1 - e^{-\Delta t/\tau}$（$\tau$ 是时间常数，半衰期 $\tau\ln2$）；初值取第一个数，或者做偏差修正。
+- **给整个数组**（不是数据流）：前缀和 $p_i$，第 $i$ 个窗口的平均是 $(p_{i+k} - p_i)/k$，$O(n)$。
+
+**两个坑的数字：**
+
+```{python}
+#| output: asis
+XD, EA, EB = M.drift_demo()
+k_ = 1000
+idx = np.arange(k_ - 1, len(XD))
+after = idx >= 50_000 + k_
+bad, good, lim = M.overflow_demo()
+nb.table(["情形", "结果"], [
+    ["前 5 万个数约 10¹²，后 5 万个约 1，k = 1000；大数全部出窗口以后，只做加新减旧的误差", f"{EA[after].mean():.2e}（真实平均约 1，相对误差 {EA[after].mean():.1%}）"],
+    ["同样的数据，每走完一圈重算一次和", f"{EB[after].max():.1e}"],
+    ["1000 个成交量、每个 500 万，用 32 位整数求和", f"{bad:,}（真值 {good:,}，32 位上限 {lim:,}）"],
+])
+```
+
+**Python 代码（逐行注释）：**
+
+```{python}
+#| output: asis
+nb.show_code("code/movavg.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `self.s -= self.buf[self.i]` | 满了以后，下一个写的位置正好是最老的数：先从和里减掉 |
+| `self.s = math.fsum(self.buf)` | 每走完一圈精确地重算一次和，舍入误差不再累积 |
+| `raise ValueError("timestamps must be non-decreasing")` | 按时间的窗口要求时间戳不倒退 |
+| `while self.q[0][0] <= t - self.T:` | 弹出所有已经出窗口 (t − T, t] 的数；每个数只弹一次，均摊 O(1) |
+| `a = 1 - math.exp(-(t - self.t) / self.tau)` | 不等间隔的 EMA：间隔越长，新数的权重越大 |
+| `p.append(p[-1] + x)` | 前缀和 |
+| `return [(p[i + k] - p[i]) / k for i in range(len(a) - k + 1)]` | 每个满窗口的平均 |
+
+**C++ 代码（逐行注释）：**
+
+```{python}
+#| output: asis
+nb.show_code("code/movavg.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `std::vector<double> buf;` | 环形缓冲区，构造时一次分配 |
+| `if (n == buf.size()) s -= buf[i]; else ++n;` | 满了减掉最老的；没满就个数加一 |
+| `if (n == buf.size()) s = std::accumulate(buf.begin(), buf.end(), 0.0);` | 每圈重算一次和 |
+| `if (!q.empty() && t < q.back().first) throw std::invalid_argument("time goes backwards");` | 时间戳倒退直接报错 |
+| `while (q.front().first <= t - T) { s -= q.front().second; q.pop_front(); }` | 从队头弹出过期的数；刚加进来的数一定不过期，所以队列不会弹空 |
+
+```{python}
+EXE_MA = Path(tempfile.mkdtemp()) / "movavg"
+subprocess.run(["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror", "code/movavg.cpp", "-o", str(EXE_MA)], check=True)
+for inp, label in (("count 3\n0 1\n0 2\n0 3\n0 4\n0 5\n", "count 3：数据 1 2 3 4 5"), ("time 2.0\n0.0 1\n0.5 2\n1.9 3\n2.0 4\n4.1 5\n", "time 2.0：(时间, 数) = (0,1) (0.5,2) (1.9,3) (2.0,4) (4.1,5)")):
+    print(f"$ ./movavg   # {label}")
+    print(subprocess.run([str(EXE_MA)], input=inp, capture_output=True, text=True, check=True).stdout)
+```
+
+时间窗口的第 4 行：$t = 2.0$ 时窗口是 $(0, 2]$，$t = 0$ 的数刚好出窗口，平均是 $(2 + 3 + 4)/3 = 3$；第 5 行 $t = 4.1$ 时只剩它自己。
+
+## 9 考场上最简洁的写法
+
+两题都是“环形数组 + 两三个汇总量”。Python：
+
+```{python}
+#| output: asis
+nb.show_code("code/exam.py")
+```
+
+C++（面试官看 STL 熟练度时）：
+
+```{python}
+#| output: asis
+nb.show_code("code/exam.cpp")
+```
+
+```{python}
+EXE_EX = Path(tempfile.mkdtemp()) / "exam"
+subprocess.run(["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror", "code/exam.cpp", "-o", str(EXE_EX)], check=True)
+print("$ ./exam   # k = 3，数据 1 2 3 4 10；每行输出“平均 方差”")
+print(subprocess.run([str(EXE_EX)], input="3\n1 2 3 4 10\n", capture_output=True, text=True, check=True).stdout)
+```
+
+- **边界**：$k \le 0$（平均）或 $k < 2$（方差）报错；只有 1 个数时方差返回 NaN；`m2` 因舍入变成极小的负数时截成 0；累计和用 `double` 或 64 位整数。
+- **复杂度**：每次 $O(1)$，内存 $O(k)$。
+- **口头补充**：数值上更稳的做法见第 4 节（减参考值、每圈重算）；按时间的窗口换成 `deque`；内存不够见第 6 节。
+
+## 10 严格证明
 
 **Welford（加一个数）和滑动更新（一进一出）**：2.2、2.3 节已经给出完整推导。两者都是代数恒等式，精确算法每一步的输出在精确算术下等于窗口里 $k$ 个数（不满时是全部的数）的样本方差。平移不变性：$M_2$ 只依赖离差，所有数减去同一个常数 shift，$M_2$ 不变，所以内部用 $x-\text{shift}$ 计算不改变结果。每圈重算一次时用两遍法，结果和增量更新在精确算术下相同。
 
@@ -356,7 +473,7 @@ C++ 版（第 5 节的同一个文件）里，`deque<Bucket>` 对应 Python 的 
 
 **指数直方图**：覆盖的个数精确等于窗口大小（时间戳精确，跨边界桶按窗口内个数计）；每种大小最多 $c$ 个桶、大小都是 2 的幂、从老到新不增（合并只发生在同一大小的最老两个之间）；测试逐步检查这三条结构性质，并检查误差随 $c$ 增大而减小。误差上界的论证见 6.3 节。
 
-## 9 追问
+## 11 追问
 
 - **窗口按时间而不是按个数（比如最近 5 分钟）？** 缓冲区里连同时间戳一起存，用双端队列：新数从右边进，左边超过 5 分钟的全部弹出（每弹出一个就做一次“减去一个数”的反向 Welford：$m'=m-\frac{x-m}{n-1}$，$M_2'=M_2-(x-m)(x-m')$）。指数直方图天然支持按时间的窗口。
 - **同时要均值、方差、偏度、峰度？** 高阶矩也有类似的增量公式和合并公式（Pébay 2008）。
@@ -365,7 +482,7 @@ C++ 版（第 5 节的同一个文件）里，`deque<Bucket>` 对应 Python 的 
 - **怕异常值？** 方差对异常值很敏感，可以改用中位数绝对偏差（MAD）；但滑动中位数要两个堆或有序多重集合，每步 $O(\log k)$。
 - **pandas 怎么做的？** `Series.rolling(k).var()` 用的是逐个加入、逐个移除的在线更新（Welford 式）；`Series.ewm(alpha=a, adjust=False).var(bias=True)` 和 6.1 节的递推逐项相同（实测差 $10^{-14}$ 量级），默认参数下它还多做两处修正。
 
-## 10 在高频交易和量化研究里的应用
+## 12 在高频交易和量化研究里的应用
 
 - **滚动波动率**：每个品种最近 $k$ 笔（或 $k$ 秒）收益的方差，用来设止损、仓位上限、做市的报价宽度；行情一来就要 $O(1)$ 更新，正是本页的环形数组 + 均值和离差平方和。
 - **信号的 z 分数**：信号常常要标准化成 (当前值 − 滚动均值) / 滚动标准差，每个 tick 都要更新；用“平方的均值 − 均值的平方”在价格很大、波动很小时会算出负方差，这是线上真实出现过的问题。
@@ -373,13 +490,13 @@ C++ 版（第 5 节的同一个文件）里，`deque<Bucket>` 对应 Python 的 
 - **异常检测**：成交量、价差、延迟偏离滚动均值几个标准差时报警（例如行情源卡住、交易所异常）。
 - **多品种**：几千个品种各维护一份滚动统计，内存和每次更新的常数都要小——这就是为什么要讲内存不够时的近似方法。
 
-## 11 面试时一分钟
+## 13 面试时一分钟
 
 ::: {.oneliner}
-精确做法：用长度 $k$ 的环形缓冲区存最近 $k$ 个数，维护均值和离差平方和 M2。没满时用 Welford：$d=x-m$，$m\mathrel{+}=d/n$，$M_2\mathrel{+}=d(x-m')$；满了以后新数换掉最老的数：$m'=m+(x_\text{new}-x_\text{old})/k$，$M_2'=M_2+(x_\text{new}-x_\text{old})(x_\text{new}-m'+x_\text{old}-m)$，每步 $O(1)$，内存 $O(k)$。不要用“平方的平均减平均的平方”，数大方差小时会灾难性抵消；我还会减去一个参考值、每 $k$ 步从头重算一次清掉舍入误差。内存不够时：要平滑的波动率就用指数加权，$\alpha=2/(k+1)$ 让平均年龄和窗口一样，两个数的内存；要硬窗口就每 $b$ 个数存一个 (个数, 均值, M2) 摘要，用 Chan 的合并公式精确合并，块大小取 $\varepsilon k$ 时边缘误差约 $\varepsilon$、内存约 $3/\varepsilon$，和 $k$ 无关；如果要求方差本身的相对误差有保证，用 Babcock 等人的指数直方图：新数据小桶、老数据大桶，按方差决定何时合并，内存 $O(\frac1{\varepsilon^2}\log N)$。
+精确做法：用长度 $k$ 的环形缓冲区存最近 $k$ 个数，维护均值和离差平方和 M2。没满时用 Welford：$d=x-m$，$m\mathrel{+}=d/n$，$M_2\mathrel{+}=d(x-m')$；满了以后新数换掉最老的数：$m'=m+(x_\text{new}-x_\text{old})/k$，$M_2'=M_2+(x_\text{new}-x_\text{old})(x_\text{new}-m'+x_\text{old}-m)$，每步 $O(1)$，内存 $O(k)$。不要用“平方的平均减平均的平方”，数大方差小时会灾难性抵消；我还会减去一个参考值、每 $k$ 步从头重算一次清掉舍入误差。内存不够时：要平滑的波动率就用指数加权，$\alpha=2/(k+1)$ 让平均年龄和窗口一样，两个数的内存；要硬窗口就每 $b$ 个数存一个 (个数, 均值, M2) 摘要，用 Chan 的合并公式精确合并，块大小取 $\varepsilon k$ 时边缘误差约 $\varepsilon$、内存约 $3/\varepsilon$，和 $k$ 无关；如果要求方差本身的相对误差有保证，用 Babcock 等人的指数直方图：新数据小桶、老数据大桶，按方差决定何时合并，内存 $O(\frac1{\varepsilon^2}\log N)$。只要移动平均时更简单：环形数组加一个累计和，加新减旧再除以当前个数，注意不足 k 个、整数溢出，长时间运行每圈重算一次和；按时间的窗口用双端队列。
 :::
 
-**English version:** “Exact: keep the last $k$ values in a ring buffer and maintain the mean and M2, the sum of squared deviations. Until the window fills, use Welford's update; after that the new value replaces the oldest: $m'=m+(x_\text{new}-x_\text{old})/k$ and $M_2'=M_2+(x_\text{new}-x_\text{old})(x_\text{new}-m'+x_\text{old}-m)$, O(1) per step and O(k) memory. Avoid the sum-of-squares formula, which cancels catastrophically when the mean is large relative to the spread; I also subtract a reference value and recompute from the buffer once every $k$ steps to clear rounding drift. With limited memory: if a smooth volatility is fine, an exponentially weighted variance with $\alpha=2/(k+1)$ matches the window's mean age in two numbers; for a hard window, keep one (count, mean, M2) summary per block of $b$ values and merge them exactly with Chan's formula; with $b=\varepsilon k$ the edge error is about $\varepsilon$ in roughly $3/\varepsilon$ numbers, independent of $k$. If I need a guaranteed relative error on the variance itself, Babcock et al.'s exponential histogram keeps small buckets for recent data and large ones for old data and merges based on variance, using $O(\varepsilon^{-2}\log N)$ memory.”
+**English version:** “Exact: keep the last $k$ values in a ring buffer and maintain the mean and M2, the sum of squared deviations. Until the window fills, use Welford's update; after that the new value replaces the oldest: $m'=m+(x_\text{new}-x_\text{old})/k$ and $M_2'=M_2+(x_\text{new}-x_\text{old})(x_\text{new}-m'+x_\text{old}-m)$, O(1) per step and O(k) memory. Avoid the sum-of-squares formula, which cancels catastrophically when the mean is large relative to the spread; I also subtract a reference value and recompute from the buffer once every $k$ steps to clear rounding drift. With limited memory: if a smooth volatility is fine, an exponentially weighted variance with $\alpha=2/(k+1)$ matches the window's mean age in two numbers; for a hard window, keep one (count, mean, M2) summary per block of $b$ values and merge them exactly with Chan's formula; with $b=\varepsilon k$ the edge error is about $\varepsilon$ in roughly $3/\varepsilon$ numbers, independent of $k$. If I need a guaranteed relative error on the variance itself, Babcock et al.'s exponential histogram keeps small buckets for recent data and large ones for old data and merges based on variance, using $O(\varepsilon^{-2}\log N)$ memory. For a plain moving average it's simpler: a ring buffer and a running sum — add the new, subtract the evicted, divide by the current count — watching the warm-up, integer overflow, and resumming once per lap on long runs; a time-based window uses a deque.”
 
 ## 参考资料
 

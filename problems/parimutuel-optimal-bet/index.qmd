@@ -1,0 +1,443 @@
+---
+title: "最优下注额 √21 − 3；“我加钱和你加钱有什么不同”"
+subtitle: 'A 池 3、B 池 7、五五开。期望 $E(x) = \frac12\cdot\frac{7x}{3+x} - \frac12x$，令导数为 0：$(3+x)^2 = 21$，最优金额 $x^* = \sqrt{21} - 3 \approx 1.58$，最大期望 $5 - \sqrt{21} \approx 0.417$。好记的说法：押完以后的 A 池最优是起点 3 和公平点 7 的几何平均 $\sqrt{21}$，因为期望在对数尺度上关于这两个零点对称。你押了 1.50 美元以后（A 4.50、B 7），新来的人押一点点每美元赚 $\frac{7}{9} - \frac12 = \frac{5}{18}$，应该押（最优约 1.11）；你自己再加一点点，每美元只赚 $\frac{5}{18} - \frac{7}{27} = \frac{1}{54}$，只该补到 1.58。差别是：你的新美元会稀释你已经押的 1.50 美元在 B 池里的份额，这个损失由你承担；新人的钱同样稀释你，但损失不算在他头上。'
+categories: [Five Rings, 奖池下注]
+---
+
+```{python}
+#| include: false
+import sys
+from math import sqrt, log
+from fractions import Fraction as Fr
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+from matplotlib.patches import Rectangle
+import plotstyle as ps
+import nb
+import cpprun
+import optimal as O
+
+XS = O.best_bet(3, 7, 0.5)
+EXE = cpprun.compile_cpp("code/optimal.cpp")
+```
+
+## 0 题目
+
+接[第 102 题](../parimutuel-bet-size/index.qmd)：A 池 3 美元、B 池 7 美元，两队各 50%，只考虑往 A 上下注。
+
+> 7. You were willing to bet \$1 because it's positive EV, and unwilling to bet \$5 because it's negative. So how much should you bet? I want the optimal amount — give me an exact answer. … Can you estimate it? Roughly how much is that?
+> 8. Start again from \$3 on A and \$7 on B. Suppose you have already put \$1.50 on A, so A has \$4.50 and B still has \$7. Now I come in — I'm a different person. Would you advise me to put money on A too? Is that good for me? … So I should bet A now, right?
+> 9. You already have \$1.50 on A. Should *you* keep adding to A? You just said that after your \$1.50, it's still a good idea for me, the newcomer, to bet A. Doesn't that mean you should keep betting A as well? If my betting A is right, doesn't that imply you should bet A too? Where exactly is the flaw in that reasoning? What's the difference between I put in money and you put in money?
+
+中文：
+
+7. 你愿意押 1 美元（正期望），不愿意押 5 美元（负期望），那到底该押多少？要最优金额的精确答案。能估算一下大概是多少吗？
+8. 还是从 A 3、B 7 开始。假设你已经往 A 押了 1.50 美元，现在 A 4.50、B 7。我是另外一个人，现在进场。你会建议我也押 A 吗？对我有利吗？“所以，我现在应该押 A，对吧？”
+9. 你已经押了 1.50 美元，你自己还应该继续往 A 加钱吗？你刚说你押完以后我这个新人再押 A 仍然是好主意，那是不是意味着你也应该继续押 A？如果我押 A 是对的，不也意味着你应该押 A 吗？这个推理到底哪里有问题？我把钱投进去和你把钱投进去，到底有什么区别？
+
+**注意数字。**面试官用的是 **1.50 美元**，不是最优值 1.58。所以第 9 问不是“你已经押到最优了，为什么别人还能押”，而是“你押了 1.50（离最优还差一点），新人和你各自该怎么算”。本页两种情况都算，但答题时要按 1.50 回答。
+
+**答案。**
+
+| 问题 | 答案 |
+|---|---|
+| 最优金额（精确） | $x^* = \sqrt{21} - 3$：令 $E'(x) = \frac12\cdot\frac{21}{(3+x)^2} - \frac12 = 0$，$(3+x)^2 = 21$ |
+| 估算 | $\sqrt{21}$ 在 $4.5^2 = 20.25$ 和 $4.6^2 = 21.16$ 之间，$\approx 4.5 + \frac{0.75}{9} \approx 4.583$，所以 $x^* \approx 1.58$ 美元；最大期望 $5 - \sqrt{21} \approx 0.417$ |
+| 你押 1.50 以后，新人该不该押 A | 该。A 的价格 $\frac{4.5}{11.5} = \frac{9}{23} \approx 0.39$ 仍低于 0.5；押一点点每美元期望 $\frac12\cdot\frac{7}{4.5} - \frac12 = \frac{5}{18} \approx 0.28$；他的最优金额 $\sqrt{31.5} - 4.5 \approx 1.11$，期望约 0.14 |
+| 你自己该不该再加 | 只该加一点：你多押一点点每美元期望 $\frac{1}{54} \approx 0.019$，补到 1.58（再加约 0.08）就停；再多就亏 |
+| 推理哪里有问题 | 同一美元、同一价格，但你多押的美元会把你**已经押的 1.50 美元**的份额稀释掉，每美元损失 $\frac12\cdot\frac{7 \times 1.5}{4.5^2} = \frac{7}{27}$；新人押钱也会稀释你，但这个损失不是他的。新人的边际 $\frac{5}{18}$，你的边际 $\frac{5}{18} - \frac{7}{27} = \frac{1}{54}$ |
+| 就算你押到了 1.58 | 新人仍然该押（每美元 $\frac{7}{2\sqrt{21}} - \frac12 \approx 0.26$）。你停在 1.58 是因为再押伤自己，不是因为 A 不便宜了 |
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：最优的 A 池是“什么都不押”的 3 和“把价格推到公平”的 7 这两个零点的几何平均 √21；你和新人面对同一个价格，但你多押一美元还会稀释你自己已经押的钱，新人不会——所以同一美元，对新人值 5/18，对你只值 1/54
+
+**先想一个生活里的场景。**一个小镇只有一家卖柠檬水的店，它已经卖出了 100 杯。想多卖 1 杯，它得把价格降一点，而且降价要对所有顾客生效——这一杯多赚的钱，要减去前 100 杯少赚的钱。镇上新开一家店，只要价格高于成本就愿意卖，它不在乎老店那 100 杯少赚多少。经济学里这叫“边际收益小于价格”：老店的边际收益要扣掉对存量的影响，新店的边际收益就是价格本身。奖池里，你就是那家老店：你已经押了 1.50 美元，再押 1 美元会把所有押 A 的美元（包括你自己的 1.50）的回报一起压低。
+
+**手算最优金额。**押 $x$ 的期望 $E(x) = \frac12\cdot\frac{7x}{3+x} - \frac12 x$。第一项是“A 赢时分走 B 池里属于我的那一份”，第二项是“A 输时赔本金”。多押一点点时，第一项增加 $\frac12 \cdot \frac{7 \times 3}{(3+x)^2}$（份额 $\frac{x}{3+x}$ 的导数是 $\frac{3}{(3+x)^2}$），第二项增加 $\frac12$。两者相等就是最优：$\frac{21}{(3+x)^2} = 1$，$x = \sqrt{21} - 3$。估算：$4.5^2 = 20.25$，差 0.75，每多 0.01 平方增加约 0.09，所以 $\sqrt{21} \approx 4.5 + 0.083 = 4.583$，$x^* \approx 1.58$。
+
+**为什么是几何平均。**押完以后的 A 池记作 $u$（从 3 开始）。期望在 $u = 3$（什么都不押）时为 0，在 $u = 7$（A、B 都是 7，价格正好 0.5）时也为 0（第 101 题第 3.4 节：把价格推到公平的那笔钱期望为 0）。而且期望可以写成 $5 - \frac{21}{2u} - \frac{u}{2}$，把 $u$ 换成 $\sqrt{21}\,e^{t}$ 以后是 $5 - \sqrt{21}\cosh t$——**在对数尺度上左右对称**。两个零点 3 和 7 关于最高点对称，所以最高点在它们对数的正中间：$\sqrt{3 \times 7} = \sqrt{21}$。一般地：最优的 A 池 $= \sqrt{\text{起点} \times \text{公平点}}$，公平点是 $\frac{p\,b}{1-p}$。
+
+**这和第 8、9 问有什么关系。**你押了 1.50 以后，A 池 4.5、B 池 7。新人押一点点 $\varepsilon$：他占 A 池 $\frac{\varepsilon}{4.5}$，A 赢时分到 $7 \times \frac{\varepsilon}{4.5}$，期望 $\frac12 \cdot \frac{7}{4.5}\varepsilon = \frac79\varepsilon$；A 输时亏 $\frac12\varepsilon$。每美元净赚 $\frac79 - \frac12 = \frac{5}{18}$。你自己多押 $\varepsilon$：你的份额从 $\frac{1.5}{4.5}$ 变成 $\frac{1.5 + \varepsilon}{4.5 + \varepsilon}$，只增加了 $\frac{3}{4.5^2}\varepsilon$——新人的 $\varepsilon$ 是从 A 池**所有人**手里（包括你的 1.5）分走份额，你的 $\varepsilon$ 只能从**另外那 3 美元**手里分走份额，从你自己手里“分走”的那部分等于左手倒右手。所以你每美元的 A 赢收益只有 $\frac12 \times 7 \times \frac{3}{20.25} = \frac{14}{27}$，减去 $\frac12$，剩 $\frac{1}{54}$。差额 $\frac{5}{18} - \frac{1}{54} = \frac{7}{27}$ 就是你多押一美元对自己原有 1.50 美元造成的稀释。
+
+**要小心的地方。**第一，按面试官的数字，你在 1.50 时**还应该再加一点**（$\frac1{54} > 0$），只是远不如新人那么多；如果答“不该加”，在 1.50 这个数上是错的。第二，新人押钱也会稀释你：他押 1.11 以后，你的期望从 $\frac{5}{12} \approx 0.417$ 掉到约 0.185。第三，你停在 1.58 并不代表价格已经公平（那时价格约 0.396），而是因为再押对你不划算——这正是给后来的人留了机会。第四，最优点附近期望很平：押 1.50 的期望 $\frac{5}{12} = 0.41667$，押最优 1.58 是 0.41742，只差 0.0008。
+
+**记住这一句。**同一美元、同一价格，已经持仓的人要多扣一项“对自己存量的冲击”，没有持仓的人不用扣。
+:::
+
+```{python}
+#| fig-cap: "左：你押了 1.50 美元以后 A 池的构成（别人 3、你 1.5），以及两种“再多押 1 美元”。新人押 1 美元：A 赢时你的份额从 1/3 掉到 1.5/5.5，新人自己拿到 1/5.5，期望 +0.136。你押 1 美元：你的份额只从 1/3 涨到 2.5/5.5，涨幅都来自那 3 美元，期望反而 −0.076。右：A 池里已有你押的 x 美元时，多押一点点的每美元期望。新人（蓝）只看价格，在 x = 4（价格到 0.5）才降到 0；你（青）还要减去对自己 x 美元的稀释（阴影），在 x = √21 − 3 ≈ 1.58 就降到 0。在面试官的 x = 1.50：新人 5/18，你 1/54。"
+fig, axs = plt.subplots(1, 2, figsize=(9.6, 3.8), layout="constrained", gridspec_kw={"width_ratios": [1.15, 1]})
+ax = axs[0]; ax.axis("off"); ax.set_xlim(-0.2, 6.6); ax.set_ylim(-0.3, 3.5)
+def bar(y, parts, title):
+    x0 = 0
+    for w, c, lab in parts:
+        ax.add_patch(Rectangle((x0, y), w - 0.04, 0.5, color=c))
+        ax.text(x0 + w / 2, y + 0.25, lab, ha="center", va="center", fontsize=8, color="white")
+        x0 += w
+    ax.text(0, y + 0.62, title, fontsize=8.6, color=ps.TEXT)
+bar(2.7, [(3, ps.MUTED, "别人 3"), (1.5, ps.BLUE, "你 1.5")], "现在：A 池 4.5，你占 1/3 ≈ 0.333")
+bar(1.45, [(3, ps.MUTED, "别人 3"), (1.5, ps.BLUE, "你 1.5"), (1, ps.ORANGE, "新人 1")], "新人押 1：你占 0.273，新人占 0.182 → 新人期望 +0.136")
+bar(0.2, [(3, ps.MUTED, "别人 3"), (2.5, ps.BLUE, "你 2.5")], "你再押 1：你占 0.455（只多 0.121）→ 你的期望变化 −0.076")
+ax = axs[1]
+xx = np.linspace(0, 4.6, 400)
+mn = 0.5 * 7 / (3 + xx) - 0.5
+mh = 0.5 * 21 / (3 + xx) ** 2 - 0.5
+ax.plot(xx, mn, color=ps.BLUE, lw=1.8, label="新人：p·b/(3+x) − (1−p)")
+ax.plot(xx, mh, color=ps.AQUA, lw=1.8, label="已押 x 的你：再减去稀释")
+ax.fill_between(xx, mh, mn, color=ps.VIOLET, alpha=0.18, lw=0, label="稀释：p·b·x/(3+x)²")
+ax.axhline(0, color=ps.EDGE, lw=0.8)
+ax.axvline(1.5, color=ps.TEXT2, lw=0.8, ls=":")
+ax.plot([1.5, 1.5], [5 / 18, 1 / 54], "o", color=ps.TEXT, ms=4.5)
+ax.text(1.58, 5 / 18 + 0.03, "5/18", fontsize=8.5, color=ps.TEXT); ax.text(1.62, 1 / 54 + 0.04, "1/54", fontsize=8.5, color=ps.TEXT)
+ax.plot([XS], [0], "o", color=ps.AQUA, ms=6, mec="white", mew=1); ax.text(XS + 0.08, -0.1, "1.58", fontsize=8.5, color=ps.AQUA)
+ax.plot([4], [0], "o", color=ps.BLUE, ms=6, mec="white", mew=1); ax.text(3.85, 0.07, "4", fontsize=8.5, color=ps.BLUE)
+ax.set_xlabel("A 池里已有的知情资金 x（美元）"); ax.set_ylabel("多押一点点：每美元期望"); ax.set_ylim(-0.3, 0.75); ax.legend(frameon=False, fontsize=7.8, loc="upper right")
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 边际期望和最优点
+
+**边际期望**是“多押一点点，每多 1 美元期望增加多少”，就是导数 $E'(x)$。对一个先升后降的凹函数（第 102 题第 4.1 节证明了 $E$ 是凹的），最高点就是导数等于 0 的地方：之前每多押一美元都还在加分，之后每多押一美元都在减分。所以“求最优金额”就是“求边际期望等于 0 的金额”。
+
+### 2.2 份额的导数
+
+你押 $x$、A 池里其他人的钱 $a$，你的份额 $s(x) = \frac{x}{a + x}$，导数 $s'(x) = \frac{(a + x) - x}{(a + x)^2} = \frac{a}{(a+x)^2}$。注意分子只有 $a$（别人的钱）：你多押的钱抢到的份额，只来自别人。
+
+### 2.3 几何平均和对数尺度
+
+两个正数 $m, n$ 的几何平均是 $\sqrt{mn}$，也就是 $\ln m$ 和 $\ln n$ 的算术平均再取指数。在对数尺度（每一格表示“乘以同一个倍数”）上，几何平均正好在两点的正中间：3 和 7 的几何平均 4.58，$4.58/3 = 7/4.58 = 1.53$。
+
+**双曲余弦**：$\cosh t = \frac{e^t + e^{-t}}{2}$，关于 $t = 0$ 对称，在 0 处最小（等于 1）。$\frac{u}{c} + \frac{c}{u}$ 在 $u = c\,e^t$ 下等于 $2\cosh t$，所以它在对数尺度上关于 $u = c$ 对称。
+
+### 2.4 一个人的问题和两个人的问题
+
+只有你一个人知道真实胜率时，你的问题是“选 $x$ 最大化 $E(x)$”。有第二个知情的人时，每个人的期望都依赖另一个人押了多少（因为大家分同一个 B 池）。
+
+- **先后下注**：你先押、对方看到盘口后再押。对方把你的钱当成“A 池里别人的钱”，用同一个公式算自己的最优金额。
+- **同时下注（纳什均衡）**：每个人都在“给定别人押多少”的条件下押自己的最优金额，没有人想单独改。这就是经济学里的**古诺竞争**（Cournot）：几家厂商同时决定产量，价格由总产量决定。
+
+### 2.5 外部性
+
+一个人的行为影响了别人、但他自己不承担这个影响，叫**外部性**。新人押钱稀释了你的份额——这是新人对你的负外部性，他在决策时不会把它算进去。你自己押钱稀释自己的份额——这不是外部性，你必须算进去（经济学里叫“内部化”）。第 9 问的答案就是这一对概念。
+
+## 3 一步一步
+
+### 3.1 求最优金额：在最优点附近列表
+
+```{python}
+#| output: asis
+rows = []
+for x in (1.0, 1.4, 1.5, XS, 1.7, 2.0, 3.0, 4.0):
+    rows.append(["√21 − 3" if x == XS else f"{x:g}", f"{3 + x:.4f}", f"{(3 + x) ** 2:.4f}", f"{O.ev(x, 3, 7, 0.5):.5f}", f"{O.holder_marginal(x, 3, 7, 0.5):+.5f}"])
+nb.table(["押 x", "A 池 3 + x", "(3 + x)²", "期望 E(x)", "边际 E′(x) = 21/(2(3+x)²) − 1/2"], rows)
+```
+
+边际在 $(3+x)^2 = 21$ 时变号，最高期望 0.41742。押 1.5 美元的期望是 $\frac{5}{12} = 0.41667$，只比最高少 0.0008：最优点附近曲线很平（导数为 0，偏离一点点只损失二阶小量）。
+
+**估算 $\sqrt{21}$ 的手算步骤。**
+
+```{python}
+#| output: asis
+rows = [["找两个整数之间", "4² = 16，5² = 25", "4 和 5 之间"],
+        ["找一位小数", "4.5² = 20.25，4.6² = 21.16", "4.5 和 4.6 之间，离 4.6 更近"],
+        ["牛顿法一步", "4.5 + (21 − 20.25)/(2 × 4.5) = 4.5 + 0.0833", f"4.5833（真值 {sqrt(21):.4f}）"],
+        ["最优金额", "√21 − 3", f"≈ 1.58（{XS:.4f}）"],
+        ["最大期望", "5 − √21", f"≈ 0.417（{5 - sqrt(21):.4f}）"]]
+nb.table(["步骤", "算式", "结果"], rows)
+```
+
+### 3.2 押完以后的盘口：起点、最优、公平
+
+```{python}
+#| output: asis
+rows = []
+for name, u in (("什么都不押", 3.0), ("押 1.50（面试官的数）", 4.5), ("押最优 √21 − 3", sqrt(21)), ("押 4（推到公平）", 7.0)):
+    rows.append([name, f"{u:.4f}", f"{u / (u + 7):.4f}", f"{u / 7:.4f}", f"{log(u / 7):+.4f}", f"{O.ev(u - 3, 3, 7, 0.5):.5f}"])
+nb.table(["情形", "A 池 u", "A 的价格 u/(u+7)", "A 对 B 的赔率 u/7", "对数赔率 ln(u/7)", "期望"], rows)
+```
+
+对数赔率从 $\ln\frac37 = -0.847$（起点）到 0（公平），最优点 $-0.424$ 正好在中间。也就是说，最优下注只把价格“推到一半”（在对数赔率上），剩下一半的价格偏差留在市场上——这就是新人还能赚钱的原因。
+
+```{python}
+#| fig-cap: "左：期望作为押完以后 A 池 u 的函数，横轴是对数刻度。u = 3（什么都不押）和 u = 7（价格推到 0.5）处期望为 0，曲线在对数尺度上左右对称（它是 5 − √21·cosh(ln(u/√21))），所以最高点在两个零点的对数中点 √21 ≈ 4.58。右：最优点附近放大。押 1.50 的期望 5/12 ≈ 0.4167，押最优的期望 5 − √21 ≈ 0.4174，相差不到千分之一。"
+fig, axs = plt.subplots(1, 2, figsize=(9.4, 3.4), layout="constrained")
+ax = axs[0]
+uu = np.exp(np.linspace(np.log(2.2), np.log(9.5), 400))
+ax.plot(uu, 5 - 21 / (2 * uu) - uu / 2, color=ps.BLUE, lw=1.9)
+ax.axhline(0, color=ps.EDGE, lw=0.8)
+for u, lab, tx, ty, ha in ((3, "3：不押", 3.12, -0.13, "left"), (sqrt(21), "√21：最优", sqrt(21), 0.5, "center"), (7, "7：公平", 6.75, -0.13, "right")):
+    v = 5 - 21 / (2 * u) - u / 2
+    ax.plot([u], [v], "o", color=ps.AQUA if v > 0 else ps.TEXT, ms=6, mec="white", mew=1)
+    ax.text(tx, ty, lab, ha=ha, fontsize=8.5, color=ps.TEXT)
+ax.annotate("", xy=(3, -0.42), xytext=(sqrt(21), -0.42), arrowprops=dict(arrowstyle="<->", color=ps.TEXT2, lw=0.8))
+ax.annotate("", xy=(sqrt(21), -0.42), xytext=(7, -0.42), arrowprops=dict(arrowstyle="<->", color=ps.TEXT2, lw=0.8))
+ax.text(sqrt(3 * sqrt(21)), -0.38, "× 1.53", ha="center", fontsize=8, color=ps.TEXT2); ax.text(sqrt(7 * sqrt(21)), -0.38, "× 1.53", ha="center", fontsize=8, color=ps.TEXT2)
+ax.set_xscale("log"); ax.set_xticks([3, 4, sqrt(21), 6, 7, 9], ["3", "4", "4.58", "6", "7", "9"]); ax.minorticks_off()
+ax.set_xlabel("押完以后的 A 池 u（对数刻度）"); ax.set_ylabel("期望净收益"); ax.set_ylim(-0.6, 0.62)
+ax = axs[1]
+xx = np.linspace(1.2, 2.0, 300)
+ax.plot(xx, [O.ev(x, 3, 7, 0.5) for x in xx], color=ps.BLUE, lw=1.9)
+for x, lab, c, tx, ty in ((1.5, "押 1.50：5/12 ≈ 0.41667", ps.ORANGE, 1.205, 0.4172), (XS, "押 √21 − 3：5 − √21 ≈ 0.41742", ps.AQUA, 1.62, 0.4186)):
+    ax.plot([x], [O.ev(x, 3, 7, 0.5)], "o", color=c, ms=6, mec="white", mew=1)
+    ax.text(tx, ty, lab, fontsize=8.3, color=ps.TEXT)
+ax.set_xlabel("押在 A 上的钱 x"); ax.set_ylabel("期望净收益"); ax.set_ylim(0.405, 0.4195)
+plt.show()
+```
+
+### 3.3 第 8 问：你押了 1.50 以后，新人怎么算
+
+新人把 A 池里的 4.5 美元（别人 3 + 你 1.5）都当成“别人的钱”，用同一套公式：
+
+```{python}
+#| output: asis
+yb = O.best_bet(4.5, 7, 0.5)
+rows = [["A 池 / B 池", "4.5 / 7", "价格 4.5/11.5 = 9/23 ≈ 0.391"],
+        ["押一点点：每美元期望", "1/2 × 7/4.5 − 1/2 = 7/9 − 1/2", f"5/18 ≈ {5 / 18:.4f}"],
+        ["新人的公平点（A 池）", "p·b/(1 − p) = 7", "和你的一样：A、B 都是 7"],
+        ["新人的最优 A 池", "√(4.5 × 7) = √31.5", f"{sqrt(31.5):.4f}"],
+        ["新人的最优金额", "√31.5 − 4.5", f"{yb:.4f}"],
+        ["新人的最大期望", "(√3.5 − √2.25)²", f"{O.best_ev(4.5, 7, 0.5):.4f}"],
+        ["新人押 1 美元", "1/2 × 7/5.5 − 1/2", f"{O.ev(1, 4.5, 7, 0.5):+.4f}"]]
+nb.table(["项目", "算式", "结果"], rows)
+```
+
+**所以面试官（新人）现在应该押 A，对。**价格 0.391 仍低于 0.5；他最多押约 1.11 美元，期望约 0.14。
+
+### 3.4 第 9 问：你自己的边际 = 新人的边际 − 对自己的稀释
+
+```{python}
+#| output: asis
+rows = []
+for x in (0.5, 1.0, 1.5, XS, 2.0, 3.0, 4.0):
+    pool = 3 + x
+    mn, dl = O.newcomer_marginal(pool, 7, 0.5), O.dilution(x, pool, 7, 0.5)
+    rows.append(["√21 − 3" if x == XS else f"{x:g}", f"{pool:.3f}", f"{pool / (pool + 7):.3f}", f"{mn:+.4f}", f"{dl:.4f}", f"{mn - dl:+.4f}", "再加" if mn - dl > 1e-12 else ("停" if abs(mn - dl) < 1e-12 else "该减"), "该押" if mn > 1e-12 else "不押"])
+nb.table(["你已押 x", "A 池", "价格", "新人的边际", "你的稀释", "你的边际", "你", "新人"], rows)
+```
+
+在 $x = 1.5$ 这一行：新人边际 $\frac{5}{18} = 0.2778$，稀释 $\frac12 \cdot \frac{7 \times 1.5}{4.5^2} = \frac{7}{27} = 0.2593$，你的边际 $\frac{1}{54} = 0.0185$。你还应该加，但只加到 1.58；在 1.58 到 4 之间，“新人该押、你不该加”；超过 4，两个人都不该押。
+
+### 3.5 新人进场以后，你的期望怎么变
+
+```{python}
+#| output: asis
+rows = []
+for y in (0.0, 0.5, 1.0, yb, 2.0, 3.0):
+    rows.append(["新人的最优 √31.5 − 4.5" if y == yb else f"{y:g}", f"{O.ev_after_entry(1.5, y, 3, 7, 0.5):.4f}", f"{O.ev(y, 4.5, 7, 0.5):+.4f}", f"{O.ev_after_entry(1.5, y, 3, 7, 0.5) + O.ev(y, 4.5, 7, 0.5):.4f}", f"{(4.5 + y) / (11.5 + y):.3f}"])
+nb.table(["新人押 y", "你（1.50）的期望", "新人的期望", "两人合计", "最终价格"], rows)
+```
+
+新人押得越多，你的期望越低：他押到自己的最优 1.11 时，你的期望从 0.417 掉到 0.185，他自己拿到 0.138，两人合计 0.32，比你一个人独占时少。原因是两个人加起来押得太多了（5.61 美元在 A 上，超过了“一个人统一决策”的最优 4.58），价格被推得更接近公平。
+
+```{python}
+#| fig-cap: "你已经押了 1.50 美元。横轴是新人押的金额 y。橙线是你的期望：新人每多押一点，你在 B 池里的份额就被稀释，期望单调下降。蓝线是新人的期望，在 √31.5 − 4.5 ≈ 1.11 处最大。青线是两人合计，在 y = 0.08 附近最大（相当于你自己补到 1.58）——合计利润要求“由一个人统一决定总金额”，而新人只为自己算。"
+fig, ax = plt.subplots(figsize=(6.4, 3.4), layout="constrained")
+yy = np.linspace(0, 4, 300)
+inc = [O.ev_after_entry(1.5, y, 3, 7, 0.5) for y in yy]; new = [O.ev(y, 4.5, 7, 0.5) for y in yy]
+ax.plot(yy, inc, color=ps.ORANGE, lw=1.8, label="你（已押 1.50）的期望")
+ax.plot(yy, new, color=ps.BLUE, lw=1.8, label="新人的期望")
+ax.plot(yy, np.add(inc, new), color=ps.AQUA, lw=1.6, ls="--", label="两人合计")
+ax.plot([yb], [O.ev(yb, 4.5, 7, 0.5)], "o", color=ps.BLUE, ms=6, mec="white", mew=1); ax.text(yb + 0.06, O.ev(yb, 4.5, 7, 0.5) + 0.03, "新人最优 1.11", fontsize=8.5, color=ps.TEXT)
+ax.axhline(0, color=ps.EDGE, lw=0.8)
+ax.set_xlabel("新人押在 A 上的钱 y"); ax.set_ylabel("期望净收益"); ax.legend(frameon=False, fontsize=8)
+plt.show()
+```
+
+### 3.6 很多个知情的人同时下注
+
+如果有 $n$ 个人都知道真实胜率、同时下注、各自最大化自己的期望（对称纳什均衡，第 4.5 节推导）：
+
+```{python}
+#| output: asis
+rows = []
+for n in (1, 2, 3, 5, 10, 100, 1000):
+    each, X, ev_each, ev_tot, q = O.cournot(n, 3, 7, 0.5)
+    rows.append([n, f"{each:.4f}", f"{X:.4f}", f"{q:.4f}", f"{ev_each:.5f}", f"{ev_tot:.4f}"])
+nb.table(["知情的人数 n", "每人押", "合计押", "最终价格", "每人期望", "合计期望"], rows)
+```
+
+一个人时合计押 1.58、价格停在 0.396；人越多，合计越接近 4（价格越接近 0.5），合计利润越接近 0。这就是竞争消灭超额利润：每个人都只算自己的稀释，不算自己对别人的稀释，所以合起来押得比“垄断”时多。
+
+```{python}
+#| fig-cap: "n 个知情者同时下注的均衡。左：合计押在 A 上的钱（蓝，趋于 4）和最终价格（橙，趋于真实胜率 0.5）。右：合计期望利润（青）和每人期望（紫），都随人数增加趋于 0。横轴是对数刻度。"
+ns = np.unique(np.round(np.logspace(0, 3, 40)).astype(int))
+res = np.array([O.cournot(int(n), 3, 7, 0.5) for n in ns])
+fig, axs = plt.subplots(1, 2, figsize=(9.2, 3.2), layout="constrained")
+ax = axs[0]
+ax.plot(ns, res[:, 1], color=ps.BLUE, lw=1.8, label="合计押的钱")
+ax.axhline(4, color=ps.BLUE, lw=0.8, ls=":")
+ax.set_xscale("log"); ax.set_xlabel("知情的人数 n"); ax.set_ylabel("合计押在 A 上（美元）"); ax.set_ylim(1.4, 4.2)
+ax2 = ax.twinx(); ax2.plot(ns, res[:, 4], color=ps.ORANGE, lw=1.6, label="最终价格"); ax2.set_ylim(0.38, 0.505); ax2.set_ylabel("最终价格", color=ps.ORANGE); ax2.grid(False)
+h1, l1 = ax.get_legend_handles_labels(); h2, l2 = ax2.get_legend_handles_labels()
+ax.legend(h1 + h2, l1 + l2, frameon=False, fontsize=8, loc="lower right")
+ax = axs[1]
+ax.plot(ns, res[:, 3], color=ps.AQUA, lw=1.8, label="合计期望"); ax.plot(ns, res[:, 2], color=ps.VIOLET, lw=1.6, label="每人期望")
+ax.set_xscale("log"); ax.set_xlabel("知情的人数 n"); ax.set_ylabel("期望净收益"); ax.legend(frameon=False, fontsize=8)
+plt.show()
+```
+
+## 4 推导和证明
+
+### 4.1 最优金额
+
+$E(x) = p\frac{x\,b}{a+x} - (1-p)x$，$E'(x) = p\frac{a\,b}{(a+x)^2} - (1-p)$，$E''(x) < 0$。令 $E'(x) = 0$：
+
+$$
+(a + x^*)^2 = \frac{p\,a\,b}{1-p} \quad\Rightarrow\quad x^* = \sqrt{\frac{p\,a\,b}{1-p}} - a \quad(\text{为正时；否则不押}).
+$$
+
+$a = 3, b = 7, p = \frac12$：$x^* = \sqrt{21} - 3$。代回：
+
+$$
+E(x^*) = p\,b - 2\sqrt{p(1-p)\,a\,b} + (1-p)\,a = \big(\sqrt{p\,b} - \sqrt{(1-p)\,a}\big)^2 = \big(\sqrt{3.5} - \sqrt{1.5}\big)^2 = 5 - \sqrt{21}.
+$$
+
+$x^* > 0 \iff p\,b > (1-p)\,a \iff p > \frac{a}{a+b}$，和第 101 题的方向规则一致。
+
+### 4.2 几何平均和对数对称
+
+令 $u = a + x$（押完以后的 A 池），$u_0 = \frac{p\,b}{1-p}$（价格等于 $p$ 时的 A 池）。展开
+
+$$
+E = p\,b + (1-p)\,a - \Big(\frac{p\,a\,b}{u} + (1-p)\,u\Big) = p\,b + (1-p)\,a - (1-p)\Big(\frac{a\,u_0}{u} + u\Big).
+$$
+
+记 $u^* = \sqrt{a\,u_0}$，则 $\frac{a\,u_0}{u} + u = u^*\big(\frac{u^*}{u} + \frac{u}{u^*}\big) = 2u^*\cosh\big(\ln\frac{u}{u^*}\big)$。所以 $E$ 只通过 $\cosh(\ln\frac{u}{u^*})$ 依赖 $u$，在对数尺度上关于 $u^*$ 对称，最大值在 $u = u^*$。$E(a) = 0$、$E(u_0) = 0$ 两个零点对称地分布在 $u^*$ 两边，所以 $u^* = \sqrt{a \cdot u_0}$——起点和公平点的几何平均。用赔率说：最优的最终赔率 $\frac{u^*}{b} = \sqrt{\frac{a}{b}\cdot\frac{p}{1-p}}$ 是市场赔率和真实赔率的几何平均。
+
+### 4.3 新人的边际和你的边际
+
+**新人**（还没下注）面对 A 池 $A = a + x$，押 $y$ 的期望 $p\frac{y\,b}{A + y} - (1-p)y$，$y = 0$ 处的导数 $p\frac{b}{A} - (1 - p)$。
+
+**你**（已押 $x$）的边际是 $E'(x)$，拆成两项：
+
+$$
+E'(x) = \underbrace{p\frac{b}{a+x} - (1-p)}_{\text{新人的边际}} \;-\; \underbrace{p\frac{b\,x}{(a+x)^2}}_{\text{对自己 } x \text{ 的稀释}} .
+$$
+
+验证：$p\frac{b}{a+x} - p\frac{bx}{(a+x)^2} = p\,b\frac{(a + x) - x}{(a+x)^2} = p\frac{a\,b}{(a+x)^2}$。第二项的来源：你的份额 $\frac{x}{A}$ 在 A 池多出 $\mathrm dA$ 时减少 $\frac{x}{A^2}\mathrm dA$，乘以 B 池 $b$、乘以 A 赢的概率 $p$。新人押钱时，你的份额同样减少这么多，但那是你的损失，不在新人的账上。
+
+$x = 1.5$：新人 $\frac12\cdot\frac{7}{4.5} - \frac12 = \frac{5}{18}$，稀释 $\frac12\cdot\frac{7 \times 1.5}{20.25} = \frac{7}{27}$，你 $\frac{1}{54}$。
+
+**新人什么时候不该押？**新人的边际 $> 0 \iff a + x < u_0 = 7$，也就是价格还没到 0.5。你押到最优 $\sqrt{21} - 3$ 时 A 池是 $\sqrt{21} < 7$，所以新人仍然该押，边际 $\frac{7}{2\sqrt{21}} - \frac12 \approx 0.264$。
+
+### 4.4 和垄断定价的类比
+
+垄断厂商卖 $Q$ 件，价格 $P(Q)$ 递减，收入 $R = Q\,P(Q)$，边际收入 $R' = P(Q) + Q\,P'(Q) < P(Q)$：多卖一件得到价格 $P$，但要让前面 $Q$ 件都降价。奖池里你就是垄断者：$E(x) = x\cdot\big(\frac{p}{q(x)} - 1\big)$，“每美元利润” $\frac{p}{q(x)} - 1$ 随 $x$ 下降；$E'(x) = \big(\frac{p}{q(x)} - 1\big) + x\cdot\frac{\mathrm d}{\mathrm dx}\big(\frac{p}{q(x)}\big)$，第一项近似新人的边际，第二项（负的）是你对自己存量的冲击。垄断者的产量低于竞争产量，所以你停在 1.58、而竞争（很多新人）会把总金额推到 4。
+
+### 4.5 $n$ 个知情者的均衡
+
+第 $i$ 个人押 $x_i$，所有知情者合计 $X$，他的期望 $p\frac{x_i b}{a + X} - (1-p)x_i$。给定别人，对 $x_i$ 求导（注意 $X$ 也含 $x_i$）：
+
+$$
+p\,b\,\frac{a + X - x_i}{(a + X)^2} = 1 - p .
+$$
+
+对称均衡 $x_i = X/n$，令 $u = a + X$、$c = \frac{1-p}{p\,b}$：$c\,u^2 - \frac{n-1}{n}u - \frac{a}{n} = 0$，取正根。$n = 1$ 时 $u = \sqrt{a/c} = \sqrt{21}$；$n \to \infty$ 时 $u \to 1/c = u_0 = 7$，价格趋于真实胜率，合计利润趋于 0。
+
+### 4.6 Isaacs 的一般公式
+
+多匹马、抽水 $Q$ 时，Isaacs (1953) 证明：最优下注只押一部分马，第 $i$ 匹押 $x_i = \lambda\sqrt{p_i s_i} - s_i$（$s_i$ 是别人押在它上面的钱），其中 $\lambda^2 = \frac{Q \sum_{j \notin \text{押的马}} s_j}{1 - Q\sum_{j \in \text{押的马}} p_j}$。两队、不抽水、只押 A 时，$\lambda^2 = \frac{b}{1-p}$，$x = \sqrt{\frac{p\,a\,b}{1-p}} - a$，就是本页的公式。
+
+## 5 文献和博客里的说法
+
+- **Isaacs (1953)** 第一次给出奖池里“考虑自己的钱会改变赔率”的最优下注闭式解，形式就是第 4.6 节的平方根公式；他还给出了一个逐步加入马匹的算法来决定押哪几匹。Tuica (2021, 维也纳工业大学研讨课论文) 对这篇论文的证明有详细的整理。
+- **Kelly 版本**：如果目标不是期望利润而是长期财富增长（对数效用），Rosner (1975) 给出了在自己的钱相对池子很小时的规则；Smoczynski 和 Tomkins (2010) 用 KKT 条件给出了奖池 Kelly 下注的简单解法。
+- **多个知情者的博弈**：奖池里的回报取决于别人押了多少，所以有多个知情下注者时它是一个博弈。新西兰梅西大学的一篇学位论文在“知情者 + 外部资金”的模型里解出了对称纳什均衡下的知情者下注额；Bayraktar 和 Munk (2016) 研究了一个大户和很多小户的奖池博弈（“High-Roller Impact”）。本页第 3.6 节就是最简单的版本。
+- **网上的讲法**：我没有找到这道题第 8、9 问的公开题解。和它最接近的标准材料是产业组织里的“垄断 vs 古诺竞争”：在位者的边际收益要扣掉对存量的影响，新进入者不用。
+
+## 6 在高频交易和量化研究里的应用
+
+- **已有仓位的人要按“边际”而不是“平均”决策**：手里已经有仓位时，再加仓会推动价格，影响的是**整个**仓位的盯市价值（或者整个仓位的平均成本）。做市商有库存时报价会偏移、大基金加仓时会考虑对已有持仓的冲击，都是本页的“稀释项”。
+- **Kyle (1985) 的“只推一半”**：Kyle 的单期模型里，知道真实价值的内幕交易者最优地下单，使得价格只向真实价值移动一半，剩下一半留着——和本页“最优只在对数赔率上推一半”是同一种直觉：推得越远，自己付的价格越贵。
+- **拥挤的交易**：同一个信号被越多的人交易，合计仓位越接近“把价格推到公平”，每个人的利润越薄（第 3.6 节）。这是信号衰减（alpha decay）的一个简单模型：不是信号变差了，而是做的人多了。
+- **先后顺序**：先进场的人得到更好的价格，但也给后来者留下了机会（他故意不把价格推到公平）。在奖池里后来者的钱还会稀释先来者——真实市场里也一样，跟风的人会改变先行者的出场价格。
+
+## 7 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/optimal.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `return p * x * b / (a + x) - (1 - p) * x` | 期望：A 赢分走 B 池的 x/(a+x)，A 输亏 x |
+| `return p * b / (1 - p)` | 公平点：A 池多大时价格正好等于 p |
+| `return max(sqrt(a * fair_pool(b, p)) - a, 0.0)` | 最优 A 池是 a 和公平点的几何平均；减去 a 就是金额 |
+| `return (sqrt(p * b) - sqrt((1 - p) * a)) ** 2` | 最大期望的闭式 |
+| `return p * b / pool_a - (1 - p)` | 新人押一点点的每美元期望 |
+| `return p * b * x / pool_a ** 2` | 已押 x 的人多押时对自己的稀释 |
+| `return newcomer_marginal(a + x, b, p) - dilution(x, a + x, b, p)` | 你的边际 = 新人的边际 − 稀释 |
+| `return p * x * b / (a + x + y) - (1 - p) * x` | 新人押了 y 之后，你的份额变成 x/(a+x+y) |
+| `u = (m + sqrt(m * m + 4 * c * a / n)) / (2 * c)` | n 人均衡：解 c·u² − (n−1)/n·u − a/n = 0 的正根 |
+
+测试 `tests/test_optimal.py` 核对：最优金额 $\sqrt{21} - 3$ 和网格搜索一致；押 1.5 的期望 $\frac{5}{12}$；期望在对数尺度上关于 $\sqrt{21}$ 对称；新人边际 $\frac{5}{18}$、稀释 $\frac{7}{27}$、你的边际 $\frac{1}{54}$，而且你的边际和数值导数一致；新人进场会降低你的期望；$n$ 人均衡满足每个人的一阶条件，合计随 $n$ 增加趋于 4；C++ 输出一致。
+
+## 8 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/optimal.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `const double fair = p * b / (1 - p);` | 公平点 7 |
+| `const double xs = std::sqrt(a * fair) - a;` | 最优金额 √21 − 3 |
+| `double mNew = p * b / pool - (1 - p);` | 新人的边际 |
+| `double dil = p * b * x / (pool * pool);` | 对自己已押 x 的稀释 |
+| `double best = std::sqrt(pool * fair) - pool;` | 新人把整个 A 池当成别人的钱，用同一个公式 |
+
+运行（你已押 0、1、1.5、1.58、3）：
+
+```{python}
+print(cpprun.run(EXE, "0\n1\n1.5\n1.5826\n3\n"))
+```
+
+## 9 考场上最简洁的写法
+
+$$
+E(x) = \tfrac12\cdot\tfrac{7x}{3+x} - \tfrac12 x,\qquad E'(x) = \tfrac12\cdot\tfrac{21}{(3+x)^2} - \tfrac12 = 0 \Rightarrow x^* = \sqrt{21} - 3 \approx 1.58,\quad E^* = 5 - \sqrt{21} \approx 0.42 .
+$$
+
+$$
+\text{你押 1.5 后：新人 } \tfrac12\cdot\tfrac{7}{4.5} - \tfrac12 = \tfrac{5}{18} > 0;\qquad \text{你 } E'(1.5) = \tfrac12\cdot\tfrac{21}{4.5^2} - \tfrac12 = \tfrac{1}{54}.
+$$
+
+$$
+\text{差} = \tfrac{5}{18} - \tfrac{1}{54} = \tfrac{7}{27} = p\cdot\frac{b\,x}{(a+x)^2}\ \ (\text{你多押稀释了自己的 } x).
+$$
+
+口头顺序：写 $E(x)$ → 求导 → $(3+x)^2 = 21$ → 估算 4.58 → 1.58。第 8 问：新人只看价格 $\frac{9}{23} < \frac12$，该押。第 9 问：把 $E'(x)$ 拆成“新人的边际 − 对存量的稀释”，按 1.50 算出 $\frac{1}{54}$：还该加一点点，但只到 1.58；一句话总结“同样的价格，我要多扣一项对自己已有仓位的冲击，你不用”。
+
+## 10 追问
+
+- **如果你预料到新人会进场，你还押 1.58 吗？**不一定。新人会根据你的金额决定他的金额（他把你的钱当成 A 池的一部分），你是“先动的一方”（Stackelberg）。新人的最优反应是 $\sqrt{7(3 + x)} - (3 + x)$，你的期望变成 $\frac12\cdot\frac{7x}{\sqrt{7(3+x)}} - \frac12 x$，对 $x$ 求最优会得到另一个数；要点是你的钱越多，新人押得越少，但你也越早把自己的价格推高。
+- **能不能“先押很多，等新人进来再撤”？**奖池一般不允许撤注，所以不能；在能撤单的市场里，这就变成了操纵（spoofing），是违规的。
+- **如果你不确定真实胜率是 0.5，而是 0.45 到 0.55 均匀分布？**期望对 $p$ 是线性的，用平均 0.5 代入，答案不变；如果在乎风险，用 Kelly（对数效用），会押得更少。
+- **用 Kelly（最大化对数财富）时最优金额是多少？**设资金 $W$，最大化 $\frac12\ln\big(W + \frac{7x}{3+x}\big) + \frac12\ln(W - x)$。$W$ 很大时退化成期望最大化（1.58）；$W$ 小时押得更少。
+- **两个人能不能合谋？**两人合计最优还是 $\sqrt{21} - 3$（相当于一个人），然后分利润，合计 0.417，比各自为战（第 3.5 节合计 0.32）多。但谁都有动机偷偷多押一点——经典的卡特尔不稳定。
+- **如果新人不知道真实胜率，只看到你押了钱？**他会从你的下注里推断信息（“有人押 A，说明 A 可能被低估”）。这正是 Ottaviani 和 Sørensen 讨论的“知情的人为什么晚下注”：早下注会泄露信息、招来跟风的人稀释你。
+
+## 11 面试时一分钟
+
+::: {.oneliner}
+押 x 在 A 上，期望是 1/2 × 7x/(3 + x) − 1/2 × x，是凹的，求导：1/2 × 21/(3 + x)² − 1/2 = 0，所以 (3 + x)² = 21，最优金额是根号 21 减 3。根号 21 在 4.5 和 4.6 之间，牛顿一步 4.5 + 0.75/9 约 4.58，所以大约 1.58 美元，最大期望 5 − 根号 21，约 0.42。好记的说法是：押完以后的 A 池最优是起点 3 和公平点 7 的几何平均，因为期望在 3 和 7 处为零、在对数尺度上对称。我押了 1.50 以后 A 是 4.5、B 是 7，价格 9/23 还低于 1/2，新人押一点点每美元赚 7/9 − 1/2 = 5/18，所以他应该押，最优大约 1.11。我自己再加一点点，每美元只赚 1/54：因为同样一美元、同样的价格，我的这一美元还会稀释我已经押的 1.50 在 B 池里的份额，这个稀释每美元值 7/27，要从 5/18 里扣掉；新人押钱也稀释我，但那是我的损失，不是他的。所以我还应该补一点，补到 1.58 就停，而新人在价格到 1/2 之前都可以押。这就是垄断者和新进入者的区别：已经持仓的人要算对自己存量的冲击。
+:::
+
+**English version:** “Betting x on A gives an EV of a half times 7x/(3 + x) minus a half x, which is concave. Setting the derivative to zero, a half times 21/(3 + x)² equals a half, so (3 + x)² = 21 and the optimal bet is root 21 minus 3. Root 21 is between 4.5 and 4.6 — one Newton step gives 4.5 plus 0.75/9, about 4.58 — so about \$1.58, with max EV 5 minus root 21, about 0.42. A nice way to remember it: the optimal final A pool is the geometric mean of the starting 3 and the fair 7, because the EV is zero at both and symmetric in log scale. After my \$1.50, A has 4.5 and B 7, so the price is 9/23, still below a half; a newcomer's tiny bet earns 7/9 minus a half, 5/18 per dollar, so yes, he should bet A — optimally about \$1.11. If I add a little, I only earn 1/54 per dollar: same dollar, same price, but my extra dollar also dilutes my existing \$1.50's share of B's pool, worth 7/27 per dollar, which comes off the 5/18. The newcomer's money dilutes me too, but that's my loss, not his. So I should top up a bit, to 1.58, and stop, while the newcomer can keep betting until the price reaches a half. It's the monopolist versus the entrant: whoever already holds a position has to account for his impact on it.”
+
+## 参考资料
+
+- R. Isaacs (1953), *Optimal Horse Race Bets*, The American Mathematical Monthly 60(5), 310–315. <https://doi.org/10.1142/9789812819192_0013>（World Scientific 重印）
+- A. A. Tuica (2021), 维也纳工业大学研讨课论文（导师 S. Gerhold），第 2 节“Optimal Horse Race Bets – R. Isaacs”整理了 Isaacs 的模型、两个引理和算例. <https://fam.tuwien.ac.at/~sgerhold/pub_files/sem20/s_tuica.pdf>
+- B. Rosner (1975), *Optimal Allocation of Resources in a Pari-Mutuel Setting*, Management Science 21(9), 997–1006. <https://doi.org/10.1287/mnsc.21.9.997>
+- E. Bayraktar, A. Munk (2016), *High-Roller Impact: A Large Generalized Game Model of Parimutuel Wagering*, arXiv:1605.03653. <https://arxiv.org/abs/1605.03653>
+- A. S. Kyle (1985), *Continuous Auctions and Insider Trading*, Econometrica 53(6), 1315–1335. <https://doi.org/10.2307/1913210>
+- M. Ottaviani, P. N. Sørensen, *The Timing of Parimutuel Bets*（工作论文）. <https://didattica.unibocconi.it/mypage/upload/48832_20130621_094938_TOBAFLB.PDF>
+- 本系列：[第 101 题](../parimutuel-read/index.qmd)，[第 102 题](../parimutuel-bet-size/index.qmd)，[第 104 题：两个市场的套利](../parimutuel-two-markets/index.qmd)。

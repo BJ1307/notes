@@ -1,0 +1,347 @@
+---
+title: "抽数游戏：拿走还是重抽（抽大了继续选，抽小了就结束）"
+subtitle: '最优停止。手里是 $x$ 时比较“现在拿走”和“重抽”：只要比较 $x$ 和“只再抽一次、抽大就拿”的期望就够了（一步前瞻），因为一旦该拿，以后抽到的只会更大、更该拿。$U(0,1)$ 上，抽小了得 0：门槛 $x^* = \sqrt2 - 1 \approx 0.414$（解 $x = (1 - x^2)/2$），整局期望 $x^*e^{x^*} \approx 0.627$，11% 的局会空手；抽小了得到那个小的数：门槛就是均值 0.5，期望 $\sqrt e - 1 \approx 0.649$；抽小了还能拿原来的数：永远重抽，期望 $e - 2 \approx 0.718$。'
+categories: [Headlands, 第一轮]
+---
+
+```{python}
+#| include: false
+import sys
+from math import e, exp, sqrt
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+from scipy import stats
+import plotstyle as ps
+import nb
+import cpprun
+import stopgame as G
+import subprocess
+
+EXE = cpprun.compile_cpp("code/stopgame.cpp")
+CF = G.closed_forms()
+XU, PU = G.uniform_grid()
+```
+
+## 0 题目
+
+> (Game) Generate a random number from a distribution. You can either take the number, or regenerate. If the regenerated number is larger, you may continue to choose (take or regenerate again). If it is smaller, the game ends. Follow-ups: What is the expected payoff? How would you play? At a given step with number $x$, what do you decide?
+
+中文：从一个分布里随机生成一个数，你可以拿走这个数，也可以重新生成；重新生成的数更大，你可以继续选择（拿走或再生成）；更小，游戏结束。追问：期望是多少？你打算怎么玩？某一步手里是 $x$ 时怎么决定？
+
+**先问清楚的问题。**
+
+1. **“游戏结束”时得到什么？**三种理解结论不同，本页都算：(a) 得 0，原来的数也没了（“爆掉”，最常见的理解）；(b) 只能拿走那个更小的新数；(c) 还能拿走原来的数——那重抽没有任何坏处，永远应该重抽。
+2. **什么分布？**默认 $U(0,1)$；面试官也可能用骰子、正态、指数，本页给出一般分布的门槛方程和数值解。
+3. **相等算什么？**连续分布不会相等；离散分布（骰子）本页把“不比原来大”算作抽小、结束。
+4. **重抽要不要付费、有没有次数上限？**本页也算了。
+
+**答案（$U(0,1)$）。**
+
+| 抽小了得到 | 最优玩法 | 整局期望 | 空手或被迫结束的概率 | 平均抽几次 |
+|---|---|---|---|---|
+| (a) 0 | $x \ge \sqrt2 - 1 \approx 0.414$ 就拿 | $(\sqrt2 - 1)e^{\sqrt2 - 1} \approx 0.627$ | 11.4% | $e^{\sqrt2-1} \approx 1.51$ |
+| (b) 那个更小的数 | $x \ge 0.5$（均值）就拿 | $\sqrt e - 1 \approx 0.649$ | 17.6% | $\sqrt e \approx 1.65$ |
+| (c) 原来的数 | 永远重抽 | $e - 2 \approx 0.718$ | 100% | $e \approx 2.72$ |
+
+- **怎么玩**：门槛策略。手里的数不低于门槛就拿，否则重抽。门槛由“拿走 $x$”和“再抽一次、抽大就拿”相等决定：(a) $x = \mathbb E[Y\,\mathbf 1\{Y > x\}] = (1 - x^2)/2$；(b) $x = \mathbb E[Y] = 1/2$。
+- **为什么只看一步就够**：一旦 $x$ 到了门槛以上，再抽只可能得到更大的数（或者结束），更大的数也在门槛以上，所以“抽一次以后”的最优动作一定是拿走——一步前瞻就是全局最优。这也意味着**重抽次数有没有上限都不改变门槛**，只改变门槛以下的价值。
+- **期望**：门槛以下的价值满足 $V'(x) = -V(x)$（(a)），解出 $V(x) = x^*e^{x^* - x}$；开局相当于 $x = 0$，所以期望 $x^*e^{x^*}$。也可以直接对门槛 $t$ 求期望 $E(t) = \frac{(1 - t^2)e^t}{2}$，求导为 0 得 $t^2 + 2t - 1 = 0$。
+- **一般分布**：(a) 门槛解 $x = \mathbb E[Y\mathbf 1\{Y > x\}]$（标准正态 0.372，指数分布 0.806）；(b) 门槛永远是均值。
+- **骰子（(a)）**：3 点及以上就拿，1、2 点重抽，期望 $49/12 \approx 4.08$；（(b)）4 点及以上就拿，期望 4.32。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：手里的数越大，重抽能赢的空间越小、输掉的东西越多；门槛就在“拿走 x”刚好等于“再抽一次、抽大就拿”的地方，而且这个一步的比较就是最终答案
+
+**先想一个生活里的场景。** 你在卖一辆二手车，买家一个接一个来出价。每次你可以接受当前的出价，也可以拒绝等下一个；规则是下一个人出价如果比现在低，所有买家就都走了（你什么也卖不出去）。手里的出价很低时，拒绝几乎没有损失，等下一个大概率更高；手里的出价已经很高时，下一个更高的可能性很小，拒绝就是拿已经到手的钱去赌一个小概率的更多。中间一定有一个门槛。
+
+**用 $U(0,1)$ 手算门槛。** 手里是 $x$。
+
+- 拿走：得 $x$。
+- 只再抽一次、抽大就拿：新数 $Y$ 落在 $(x, 1)$ 的概率是 $1 - x$，落在里面时平均是 $(1 + x)/2$，所以期望 $(1 - x)\cdot\frac{1 + x}2 = \frac{1 - x^2}2$；抽小了得 0。
+- 两者相等：$x = (1 - x^2)/2$，即 $x^2 + 2x - 1 = 0$，$x^* = \sqrt2 - 1 \approx 0.414$。
+- 代几个数检查：$x = 0.3$ 时，重抽一次的期望 $0.455 > 0.3$，应该重抽；$x = 0.5$ 时，$0.375 < 0.5$，应该拿走。
+
+**用骰子手算整局。** 规则 (a)，点数 1–6，不比原来大就爆掉。从大往小逆推“手里是 $x$ 时最多能期望拿多少” $V(x)$：
+
+- $V(6) = 6$（再抽不可能更大）；$x = 5$：重抽只有掷出 6 才不爆，期望 $6/6 = 1 < 5$，拿走，$V(5) = 5$；$x = 4$：$(5 + 6)/6 = 1.83 < 4$，拿走；$x = 3$：$(4 + 5 + 6)/6 = 2.5 < 3$，拿走。
+- $x = 2$：重抽的期望 $(V(3) + V(4) + V(5) + V(6))/6 = (3 + 4 + 5 + 6)/6 = 3 > 2$，重抽，$V(2) = 3$。
+- $x = 1$：$(V(2) + \dots + V(6))/6 = (3 + 3 + 4 + 5 + 6)/6 = 3.5 > 1$，重抽，$V(1) = 3.5$。
+- 开局掷一次：$(3.5 + 3 + 3 + 4 + 5 + 6)/6 = 24.5/6 = 49/12 \approx 4.08$，比直接拿第一次的 3.5 多 0.58。
+
+**为什么只要比较一步？** 门槛以上的区域有一个性质：一旦进去就出不来——重抽要么爆掉，要么得到更大的数，而更大的数也在门槛以上。所以在门槛以上，“重抽以后的最优动作”一定是“立刻拿走”，“重抽”的价值就等于“只再抽一次”的价值，而这已经比拿走差了。这类问题叫**单调的**最优停止问题，一步前瞻规则就是最优规则。
+
+**这和题目有什么关系？** 面试官的追问都在这条线上：期望（解出 $V$ 并对开局积分）、怎么玩（门槛策略）、某一步怎么决定（和门槛比）。进一步的追问通常是换规则、换分布、加成本、限次数——一步前瞻的思路全都适用。
+
+**要小心的地方。**
+
+- 规则 (b) 的价值函数不单调：手里是 0.1 比手里是 0.3 更好（0.1 时更难抽小，就算抽小了得到的也只是一个很小的数，而 0.3 时风险更大）。
+- 门槛以下的价值不是“拿走的价值”，要解微分方程或逆推；只用一步前瞻算期望会低估（第 3 节第三步：限一次重抽是 0.609，无限次是 0.627）。
+- 期望最大不等于风险最小：规则 (a) 有 11% 的局空手。
+
+**记住这一句：** 门槛 = 拿走 $x$ 和“再抽一次、抽大就拿”相等的点；$U(0,1)$ 爆掉规则下是 $\sqrt2 - 1$，期望 $(\sqrt2 - 1)e^{\sqrt2 - 1} \approx 0.627$。
+:::
+
+```{python}
+#| fig-cap: "左：规则 (a) 下手里是 x 时，拿走的价值（灰线 y = x）、只再抽一次的价值（橙线 (1 − x²)/2）和最优地玩下去的重抽价值（蓝线）。三条线在 x = √2 − 1 处交在一起；门槛以下最优重抽比只抽一次更好，因为抽到的还在门槛以下时可以继续抽。右：按门槛 t 玩（x ≥ t 就拿）的整局期望，规则 (a) 在 √2 − 1 处最大（0.627），规则 (b) 在 0.5 处最大（0.649）；t = 0 就是“第一次就拿”，期望 0.5。"
+fig, axs = plt.subplots(1, 2, figsize=(9.2, 3.4), layout="constrained")
+ax = axs[0]
+xx = np.linspace(0, 1, 400)
+V, C = G.grid_dp(XU, PU, "zero")
+ax.plot(xx, xx, color=ps.MUTED, lw=1.4, label="拿走：x")
+ax.plot(xx, (1 - xx ** 2) / 2, color=ps.ORANGE, lw=1.4, ls="--", label="只再抽一次：(1 − x²)/2")
+ax.plot(XU, C, color=ps.BLUE, lw=1.8, label="最优地重抽下去")
+ax.axvline(G.T_ZERO, color=ps.TEXT2, lw=0.8, ls=":"); ax.text(G.T_ZERO + 0.02, 0.9, "√2 − 1", fontsize=8, color=ps.TEXT2)
+ax.set_xlabel("手里的数 x"); ax.set_ylabel("期望"); ax.legend(frameon=False, fontsize=8, loc="center right")
+ax = axs[1]
+ts = np.linspace(0, 1, 400)
+ax.plot(ts, [G.value_threshold_zero(t) for t in ts], color=ps.BLUE, lw=1.8, label="(a) 抽小得 0")
+ax.plot(ts, [G.value_threshold_new(t) for t in ts], color=ps.AQUA, lw=1.8, label="(b) 抽小得新数")
+ax.axhline(e - 2, color=ps.VIOLET, lw=1.2, ls="--", label="(c) 抽小保留原数：永远重抽")
+for t, v, c in ((G.T_ZERO, CF["zero"]["value"], ps.BLUE), (0.5, CF["new"]["value"], ps.AQUA)):
+    ax.plot([t], [v], "o", color=c, ms=6)
+ax.set_xlabel("门槛 t"); ax.set_ylabel("整局期望"); ax.set_ylim(0, 0.8); ax.legend(frameon=False, fontsize=8, loc="lower center")
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 最优停止和价值函数
+
+每一步要决定“停（拿走）”还是“继续（重抽）”。$V(x)$ 是“手里是 $x$、之后都按最优方式玩”的期望收益。它满足**贝尔曼方程**：$V(x) = \max\{x,\ C(x)\}$，其中 $C(x)$ 是重抽的期望：
+
+- 规则 (a)：$C(x) = \int_{y > x}V(y)\,dF(y)$（抽小得 0）；
+- 规则 (b)：$C(x) = \int_{y \le x}y\,dF(y) + \int_{y > x}V(y)\,dF(y)$；
+- 规则 (c)：$C(x) = x\,F(x) + \int_{y > x}V(y)\,dF(y)$。
+
+开局先抽一个数（不会“抽小”），整局期望是 $\mathbb E[V(X_1)]$。
+
+### 2.2 一步前瞻规则
+
+只比较“现在停”和“再走一步就停”：停当且仅当 $x \ge \mathbb E[\text{再抽一次的收益}]$。如果“该停”的集合是**封闭**的（在里面时，继续一步以后仍在里面），这个规则就是最优的（Chow、Robbins 和 Siegmund 的单调问题定理）。本题里重抽只会让数变大或者结束，所以“$x \ge$ 门槛”的集合是封闭的。
+
+### 2.3 截断期望
+
+$\mathbb E[Y\mathbf 1\{Y > x\}] = \int_x^\infty y\,dF(y)$：只把大于 $x$ 的部分算进期望，小于的部分记 0。$U(0,1)$：$(1 - x^2)/2$；标准正态：$\varphi(x)$（密度）；指数分布（均值 1）：$(1 + x)e^{-x}$。
+
+### 2.4 门槛策略和它的期望
+
+“$x \ge t$ 就拿，否则重抽”。在 $U(0,1)$ 上可以写出闭式：规则 (a) 下 $E(t) = \frac{(1 - t^2)e^t}2$，规则 (b) 下 $E(t) = (\frac32 - t)e^t - 1$（第 4 节推导）。
+
+### 2.5 离散化动态规划
+
+一般分布没有闭式。把分布离散成很多点 $x_1 < \dots < x_m$（概率 $p_i$），从“只能拿走”的 $V = x$ 出发，反复用贝尔曼方程更新，直到不再变化（值迭代）；限 $n$ 次重抽就只迭代 $n$ 次。$\sum_{j > i}p_jV_j$ 用后缀和一次算完，每轮 $O(m)$。
+
+## 3 一步一步
+
+**第一步：骰子（规则 (a)），逆推。**
+
+```{python}
+#| output: asis
+xs6, ps6 = G.dice()
+V6, C6 = G.grid_dp(xs6, ps6, "zero")
+nb.table(["手里的点数 x", "拿走", "重抽的期望 C(x)", "决定", "V(x)"], [[int(x), int(x), f"{c:.3f}", "拿走" if x >= c else "重抽", f"{v:.3f}"] for x, c, v in zip(xs6, C6, V6)])
+W6, D6 = G.grid_dp(xs6, ps6, "new")
+print(f"\n整局期望：规则 (a) {G.game_value(xs6, ps6, V6):.4f}（= 49/12），规则 (b) {G.game_value(xs6, ps6, W6):.4f}；直接拿第一次是 3.5。规则 (b) 下 V = {np.round(W6, 3).tolist()}，4 点及以上拿走。\n")
+```
+
+**第二步：$U(0,1)$，三种规则的闭式和数值解、模拟对照。**数值解用 20000 个格点的值迭代，模拟玩 20 万局：
+
+```{python}
+#| output: asis
+rows = []
+for rule, t, name in (("zero", G.T_ZERO, "(a) 抽小得 0"), ("new", 0.5, "(b) 抽小得新数"), ("keep", 2.0, "(c) 抽小保留原数")):
+    V, C = G.grid_dp(XU, PU, rule)
+    pay, ended, draws = G.simulate(rule, t)
+    th = G.threshold_from(XU, V, C)
+    rows.append([name, "永远重抽" if rule == "keep" else f"{CF[rule]['threshold']:.4f} / {th:.4f}", f"{CF[rule]['value']:.4f}", f"{G.game_value(XU, PU, V):.4f}",
+                 f"{pay.mean():.4f}", f"{ended.mean():.1%}", f"{draws.mean():.3f}"])
+nb.table(["规则", "门槛（闭式 / 数值）", "期望（闭式）", "期望（数值）", "期望（模拟）", "抽小结束的比例", "平均抽几次"], rows)
+```
+
+**第三步：几种玩法的比较（规则 (a)）。**
+
+```{python}
+#| output: asis
+nb.table(["玩法", "整局期望"], [[k, f"{v:.4f}"] for k, v in G.naive_strategies().items()])
+rows = []
+for r in (1, 2, 3, 5, None):
+    V, C = G.grid_dp(XU, PU, "zero", rounds=r)
+    rows.append(["不限" if r is None else r, f"{G.threshold_from(XU, V, C):.4f}", f"{G.game_value(XU, PU, V):.4f}"])
+print()
+nb.table(["最多重抽几次", "门槛", "整局期望"], rows)
+```
+
+“无论如何重抽一次”只有 1/3——它在手里已经很大时也去冒险。限次数时门槛完全不变，只是门槛以下能继续抽的机会少了，期望略低；重抽 3 次以上就和无限次几乎一样。
+
+**第四步：某一步手里是 $x$，怎么决定、值多少。**
+
+```{python}
+#| output: asis
+rows = []
+for x in (0.1, 0.3, 0.4, 0.42, 0.45, 0.6, 0.9):
+    rows.append([x, f"{(1 - x * x) / 2:.4f}", f"{float(G.V_zero(x)):.4f}", "拿走" if x >= G.T_ZERO else "重抽", f"{float(G.V_new(x)):.4f}", "拿走" if x >= 0.5 else "重抽"])
+nb.table(["手里的 x", "只再抽一次的期望 (a)", "最优价值 V(x) (a)", "决定 (a)", "最优价值 V(x) (b)", "决定 (b)"], rows)
+```
+
+**第五步：每次重抽付费 $c$（规则 (a)）。**门槛方程变成 $x = (1 - x^2)/2 - c$，$x^* = \sqrt{2 - 2c} - 1$：
+
+```{python}
+#| output: asis
+rows = []
+for c in (0.0, 0.02, 0.05, 0.1, 0.2):
+    V, C = G.grid_dp(XU, PU, "zero", cost=c)
+    rows.append([c, f"{G.cost_threshold_uniform(c):.4f}", f"{G.threshold_from(XU, V, C):.4f}", f"{G.game_value(XU, PU, V):.4f}"])
+nb.table(["每次重抽的成本 c", "门槛（公式）", "门槛（数值）", "整局期望"], rows)
+```
+
+**第六步：别的分布。**
+
+```{python}
+#| output: asis
+rows = []
+for name, dist in (("U(0,1)", stats.uniform()), ("标准正态 N(0,1)", stats.norm()), ("指数分布（均值 1）", stats.expon())):
+    xs2, ps2 = (XU, PU) if name == "U(0,1)" else G.dist_grid(dist)
+    Va, Ca = G.grid_dp(xs2, ps2, "zero"); Vb, Cb = G.grid_dp(xs2, ps2, "new")
+    rows.append([name, f"{G.threshold_zero(dist):.4f}", f"{G.game_value(xs2, ps2, Va):.4f}", f"{dist.mean():.4f}", f"{G.game_value(xs2, ps2, Vb):.4f}", f"{dist.mean():.4f}"])
+nb.table(["分布", "门槛 (a)：x = E[Y·1{Y>x}]", "期望 (a)", "门槛 (b) = 均值", "期望 (b)", "直接拿第一次"], rows)
+```
+
+正态分布下规则 (a) 还有一个细节：手里是负数时，爆掉得 0 反而比拿走好，所以负数一律重抽——值迭代自动处理了这一点。
+
+```{python}
+#| fig-cap: "左：三种规则下 U(0,1) 的最优价值 V(x)。(a) 门槛以下是 0.414·e^{0.414−x}，随 x 增大而下降（手里的数越大，爆掉丢掉的越多、可以期待的越少），到门槛后变成 x；(b) 同样先降后升，门槛在 0.5；(c) 永远重抽，价值也是先降后升：手里很小时不容易抽小，手里很大时抽小也能保住原数，中间最吃亏。右：规则 (a) 最优玩法下收益的分布（20 万局）：11% 的局空手（0 处的柱），其余均匀地落在 [0.414, 1] 上。"
+fig, axs = plt.subplots(1, 2, figsize=(9.2, 3.3), layout="constrained")
+ax = axs[0]
+for rule, col, lab in (("zero", ps.BLUE, "(a) 抽小得 0"), ("new", ps.AQUA, "(b) 抽小得新数"), ("keep", ps.VIOLET, "(c) 抽小保留原数")):
+    V, C = G.grid_dp(XU, PU, rule)
+    ax.plot(XU, V, color=col, lw=1.8, label=lab)
+ax.plot(xx, xx, color=ps.MUTED, lw=0.9, ls="--", label="拿走：x")
+ax.set_xlabel("手里的数 x"); ax.set_ylabel("最优价值 V(x)"); ax.legend(frameon=False, fontsize=8)
+ax = axs[1]
+pay, ended, _ = G.simulate("zero", G.T_ZERO)
+ax.hist(pay, bins=np.linspace(0, 1, 51), color=ps.BLUE, alpha=0.85)
+ax.set_xlabel("一局的收益"); ax.set_ylabel("局数")
+plt.show()
+```
+
+## 4 推导和证明
+
+**一步前瞻是最优的。**设 $S = \{x : x \ge C_1(x)\}$，$C_1(x)$ 是“再抽一次就停”的期望。对规则 (a)，$C_1(x) = \int_x y\,dF$ 随 $x$ 递减，$x$ 递增，所以 $S = [x^*, \infty)$。若 $x \in S$，重抽后要么结束、要么得到 $y > x \ge x^*$，仍在 $S$ 里，所以 $S$ 封闭。单调问题定理：用归纳法可以证明，在 $S$ 里任何“多走几步再停”的策略都不比“现在停”好——假设在 $S$ 里最多再走 $n$ 步时立刻停是最优，那么最多走 $n + 1$ 步时，走一步以后仍在 $S$ 里、按归纳假设立刻停，价值是 $C_1(x) \le x$。$\blacksquare$
+
+**规则 (a) 在 $U(0,1)$ 上的价值函数和期望。**$x \ge x^*$ 时 $V(x) = x$。$x < x^*$ 时 $V(x) = C(x) = \int_x^{x^*}V(y)\,dy + \int_{x^*}^1y\,dy = \int_x^{x^*}V(y)\,dy + \frac{1 - x^{*2}}2$。对 $x$ 求导：$V'(x) = -V(x)$，所以 $V(x) = Ke^{-x}$；在 $x = x^*$ 处 $V = \frac{1 - x^{*2}}2 = x^*$（门槛方程），得 $V(x) = x^*e^{x^* - x}$。开局抽到 $X_1$：$\mathbb EV(X_1) = \int_0^{x^*}x^*e^{x^* - x}dx + \int_{x^*}^1x\,dx = x^*(e^{x^*} - 1) + \frac{1 - x^{*2}}2 = x^*e^{x^*}$（又用了一次 $\frac{1 - x^{*2}}2 = x^*$）。$\approx 0.4142 \times 1.5132 = 0.6268$。$\blacksquare$
+
+**任意门槛 $t$ 的期望和最优门槛。**同样的推导，把 $x^*$ 换成 $t$、门槛处的价值换成 $\frac{1 - t^2}2$：$W(x) = \frac{1 - t^2}2e^{t - x}$（$x < t$），$E(t) = \frac{1 - t^2}2(e^t - 1) + \frac{1 - t^2}2 = \frac{(1 - t^2)e^t}2$。$E'(t) = \frac{e^t}2(1 - t^2 - 2t) = 0$，$t = \sqrt2 - 1$。$\blacksquare$
+
+**空手的概率和平均抽几次（规则 (a)）。**$q(x)$ = 手里是 $x < t$ 时最终拿走的概率：$q(x) = \int_x^tq(y)dy + (1 - t)$，$q = (1 - t)e^{t - x}$；开局 $P(\text{拿走}) = \int_0^tq + (1 - t) = (1 - t)e^t = 0.886$，空手 11.4%。$m(x)$ = 还要抽的次数：$m(x) = 1 + \int_x^tm(y)dy$，$m = e^{t - x}$；总次数 $1 + \int_0^te^{t - x}dx = e^t = 1.513$。
+
+**规则 (b)：门槛是均值。**$x \ge t$ 时一步前瞻：$C_1(x) = \int_{y \le x}y\,dF + \int_{y > x}y\,dF = \mathbb EY$——不管抽大抽小，再抽一次得到的都是那个新数，所以“再抽一次”的期望就是均值，门槛 $x^* = \mu$（同样是封闭集）。$U(0,1)$ 门槛以下：$V(x) = \frac{x^2}2 + \int_x^{1/2}V + \int_{1/2}^1y$，$V' = x - V$，$V(x) = x - 1 + e^{1/2 - x}$；开局相当于 $x = 0$：$V(0) = \sqrt e - 1 \approx 0.6487$。$\blacksquare$
+
+**规则 (c)：$e - 2$。**永远重抽，直到抽到一个更小的数为止，收益是上升段的最后一个数。前 $k$ 个数递增、第 $k$ 个落在 $dx$ 的概率是 $\frac{x^{k-1}}{(k-1)!}dx$，下一个比它小的概率是 $x$，所以 $\mathbb E = \sum_{k\ge1}\int_0^1x\cdot\frac{x^{k-1}}{(k-1)!}\cdot x\,dx = \int_0^1x^2e^x\,dx = [e^x(x^2 - 2x + 2)]_0^1 = e - 2$。平均抽 $\sum_{k\ge0}\frac1{k!} = e$ 次（$P(\text{前 }k\text{ 个递增}) = 1/k!$）。$\blacksquare$
+
+**限次数不改变门槛。**剩 $n$ 次重抽时，在 $x \ge x^*$ 处重抽后得到的 $y > x^*$，剩 $n - 1$ 次时同样立刻拿走，所以继续的价值仍是 $C_1(x) \le x$：门槛与 $n$ 无关（$n \ge 1$）。门槛以下，次数越多价值越高（第 3 节第三步）。
+
+## 5 文献和博客里的说法
+
+- **最优停止的一般理论**：Chow、Robbins 和 Siegmund 的《Great Expectations: The Theory of Optimal Stopping》给出了单调问题中一步前瞻规则最优的条件；Ferguson 的在线讲义《Optimal Stopping and Applications》第 5 章用例子讲了同样的结论。
+- **找房子、卖资产问题**：“每次有一个出价、可以接受或等待、等待有成本”的问题在经济学里叫搜寻问题（McCall 1970 的工作搜寻模型），门槛方程 $x = \mathbb E[\max(Y, x)] - c$ 和本页第五步的形式相同；本题“抽小了就爆掉”让门槛更低。
+- **秘书问题**：另一个经典最优停止问题，目标是最大化选中最好的那个的概率，最优规则是先观察 $n/e$ 个再选第一个比之前都好的；它和本题都是“过早停止 vs 继续冒险”的权衡。
+- **“上升段的最后一个数”**：随机排列的第一个下降位置、上升段的长度分布 $P(N \ge k) = 1/k!$ 是组合里的经典结果，本页规则 (c) 的 $e - 2$ 就来自它。
+
+## 6 在高频交易和量化研究里的应用
+
+- **挂单等待成交 vs 立即吃单**：挂在更好的价位等更好的成交，可能等来行情反向（“爆掉”）；门槛思路就是比较“现在成交的价值”和“再等一步的期望价值”。
+- **执行算法里的机会等待**：大单拆小单时，每一步决定现在执行还是等待更好的价格，等待有时间成本和风险成本——本页第五步的成本门槛。
+- **策略的停止规则**：一个策略回撤以后是继续运行还是关掉，一个研究方向是继续投入还是放弃，都是最优停止；关键在于写清楚“继续一步”的期望和代价。
+- **面试里的价值**：这道题检验的是会不会写价值函数、会不会用一步前瞻把无穷步的问题降成一个方程，以及会不会先问清规则（三种规则差别很大）。
+
+## 7 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/stopgame.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `return (1 - t * t) * exp(t) / 2` | 规则 (a)、门槛 t 的整局期望（闭式） |
+| `return (1.5 - t) * exp(t) - 1` | 规则 (b)、门槛 t 的整局期望 |
+| `return np.where(x >= t, x, (1 - t * t) / 2 * np.exp(t - x))` | 规则 (a) 的价值函数：门槛以上是 x，以下按指数增长 |
+| `tail_end = np.cumsum(ps * xs)` | 规则 (b)：抽到不比 x 大的数时，得到那个数，期望是 Σ_{y≤x} y p(y) |
+| `tail_end = np.cumsum(ps) * xs` | 规则 (c)：抽小了保留 x |
+| `up = np.r_[np.cumsum((ps * V)[::-1])[::-1][1:], 0.0]` | 抽到严格更大的数时继续玩：后缀和 Σ_{y>x} V(y) p(y) |
+| `C = tail_end + up - cost` | 重抽的期望（扣掉重抽成本） |
+| `Vn = np.maximum(xs, C)` | 贝尔曼方程：拿走和重抽取大的 |
+| `f = lambda x: x - dist.expect(lambda y: y, lb=x)` | 一般分布规则 (a) 的门槛方程 x = E[Y·1{Y>x}] |
+| `take = x[idx] >= t` | 模拟：够门槛的局拿走 |
+| `up = y > x[idx]` | 重抽的数是否更大 |
+| `pay[down] = 0.0` | 规则 (a)：抽小了空手 |
+| `pay[down] = y[~up]` | 规则 (b)：抽小了拿到新数 |
+| `x[idx[up]] = y[up]` | 抽大了：手里换成新数，下一轮继续决定 |
+| `return sqrt(2 - 2 * c) - 1` | 带重抽成本的门槛 |
+
+## 8 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/stopgame.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `return ((z ^ (z >> 31)) >> 11) * 0x1.0p-53 + 0x1.0p-54;` | splitmix64 生成 (0, 1) 上的均匀数（加半格避免 0） |
+| `if (x >= t) { pay = x; break; }` | 够门槛就拿走 |
+| `if (y > x) { x = y; continue; }` | 抽大了：换成新数，回到决定 |
+| `pay = zero ? 0.0 : (keep ? x : y);` | 抽小了：按规则得 0、原数或新数 |
+| `for (int x = f; x >= 1; --x)` | 骰子版从大点数往小逆推，因为 V(x) 只依赖更大的点数 |
+| `for (int y = x + 1; y <= f; ++y) c += V[y];` | 抽到更大的点数时接着玩的价值 |
+| `V[x] = std::fmax(double(x), C[x]);` | 拿走和重抽取大的 |
+
+```{python}
+for args in (["sim", "zero", f"{G.T_ZERO:.10f}", "10000000"], ["sim", "new", "0.5", "10000000"], ["sim", "keep", "2", "10000000"], ["dice", "zero", "6"]):
+    print("$ ./stopgame " + " ".join(args))
+    print(subprocess.run([str(EXE)] + args, capture_output=True, text=True, check=True).stdout)
+print(f"闭式：(a) {CF['zero']['value']:.6f}，(b) {CF['new']['value']:.6f}，(c) {CF['keep']['value']:.6f}；骰子 (a) 49/12 = {49 / 12:.6f}")
+```
+
+一千万局的模拟和闭式解在标准误（约 0.0001）以内一致。
+
+## 9 考场上最简洁的写法
+
+先在白板上推出门槛和期望（第 1 节的三行），再用代码验证。考场上能写完的两段：
+
+```{python}
+#| output: asis
+nb.show_code("code/exam.py")
+```
+
+- **边界**：确认“结束时得到什么”和平局规则；正态这类有负数的分布，规则 (a) 下负数永远重抽（`solve` 自动处理）；离散分布用 `y <= x` 判结束。
+- **复杂度**：`play` 每局平均 $e^{t} \approx 1.5$ 次抽样；`solve` 每轮 $O(m)$，单调问题里迭代次数很少（骰子 3 轮就收敛）。
+
+口头框架：“先问抽小了得到什么 → 一步前瞻：拿走 $x$ vs 再抽一次抽大就拿 → 门槛方程 → 说明为什么一步就够（封闭集）→ 门槛以下解 $V' = -V$ → 开局积分得期望 → 某一步就和门槛比。”
+
+## 10 追问
+
+- **为什么不是“抽到比均值大就拿”？**规则 (a) 下重抽有爆掉的风险，门槛比均值低（0.414 < 0.5）；规则 (b) 下没有“归零”的风险，门槛恰好是均值。
+- **如果要最大化“收益 ≥ 0.5 的概率”而不是期望？**目标变了，价值函数变成概率：手里 $x \ge 0.5$ 就拿（已经达成）；$x < 0.5$ 时必须重抽，而且之后抽到 $[0.5, 1]$ 才算赢——成功概率 $q(x) = \int_x^{0.5}q + 0.5$，$q(x) = 0.5e^{0.5 - x}$，开局 $= 0.5e^{0.5} \approx 0.82$。
+- **两个人轮流玩、比谁大？**变成博弈，门槛取决于对手的门槛（均衡），不再是单人最优停止。
+- **不知道分布怎么办？**先用前几次抽样估计分布（或者它的分位数），再用估计的门槛——这是“学习和停止”的权衡，早期应该更愿意重抽以获得信息。
+- **分布有很厚的右尾（比如对数正态）？**门槛方程 $x = \mathbb E[Y\mathbf 1\{Y>x\}]$ 仍然成立；尾巴越厚，重抽的诱惑越大，门槛越高。
+- **规则 (c) 为什么永远重抽？**重抽的收益至少是 $x$（抽小保留 $x$，抽大更好），重抽严格占优，期望 $e - 2$。
+
+## 11 面试时一分钟
+
+::: {.oneliner}
+先问清楚抽小了得到什么。按最常见的理解——抽小了就什么都没有——这是一个最优停止问题。手里是 x 时，拿走得 x；只再抽一次、抽大就拿，期望是新数大于 x 的部分的期望，均匀分布上是 (1 − x²)/2。两者相等给出门槛 x² + 2x − 1 = 0，也就是根号二减一，约 0.414：不低于它就拿，低于它就重抽。一步前瞻在这里就是最优的，因为门槛以上的区域是封闭的：重抽要么结束，要么得到更大的数，那也在门槛以上，所以继续不可能比现在停更好；这也说明重抽次数有没有上限都不改变门槛。门槛以下价值函数满足 V′ = −V，解出 V(x) 等于门槛乘以 e 的（门槛减 x）次方，开局相当于 x = 0，整局期望是 (√2 − 1)e^{√2−1}，约 0.627，比第一次就拿的 0.5 好，大约 11% 的局会空手。如果抽小了能拿那个小的数，再抽一次的期望就是均值，门槛是 0.5，期望 √e − 1；如果抽小了还能保留原来的数，就永远重抽，期望 e − 2。一般分布的门槛解 x 等于 Y 大于 x 部分的期望，比如标准正态是 0.372；每次重抽有成本 c 时门槛降到 √(2 − 2c) − 1。
+:::
+
+**English version:** “First I'd ask what you get when the new number is smaller. Under the usual reading — you get nothing — it's an optimal stopping problem. Holding x, taking gives x; regenerating once and taking if larger gives the expectation of the new number above x, which for a uniform is (1 − x²)/2. Setting them equal gives x² + 2x − 1 = 0, so the threshold is √2 − 1 ≈ 0.414: take at or above it, regenerate below. One-step look-ahead is optimal here because the take-region is closed — regenerating either ends the game or gives a larger number, still above the threshold — so continuing can't beat stopping, and a cap on regenerations doesn't change the threshold. Below the threshold the value satisfies V′ = −V, so V(x) equals the threshold times e to the (threshold minus x); starting is like x = 0, giving (√2 − 1)e^{√2−1} ≈ 0.627 versus 0.5 for taking the first draw, with about 11% of games ending empty-handed. If a smaller draw is yours to keep, one more draw is worth the mean, so the threshold is 0.5 and the value √e − 1; if you keep the old number, always regenerate, for e − 2. For a general distribution the threshold solves x = E[Y·1{Y > x}] — 0.372 for a standard normal — and with a cost c per draw it drops to √(2 − 2c) − 1.”
+
+## 参考资料
+
+- Y. S. Chow, H. Robbins, D. Siegmund, *Great Expectations: The Theory of Optimal Stopping*, Houghton Mifflin, 1971.
+- T. S. Ferguson, *Optimal Stopping and Applications*（UCLA 讲义，第 5 章“单调停止规则问题”）. <https://www.math.ucla.edu/~tom/Stopping/Contents.html>
+- J. J. McCall (1970), *Economics of Information and Job Search*, Quarterly Journal of Economics 84(1). <https://doi.org/10.2307/1879403>
+- 相关的题：第 20 题（丢了登机牌的乘客，概率递推）、第 39 题（抛硬币的尾部概率）、第 61 题（证明改进是真的：继续还是停止的统计判断）。

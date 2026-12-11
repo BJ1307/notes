@@ -1,0 +1,452 @@
+---
+title: "10,000 个 tick 级特征，最后只能用 30 个：稳定性筛选、前向选择、相关特征怎么办；PCA 的计算复杂度"
+subtitle: '第一阶段（10,000 → 300）：在每个时期 × 资产 × 市场状态的切片上分别算单变量 IC，只留同号比例高、而且在最差的那组里仍有同向 IC 的特征——只按合并 IC 排序，300 个里有 59 个是局部有效、到测试期就失效的。第二阶段（300 → 30）：第一个选稳定得分最高的；之后每一步把已选特征的方向从候选和残差里正交掉，选和残差偏相关最大的（前向选择 / OMP）。直接取单变量前 30 名，30 个特征只覆盖 5 个独立信号，样本外 $R^2$ 0.023；前向选择覆盖 27 个，0.066；按相关性聚类、每簇合成一个特征，0.076。PCA：协方差 $O(np^2)$、特征分解 $O(p^3)$、内存 $O(p^2)$；只要前 $k$ 个主成分时随机 SVD 是 $O(npk)$。'
+categories: [Headlands, 第一轮]
+---
+
+```{python}
+#| include: false
+import sys
+import subprocess
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import fsel as F
+
+EXE = cpprun.compile_cpp("code/fsel.cpp")
+IC = F.slice_ic_all()
+SC = F.scores(IC)
+NAMES = list(SC)
+SEL = F.take_top(SC[NAMES[2]], 300)
+XTR, YTR = F.build(SEL, F.SLICES)
+XTE, YTE = F.build(SEL, F.TEST)
+SCORE = SC[NAMES[2]][SEL]
+FAMNAME = {"signal": "稳定的信号", "regime": "只在高波动时有用", "decay": "只在第 0 期有用", "asset": "只在资产 0 上有用", "market": "市场因子（不预测）", "noise": "纯噪声"}
+```
+
+## 0 题目
+
+> You have 10,000 tick-level / market features, but the final model can use at most 30 features.
+>
+> Q1. How do you reduce 10,000 features to 200–500? (Follow-up: the first stage can be univariate screening, but the interviewer requires the signal to be somewhat stable across different time periods, different assets, and different market regimes.)
+> Q2. How do you choose the first feature?
+> Q3. How do you select the next features?
+> Q4. What if all selected features are highly correlated?
+>
+> PCA: What is the computational complexity of PCA?
+
+中文：有 10,000 个 tick 级或市场特征，最终模型最多用 30 个。（1）怎么从 10,000 个降到 200–500 个？第一阶段可以做单变量筛选，但面试官要求信号在不同时期、不同资产、不同市场状态里都有一定的稳定性。（2）第一个特征怎么选？（3）后面的特征怎么选？（4）选出来的特征高度相关怎么办？另外：PCA 的计算复杂度是多少？
+
+（第 96 题讲了“1000 个变量怎么回归”：单变量回归的流式计算、BH 多重检验、PCA 的问题、Ridge 和 Lasso 的选择。这一页接着讲稳定性筛选、逐个加特征和相关特征的处理。）
+
+**先问清楚的问题。**目标是什么（未来多长时间的收益，按什么损失评估）？“30 个”是模型的输入个数，还是实盘要计算的原始特征个数（关系到能不能用合成特征）？切片怎么定义（时期多长、哪些资产、市场状态用什么划分、实盘时能不能实时知道当前状态）？特征的计算延迟和数据成本？
+
+**答案。**
+
+1. **10,000 → 200–500。**
+   - 先做便宜的数据清洗：覆盖率、缺失、常数列、实盘能否按时拿到（防前视）、计算成本。
+   - 再把数据切成“时期 × 资产 × 状态”的若干片，在每一片上算每个特征的单变量 IC（或 rank IC、$t$ 值）。这一步是 $O(np)$ 的流式计算，可以按片并行（第 96 题）。
+   - 打分时要求稳定：多数切片同号（比如 12 片里至少 10 片），并且按“最差那一组”（最差的时期、资产、状态）的同向平均 IC 排序，或者用 IC 的均值除以标准误。
+   - 取前 200–500 个，同时去掉几乎重复的特征（$|\rho| > 0.95$）。
+   - 多重检验的意识：10,000 个检验里纯噪声也会冒出很多显著的，跨切片的一致性本身就是很强的过滤。
+2. **第一个特征**：稳定得分最高的那个（在验证期上确认），同时便宜、可解释。如果已有基础模型，就选“加进去以后验证集改进最大”的——这和下面的前向选择是同一个规则。
+3. **之后的特征：前向选择。**
+   - 每一步先用已选的特征拟合，得到残差；把已选特征的方向从每个候选里正交掉；选和残差偏相关最大的候选（正交匹配追踪，OMP）。
+   - 用验证集上的增量（样本外 $R^2$ 或 IC）决定停不停，改进小于计算成本就停。
+   - 它自动避开“和已选的高度相关、没有新信息”的特征。
+   - 也可以用 mRMR（相关性减冗余）、Lasso 路径或稳定性选择。
+   - 贪心是短视的：两个单独都弱、合起来才强的特征会被漏掉，最后可以做一轮反向剔除或成对检查。
+4. **选出来的特征高度相关。**
+   - 说明它们是同一个信号的不同版本（不同回看窗口、不同数据源），信息几乎重复，权重也不稳定。
+   - 按 $|\rho|$ 做层次聚类，每簇留一个代表（稳定得分最高的），或把簇内特征对齐方向后取平均做成合成特征，再在簇之间选。
+   - 给每个簇配名额，要求覆盖不同的特征家族；估计时用 Ridge 稳住权重。
+   - 如果所有候选真的只来自一两个信号，就接受少于 30 个特征——硬凑 30 个只会加噪声。
+5. **PCA 的复杂度**（$n$ 个样本、$p$ 个特征）：
+   - 协方差矩阵 $O(np^2)$ 时间、$O(p^2)$ 内存（$p = 10^4$ 时 800 MB）；
+   - 对称特征分解 $O(p^3)$（$p = 10^4$ 时约 $10^{12}$ 次运算，分钟级）；
+   - 直接对数据做 SVD 是 $O(np\min(n, p))$；只要前 $k$ 个主成分时，随机 SVD 或 Lanczos 是 $O(npk)$；
+   - 数据太大放不进内存时，流式累加协方差，或者用增量 PCA。
+
+本页模拟（12 个训练切片，测试期是之后的第 4 个时期）给出的数字：
+
+| 做法 | 结果 |
+|---|---|
+| 第一阶段只按合并 IC 取 300 个 | 59 个是局部有效的特征 |
+| 第一阶段按稳定性取 300 个 | 299 个是稳定的信号 |
+| 第二阶段直接取单变量前 30 名 | 只覆盖 5 个独立信号，样本外 $R^2$ 0.023 |
+| 前向选择 30 个 | 覆盖 27 个，0.066 |
+| 聚类、每簇合成一个特征 | 0.076 |
+| 用真实系数 | 0.092 |
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：先用“在每个场合都管用”筛掉偶然和局部的特征，再一个一个地挑“能补充新信息”的特征——排行榜前 30 名往往是同一个信号的 30 个影子
+
+**先想一个生活里的场景。** 你要组一支 30 人的球队，报名的有 10,000 人。第一轮海选：不只看某一场比赛的表现，而要看在主场、客场、雨天、晴天都踢得不错的人——只在某一种天气里发挥好的，可能只是那几场运气好。第二轮组队：如果按个人能力排名直接取前 30 名，可能拿到 20 个前锋；你要的是一个一个地挑，每次挑“和现有阵容配合起来最能补短板”的人。
+
+**用 4 个特征手算一遍。** 目标 $y$ 由两个独立的信号 A 和 B 决定，A 更强。四个候选：$x_1$、$x_2$ 是 A 的两个版本（彼此相关 0.9），$x_3$ 是 B 的一个版本，$x_4$ 是噪声。和 $y$ 的相关：$x_1$ 0.30、$x_2$ 0.28、$x_3$ 0.20、$x_4$ 0.01。
+
+- 按单变量排序取前 2 名：$x_1, x_2$。它们几乎是同一个东西，第二个只带来很少的新信息。
+- 前向选择：第一个选 $x_1$；然后把 $x_1$ 的方向从候选里去掉。$x_2$ 去掉 $x_1$ 以后只剩很小的独立部分（$\sqrt{1 - 0.9^2} = 0.44$ 的长度），而且这部分和残差几乎无关；$x_3$ 和 $x_1$ 无关，去掉以后几乎不变，和残差的相关仍约 0.20。所以第二个选 $x_3$。两个特征覆盖了两个信号。
+
+**为什么要跨切片稳定？** 10,000 个特征里，总有一些只在某一段时间、某一个资产、某一种行情里看起来有效。它们合并起来的 IC 可能不小（在有效的那一片里很大，在其他片里是 0），排行榜上会排得很靠前；但如果这种局部关系是偶然的或者已经失效，放进模型就是噪声。要求“12 片里至少 10 片同号”“最差的那组里也要同向”，就把它们筛掉了。代价是可能误伤真正只在某种状态下有效的特征——那种特征应该用“特征 × 状态”的交互项单独处理，而且前提是实盘时能实时知道当前状态。
+
+**这和题目有什么关系？** 四问是一个完整的流程：粗筛（便宜、并行、要稳定）→ 第一个 → 逐个加（要新信息）→ 处理冗余（聚类、合成、配名额）。
+
+**要小心的地方。**
+
+- 第一阶段的打分只能用训练期的数据；在全样本上挑特征再做“样本外”评估，等于偷看未来（第 98 题第六步）。
+- 前向选择每一步都在训练集上挑最好的，30 步就是 30 次选择，要用独立的验证期决定停在哪一步。
+- 合成特征省了模型的输入个数，但实盘要计算所有成员特征，延迟和成本并没有省。
+
+**记住这一句：** 切片上稳定 → 残差上贪心 → 相关的聚成一簇；PCA 是 $O(np^2 + p^3)$，只要前 $k$ 个用随机 SVD $O(npk)$。
+:::
+
+```{python}
+#| fig-cap: "左：第一阶段三种打分取前 300 个时，各类特征各占多少。只看合并 IC 时，59 个局部有效的特征混了进来（主要是只在资产 0 上有用的）；用跨切片的 t 值或稳定性打分，几乎全是稳定的信号。右：第二阶段四种做法在测试期的样本外 R²（虚线是真实系数能达到的上限），柱上的数字是覆盖了多少个独立的信号（共 40 个）。直接取单变量前 30 名只覆盖 5 个。"
+fig, axs = plt.subplots(1, 2, figsize=(9.6, 3.6), layout="constrained", gridspec_kw=dict(width_ratios=[1.1, 1]))
+ax = axs[0]
+fams = list(F.FAM)
+cols = {"signal": ps.BLUE, "regime": ps.ORANGE, "decay": ps.VIOLET, "asset": ps.AQUA, "market": ps.MUTED, "noise": ps.EDGE}
+short = ["合并 IC", "IC 的 t 值", "稳定性"]
+left = np.zeros(3)
+for f in fams:
+    v = np.array([F.family_counts(F.take_top(SC[n], 300))[f] for n in NAMES])
+    ax.barh(np.arange(3)[::-1], v, left=left, color=cols[f], label=FAMNAME[f], height=0.55)
+    left += v
+ax.set_yticks(np.arange(3)[::-1]); ax.set_yticklabels(short); ax.set_xlabel("前 300 个里的个数")
+ax.legend(frameon=False, fontsize=7.5, loc="upper center", bbox_to_anchor=(0.5, -0.22), ncol=3)
+ax = axs[1]
+A30 = list(np.argsort(-SCORE)[:30])
+B30 = F.forward_orth(XTR, YTR, 30)
+LAB, REPS = F.cluster_reps(XTR, SCORE)
+R30 = sorted(REPS, key=lambda j: -SCORE[j])[:30]
+mu, sd = XTR.mean(0), XTR.std(0)
+sgn = np.sign(((XTR - mu) / sd).T @ (YTR - YTR.mean()))
+CL = np.unique(LAB)
+COMP = np.column_stack([(((XTR - mu) / sd)[:, LAB == c] * sgn[LAB == c]).mean(1) for c in CL])
+COMPTE = np.column_stack([(((XTE - mu) / sd)[:, LAB == c] * sgn[LAB == c]).mean(1) for c in CL])
+CSC = np.array([SCORE[LAB == c].max() for c in CL]); TOPC = np.argsort(-CSC)[:30]
+def oos(cols_):
+    f = F.fit_ridge(XTR[:, cols_], YTR); return F.r2(YTE, f(XTE[:, cols_]))
+RES = {"单变量前 30 名": (oos(A30), F.factors_covered(SEL[A30])),
+       "前向选择 30 个": (oos(B30), F.factors_covered(SEL[B30])),
+       "每簇一个代表": (oos(R30), F.factors_covered(SEL[R30])),
+       "每簇一个合成": (F.r2(YTE, F.fit_ridge(COMP[:, TOPC], YTR)(COMPTE[:, TOPC])), len({SEL[j] // 25 for c in CL[TOPC] for j in np.flatnonzero(LAB == c) if SEL[j] < 1000}))}
+yo = []
+for (p_, a_, r_) in F.TEST:
+    yo.append(F.slice_latent(p_, a_, r_, 2000)[0] @ F.betas())
+ORACLE = F.r2(YTE, np.concatenate(yo))
+names_ = list(RES)
+yy = np.arange(len(names_))[::-1]
+ax.barh(yy, [RES[k][0] for k in names_], color=[ps.MUTED, ps.BLUE, ps.AQUA, ps.VIOLET], height=0.55)
+for k, y_ in zip(names_, yy):
+    ax.text(RES[k][0] + 0.002, y_, f"{RES[k][1]} 个信号", va="center", fontsize=8)
+ax.axvline(ORACLE, color=ps.TEXT2, ls="--", lw=1)
+ax.set_yticks(yy); ax.set_yticklabels(names_, fontsize=9); ax.set_xlabel("测试期的样本外 R²"); ax.set_xlim(0, 0.105)
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 IC 和切片
+
+IC（信息系数）是预测值（这里是单个特征）和未来收益的相关系数；rank IC 用秩相关，对异常值不敏感。把训练数据切成若干片——时期（比如每年或每季度）、资产（或资产组）、市场状态（比如按已实现波动率分高低）——在每一片上分别算 IC，得到每个特征的一个 IC 向量。
+
+### 2.2 稳定性打分
+
+设特征 $j$ 在 $K$ 片上的 IC 是 $\mathrm{IC}_{j1}, \dots, \mathrm{IC}_{jK}$，合并方向 $s_j = \mathrm{sign}(\overline{\mathrm{IC}}_j)$。
+
+- **同号比例**：$\frac1K\sum_k\mathbf 1\{\mathrm{sign}(\mathrm{IC}_{jk}) = s_j\}$；
+- **IC 的 $t$ 值**：$|\overline{\mathrm{IC}}_j|/(s_{\mathrm{IC},j}/\sqrt K)$，又叫 IC 的信息比率乘 $\sqrt K$；
+- **最差分组**：把切片按时期、按资产、按状态分组，在每一组里算同向的平均 IC $s_j\cdot\overline{\mathrm{IC}}_{j,g}$，取最小的那个。它要求“在最不利的时期、资产、状态里也朝同一个方向有效”。
+
+参数：切片的粒度（太细则每片噪声大，太粗则看不出不稳定）、同号比例的门槛、保留个数。
+
+### 2.3 前向选择和正交匹配追踪
+
+从空集开始，每步加一个特征。用残差选：$r = y - \hat y_{\text{已选}}$；把每个候选 $z_j$ 对已选特征回归，取残差 $\tilde z_j$（“正交化”）；选 $|\tilde z_j^\top r|/\|\tilde z_j\|$ 最大的——它正比于 $z_j$ 和 $y$ 在控制已选特征以后的**偏相关**。实现上维护已选特征张成空间的正交基，每加一个新方向 $q$，就从所有候选和残差里减去在 $q$ 上的投影（Gram–Schmidt），每步 $O(np)$，共 $O(npk)$。这就是正交匹配追踪（OMP）。参数：最多选几个 $k$、停止规则（验证集增量小于阈值）。
+
+### 2.4 mRMR 和其他办法
+
+mRMR（最大相关、最小冗余）：每步选 $\text{相关}(x_j, y) - \frac1{|S|}\sum_{i\in S}|\text{相关}(x_j, x_i)|$ 最大的，不需要拟合模型。Lasso 路径：$\lambda$ 从大到小，特征一个个进入。稳定性选择：在很多子样本上跑选择，只留被选中频率高的（第 96 题）。
+
+### 2.5 按相关性聚类
+
+距离 $d_{ij} = 1 - |\rho_{ij}|$；层次聚类从每个特征一簇开始，反复合并最近的两簇。**平均连接**用两簇之间所有点对距离的平均作为簇间距离，合并到距离超过 $1 - \tau$ 时停止，所以同一簇里的特征平均 $|\rho| \ge \tau$。参数：门槛 $\tau$、连接方式（单连接容易“串链”，完全连接偏严）。scipy 的 `linkage(…, "average")` 加 `fcluster(…, t, "distance")`。
+
+### 2.6 合成特征
+
+簇内特征标准化，按和 $y$ 的相关方向对齐符号，再取平均。$m$ 个特征都是“信号 + 独立噪声”时，平均以后信号不变、噪声方差除以 $m$，和信号的相关更高。
+
+### 2.7 PCA 的计算步骤和复杂度
+
+1. 中心化 $X$（$n\times p$）：$O(np)$。
+2. 协方差 $\Sigma = X^\top X/(n-1)$：$O(np^2)$ 时间，$O(p^2)$ 内存。
+3. 对称特征分解：$O(p^3)$。
+4. 或者直接对 $X$ 做薄 SVD：$O(np\min(n, p))$，不形成 $X^\top X$，数值更稳。
+5. 只要前 $k$ 个：随机 SVD（随机投影到 $k + $ 几维，再做几次幂迭代）或 Lanczos，$O(npk)$。
+
+## 3 一步一步
+
+**第一步：第 1 节的四个特征。**
+
+```{python}
+#| output: asis
+rng = np.random.default_rng(3)
+n4 = 20000
+A_, B_ = rng.standard_normal(n4), rng.standard_normal(n4)
+x1 = A_ + 0.3 * rng.standard_normal(n4); x2 = A_ + 0.3 * rng.standard_normal(n4)
+x3 = B_ + 0.5 * rng.standard_normal(n4); x4 = rng.standard_normal(n4)
+y4 = 0.33 * A_ + 0.22 * B_ + rng.standard_normal(n4)
+X4 = np.column_stack([x1, x2, x3, x4])
+c4 = [np.corrcoef(X4[:, j], y4)[0, 1] for j in range(4)]
+nb.table(["特征", "是什么", "和 y 的相关", "和 x₁ 的相关"], [[f"x{j + 1}", w, f"{c4[j]:.3f}", f"{np.corrcoef(X4[:, j], x1)[0, 1]:.3f}"] for j, w in enumerate(["信号 A 的版本 1", "信号 A 的版本 2", "信号 B", "噪声"])])
+fw = F.forward_orth(X4, y4, 2)
+print(f"\n按单变量排序取 2 个：x{np.argsort(-np.abs(c4))[0] + 1}、x{np.argsort(-np.abs(c4))[1] + 1}；前向选择取 2 个：x{fw[0] + 1}、x{fw[1] + 1}。")
+for name, cols_ in (("单变量前 2 名", list(np.argsort(-np.abs(c4))[:2])), ("前向选择 2 个", fw)):
+    b = np.linalg.lstsq(np.c_[np.ones(n4), X4[:, cols_]], y4, rcond=None)[0]
+    print(f"{name}的样本内 R²：{F.r2(y4, np.c_[np.ones(n4), X4[:, cols_]] @ b):.4f}")
+print()
+```
+
+**第二步：模拟数据。**10,000 个特征，6 类（见下表）；12 个训练切片（3 个时期 × 2 个资产 × 2 种状态，每片 2000 行），测试期是之后的第 4 个时期（4 片）。三类局部有效的特征只在训练期的某一部分有用，到测试期失效。每类特征合并 IC 的平均大小：
+
+```{python}
+#| output: asis
+fam = np.array([F.family(j) for j in range(F.P)])
+nb.table(["类别", "个数", "合并 IC 绝对值的平均", "12 片 IC 的标准差（平均）"], [[FAMNAME[f], int((fam == f).sum()), f"{np.abs(IC.mean(1))[fam == f].mean():.4f}", f"{IC[fam == f].std(1).mean():.4f}"] for f in F.FAM])
+```
+
+局部有效的三类，合并 IC 和稳定信号差不多大——只看合并 IC 区分不开。
+
+**第三步：几个特征的切片 IC。**每类取合并 IC 处于中位数的那个：
+
+```{python}
+#| output: asis
+lab_s = [f"{'期'}{p_}{'资'}{a_}{'高' if r_ else '低'}" for p_, a_, r_ in F.SLICES]
+def typical(a, b):
+    v = np.abs(IC[a:b].mean(1)); return a + int(np.argmin(np.abs(v - np.median(v))))   # 每类里合并 IC 处于中位数的那个，避免挑到噪声最大的
+show = [typical(0, 1000), typical(1000, 1500), typical(1500, 2000), typical(2000, 2500)]
+nb.table(["特征（类别）"] + lab_s + ["合并"], [[f"{j}（{FAMNAME[F.family(j)]}）"] + [f"{v:+.3f}" for v in IC[j]] + [f"{IC[j].mean():+.3f}"] for j in show])
+```
+
+（“期 0 资 1 高”表示第 0 期、资产 1、高波动状态。）稳定的信号几乎每一片都同号；三类局部特征只在“有效”的那几片（高波动的 6 片、第 0 期的 4 片、资产 0 的 6 片）上明显偏离 0，在其余切片上只是围绕 0 的噪声——每片 2000 行，IC 的噪声标准差约 $1/\sqrt{2000} \approx 0.022$，所以偶尔也会出现 ±0.05。合并起来，它们的 IC 和稳定的信号差不多大。
+
+**第四步：第一阶段三种打分，各取前 300 个。**
+
+```{python}
+#| output: asis
+rows = []
+for n_ in NAMES:
+    s_ = F.take_top(SC[n_], 300); fc = F.family_counts(s_)
+    rows.append([n_] + [fc[f] for f in F.FAM] + [F.factors_covered(s_)])
+nb.table(["打分"] + [FAMNAME[f] for f in F.FAM] + ["覆盖的独立信号（共 40）"], rows)
+```
+
+**第五步：第二阶段，从这 300 个里选 30 个。**训练用 12 片（24,000 行），评估用测试期（8000 行），模型都是带很小正则的线性回归：
+
+```{python}
+#| output: asis
+def mean_abs_corr(cols_):
+    C = np.corrcoef(XTR[:, cols_], rowvar=False); return np.abs(C[~np.eye(len(cols_), dtype=bool)]).mean()
+rows = [["单变量前 30 名", f"{RES['单变量前 30 名'][0]:.4f}", RES["单变量前 30 名"][1], f"{mean_abs_corr(A30):.3f}"],
+        ["前向选择（正交化）30 个", f"{RES['前向选择 30 个'][0]:.4f}", RES["前向选择 30 个"][1], f"{mean_abs_corr(B30):.3f}"],
+        [f"聚类（τ = 0.4，{len(CL)} 簇），每簇一个代表，取前 30", f"{RES['每簇一个代表'][0]:.4f}", RES["每簇一个代表"][1], f"{mean_abs_corr(R30):.3f}"],
+        ["聚类，每簇一个合成特征，取前 30", f"{RES['每簇一个合成'][0]:.4f}", RES["每簇一个合成"][1], "—"],
+        ["300 个全用（Ridge）", f"{oos(list(range(300))):.4f}", F.factors_covered(SEL), f"{mean_abs_corr(list(range(300))):.3f}"],
+        ["真实系数", f"{ORACLE:.4f}", 40, "—"]]
+nb.table(["做法", "测试期 R²", "覆盖的独立信号", "选中特征之间的平均绝对相关"], rows)
+pure = np.mean([len({SEL[j] // 25 for j in np.flatnonzero(LAB == c)}) == 1 for c in CL])
+print(f"\n聚成的 {len(CL)} 个簇里，{pure:.0%} 的簇只包含同一个信号的版本——聚类正好把“同一信号的不同版本”找了出来。\n")
+```
+
+- 单变量前 30 名几乎都是最强的几个信号的不同版本：30 个特征只有 5 个独立信号，R² 只有前向选择的三分之一。
+- 前向选择每一步都在找新信息，30 个特征覆盖了 27 个信号，彼此几乎不相关。
+- 合成特征最好：同一个信号的十几个版本取平均，噪声被平均掉，比任何单个版本都更接近信号本身。代价是实盘要计算所有成员特征。
+
+**第六步：前向选择的边际收益。**
+
+```{python}
+#| output: asis
+rows = []
+for k in (1, 2, 3, 5, 10, 15, 20, 25, 30):
+    rows.append([k, f"{oos(B30[:k]):.4f}", F.factors_covered(SEL[B30[:k]]), FAMNAME[F.family(SEL[B30[k - 1]])]])
+nb.table(["选了几个", "测试期 R²", "覆盖的独立信号", "第 k 个选的是"], rows)
+```
+
+**第七步：第一阶段用错了打分，第二阶段救不回来。**用“合并 IC”取的 300 个做同样的前向选择：
+
+```{python}
+#| output: asis
+SEL2 = F.take_top(SC[NAMES[0]], 300)
+X2, Y2 = F.build(SEL2, F.SLICES); X2T, Y2T = F.build(SEL2, F.TEST)
+B2 = F.forward_orth(X2, Y2, 30)
+fc = F.family_counts(SEL2[B2])
+nb.table(["第一阶段", "选中的 30 个里局部有效的", "测试期 R²"], [["合并 IC", fc["regime"] + fc["decay"] + fc["asset"], f"{F.r2(Y2T, F.fit_ridge(X2[:, B2], Y2)(X2T[:, B2])):.4f}"],
+                                                    ["稳定性", sum(F.family_counts(SEL[B30])[f] for f in ("regime", "decay", "asset")), f"{RES['前向选择 30 个'][0]:.4f}"]])
+```
+
+局部有效的特征在训练期里确实能降低误差，前向选择会把它们挑进来；到了测试期它们失效，30 个名额里有一部分白白浪费了。
+
+**第八步：PCA 的计算时间。**$n = 4000$，$p$ 从 250 到 2000（两核，NumPy/LAPACK），并按对数坐标拟合指数：
+
+```{python}
+#| output: asis
+PT = F.pca_timing()
+nb.table(["p", "协方差 XᵀX", "特征分解 eigh", "薄 SVD", "随机 SVD（前 20 个）"], [[r[0]] + [f"{v:.3f} 秒" for v in r[1:]] for r in PT])
+ps_ = [r[0] for r in PT]
+ex = [F.fit_exponent(ps_[1:], [r[i] for r in PT][1:]) for i in range(1, 5)]
+print(f"\n拟合的指数（时间 ∝ p^指数）：协方差 {ex[0]:.1f}，特征分解 {ex[1]:.1f}，SVD {ex[2]:.1f}，随机 SVD {ex[3]:.1f}——对应 O(np²)、O(p³)、O(np²)（n > p 时）、O(npk)。")
+print(f"按这个外推到 p = 10,000：特征分解约 {PT[-1][2] * 5 ** 3 / 60:.0f} 分钟，协方差矩阵本身占 {1e8 * 8 / 1e9:.1f} GB；随机 SVD 只要约 {PT[-1][4] * 5:.1f} 秒。\n")
+```
+
+```{python}
+#| fig-cap: "左：测试期 R² 随前向选择的个数增加，灰线是单变量排序取同样个数。前向选择每一步都找新的信号，单变量排序在同一个信号的版本上打转。右：PCA 各步骤的耗时随 p 的变化（对数坐标），斜率就是复杂度的指数：特征分解约 3，协方差和 SVD 约 2，只要前 20 个主成分的随机 SVD 约 1。"
+fig, axs = plt.subplots(1, 2, figsize=(9.4, 3.3), layout="constrained")
+ax = axs[0]
+ks = [1, 2, 3, 5, 8, 10, 15, 20, 25, 30]
+ax.plot(ks, [oos(B30[:k]) for k in ks], "o-", color=ps.BLUE, lw=1.8, label="前向选择（正交化）")
+ax.plot(ks, [oos(A30[:k]) for k in ks], "o-", color=ps.MUTED, lw=1.8, label="单变量排序")
+ax.axhline(ORACLE, color=ps.TEXT2, ls="--", lw=1)
+ax.set_xlabel("特征个数"); ax.set_ylabel("测试期 R²"); ax.legend(frameon=False, fontsize=8)
+ax = axs[1]
+for i, (lab_, c_) in enumerate((("协方差", ps.MUTED), ("特征分解", ps.ORANGE), ("薄 SVD", ps.BLUE), ("随机 SVD", ps.AQUA))):
+    ax.loglog(ps_, [r[i + 1] for r in PT], "o-", color=c_, lw=1.6, label=lab_)
+from matplotlib.ticker import NullFormatter
+ax.xaxis.set_minor_formatter(NullFormatter()); ax.set_xticks(ps_); ax.set_xticklabels([str(v) for v in ps_])
+ax.set_xlabel("特征数 p"); ax.set_ylabel("秒"); ax.legend(frameon=False, fontsize=8)
+plt.show()
+```
+
+## 4 推导和证明
+
+**正交化以后的相关就是偏相关。**设已选特征组成 $X_S$，$P = X_S(X_S^\top X_S)^{-1}X_S^\top$ 是到它们张成空间的投影。候选的正交化残差 $\tilde z = (I - P)z$，目标的残差 $r = (I - P)y$。$\tilde z^\top r = z^\top(I - P)y$，而偏相关 $\rho_{zy\cdot S} = \frac{z^\top(I - P)y}{\|(I - P)z\|\,\|(I - P)y\|}$。$\|(I - P)y\|$ 对所有候选相同，所以按 $|\tilde z^\top r|/\|\tilde z\|$ 排序等价于按偏相关排序。$\blacksquare$
+
+**加入一个特征后 $R^2$ 的增量。**在已选特征之上加入 $z$，残差平方和从 $\|r\|^2$ 降到 $\|r\|^2(1 - \rho_{zy\cdot S}^2)$，所以 $\Delta R^2 = (1 - R_S^2)\rho_{zy\cdot S}^2$。前向选择每一步选的正是让训练集 $R^2$ 增加最多的特征。
+
+**两个高度相关的版本，第二个几乎没有增量。**$x_1 = A + e_1$，$x_2 = A + e_2$，$e_1, e_2$ 独立、方差 $\sigma^2$，$y = \beta A + \varepsilon$。控制 $x_1$ 以后，$x_2$ 剩下的独立部分里只有 $A$ 的一小部分。$\sigma^2 = 0.09$（相关 0.92）时，加入 $x_2$ 只把 $A$ 的估计误差方差从 $\sigma^2$ 降到 $\sigma^2/2$，带来的 $R^2$ 增量是 $\beta^2$ 乘以一个很小的数；而加入一个新的独立信号 $B$，增量是 $\beta_B^2\,\mathrm{Var}(B)$ 量级。这就是第 1 节手算的结论。
+
+**合成特征为什么更好。**$m$ 个版本 $x_v = \rho_vs + \sqrt{1 - \rho_v^2}e_v$（$e_v$ 独立）。标准化后平均 $\bar x = \frac1m\sum x_v$，$\mathrm{Cov}(\bar x, s) = \bar\rho$，$\mathrm{Var}(\bar x) = \frac1{m^2}\big[(\sum\rho_v)^2 + \sum(1 - \rho_v^2)\big]$。$m = 25$、$\rho_v$ 在 0.6–0.95 之间时，$\mathrm{corr}(\bar x, s) \approx 0.99$，而单个版本最多 0.95。信号的相关越接近 1，它能贡献的 $R^2$ 越接近上限 $\beta^2$。
+
+**PCA 各步的运算量。**$X^\top X$ 的每个元素是长度 $n$ 的内积，对称矩阵有 $p(p+1)/2$ 个元素：约 $np^2$ 次乘加。对称矩阵的三对角化约 $\frac43p^3$ 次运算，之后求特征值 $O(p^2)$、求特征向量 $O(p^3)$。薄 SVD 先做 QR 或双对角化：$O(np^2)$（$n \ge p$）。随机 SVD：$Y = X\Omega$（$\Omega$ 是 $p\times(k + s)$ 的随机矩阵）$O(npk)$，每次幂迭代 $O(npk)$，对 $Y$ 做 QR $O(nk^2)$，再对 $Q^\top X$（$k\times p$）做小 SVD $O(pk^2)$，合计 $O(npk)$。
+
+## 5 文献和博客里的说法
+
+- **超高维筛选**：Fan 和 Lv（2008）的确定性独立筛选证明了先按边际相关粗筛、再精选的两阶段做法在超高维下可以保留所有有用变量（第 96 题）。
+- **正交匹配追踪**：Pati、Rezaiifar 和 Krishnaprasad（1993）提出 OMP；Tropp（2004）分析了它在什么条件下能恢复稀疏信号——特征之间的相关（“相干性”）越低越容易，正好对应本页第四问。
+- **mRMR**：Peng、Long 和 Ding（2005）提出最大相关、最小冗余的特征选择准则，把“和目标相关”与“和已选特征冗余”放在同一个目标里。
+- **稳定性**：Meinshausen 和 Bühlmann（2010）的稳定性选择在子样本上重复选择、只保留经常被选中的变量；量化研究里常用的跨时期、跨资产一致性检查是同一个思想。
+- **随机化的矩阵分解**：Halko、Martinsson 和 Tropp（2011）系统地给出了随机 SVD 的算法和误差界，说明只要前 $k$ 个奇异向量时计算量可以从 $O(np\min(n,p))$ 降到 $O(npk)$。
+- **因子的“动物园”和多重检验**：Harvey、Liu 和 Zhu（2016）指出大量候选因子同时检验时，门槛应该更严（第 98 题）。
+
+## 6 在高频交易和量化研究里的应用
+
+- **特征库的管理**：tick 级特征往往是少数原始量（盘口失衡、成交流、价格变动）在不同窗口、不同归一化下的组合，天然成簇。先按家族和相关性聚类，每簇配名额，比一个大排行榜更有效。
+- **切片的选择**：时期按季度或月份；资产按流动性、价格水平、波动率分组；状态按已实现波动、价差、成交量或开盘、收盘时段划分。实盘时能实时判断的状态，可以把“特征 × 状态”做成交互项。
+- **延迟预算**：最后 30 个特征的计算时间要和延迟预算对比。合成特征省了模型的维度，但成员特征都要计算；必要时在簇内只留一个计算最便宜的代表。
+- **重训周期**：第一阶段的筛选不必每天重做；第二阶段的权重可以用累加器在线更新（第 96 题）。新特征进入时，用第 95 题的配对检验决定是否替换现有的。
+- **PCA 的用途**：在特征簇内部做 PCA（取第一主成分作为合成特征）是合理的；在全部 10,000 个特征上做 PCA 来选预测变量通常不合适——无监督、计算重、主成分难解释（第 96 题）。
+
+## 7 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/fsel.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `on = np.r_[np.full(N_LOC, regime == 1 and train), np.full(N_LOC, period == 0), np.full(N_LOC, asset == 0 and train)]` | 三类局部驱动各自在哪些切片里起作用 |
+| `y += L @ (g * on)` | 只在起作用的切片里给 y 加上局部效应 |
+| `rng = np.random.default_rng([seed, period, asset, regime, c0])` | 每一片每一块特征用固定的种子，之后可以只重建需要的列 |
+| `E = rng.standard_normal((n, CHUNK))` | 一块 1000 个特征的特有噪声，内存只占一块 |
+| `out[:, i] = rho[k, v] * S[:, k] + np.sqrt(1 - rho[k, v] ** 2) * e` | 信号的第 v 个版本：和因子的相关是 ρ |
+| `IC[c0:c0 + CHUNK, si] = Xc.T @ yc / len(y)` | 一次算出一块特征在这一片上的 IC |
+| `agree = (np.sign(IC) == sgn[:, None]).mean(1)` | 同号切片的比例 |
+| `worst = np.min([sgn * IC[:, g].mean(1) for g in groups], axis=0)` | 最差的时期、资产、状态里的同向平均 IC |
+| `"稳定性：同号 ≥ 10/12，按最差分组的 IC 排": np.where(agree >= 10 / 12, worst, -1.0),` | 稳定性打分：先过同号门槛，再按最差分组排 |
+| `score = np.abs(R.T @ r) / np.where(norms > 1e-8, norms, np.inf)` | 每个候选（正交化以后）和残差的偏相关 |
+| `R -= np.outer(q, q @ R)` | 新选中的方向从所有候选里去掉 |
+| `r = r - q * (q @ r)` | 残差也去掉这个方向 |
+| `lab = fcluster(linkage(squareform(Dm, checks=False), "average"), 1 - thresh, "distance")` | 按 1 − 绝对相关 做平均连接的层次聚类 |
+| `reps = [int(np.flatnonzero(lab == c)[np.argmax(score[lab == c])]) for c in np.unique(lab)]` | 每簇留稳定得分最高的一个 |
+| `comp = np.column_stack([(Z[:, lab == c] * sgn[lab == c]).mean(1) for c in cl])` | 每簇方向对齐后取平均，做成合成特征 |
+| `t0 = time.perf_counter(); Cv = X.T @ X / (n - 1); t1 = time.perf_counter()` | 计时：协方差 O(np²) |
+| `randomized_svd(X, k, n_iter=4, random_state=0); t4 = time.perf_counter()` | 计时：只要前 k 个的随机 SVD |
+
+## 8 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/fsel.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `std::vector<std::vector<double>> R(p, std::vector<double>(n));` | 按列存候选，正交化时每列独立更新 |
+| `for (auto& c : R) center(c, true);` | 特征标准化；y 只去均值 |
+| `const double s = std::fabs(dot) / std::sqrt(nn);` | 候选和残差的偏相关（差一个对所有候选相同的常数） |
+| `if (nn < 1e-16) continue;` | 已经被前面的特征完全解释的候选跳过 |
+| `for (double& x : q) x /= qn;` | 新方向归一化 |
+| `for (size_t i = 0; i < n; ++i) R[j][i] -= d * q[i];` | 每个候选去掉在新方向上的投影 |
+| `for (size_t i = 0; i < n; ++i) r[i] -= d * q[i];` | 残差去掉在新方向上的投影 |
+
+在 600 个样本、40 个特征（6 个信号，各有若干版本）上运行，和 Python 的 `forward_orth` 对照：
+
+```{python}
+rng = np.random.default_rng(0)
+n_, p_ = 600, 40
+S_ = rng.standard_normal((n_, 6))
+Xs = np.column_stack([0.8 * S_[:, j % 6] + 0.6 * rng.standard_normal(n_) for j in range(p_)])
+ys = S_ @ np.array([0.5, -0.4, 0.3, 0.2, -0.2, 0.1]) + rng.standard_normal(n_)
+inp = f"{n_} {p_} 8\n" + "\n".join(" ".join(f"{v:.17g}" for v in np.r_[row, yy]) for row, yy in zip(Xs, ys))
+print("$ ./fsel < data")
+print(cpprun.run(EXE, inp))
+fw = F.forward_orth(Xs, ys, 8)
+print("Python：", fw, "  对应的信号编号（j mod 6）：", [j % 6 for j in fw])
+```
+
+## 9 考场上最简洁的写法
+
+```{python}
+#| output: asis
+nb.show_code("code/exam.py")
+```
+
+- **边界**：常数列（标准差为 0）要先删掉，否则标准化除以 0；某个候选被已选特征完全解释时范数为 0，用 `np.where(nrm > 1e-8, …)` 跳过；切片里样本太少时 IC 噪声大，同号门槛要放宽或者合并切片。
+- **复杂度**：第一阶段 $O(np)$（每片一次 $X^\top y$，可流式、可并行）；前向选择 $O(npk)$；聚类要 $p\times p$ 的相关矩阵，$O(np^2)$ 时间、$O(p^2)$ 内存，只在 200–500 个上做。
+
+口头框架：“先清洗 → 每片算 IC → 同号 + 最差分组打分取 300 → 第一个取得分最高 → 之后在残差上选偏相关最大的、正交化 → 验证集决定停 → 相关的聚类、每簇一个代表或合成 → PCA 是 $O(np^2 + p^3)$，前 $k$ 个用随机 SVD $O(npk)$。”
+
+## 10 追问
+
+- **为什么不直接对 10,000 个特征跑 Lasso？**可以作为第二阶段，但在 10,000 个高度相关的特征上 Lasso 慢而且不稳定（在同一簇里乱挑），而且它不检查跨切片的稳定性。先粗筛再 Lasso 或前向选择更快更稳。
+- **前向选择会不会漏掉“单独弱、合起来强”的特征？**会（第 96 题的抑制变量）。补救：在前向选择结束后做一轮反向剔除，或者在第二阶段对前若干名做成对的增量检查。
+- **非线性的特征怎么筛？**用 rank IC、分组单调性（按特征分 10 组看收益是否单调）或者互信息；最终模型如果是树模型，第二阶段可以用树的增量重要性代替偏相关。
+- **切片之间样本量差很多怎么办？**同号比例按样本量加权，或者用元分析的方法合并：每片的 IC 除以它的标准误再合并。
+- **选出来的 30 个，上线后怎么维护？**监控每个特征的滚动 IC 和它们之间的相关；某个特征失效时，用候选池里同簇的替补，并用配对检验确认替换有效（第 95 题）。
+- **PCA 能不能并行、流式做？**协方差的累加可以按样本分块并行再相加；特征分解只在最后做一次。数据放不进内存时用增量 PCA 或随机 SVD 的流式版本。
+
+## 11 面试时一分钟
+
+::: {.oneliner}
+从一万个到三百个，我先做便宜的清洗：覆盖率、缺失、常数、实盘能不能按时拿到；然后把训练数据切成时期、资产、市场状态的组合，在每一片上算每个特征的单变量 IC，这是 n 乘 p 的流式计算，可以按片并行。打分不用合并的 IC，而是要求稳定：大部分切片同号，并且在最差的那个时期、资产、状态里也朝同一个方向有效，或者用 IC 的均值除以标准误；只看合并 IC 会把只在某个资产或某段时间有效的特征选进来，我模拟里三百个中有五十九个是这种，到测试期就失效。第一个特征选稳定得分最高的，在验证期确认。之后用前向选择：每一步先把已选特征的方向从候选和残差里正交掉，选和残差偏相关最大的，也就是让 R 方增加最多的那个，用验证集的增量决定停不停。如果直接按单变量排名取前三十，往往全是同一两个信号的不同版本，我模拟里三十个只覆盖五个独立信号，样本外 R 方只有前向选择的三分之一。如果选出来的高度相关，就按绝对相关做层次聚类，每簇留一个代表或者把簇内特征对齐方向后平均成一个合成特征，再在簇之间选，并给不同的特征家族配名额。PCA 的复杂度是：协方差 n 乘 p 平方，特征分解 p 的三次方，内存 p 平方，一万个特征时协方差就有八百兆；只要前 k 个主成分时用随机 SVD，是 n 乘 p 乘 k。
+:::
+
+**English version:** “To go from ten thousand to a few hundred, I'd first do cheap hygiene — coverage, missing data, constant columns, availability at prediction time — then split the training data into slices by period, asset and regime and compute each feature's univariate IC in every slice; that's an n-by-p streaming computation, parallel across slices. I wouldn't rank by pooled IC; I'd require stability: the same sign in most slices and the same direction even in the worst period, asset and regime, or the mean IC over its standard error. Ranking by pooled IC lets in features that only worked on one asset or in one period — 59 of 300 in my simulation, all of which failed in the test period. The first feature is the one with the best stability score, confirmed on validation. After that I'd do forward selection: orthogonalize the candidates and the residual against what's already selected and pick the highest partial correlation — the biggest R-squared gain — stopping when the validation gain is too small. Taking the top 30 by univariate rank usually gives 30 versions of one or two signals; in my simulation they covered only five independent signals and got a third of forward selection's out-of-sample R-squared. If the selected features are highly correlated, I'd cluster by absolute correlation and keep one representative per cluster, or average the sign-aligned members into a composite, then select across clusters with a quota per feature family. PCA costs n p-squared for the covariance and p-cubed for the eigendecomposition, with p-squared memory — 800 MB at ten thousand features; for the top k components, randomized SVD is n p k.”
+
+## 参考资料
+
+- J. Fan, J. Lv (2008), *Sure independence screening for ultrahigh dimensional feature space*, JRSS B 70(5). <https://doi.org/10.1111/j.1467-9868.2008.00674.x>
+- Y. C. Pati, R. Rezaiifar, P. S. Krishnaprasad (1993), *Orthogonal matching pursuit: recursive function approximation with applications to wavelet decomposition*, Asilomar Conference on Signals, Systems and Computers. <https://doi.org/10.1109/ACSSC.1993.342465>
+- J. A. Tropp (2004), *Greed is good: algorithmic results for sparse approximation*, IEEE Transactions on Information Theory 50(10). <https://doi.org/10.1109/TIT.2004.834793>
+- H. Peng, F. Long, C. Ding (2005), *Feature selection based on mutual information: criteria of max-dependency, max-relevance, and min-redundancy*, IEEE TPAMI 27(8). <https://doi.org/10.1109/TPAMI.2005.159>
+- N. Meinshausen, P. Bühlmann (2010), *Stability selection*, JRSS B 72(4). <https://doi.org/10.1111/j.1467-9868.2010.00740.x>
+- N. Halko, P. G. Martinsson, J. A. Tropp (2011), *Finding Structure with Randomness: Probabilistic Algorithms for Constructing Approximate Matrix Decompositions*, SIAM Review 53(2). <https://doi.org/10.1137/090771806>
+- C. R. Harvey, Y. Liu, H. Zhu (2016), *… and the Cross-Section of Expected Returns*, Review of Financial Studies 29(1). <https://doi.org/10.1093/rfs/hhv059>
+- 相关的题：第 95 题（加一个特征的检验）、第 96 题（1000 个变量、PCA 的问题）、第 98 题（过拟合和前视偏差）、第 86 题（历史很短的新特征）、第 85 题（不同频率的特征）。

@@ -27,6 +27,8 @@ NAMES = {"baseline": "基准：全部成立", "hetero": "异方差", "autocorr":
 ## 0 题目
 
 > stats: OLS assumptions
+>
+> 另一份面经（Headlands 第一轮）：Q1 What are the basic ideas of linear regression? Q2 What assumptions does OLS make? Q3 What happens under multicollinearity? Q4 What happens under heteroscedasticity? Q5 Can WLS be more efficient than OLS? Q6 Relationship between OLS and MLE.
 
 中文：普通最小二乘（OLS）回归有哪些假设？每条假设是干什么用的？违反了会怎样？
 
@@ -50,6 +52,8 @@ NAMES = {"baseline": "基准：全部成立", "hetero": "异方差", "autocorr":
 | A1–A6 | 方差公式 $\operatorname{Var}(\hat\beta\mid X) = \sigma^2(X^\top X)^{-1}$ 成立，普通标准误是对的；**Gauss–Markov**：OLS 是所有线性无偏估计里方差最小的（BLUE） |
 | A1–A7 | $\hat\beta$ 恰好服从正态，$t$ 检验、$F$ 检验、置信区间在**任何样本量**下都精确 |
 | 大样本 | A4 可以放宽成 $\mathbb E[x_i\varepsilon_i] = 0$，A7 不需要（中心极限定理），A5、A6 不成立时改用稳健标准误（White、Newey–West）即可 |
+
+**另一份面经的六问，各在哪里：**Q1 回归的基本思想见第 58 题（投影、条件均值）；Q2 是本页；Q3 共线性见 3.8 节和 5.1 节——不违反任何假设，系数仍无偏，但方差按 $1/(1 - R_j^2)$ 放大，单个系数会变号、单个不显著而联合显著，系数之和和沿数据方向的预测仍然稳定；Q4 异方差见第 5 节——系数仍无偏，普通标准误错，OLS 不再最有效；Q5 能，见 5.2 节——误差方差已知时按 $1/\sigma_i^2$ 加权的 WLS 是最优线性无偏估计（Aitken 定理），本页的例子方差只有 OLS 的约 40%，但权重错了反而更差；Q6 正态误差下 OLS 就是最大似然，见第 91 题。
 
 **最重要的一条是 A4。**它被违反时估计本身是错的，样本再多也没用，而且从残差里看不出来；A5–A7 被违反时估计还是对的，只是“误差条”报错了，换一种标准误就能修好。
 
@@ -276,6 +280,108 @@ ax.set_ylabel("覆盖率"); ax.set_ylim(0, 1.05); ax.legend(fontsize=8, loc="low
 plt.show()
 ```
 
+### 5.1 追问：共线性到底会怎样
+
+$y = 1 + x_1 + x_2 + \varepsilon$，$\varepsilon$ 的标准差 2，$n = 200$，两个自变量的相关 $\rho$ 从 0 到 0.99，每种情况重复 2000 次：
+
+```{python}
+#| output: asis
+import wls as W
+COL = W.collinearity()
+nb.table(["corr(x₁, x₂)", "VIF = 1/(1−ρ²)", "b₁ 的标准差（模拟 / 理论）", "b₁ 变成负数", "两个 t 都不显著但联合 F 显著", "b₁ + b₂ 的标准差", "预测的标准差：x = (1, ρ)", "预测的标准差：x = (1, −1)"],
+         [[r, f"{v['vif']:.1f}", f"{v['sd_b1']:.3f} / {v['theory']:.3f}", f"{v['flip']:.1%}", f"{v['ns_but_joint']:.1%}", f"{v['sd_sum']:.3f}", f"{v['sd_pred_on']:.3f}", f"{v['sd_pred_off']:.3f}"] for r, v in COL.items()])
+```
+
+- **系数仍然无偏，但方差按 VIF 放大**：$\rho = 0.99$ 时 VIF 约 50，$b_1$ 的标准差放大 7 倍，和公式 $\sigma/\sqrt{n(1 - \rho^2)}$ 一致。
+- **符号会翻**：真值是 +1，但 $\rho = 0.99$ 时 16% 的样本估出负数（第 40 题）。
+- **单个不显著、合起来显著**：$\rho = 0.99$ 时三分之二的样本里两个 $t$ 都不显著，联合 $F$ 检验却显著——两个变量“一起”肯定有用，只是分不清是谁（第 9 题第 4 问）。
+- **能估准的是组合**：$b_1 + b_2$ 的标准差几乎不随 $\rho$ 变；在数据常出现的方向上（$x_2 \approx \rho x_1$）预测同样稳定；但在违背相关结构的点上（$x_1 = 1, x_2 = -1$）预测的误差放大 10 倍——共线性伤害的是解释单个系数和外推，不是正常范围内的预测。
+- **怎么办**：只要预测就不用管；要解释就合并变量（取平均、差值）、删掉一个、加数据，或者用岭回归（第 59 题）。
+
+```{python}
+#| fig-cap: "两个自变量相关 0（灰）和 0.99（蓝）时，2000 次模拟的 (b₁, b₂) 估计。相关 0.99 时估计沿着 b₁ + b₂ = 2 的直线（虚线）拉得很长：单个系数可以从 −2 到 4，但它们的和几乎不变。"
+rng = np.random.default_rng(5)
+fig, ax = plt.subplots(figsize=(6.2, 3.6), layout="constrained")
+for rho, col in ((0.0, ps.MUTED), (0.99, ps.BLUE)):
+    B = []
+    for _ in range(2000):
+        z = rng.standard_normal((200, 2))
+        X = np.c_[z[:, 0], rho * z[:, 0] + np.sqrt(1 - rho ** 2) * z[:, 1]]
+        yy = 1 + X[:, 0] + X[:, 1] + 2.0 * rng.standard_normal(200)
+        B.append(W.ols(X, yy)[0][1:])
+    B = np.array(B)
+    ax.plot(B[:, 0], B[:, 1], "o", ms=1.6, alpha=0.4, color=col, label=f"corr = {rho}")
+g = np.linspace(-2.5, 4.5, 10); ax.plot(g, 2 - g, color=ps.TEXT2, ls="--", lw=0.9)
+ax.set_xlabel("b₁"); ax.set_ylabel("b₂"); ax.set_xlim(-2.5, 4.5); ax.set_ylim(-2.5, 4.5); ax.legend(frameon=False, fontsize=8, markerscale=4)
+plt.show()
+```
+
+### 5.2 追问：WLS 能比 OLS 更有效吗
+
+**能。**误差方差 $\sigma_i^2$ 已知时，把每个观测除以 $\sigma_i$：$\frac{y_i}{\sigma_i} = \frac{x_i^\top}{\sigma_i}\beta + \frac{\varepsilon_i}{\sigma_i}$，新的误差方差都是 1，满足 Gauss–Markov 的全部条件，所以在变换后的数据上做 OLS——也就是按 $w_i = 1/\sigma_i^2$ 加权的最小二乘 $\hat\beta_{\text{WLS}} = (X^\top WX)^{-1}X^\top Wy$——是所有线性无偏估计里方差最小的（Aitken 定理，GLS 的特例）。直觉：噪声大的观测信息少，应该少听它的；OLS 一视同仁，被噪声大的点拖累。
+
+模拟：$y = 1 + 2x + \varepsilon$，$x \sim U(0.2, 3)$，误差标准差 $0.5x$（噪声随 $x$ 变大），$n = 200$，重复 4000 次：
+
+```{python}
+#| output: asis
+WL = W.wls_compare()
+nb.table(["估计量", "斜率的平均（真值 2）", "斜率的标准差", "相对 OLS 的效率（方差之比）"], [[k, f"{WL['mean'][k]:.4f}", f"{WL['sd'][k]:.4f}", f"{WL['eff'][k]:.2f}"] for k in WL["sd"]])
+print(f"\n理论上（按 σ ∝ x 和这组 x 的分布），OLS 和 WLS 的方差之比平均是 {W.gls_theory():.2f}。\n")
+nb.table(["95% 区间的做法", "实际覆盖率"], [[k, f"{v:.1%}"] for k, v in WL["cover"].items()])
+WH = W.wls_homo()
+print()
+nb.table(["误差其实同方差时", "斜率的标准差", "相对 OLS 的效率"], [[k, f"{a:.4f}", f"{b:.2f}"] for k, (a, b) in WH.items()])
+```
+
+- **权重对了**：方差降到 OLS 的约 40%，相当于样本量变成原来的 2.4 倍。
+- **权重是估计的**（先用 OLS 残差估计方差怎么随 $x$ 变，再加权，叫可行 GLS）：几乎一样好；就算其实没有异方差，也只损失 2%–4%。
+- **权重错了**：所有加权估计都还是无偏的（外生性没变），但方差可以比 OLS 大 4–5 倍，用普通标准误做区间也会覆盖不足（88.8%）。所以 WLS 最好配 White 标准误，或者只在方差结构有依据时用。
+- **金融里的例子**：按波动率的倒数加权（或者先把收益除以波动率再回归）；高频里按成交量或价差估计每个时刻的噪声大小。
+
+#### 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/wls.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `Aw = A * w[:, None]` | 每一行乘以自己的权重，得到 WX |
+| `b = XtWX_inv @ (Aw.T @ y)` | 加权正规方程的解 (XᵀWX)⁻¹XᵀWy；w 全是 1 时就是 OLS |
+| `meat = (Aw * (e * e)[:, None]).T @ Aw` | White 稳健协方差的“夹心”：Σ wᵢ² eᵢ² xᵢxᵢᵀ |
+| `V = XtWX_inv * (w * e * e).sum() / (len(y) - A.shape[1])` | 普通标准误：加权残差平方和除以自由度 |
+| `X = np.c_[z[:, 0], rho * z[:, 0] + np.sqrt(1 - rho ** 2) * z[:, 1]]` | 造出相关系数为 ρ 的两个自变量 |
+| `indiv_ns_joint_sig += (abs(t[1]) < 1.96 and abs(t[2]) < 1.96 and stats.f.sf(F, 2, n - 3) < 0.05)` | 两个 t 都不显著、联合 F 却显著 |
+| `pred_off.append(b[0] + b[1] * 1 - b[2] * 1)` | 在违背相关结构的点上预测，看外推误差 |
+| `sd = {"linear": 0.5 * x, "homo": np.full(n, 0.8)}[kind]` | 误差标准差随 x 线性增长 / 恒定 |
+| `g = np.polyfit(np.log(x), np.log(e * e + 1e-12), 1)` | 可行 GLS 第二步：用 log e² 对 log x 回归估计方差的形状 |
+| `b3, s3 = ols(X, y, sd ** 2)` | 权重弄反：噪声越大的点权重越大 |
+
+```{python}
+#| output: asis
+nb.show_code("code/wls.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `const double mx = sx / sw, my = sy / sw;` | 加权均值 |
+| `const double b = sxy / sxx, a = my - b * mx;` | 一元 WLS：加权协方差除以加权方差，截距过加权均值点 |
+| `const double s2 = rss / (n - 2);` | 加权残差平方和除以自由度 |
+| `const double se_b = std::sqrt(s2 / sxx), se_a = std::sqrt(s2 * (1.0 / sw + mx * mx / sxx));` | 斜率和截距的标准误 |
+
+```{python}
+import subprocess
+EXE_W = cpprun.compile_cpp("code/wls.cpp")
+xw, yw, sdw = W.hetero_data(np.random.default_rng(0), 300)
+for name, w in (("OLS（权重全是 1）", np.ones(300)), ("WLS（权重 1/σ²）", 1 / sdw ** 2)):
+    inp = "300\n" + "\n".join(f"{a:.17g} {b:.17g} {c:.17g}" for a, b, c in zip(xw, yw, w))
+    print(f"$ ./wls   # {name}")
+    print(cpprun.run(EXE_W, inp).strip())
+    b, s = W.ols(xw[:, None], yw, w)
+    print(f"Python：intercept {b[0]:.10f} se {s[0]:.10f} slope {b[1]:.10f} se {s[1]:.10f}\n")
+```
+
 ## 6 怎么发现：残差诊断
 
 ```{python}
@@ -405,6 +511,8 @@ C++ 的核心（$k$ 个系数）：
 - **共线性要不要处理？**看目的。只要预测，共线性无所谓；要解读单个系数，它让系数不稳定。岭回归用一点偏差换方差（第 23、24、28 题）。
 - **误差不正态时 OLS 还是 BLUE 吗？**是。Gauss–Markov 不需要正态；但在非线性估计量里可能有更好的（比如厚尾时的稳健回归）。
 - **异方差下 OLS 还无偏吗？**无偏，只是不再是最有效的，标准误也要换。
+- **WLS 能比 OLS 更有效吗？**能：方差已知时按 $1/\sigma_i^2$ 加权是最优线性无偏的（Aitken 定理），5.2 节的例子方差只有 OLS 的 40%；方差未知时先用 OLS 残差估计方差结构（可行 GLS），几乎一样好；权重错了会比 OLS 差好几倍，所以配 White 标准误。
+- **共线性下会怎样？**系数无偏但方差按 VIF 放大，会变号，单个不显著而联合显著；系数之和、正常范围内的预测仍然稳定（5.1 节）。
 - **怎么检验外生性？**一般没法直接检验；有工具变量时可以做 Hausman 检验（比较 OLS 和 IV 的估计差异）。
 
 ## 13 在高频交易和量化研究里的应用
@@ -418,10 +526,10 @@ C++ 的核心（$k$ 个系数）：
 ## 14 面试时一分钟
 
 ::: {.oneliner}
-模型是 $y = X\beta + \varepsilon$，估计量 $\hat\beta = (X^\top X)^{-1}X^\top y$，代入后 $\hat\beta = \beta + (X^\top X)^{-1}X^\top\varepsilon$，所有假设都围绕这个误差项。第一组管无偏：对参数线性、随机抽样、没有完全共线性（$X^\top X$ 可逆）、外生性 $\mathbb E[\varepsilon\mid X] = 0$，有了这四条，第二项期望为 0。第二组管方差：同方差、误差不相关，有了它们方差才是 $\sigma^2(X^\top X)^{-1}$，普通标准误才对，Gauss–Markov 说此时 OLS 是最优线性无偏估计。第三是正态，只用于小样本的精确 $t$、$F$ 检验，大样本靠中心极限定理。实践中最要命的是外生性：遗漏变量、测量误差、反向因果，样本再大也纠正不了，而且残差诊断看不出来，我做过模拟，遗漏一个相关变量时斜率从 2 变成 2.9，置信区间几乎从不覆盖真值。异方差和自相关只让标准误出错，在金融数据里几乎总有，用 White 或 Newey–West 修正。共线性不违反假设，只是方差变大。
+模型是 $y = X\beta + \varepsilon$，估计量 $\hat\beta = (X^\top X)^{-1}X^\top y$，代入后 $\hat\beta = \beta + (X^\top X)^{-1}X^\top\varepsilon$，所有假设都围绕这个误差项。第一组管无偏：对参数线性、随机抽样、没有完全共线性（$X^\top X$ 可逆）、外生性 $\mathbb E[\varepsilon\mid X] = 0$，有了这四条，第二项期望为 0。第二组管方差：同方差、误差不相关，有了它们方差才是 $\sigma^2(X^\top X)^{-1}$，普通标准误才对，Gauss–Markov 说此时 OLS 是最优线性无偏估计。第三是正态，只用于小样本的精确 $t$、$F$ 检验，大样本靠中心极限定理。实践中最要命的是外生性：遗漏变量、测量误差、反向因果，样本再大也纠正不了，而且残差诊断看不出来，我做过模拟，遗漏一个相关变量时斜率从 2 变成 2.9，置信区间几乎从不覆盖真值。异方差和自相关只让标准误出错，在金融数据里几乎总有，用 White 或 Newey–West 修正。共线性不违反假设，只是方差变大。共线性不违反假设，只是让单个系数的方差按 VIF 放大、可能变号，组合和正常范围内的预测仍然稳定。异方差时如果知道方差结构，按方差倒数加权的 WLS 比 OLS 更有效，方差未知就先估计再加权，并配稳健标准误，因为权重错了 WLS 反而更差。
 :::
 
-**English version:** “The model is y = Xβ + ε and the estimator is β̂ = (XᵀX)⁻¹Xᵀy, which equals β + (XᵀX)⁻¹Xᵀε, so every assumption is about that error term. The first group gives unbiasedness: linear in parameters, random sampling, no perfect collinearity so XᵀX is invertible, and exogeneity, E[ε | X] = 0, which makes the second term mean zero. The second group gives the variance: homoskedasticity and no autocorrelation, so Var(β̂) = σ²(XᵀX)⁻¹, the usual standard errors are right, and by Gauss–Markov OLS is BLUE. Third, normal errors, which only matter for exact small-sample t and F tests; in large samples the CLT takes over. In practice exogeneity is the one that kills you: omitted variables, measurement error and reverse causality bias the estimate no matter how much data you have, and residual diagnostics can't detect them. In my simulation, omitting a correlated variable moved the slope from 2 to 2.9 and the confidence interval almost never covered the truth. Heteroskedasticity and autocorrelation only break the standard errors, they're almost always present in financial data, and White or Newey–West fixes them. Multicollinearity doesn't violate anything; it just inflates the variance.”
+**English version:** “The model is y = Xβ + ε and the estimator is β̂ = (XᵀX)⁻¹Xᵀy, which equals β + (XᵀX)⁻¹Xᵀε, so every assumption is about that error term. The first group gives unbiasedness: linear in parameters, random sampling, no perfect collinearity so XᵀX is invertible, and exogeneity, E[ε | X] = 0, which makes the second term mean zero. The second group gives the variance: homoskedasticity and no autocorrelation, so Var(β̂) = σ²(XᵀX)⁻¹, the usual standard errors are right, and by Gauss–Markov OLS is BLUE. Third, normal errors, which only matter for exact small-sample t and F tests; in large samples the CLT takes over. In practice exogeneity is the one that kills you: omitted variables, measurement error and reverse causality bias the estimate no matter how much data you have, and residual diagnostics can't detect them. In my simulation, omitting a correlated variable moved the slope from 2 to 2.9 and the confidence interval almost never covered the truth. Heteroskedasticity and autocorrelation only break the standard errors, they're almost always present in financial data, and White or Newey–West fixes them. Multicollinearity doesn't violate anything; it just inflates the variance. Multicollinearity violates nothing — it inflates individual variances by the VIF and can flip signs, while combinations and in-range predictions stay stable. Under heteroskedasticity with a known variance structure, WLS with inverse-variance weights beats OLS; otherwise estimate the weights and still use robust errors, because wrong weights make WLS worse.”
 
 ## 参考资料
 

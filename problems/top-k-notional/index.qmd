@@ -234,7 +234,28 @@ print(cpprun.run(EXE, "solve 2 2\nX 2000000000 2000000000\nY 3 4\n"))
 
 ## 9 考场上最简洁的写法
 
+**面经要求的复杂度是 $O(N + M\log K)$（$M$ 是不同 ticker 的个数）：**两遍做法——第一遍哈希表记每个 ticker 成交额最大的那条，第二遍用大小为 $K$ 的小顶堆挑前 $K$ 个。
+
+```{python}
+#| output: asis
+nb.show_code("code/exam.cpp")
+```
+
+```{python}
+import subprocess as _sp, tempfile as _tf
+from pathlib import Path as _P
+_exe = _P(_tf.mkdtemp()) / "exam"
+_sp.run(["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror", "code/exam.cpp", "-o", str(_exe)], check=True)
+_inp = "6 2\na 10 10\nb 30 5\nc 20 6\na 100 100\nb 1 1\nd 2000000000 2\n"
+print("$ ./exam   # K = 2：a 出现两次取大的，d 的成交额超过 int 范围")
+print(_sp.run([str(_exe)], input=_inp, capture_output=True, text=True, check=True).stdout)
+```
+
+**只能扫一遍、内存只给 $O(K)$ 时**：流式做法（第 3、4 节），$O(N\log K)$：
+
 ```cpp
+struct trading_event { string ticker; int price; int volume; };
+
 vector<trading_event> get_top_trade_events_by_notional(const vector<trading_event>& ev, const size_t K) {
     if (K == 0) return {};
     using Key = pair<long long, string>;                          // (成交额, ticker)
@@ -272,6 +293,10 @@ def top_k(events, K):
             best[e.ticker] = e
     return heapq.nsmallest(K, best.values(), key=lambda e: (-e.price * e.volume, e.ticker))
 ```
+
+- **边界**：$K = 0$ 或空输入返回空；$K$ 大于不同 ticker 数时全部返回；`price * volume` 先转 `long long` 再乘；同一 ticker 的最大值出现多次时只在**严格更大**时替换（保留第一次）；成交额并列时按 ticker 字典序打破，答案唯一；输出按成交额从大到小。
+- **复杂度**：两遍做法时间 $O(N + M\log K)$（哈希表均摊 $O(1)$），内存 $O(M)$；流式做法时间 $O(N\log K)$，内存 $O(K)$。
+- **口头框架**：“先问要不要一遍扫完、内存够不够存所有 ticker；够就两遍：哈希取最大，小顶堆取前 K；不够就流式：有序集合当排行榜，门槛只升不降。”
 
 ## 10 追问
 
