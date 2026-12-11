@@ -1,0 +1,250 @@
+---
+title: "Headlands 第一轮总结：最常考的知识点、最该准备的题、复习顺序"
+subtitle: '第一轮的 54 道题里，统计和建模占了一半，其中“回归 / OLS”是绝对的中心：标准误、样本外、自相关、R²、正则化这五个概念各自出现在 16–22 道题里。先吃透一条主线——OLS 怎么来、假设是什么、违反了坏在哪、R² 和 p 值说明什么不说明什么、怎么防过拟合和做时间序列验证——大部分统计题都是这条线上的变形。'
+categories: [Headlands, 第一轮]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import summary as S
+from IPython.display import Markdown
+
+PAGES = S.r1_pages()
+NUM2 = {n: (slug, text) for n, slug, text in PAGES}
+OTHER = {9: ("interaction-attenuation", "交互项与衰减偏差"), 15: ("param-change-backtest", "改参数后回测变好"),
+         23: ("market-industry-beta", "市场和行业 beta"), 24: ("r2-vs-profit", "R² 更高为什么赚得更少"),
+         25: ("validate-predictor", "验证信号要多少数据"), 26: ("pvalue-sample-size", "同样 p 值不同样本量"),
+         27: ("ridge-via-ols", "用 OLS 做岭回归"), 35: ("ridge-relative-change", "岭回归相对 OLS 的变化"),
+         36: ("ridge-penalty-constraint", "岭回归惩罚与约束形式"), 37: ("added-predictor-corr", "加入自变量后的相关"),
+         38: ("pooled-r2-bounds", "合并 R² 的上下界"), 40: ("coefficient-sign-flip", "加入 X2 后系数变号"),
+         43: ("backtest-vs-live", "回测好实盘不赚钱")}
+
+def L(n):
+    if n in NUM2:
+        slug, text = NUM2[n]
+        short = text.split(" · ", 1)[1] if " · " in text else "随机子空间投影"
+    else:
+        slug, short = OTHER[n]
+    return f"[{n} {short}](../{slug}/index.qmd)"
+
+COUNTS = S.concept_counts(PAGES)
+```
+
+## 0 这一页怎么用
+
+::: {.callout-tip}
+## 一句话：第一轮的统计题几乎都长在一棵树上——“OLS 怎么来 → 假设和违反 → R² 和 p 值的意义 → 正则化和过拟合 → 时间序列上怎么验证”；先把这棵树的主干讲顺，再去记枝叶上的数字
+
+**为什么先看总结。** 这一轮一共 54 道题，按主题分成七类。统计和建模（回归、推断、建模流程、时间序列）占 26 道，C++/Python 和算法题占 23 道，交易和系统设计 5 道。统计题之间高度重叠：同一个概念（比如“标准误”）会在二十多道题里出现，换一种问法就是一道“新”题。所以复习的效率不在于多做题，而在于把反复出现的那十几个概念讲透。
+
+**这一页给出四样东西。**
+
+1. **题目分布**（第 1 节）：每一类有哪些题，点链接直达。
+2. **反复出现的概念**（第 2 节）：用程序扫描了这一轮所有题目的正文，统计每个概念出现在几道题里——出现得越多，越值得先准备。
+3. **优先级和标准答案骨架**（第 3、4 节）：哪些题必须能一分钟讲清，每个高频知识点的核心答案是什么、关键数字是多少、细节去哪一页看。
+4. **已经讲过、没有单开新页的问题**（第 6 节）：面经里有些问题和已有的题重复，这里给出对照，并标出这次为了答全而补充的内容。
+
+**怎么读。** 时间少：读第 3、4 节，再按第 7 节的顺序把第一梯队的题的“面试时一分钟”读一遍。时间多：按第 7 节的顺序把每条主线上的题从头到尾读完，跑一遍代码。
+
+**记住这一句：** 统计题考的是一条主线上的推理，而不是孤立的知识点；能从 OLS 的定义一路推到“这个回测为什么不可信”，第一轮的统计题就基本都能接住。
+:::
+
+## 1 一眼看全：第一轮考了什么
+
+```{python}
+#| fig-cap: "第一轮 54 道题按主题分类。统计与建模四类（蓝）共 26 道，语言与工程、算法题（灰）共 23 道，交易与系统设计（绿）5 道。"
+names = list(S.CLUSTERS.keys()); vals = [len(v) for v in S.CLUSTERS.values()]
+cols = [ps.BLUE] * 4 + [ps.AQUA] + [ps.MUTED] * 2
+fig, ax = plt.subplots(figsize=(7.6, 3.0), layout="constrained")
+yy = np.arange(len(names))[::-1]
+ax.barh(yy, vals, color=cols, height=0.6)
+for v, y in zip(vals, yy):
+    ax.text(v + 0.2, y, str(v), va="center", fontsize=9)
+ax.set_yticks(yy); ax.set_yticklabels(names, fontsize=9); ax.set_xlabel("题目数"); ax.set_xlim(0, 14)
+plt.show()
+```
+
+```{python}
+#| output: asis
+nb.table(["主题", "题目"], [[k, "、".join(L(n) for n in v)] for k, v in S.CLUSTERS.items()])
+```
+
+（第 9、24、25、26、43 等题在 on-site 或 Arrowstreet 分区里，但和第一轮的统计题是同一组问题，下面会一起引用。）
+
+## 2 反复出现的概念
+
+程序读出侧栏里第一轮的全部 54 道题，在每道题的正文里搜索下面这些概念的说法（中英文都算），统计它出现在几道题里：
+
+```{python}
+#| fig-cap: "每个概念在第一轮 54 道题里出现在几道题中（至少提到一次就算）。标准误、样本外、自相关、R²、协方差、正则化都出现在 16 道以上——这些是第一轮的“公共零件”。"
+fig, ax = plt.subplots(figsize=(7.8, 5.6), layout="constrained")
+top = COUNTS[:20]
+yy = np.arange(len(top))[::-1]
+ax.barh(yy, [r[1] for r in top], color=ps.BLUE, height=0.65)
+for r, y in zip(top, yy):
+    ax.text(r[1] + 0.2, y, str(r[1]), va="center", fontsize=8)
+ax.set_yticks(yy); ax.set_yticklabels([r[0] for r in top], fontsize=9)
+ax.set_xlabel("出现在几道题里"); ax.set_xlim(0, max(r[1] for r in top) + 3)
+plt.show()
+```
+
+```{python}
+#| output: asis
+nb.table(["概念", "出现在几道题里", "出现总次数", "在哪些题（题号）"], [[r[0], r[1], r[2], "、".join(str(n) for n in r[3])] for r in COUNTS])
+```
+
+```{python}
+#| fig-cap: "最常见的 12 个概念在七类题目里各出现在几道题中（颜色越深越多）。统计类概念集中在左边三列，但“交易成本”“自相关”“前视”这类概念横跨交易与系统设计——面试官会在系统题里追问统计问题，反过来也一样。"
+cn, Mx = S.concept_by_cluster(COUNTS, 12)
+Mx = np.array(Mx)
+fig, ax = plt.subplots(figsize=(8.6, 4.6), layout="constrained")
+im = ax.imshow(Mx, cmap="Blues", aspect="auto")
+ax.set_yticks(range(len(cn))); ax.set_yticklabels(cn, fontsize=9)
+short = ["回归", "推断", "建模流程", "时间序列", "交易系统", "语言工程", "算法"]
+ax.set_xticks(range(len(short))); ax.set_xticklabels(short, fontsize=9)
+for i in range(Mx.shape[0]):
+    for j in range(Mx.shape[1]):
+        if Mx[i, j]:
+            ax.text(j, i, str(Mx[i, j]), ha="center", va="center", fontsize=8, color="white" if Mx[i, j] > Mx.max() / 2 else "#111111")
+ax.grid(False)
+fig.colorbar(im, ax=ax, shrink=0.8, label="题目数")
+plt.show()
+```
+
+**从统计里读出的三件事。**
+
+1. **“标准误”比“系数”更常考。**标准误出现在 22 道题里，比任何模型名字都多。面试官反复问的不是“系数是多少”，而是“你有多确定”：普通标准误什么时候错（异方差、自相关、重叠样本），怎么修（White、Newey–West、块自助法），确定性和样本量的关系（$\sqrt n$），以及“显著”和“有用”的区别。
+2. **“样本外”和“自相关”紧随其后。**几乎所有建模题最后都会落到“这个结果在新数据上还成立吗”，而金融数据的自相关和重叠标签让这个问题变难：随机打乱的交叉验证、按名义样本量算的检验力、普通 $t$ 统计量都会被它骗。
+3. **$R^2$ 出现的总次数最多（近 500 次）。**它是第一轮最“好考”的量：定义、能不能为负、和相关系数的关系、为什么小 $R^2$ 也能显著和赚钱、为什么不能当唯一的评估准则、合并以后的范围——每一个都是一道题。
+
+## 3 最该准备的题：优先级
+
+**第一梯队：几乎必考，必须能一分钟讲清，并且能接住两三层追问。**
+
+```{python}
+#| output: asis
+T1 = [("OLS 是什么、怎么推、为什么是平方", [58, 77, 91], "正规方程、投影、条件均值、正态下 = MLE；竖直距离 vs 垂直距离"),
+      ("OLS 的假设和违反的后果", [54], "前几条管无偏，后几条管标准误；外生性违反最致命；异方差仍无偏但标准误错"),
+      ("R² 的含义和陷阱", [73, 92], "解释方差的比例；带截距样本内 ≥ 0、样本外可以负；不是置信度，也不等于赚钱"),
+      ("p 值、显著性、检验力、多重检验", [57, 88, 91], "p 不是 P(H₀)；检验力取决于效应、n、噪声、α；1000 个检验约 50 个假阳性"),
+      ("正则化：Ridge 和 Lasso", [59, 96], "偏差换方差；Ridge 按比例缩、Lasso 软阈值出 0；高频稠密弱信号用 Ridge"),
+      ("过拟合和时间序列回测", [98, 94], "复杂度 + 选择次数 + 泄漏；走步 + 清洗 + 禁区；通缩夏普；扣成本"),
+      ("比较两个模型 / 要不要加一个特征", [95, 86], "比逐样本损失差而不是两个 MSE；DM + Newey–West；置信下界超过成本才加")]
+nb.table(["主题", "题", "要讲出的核心"], [[a, "、".join(L(n) for n in b), c] for a, b, c in T1])
+```
+
+**第二梯队：常见的变形，会被当作追问。**
+
+```{python}
+#| output: asis
+T2 = [("测量误差：斜率被压扁，截距绕均值点转", [9, 93], "斜率 × 信度 λ；噪声在 y 上斜率无偏；对冲比例两个方向的 β 之积 = ρ²"),
+      ("p 值相同、样本量不同；样本量够不够", [26, 45, 56, 55], "同一 p 值在大样本里效应极小；Lindley 悖论；n ≈ z²p(1−p)/E²"),
+      ("选择偏差和相关", [78, 40], "按总分录取让两项负相关；加入变量后系数变号"),
+      ("PCA 和降维", [96, 3], "无监督、依赖单位、单个主成分不稳定、Marchenko–Pastur；随机投影保距离"),
+      ("ARIMA 和时间序列假设", [97, 46], "差分后平稳、可逆、白噪声；单位根下 t 不服从正态；GARCH 让区间失效"),
+      ("回归之外的模型、不同频率的特征", [74, 85], "先看 y 和噪声的类型；as-of 对齐、按衰减加权"),
+      ("R² 和赚钱、回测和实盘", [24, 43, 15], "R² 惩罚大小、利润只看方向和成本；回测好实盘差先判断是不是运气")]
+nb.table(["主题", "题", "要点"], [[a, "、".join(L(n) for n in b), c] for a, b, c in T2])
+```
+
+**第三梯队：按岗位准备。**研究岗以统计为主，下面的过一遍“一分钟”即可；开发或交易岗要能写出来。
+
+- **C++ / Python**：`{python} Markdown("、".join(L(n) for n in S.CLUSTERS["C++ / Python 语言与工程"]))`。
+- **算法题**：`{python} Markdown("、".join(L(n) for n in S.CLUSTERS["算法与编程题"]))`。
+- **交易与系统**：`{python} Markdown("、".join(L(n) for n in S.CLUSTERS["交易与系统设计"]))`。
+
+## 4 高频知识点的标准答案骨架
+
+每条给出：一句话、要报出的关键数字、细节在哪一页。
+
+**① OLS。**最小化 $\|y - X\beta\|^2$，解 $\hat\beta = (X^\top X)^{-1}X^\top y$，几何上是把 $y$ 正交投影到 $X$ 的列空间；平方损失估计条件均值；误差正态时等价于最大似然（$\hat\sigma^2_{\text{MLE}} = \mathrm{SSE}/n$ 有偏，无偏是 $/(n-p)$）。一元斜率 $= \mathrm{Cov}/\mathrm{Var} = r\,s_y/s_x$。为什么用竖直距离：误差只在 $y$ 上、目标是预测 $y$；两个变量都有误差且要对称时用总体最小二乘（垂直距离）。→ `{python} Markdown(L(58))`、`{python} Markdown(L(77))`、`{python} Markdown(L(91))`
+
+**② OLS 的假设。**线性、随机抽样、满秩、外生（$\mathbb E[\varepsilon\mid X] = 0$）→ 无偏；再加同方差、无自相关 → 普通标准误对、OLS 是 BLUE；再加正态 → 小样本 $t$、$F$ 精确。违反外生性（遗漏变量、测量误差、反向因果）→ 有偏，样本再多也救不回来；违反同方差或无自相关 → 系数仍无偏，但标准误错（用 White、Newey–West 或 GLS）；共线不违反假设，只是方差变大。→ `{python} Markdown(L(54))`
+
+**③ $R^2$。**$1 - \mathrm{SSE}/\mathrm{SST}$，被解释的方差比例；一元时 $= r^2$；带截距的 OLS 样本内 $\ge 0$，不带截距、样本外、固定系数时可以为负；不是置信度（$R^2$ 很小也能非常显著：$n = 10$ 万时 $R^2 > 0.004\%$ 就显著）；加变量只增不减；对量纲和异常值敏感；高的 $R^2$ 不等于赚钱。→ `{python} Markdown(L(73))`、`{python} Markdown(L(92))`、`{python} Markdown(L(88))`、`{python} Markdown(L(24))`
+
+**④ p 值和检验力。**$p$ 值是“原假设成立时看到至少这么极端的数据的概率”，不是原假设成立的概率；同一个 $p$ 在大样本里对应很小的效应。检验力是真实效应存在时能拒绝的概率，取决于效应、$n$、噪声和 $\alpha$；检验力低时显著的估计被系统性夸大（赢家诅咒）；设计检验时要先定最小效应、算有效样本量、考虑多重检验、不能中途偷看（偷看 10 次让 5% 变成约 20%）。→ `{python} Markdown(L(57))`、`{python} Markdown(L(88))`、`{python} Markdown(L(26))`
+
+**⑤ 正则化。**在损失里加 $\lambda P(\beta)$，用偏差换方差；Ridge（$\ell_2$）按比例收缩，总存在 $\lambda > 0$ 比 OLS 的均方误差小；Lasso（$\ell_1$）软阈值，小系数恰好为 0；特征相关时 Lasso 在组内乱挑（滚动窗口里选中集合的重合度只有 0.14–0.23）；$\lambda$ 用时间序列交叉验证选；特征要标准化，截距不罚。→ `{python} Markdown(L(59))`、`{python} Markdown(L(96))`
+
+**⑥ 过拟合和回测。**三个来源：复杂度、选择次数、信息泄漏。1000 个纯噪声策略里最好的那个，两年样本内年化夏普约 2.3、样本外 0；随机打乱的 K 折在纯噪声上给出 $R^2 = +0.5$。防法：走步验证 + 清洗 + 禁区，所有处理放进训练窗口，记录试验次数并用通缩夏普，扣真实成本，最终测试只用一次。→ `{python} Markdown(L(98))`、`{python} Markdown(L(94))`、`{python} Markdown(L(43))`
+
+**⑦ 比较两个模型。**在同一批没参与训练和调参的数据上算逐样本损失差 $d_i$；两个模型的误差高度相关，配对后标准误小一个数量级；$\bar d$ 除以（Newey–West）标准误就是 Diebold–Mariano 统计量，黑箱也能用；“好很多”定义成改进的置信下界超过成本 $c$；标准差用配对自助法，不需要重训。→ `{python} Markdown(L(95))`
+
+**⑧ 测量误差和截距。**$X$ 上有噪声：斜率乘以信度 $\lambda = \mathrm{Var}(X^*)/\mathrm{Var}(X)$，截距 $= \bar y - \text{斜率}\cdot\bar x$，直线绕均值点转（$X$ 均值不为 0 时截距跟着变）；$y$ 上有零均值噪声：斜率和截距都无偏，只是标准误变大。→ `{python} Markdown(L(9))`、`{python} Markdown(L(93))`
+
+## 5 跨题反复出现的陷阱
+
+- **显著 ≠ 有用**：大样本里很小的效应也显著（88、26），要和成本或有意义的最小效应比（95）。
+- **普通标准误在金融数据上几乎总是错的**：异方差（54、97）、自相关和重叠样本（45、98），后者能让误报率从 5% 变成 30%–60%。
+- **样本内的任何数字都偏乐观**：$R^2$、夏普、IC 都是；筛选和估计用同一份数据会有赢家诅咒（96、98）。
+- **时间序列不能随机打乱**：交叉验证、自助法、置换检验都要按块（98、95）。
+- **全样本操作就是偷看未来**：标准化、挑特征、选阈值、选超参数（98）。
+- **相关的变量让解释变难**：系数变号（40）、单独显著一起不显著（9）、Lasso 乱挑（96）、置换重要性高估（95）。
+- **测量误差让信号显得比实际弱**（9、93），而选择偏差会制造不存在的相关（78）。
+- **低检验力下的显著结果靠不住**：效应被夸大、符号可能反（88、26）。
+
+## 6 已经讲过、没有单开新页的问题：对照表
+
+面经里这些问题和已有的题重复，没有单开新页；为了确保答全，这次在几页里做了补充（“本次补充”一列）。
+
+```{python}
+#| output: asis
+MAP = [
+    ("10 个样本和 10⁶ 个样本，p 都是 0.04，哪个更有说服力", [26], "新增 3.8 节：n = 10 和 10⁶ 的效应、置信区间、贝叶斯因子、检验力、M/S 型错误"),
+    ("OLS 的理论依据（foundation）", [77, 58], "—"),
+    ("为什么用竖直距离而不是垂直距离", [77, 93], "—"),
+    ("只用 R² 评估模型有什么问题", [73, 92, 24], "—"),
+    ("全体人群里 IQ 和 EQ 不相关，只看大学生呢", [78], "—"),
+    ("类别特征（问卷投票）怎么聚类", [79], "—"),
+    ("Q1：OLS 的假设，违反了会怎样", [54], "—"),
+    ("Q3：异方差时系数有偏吗", [54, 97], "—（54 第 5 节：仍无偏，普通标准误偏小，覆盖率下降；97 第六步：GARCH 下普通标准误误拒 21%）"),
+    ("1. 假设、违反、怎么调整", [54], "—（第 5–7 节：模拟、诊断、补救）"),
+    ("2. 最小二乘的优点、统计解释、为什么用平方损失", [58, 91], "—（58 第 4.4 节：条件均值、最大似然、Gauss–Markov）"),
+    ("3. 给 Y 或 X 加正态噪声，斜率和截距怎么变", [9], "新增 5.1 节和第 6 节的截距：直线绕均值点转、带偏噪声平移截距，附 40 万点的模拟"),
+    ("4. Ridge 对 Lasso、为什么 Lasso 稀疏、高频用哪个", [59, 96], "59 新增“高频里用哪个”；数字和滚动窗口实验在 96"),
+    ("5. 假设检验、显著性水平、检验力；设计检验时和检验力有关的问题", [88, 91, 57], "88 新增第七步：多重检验、有效样本量、效应变小、中途偷看（5% → 约 20%）"),
+    ("6. 最小二乘 = 最大似然", [91, 58], "—"),
+    ("7. 怎么评估、比较模型", [95, 73, 98], "95 合并了“怎么比较两个模型”"),
+    ("10. 什么是 p 值", [57], "—"),
+]
+nb.table(["面经里的问题", "在哪一页", "本次补充"], [[q, "、".join(L(n) for n in ns), note] for q, ns, note in MAP])
+```
+
+这一批里单开了新页的：黑箱模型的第 101 个特征（`{python} Markdown(L(95))`）、10 年 × 1000 个变量（`{python} Markdown(L(96))`）、PCA 的问题（`{python} Markdown(L(96))`）、ARIMA 的假设（`{python} Markdown(L(97))`）、过拟合和时间序列回测（`{python} Markdown(L(98))`）；上一批：`{python} Markdown("、".join(L(n) for n in (90, 91, 92, 93, 94)))`。
+
+## 7 复习顺序
+
+按主线读，每条线上后一题用到前一题的结论：
+
+```{python}
+#| output: asis
+PLAN = [("第一天：回归主线", [58, 77, 54, 91, 92, 9, 93, 45]),
+        ("第二天：推断主线", [57, 26, 88, 55, 56, 78]),
+        ("第三天：建模主线", [73, 59, 96, 95, 86, 85, 94]),
+        ("第四天：时间序列和回测", [97, 46, 98, 43, 24]),
+        ("第五天：交易系统和编程", [62, 60, 66, 76, 61, 63, 64, 67, 68, 80, 81, 83, 84, 52, 53, 87, 89]),
+        ("第六天：算法题（限时手写）", [70, 71, 72, 69, 65, 47, 48, 49, 50, 51, 90, 75, 3])]
+nb.table(["", "按顺序读"], [[a, " → ".join(L(n) for n in b)] for a, b in PLAN])
+```
+
+每读完一题，合上页面，用自己的话把“面试时一分钟”说一遍，再回答一个“追问”。统计题至少能说出一个本页给出的数字（比如“1000 个噪声策略里最好的夏普约 2.3”），数字让回答可信。
+
+## 8 面试前十分钟
+
+::: {.oneliner}
+OLS 是投影，估计条件均值，正态下就是最大似然；无偏靠外生性，标准误对靠同方差和无自相关，金融数据上几乎总要稳健标准误。R² 是解释的方差比例，样本外可以为负，不是置信度，也不等于赚钱。p 值不是原假设的概率，显著不等于有用，检验力低时显著的估计会被夸大，检验很多次要校正。正则化用偏差换方差，Ridge 缩、Lasso 选，信号稠密用 Ridge。过拟合来自复杂度、试的次数和信息泄漏，时间序列只能走步验证并清洗重叠的标签，回测要扣成本、要记试了多少次。比较两个模型看逐样本损失差，置信下界超过成本才算更好。
+:::
+
+**English version:** “OLS is a projection that estimates the conditional mean and equals maximum likelihood under normal errors; unbiasedness needs exogeneity, correct standard errors need homoskedasticity and no autocorrelation, so in finance I almost always use robust ones. R² is the share of variance explained — it can be negative out of sample, it isn't a measure of confidence, and it isn't profit. A p-value isn't the probability the null is true; significant isn't useful; low-power significant estimates are inflated; many tests need correction. Regularization trades bias for variance — ridge shrinks, lasso selects, dense signals favor ridge. Overfitting comes from complexity, the number of things tried, and leakage; time series need walk-forward validation with purged overlapping labels, and backtests must include costs and a count of trials. To compare two models, look at per-sample loss differences and require the lower confidence bound on the improvement to beat the cost.”
+
+## 参考资料
+
+- 本页的统计由 `code/summary.py` 在生成网页时扫描侧栏和各题正文得到；题目增加后会自动更新。
+- 各题的参考文献见对应页面。

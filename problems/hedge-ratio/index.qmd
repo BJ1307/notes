@@ -1,0 +1,363 @@
+---
+title: "用回归斜率当对冲比例：会出什么问题；两个方向的 β 之积；怎么做成对称的"
+subtitle: '持有 A、用 B 对冲时，$\hat\beta_{A|B} = \mathrm{Cov}(A,B)/\mathrm{Var}(B)$ 正好是让 $\mathrm{Var}(A - hB)$ 最小的比例；问题出在别处：方向不对称、估计噪声和 $\beta$ 漂移、$B$ 的测量误差和不同步交易把 $\beta$ 压小（Epps 效应）、拿价格水平回归（伪回归）、厚尾和单位。两个方向的斜率之积 $\beta_{A|B}\beta_{B|A} = \rho^2$，所以 $1/\beta_{B|A} \ne \beta_{A|B}$。对称的做法：几何平均（RMA）$\mathrm{sign}(\rho)\sigma_A/\sigma_B$、总体最小二乘（第一主成分）或 Deming 回归；代价是它们不再是方差最小的对冲。'
+categories: [Headlands, 第一轮]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import hedge as H
+
+EXE = cpprun.compile_cpp("code/hedge.cpp")
+A, B = H.factor_pair()
+RAT = H.ratios(A, B)
+NAMES = ["OLS(A|B)", "1/OLS(B|A)", "RMA（几何平均）", "TLS（垂直距离）"]
+```
+
+## 0 题目
+
+> 3. We have two assets, A and B. We regress asset A's return on asset B's return, and use the slope as our hedge ratio. What can go wrong?
+> 4. If we regress A on B and regress B on A, what is the product of the two betas?
+> 5. How can we make the hedge ratio symmetric?
+
+中文：（3）有两个资产 A 和 B，把 A 的收益对 B 的收益回归，用斜率当对冲比例，会出什么问题？（4）A 对 B 回归、B 对 A 回归，两个 $\beta$ 的乘积是多少？（5）怎么让对冲比例对称？
+
+**答案（3）：会出什么问题。**先说清楚什么是对的：如果你持有 A、想用 B 让组合的方差最小，$\hat\beta_{A|B} = \mathrm{Cov}(A, B)/\mathrm{Var}(B)$ 正是最优的比例。出问题的地方在于：
+
+| 问题 | 后果 | 怎么办 |
+|:---|:---|:---|
+| **方向不对称** | 持有 B、用 A 对冲时要用 $\beta_{B|A}$，不是 $1/\beta_{A|B}$；两者在相关性不高时差很多 | 先想清楚谁是要对冲的头寸 |
+| **估计噪声、$\beta$ 漂移** | 窗口短，$\hat\beta$ 噪声大；窗口长，跟不上变化；用全样本估计还用到了未来 | 选窗口长度（样本外检验）、指数加权、或用状态模型 |
+| **$B$ 有测量误差、不同步交易** | $\hat\beta$ 被压向 0，对冲不足。采样越频繁，不同步越严重，测到的相关和 $\beta$ 越小（Epps 效应） | 降低采样频率、刷新时间采样、Hayashi–Yoshida 协方差、加滞后项（Dimson 的 $\beta$） |
+| **拿价格水平回归** | 两条独立的随机游走也经常得到很高的 $R^2$ 和很大的 $t$（伪回归） | 用收益；用水平时先做协整检验 |
+| **厚尾、离群、异方差** | 几个极端日子决定了斜率；危机时相关性上升，平时估的比例不够 | 稳健回归、条件 $\beta$、压力情景 |
+| **单位** | 收益的 $\beta$ 是“名义金额之比”，不是股数之比 | 卖出 B 的金额 $= \beta \times$ A 的金额，股数 $= \beta \times V_A / P_B$ |
+| **交易成本** | $\hat\beta$ 的噪声导致频繁调仓 | 只在变化超过阈值时调整、收缩估计 |
+
+**答案（4）：** $\beta_{A|B}\cdot\beta_{B|A} = \dfrac{\mathrm{Cov}}{\mathrm{Var}(B)}\cdot\dfrac{\mathrm{Cov}}{\mathrm{Var}(A)} = \rho^2$。所以除非 $|\rho| = 1$，$\beta_{B|A} \ne 1/\beta_{A|B}$，两条回归线不重合。
+
+**答案（5）：怎么做成对称的。**
+
+- **几何平均（简化主轴，RMA）**：$h = \mathrm{sign}(\rho)\sqrt{\beta_{A|B}/\beta_{B|A}} = \mathrm{sign}(\rho)\,\sigma_A/\sigma_B$。交换 A、B 得到的正好是它的倒数。
+- **总体最小二乘（TLS，垂直距离）**：用协方差矩阵的第一主成分的方向，交换 A、B 也是倒数关系；但它依赖单位，先标准化再做的话，结果就是 RMA。
+- **Deming 回归**：知道两边“噪声方差之比”时用它（第 77 题）。
+- **价格水平上的对称做法**：协整向量（例如 Johansen 方法）。
+
+代价：对称的比例不是方差最小的。持有 A、要压低风险，用 $\beta_{A|B}$；要描述“两者之间的关系”、或者两边地位对等（配对交易的价差、两个场所的价格），才用对称的比例。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：“A 对 B 的斜率”回答的是“B 动 1，A 平均动多少”；“B 对 A 的斜率”回答的是“A 动 1，B 平均动多少”——两个问题都会把对方没解释的那部分当成噪声，所以两条线都往“水平”方向倒，乘起来只剩 $\rho^2$
+
+**先想一个生活里的场景。** 父母和孩子的身高：个子高的父亲，儿子平均也高，但没有父亲那么高（回归均值）；反过来，个子高的儿子，父亲平均也高，但也没有儿子那么高。“用父亲猜儿子”和“用儿子猜父亲”是两条不同的线，第二条线换算成同一个坐标里，比第一条陡得多。只有身高完全由遗传决定（$\rho = 1$）时两条线才重合。对冲比例也是一样：用 B 解释 A 和用 A 解释 B，是两个不同的问题。
+
+**用一组简单的数字手算。** $\mathrm{Var}(A) = 4$，$\mathrm{Var}(B) = 1$，$\mathrm{Cov}(A, B) = 1.2$，所以 $\sigma_A = 2$、$\sigma_B = 1$，$\rho = 1.2/(2 \times 1) = 0.6$。
+
+- $\beta_{A|B} = 1.2/1 = 1.2$；$\beta_{B|A} = 1.2/4 = 0.3$；乘积 $0.36 = 0.6^2$。
+- “把 B 对 A 的斜率倒过来”是 $1/0.3 \approx 3.33$，和 1.2 差了将近 3 倍。
+- 几何平均 $\sqrt{1.2/0.3} = 2 = \sigma_A/\sigma_B$，夹在 1.2 和 3.33 中间。
+- 持有 1 份 A、卖出 $h$ 份 B，组合方差 $= 4 - 2h \times 1.2 + h^2 \times 1$：
+    - $h = 1.2$：$4 - 2.88 + 1.44 = 2.56 = 4(1 - \rho^2)$，最小；
+    - $h = 2$（对称的 RMA）：$4 - 4.8 + 4 = 3.2$；
+    - $h = 3.33$：$4 - 8 + 11.1 = 7.1$——**比不对冲（4）还差**。
+
+**为什么两条线都往水平方向倒？** A 对 B 回归时，A 里面和 B 无关的那部分被当成了误差，斜率只反映 A 里“跟着 B 动”的部分，按 $\rho$ 打了折；B 对 A 回归也一样。两次都打折，乘起来就是 $\rho^2$。
+
+**为什么 B 的测量误差会让对冲不足？** 如果看到的 B 的收益里混着和 A 无关的“假波动”（报价跳动、价格没及时更新），这些假波动让 $\mathrm{Var}(B)$ 变大、却不增加协方差，斜率就被压小。高频数据上这个问题特别严重：A 每 2 秒成交一次、B 每 30 秒才成交一次，按秒采样时 B 的价格大部分时候是旧的，两者的收益几乎不相关（第 3 节：真实相关 0.6，按 1 秒采样只测到 0.02）。
+
+**这和题目有什么关系？** 第（3）问考的是你知不知道“OLS 斜率在什么意义下是对的”以及它在实践里的坑；第（4）问是一个两行的推导；第（5）问考你知不知道 RMA、TLS，以及“对称”和“方差最小”不能兼得。
+
+**要小心的地方。** 不要说“OLS 的对冲比例是错的”——对“持有 A、让方差最小”这个目标，它就是对的；面试官想听的是“在什么情况下、因为什么、它不再是你想要的东西”。
+
+**记住这一句：** 方差最小的对冲是 $\beta_{A|B}$；$\beta_{A|B}\beta_{B|A} = \rho^2$；对称的是 $\mathrm{sign}(\rho)\sigma_A/\sigma_B$ 或 TLS，但它们不是方差最小的；实践里最常见的坑是 $\beta$ 漂移、不同步交易把 $\beta$ 压小、以及拿价格水平做回归。
+:::
+
+```{python}
+#| fig-cap: "左：500 天的日收益（灰点）和四种“A 对 B”的斜率。蓝线 OLS(A|B) 最平，橙线 1/OLS(B|A) 最陡，几何平均（RMA，紫）和 TLS（绿）在中间。右：持有 1 份 A、卖出 h 份 B 的组合方差是 h 的二次函数，最低点就在 OLS(A|B)；1/OLS(B|A) 的对冲比不对冲（h = 0）还差。"
+fig, axs = plt.subplots(1, 2, figsize=(8.8, 3.4), layout="constrained")
+ax = axs[0]
+ax.plot(B, A, "o", color=ps.MUTED, ms=2.2, alpha=0.6)
+xx = np.linspace(B.min(), B.max(), 10)
+cols = [ps.BLUE, ps.ORANGE, ps.VIOLET, ps.AQUA]
+for name, c in zip(NAMES, cols):
+    ax.plot(xx, A.mean() + RAT[name] * (xx - B.mean()), color=c, lw=1.8, label=f"{name}: {RAT[name]:.2f}")
+ax.set_xlabel("B 的收益"); ax.set_ylabel("A 的收益"); ax.legend(frameon=False, fontsize=7.5, loc="upper left")
+ax.set_ylim(A.min() - 0.5, A.max() + 0.5)
+ax = axs[1]
+hs = np.linspace(-0.5, 3.0, 200)
+ax.plot(hs, [H.hedged_var(A, B, h) for h in hs], color=ps.TEXT2, lw=1.6)
+for name, c in zip(NAMES, cols):
+    ax.plot(RAT[name], H.hedged_var(A, B, RAT[name]), "o", color=c, ms=7)
+ax.axhline(np.var(A), color=ps.EDGE, lw=0.8, ls="--")
+ax.text(2.2, np.var(A) + 0.1, "不对冲", fontsize=8, color=ps.TEXT2)
+ax.set_xlabel("对冲比例 h"); ax.set_ylabel("Var(A − hB)")
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 对冲比例和方差最小
+
+持有 1 份 A、卖出 $h$ 份 B，组合收益 $A - hB$，方差 $f(h) = \mathrm{Var}(A) - 2h\,\mathrm{Cov}(A, B) + h^2\mathrm{Var}(B)$。这是开口向上的抛物线，最低点 $h^* = \mathrm{Cov}/\mathrm{Var}(B) = \beta_{A|B}$，最低值 $\mathrm{Var}(A)(1 - \rho^2)$。所以“对冲掉的风险比例”就是 $\rho^2$，也就是回归的 $R^2$。
+
+### 2.2 两个方向的回归
+
+$\beta_{A|B} = \mathrm{Cov}/\mathrm{Var}(B) = \rho\,\sigma_A/\sigma_B$，$\beta_{B|A} = \mathrm{Cov}/\mathrm{Var}(A) = \rho\,\sigma_B/\sigma_A$。画在同一张图（横轴 B、纵轴 A）上，第二条线的斜率是 $1/\beta_{B|A} = \sigma_A/(\rho\,\sigma_B)$，比第一条陡 $1/\rho^2$ 倍。
+
+### 2.3 对称的几种斜率
+
+- **RMA（简化主轴、几何平均回归）**：$\mathrm{sign}(\rho)\,\sigma_A/\sigma_B$，等于两条回归线斜率的几何平均 $\sqrt{\beta_{A|B}\cdot(1/\beta_{B|A})}$。
+- **TLS（总体最小二乘、正交回归）**：最小化点到直线的垂直距离平方和，方向是协方差矩阵最大特征值对应的特征向量（第 77 题）。
+- **Deming**：误差方差之比 $\delta$ 已知时的推广；$\delta = 1$ 是 TLS，$\delta \to \infty$ 是 OLS(A|B)。
+
+“对称”的意思：交换 A、B 的角色以后，新的比例恰好是原来的倒数，两条线重合。
+
+### 2.4 测量误差和衰减
+
+观测到的 $B_{\text{obs}} = B + u$，$u$ 和一切都无关。$\mathrm{Cov}(A, B_{\text{obs}}) = \mathrm{Cov}(A, B)$，$\mathrm{Var}(B_{\text{obs}}) = \mathrm{Var}(B) + \mathrm{Var}(u)$，所以斜率乘以信度 $\lambda = \frac{\mathrm{Var}(B)}{\mathrm{Var}(B) + \mathrm{Var}(u)} < 1$。
+
+### 2.5 不同步交易和 Epps 效应
+
+两个资产的价格只有在成交时才更新。在很短的时间间隔里，一个资产可能已经对消息做出了反应，另一个还没成交、价格还是旧的；它们的收益落在不同的时间段里，测到的相关被低估。Epps（1979）最早发现，股票之间的相关系数随采样间隔变短而显著下降。
+
+### 2.6 伪回归
+
+两条互相独立的随机游走（价格水平），回归的 $t$ 统计量不服从 $t$ 分布，而是随样本增大发散，几乎总是“显著”（Granger 和 Newbold，1974）。原因是残差本身也是随机游走，高度自相关，普通标准误严重低估。用收益（差分）就没有这个问题；如果确实要在水平上建立关系，需要协整：两个序列各自是随机游走，但某个线性组合是平稳的。
+
+## 3 一步一步
+
+**第一步：第 1 节的手算。**
+
+```{python}
+#| output: asis
+vA, vB, cAB = 4.0, 1.0, 1.2
+rho = cAB / np.sqrt(vA * vB)
+rows = []
+for name, h in [("不对冲", 0.0), ("β(A|B) = Cov/Var(B)", cAB / vB), ("RMA = σA/σB", np.sqrt(vA / vB)), ("1/β(B|A) = Var(A)/Cov", vA / cAB)]:
+    rows.append([name, f"{h:.3f}", f"{vA - 2 * h * cAB + h * h * vB:.3f}"])
+nb.table(["对冲比例", "h", "Var(A − hB) = 4 − 2.4h + h²"], rows)
+print(f"\nρ = {rho:.1f}，β(A|B)·β(B|A) = {cAB / vB:.1f} × {cAB / vA:.1f} = {cAB / vB * cAB / vA:.2f} = ρ²。\n")
+```
+
+**第二步：模拟数据。**两只股票都受同一个因子 $f$ 驱动：$A = 1.0f + 1.0\varepsilon_A$，$B = 0.8f + 0.5\varepsilon_B$，500 天。前 5 行和样本矩：
+
+```{python}
+#| output: asis
+nb.table(["天", "A", "B"], [[i, f"{a:+.3f}", f"{b:+.3f}"] for i, (a, b) in enumerate(zip(A[:5], B[:5]))])
+saa, sbb, sab, rho = H.moments(A, B)
+print()
+nb.table(["Var(A)", "Var(B)", "Cov(A, B)", "ρ"], [[f"{saa:.4f}", f"{sbb:.4f}", f"{sab:.4f}", f"{rho:.4f}"]])
+```
+
+**第三步：四种对冲比例和对冲效果。**
+
+```{python}
+#| output: asis
+v0 = np.var(A)
+rows = [[n, f"{RAT[n]:.4f}", f"{H.hedged_var(A, B, RAT[n]):.4f}", f"{1 - H.hedged_var(A, B, RAT[n]) / v0:+.1%}"] for n in NAMES]
+nb.table(["对冲比例", "h", "对冲后的方差", "方差下降"], rows)
+print(f"\n不对冲时方差 {v0:.4f}。理论最小值 Var(A)(1 − ρ²) = {saa * (1 - rho ** 2):.4f}，就是 OLS(A|B) 的那一行。β(A|B)·β(B|A) = {RAT['_product']:.4f}，ρ² = {RAT['_rho'] ** 2:.4f}。\n")
+```
+
+**第四步：交换 A 和 B。**每种方法分别算“A 对 B”和“B 对 A”，再相乘：
+
+```{python}
+#| output: asis
+nb.table(["方法", "A 对 B", "B 对 A", "乘积（对称的应该是 1）"], [[n, f"{x:.4f}", f"{y:.4f}", f"{z:.4f}"] for n, x, y, z in H.swap_check(A, B)])
+```
+
+**第五步：B 的观测带噪声。**真实关系 $A = 1.2B + 0.5e$，我们看到的是 $B + u$，$u$ 的标准差从 0 到 1。用估出来的比例去对冲**真实的** B：
+
+```{python}
+#| output: asis
+nb.table(["噪声标准差", "估出来的比例", "理论值 1.2λ = 1.2/(1 + σᵤ²)", "对冲后的方差", "用真实比例 1.2 时的方差"],
+         [[s, f"{h:.4f}", f"{th:.4f}", f"{v:.4f}", f"{v12:.4f}"] for s, h, th, v, v12 in H.attenuation()])
+```
+
+**第六步：不同步交易（Epps 效应）。**两个资产的“真实价格”每秒变动、相关系数 0.6、波动率相同（所以真实的 $\beta$ 也是 0.6）。A 平均每 2 秒成交一次，B 平均每 30 秒一次，我们只看得到最近一笔成交的价格。按不同的间隔采样：
+
+```{python}
+#| output: asis
+EP = H.epps()
+nb.table(["采样间隔（秒）", "测到的相关系数", "测到的 β(A|B)", "真实值"], [[dt, f"{c:.3f}", f"{b:.3f}", "0.6"] for dt, c, b in EP])
+```
+
+**第七步：价格水平 vs 收益。**两条完全独立的随机游走，每条 250 天，重复 2000 次：
+
+```{python}
+#| output: asis
+SP = H.spurious()
+nb.table(["回归的是", "|t| > 2 的比例（应该约 5%）", "R² 的中位数"],
+         [["价格水平", f"{SP['levels'][0]:.1%}", f"{SP['levels'][1]:.3f}"], ["收益（差分）", f"{SP['returns'][0]:.1%}", f"{SP['returns'][1]:.4f}"]])
+```
+
+**第八步：$\beta$ 在变，窗口怎么选。**真实的 $\beta$ 每天随机漂移一点，第 1500 天跳了 0.4；每天用过去 $W$ 天的数据估 $\beta$，第二天按它对冲，比较样本外的对冲后方差（3000 天，从第 1000 天开始评估）：
+
+```{python}
+#| output: asis
+RO = H.rolling()
+nb.table(["窗口", "样本外对冲后的方差"], [[(f"{k} 天" if isinstance(k, int) else k), f"{v:.4f}"] for k, v in RO.items()])
+```
+
+窗口太短（20 天）噪声大，太长（1000 天）跟不上变化，中间的 60–250 天最好；“全样本一个 $\beta$”不但用了未来的数据，效果还比合适的滚动窗口差——因为 $\beta$ 本来就在变。
+
+```{python}
+#| fig-cap: "左：Epps 效应。采样间隔越短，两个不同步成交的资产测到的相关系数越低（真实值 0.6，虚线）；要到 5 分钟以上才接近真实值。右：真实的 β（灰）和两种窗口的滚动估计：20 天的（橙）噪声很大，1000 天的（蓝）在第 1500 天的跳变之后要很久才跟上。"
+fig, axs = plt.subplots(1, 2, figsize=(8.8, 3.2), layout="constrained")
+ax = axs[0]
+ax.plot([r[0] for r in EP], [r[1] for r in EP], "o-", color=ps.BLUE, lw=1.8)
+ax.axhline(0.6, color=ps.TEXT2, lw=0.8, ls="--")
+ax.set_xscale("log"); ax.set_xlabel("采样间隔（秒）"); ax.set_ylabel("测到的相关系数"); ax.set_ylim(0, 0.7)
+ax = axs[1]
+a, b, beta = H.beta_path(3000, 11)
+ts = np.arange(1000, 3000)
+for W, c in [(20, ps.ORANGE), (1000, ps.BLUE)]:
+    est = []
+    for t in ts:
+        bw = b[t - W:t] - b[t - W:t].mean()
+        est.append(bw @ (a[t - W:t] - a[t - W:t].mean()) / (bw @ bw))
+    ax.plot(ts, est, color=c, lw=0.9 if W == 20 else 1.8, alpha=0.8 if W == 20 else 1, label=f"{W} 天窗口")
+ax.plot(ts, beta[ts], color=ps.TEXT2, lw=1.6, label="真实 β")
+ax.set_xlabel("天"); ax.set_ylabel("β"); ax.legend(frameon=False, fontsize=8)
+plt.show()
+```
+
+## 4 推导和证明
+
+**方差最小的对冲比例。**$f(h) = \mathrm{Var}(A) - 2h\,\mathrm{Cov} + h^2\mathrm{Var}(B)$，$f'(h) = -2\mathrm{Cov} + 2h\,\mathrm{Var}(B) = 0$，$h^* = \mathrm{Cov}/\mathrm{Var}(B) = \beta_{A|B}$。代回：$f(h^*) = \mathrm{Var}(A) - \mathrm{Cov}^2/\mathrm{Var}(B) = \mathrm{Var}(A)(1 - \rho^2)$。$\blacksquare$
+
+**两个斜率之积。**$\beta_{A|B}\beta_{B|A} = \frac{\mathrm{Cov}}{\mathrm{Var}(B)}\cdot\frac{\mathrm{Cov}}{\mathrm{Var}(A)} = \frac{\mathrm{Cov}^2}{\mathrm{Var}(A)\mathrm{Var}(B)} = \rho^2$。因为 $\rho^2 \le 1$，$\beta_{A|B} \le 1/\beta_{B|A}$（同号时），等号只在 $|\rho| = 1$ 时成立。样本版本完全一样（样本矩代替总体矩）。$\blacksquare$
+
+**RMA 是对称的。**$h_{\text{RMA}}(A, B) = \mathrm{sign}(\rho)\sigma_A/\sigma_B$，交换 A、B 得 $\mathrm{sign}(\rho)\sigma_B/\sigma_A = 1/h_{\text{RMA}}(A, B)$。并且 $h_{\text{RMA}}^2 = \frac{\sigma_A^2}{\sigma_B^2} = \frac{\beta_{A|B}}{\beta_{B|A}}$，所以它是 $\beta_{A|B}$ 和 $1/\beta_{B|A}$ 的几何平均。$\blacksquare$
+
+**TLS 是对称的；标准化后等于 RMA。**TLS 的方向是协方差矩阵 $\begin{pmatrix}s_{BB} & s_{AB}\\ s_{AB} & s_{AA}\end{pmatrix}$（横轴 B、纵轴 A）的主特征向量 $(v_1, v_2)$，斜率 $v_2/v_1$。交换 A、B 相当于交换两个坐标，主特征向量变成 $(v_2, v_1)$，斜率变成 $v_1/v_2$，正好是倒数。若先把 A、B 标准化，协方差矩阵变成 $\begin{pmatrix}1 & \rho\\ \rho & 1\end{pmatrix}$，主特征向量是 $(1, \mathrm{sign}\rho)/\sqrt2$，标准化坐标下斜率 $\mathrm{sign}(\rho)$，换回原单位就是 $\mathrm{sign}(\rho)\sigma_A/\sigma_B$——RMA。$\blacksquare$
+
+**测量误差的衰减。**$\hat\beta \to \frac{\mathrm{Cov}(A, B + u)}{\mathrm{Var}(B + u)} = \frac{\mathrm{Cov}(A, B)}{\mathrm{Var}(B) + \mathrm{Var}(u)} = \lambda\beta$。第 3 节第五步：$\mathrm{Var}(B) = 1$，$\sigma_u = 0.5$ 时 $\lambda = 0.8$，$1.2 \times 0.8 = 0.96$，模拟得到 0.955。$\blacksquare$
+
+**为什么采样越短、不同步的影响越大。**B 的观测价格是最近一次成交时的真实价格。在长度为 $\Delta$ 的区间里，B 的观测收益只包含到它最后一次成交为止的那部分真实收益；B 平均每 30 秒才成交一次，$\Delta = 1$ 秒时，绝大多数区间里 B 的观测收益是 0（没有成交），而它真正“补上”的价格变化落在后面某个区间里，和 A 在那个区间的收益已经不同步。$\Delta$ 远大于成交间隔时，每个区间开头和结尾那一小段错位只占很小的比例，相关性就接近真实值。
+
+## 5 文献和博客里的说法
+
+- **最小方差对冲**：Ederington（1979）把期货对冲的最优比例写成现货对期货收益回归的斜率，对冲效果就是回归的 $R^2$；这是“用 OLS 斜率当对冲比例”的经典依据。
+- **Epps 效应**：Epps（1979）发现股票收益的相关系数随采样间隔变短而下降；之后大量文献把它归因于不同步交易。Hayashi 和 Yoshida（2005）提出了一个不需要同步采样的协方差估计量，把所有“时间上重叠的”收益对都乘起来。
+- **不同步交易下的 $\beta$**：Scholes 和 Williams（1977）、Dimson（1979）指出，交易不活跃的股票用日收益估的 $\beta$ 偏小，提出把滞后和超前的市场收益也放进回归、再把系数加起来。
+- **伪回归**：Granger 和 Newbold（1974）用模拟说明，两条独立随机游走的回归经常给出很高的 $R^2$ 和“显著”的系数；Engle 和 Granger（1987）的协整理论给出了在价格水平上建立关系的正确框架。
+- **配对交易里的对冲比例**：Gatev、Goetzmann 和 Rouwenhorst（2006）的配对交易研究用标准化价格的距离来配对；在实践中，用 TLS 或协整向量定义价差，可以避免“哪条腿是因变量”的任意性。
+
+## 6 在高频交易和量化研究里的应用
+
+- **做市库存的对冲**：做市商在单只股票上积累了库存，常用流动性好的股指期货或行业 ETF 对冲。这时的目标就是“持有 A、方差最小”，用 $\beta_{A|B}$；但要用日内的不同步修正（降低采样频率或 Hayashi–Yoshida），否则按秒估出来的 $\beta$ 偏小、对冲不足。
+- **领先–滞后**：期货通常领先现货、ETF 领先成分股，Epps 效应的一部分就是这种领先–滞后。把滞后项放进回归，既修正了 $\beta$，也可能直接得到一个预测信号（第 76 题的微观结构信号）。
+- **配对交易的价差**：价差 $A - hB$ 的定义如果用 OLS，换一个方向就是另一个价差；用 TLS、RMA 或协整向量更稳定。对价格水平建模之前先检验协整，否则就是伪回归。
+- **风险模型里的 $\beta$**：单只股票对市场的 $\beta$ 用于风险中性化（第 23 题）。$\beta$ 在变，常用指数加权、贝叶斯收缩（向 1 收缩，Vasicek 的方法）来平衡噪声和时效。
+- **对冲比例的检验**：$H_0$：$\beta = 1$（例如用 ETF 一对一对冲），用 $t = (\hat\beta - 1)/\mathrm{SE}$ 检验（第 91 题）。
+
+## 7 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/hedge.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `return beta_a * f + sig_a * z[n:2 * n], beta_b * f + sig_b * z[2 * n:]` | 两因子模型：共同因子 f 加各自的噪声 |
+| `a, b = a - a.mean(), b - b.mean()` | 先中心化，后面的方差、协方差都除以 n |
+| `return saa, sbb, sab, sab / np.sqrt(saa * sbb)` | 两个方差、协方差、相关系数 |
+| `d = saa - delta * sbb` `(d + np.sqrt(d * d + 4 * delta * sab * sab)) / (2 * sab)` | Deming 斜率（纵轴 A、横轴 B）；delta = 1 时是 TLS |
+| `ols_ab, ols_ba = sab / sbb, sab / saa` | 两个方向的 OLS 斜率 |
+| `"RMA（几何平均）": np.sign(rho) * np.sqrt(saa / sbb)` | 简化主轴：σA/σB，符号跟相关系数 |
+| `r = a - h * b; return float(np.var(r))` | 持有 1 份 A、卖出 h 份 B 后组合的方差 |
+| `ab, ba = ratios(a, b), ratios(b, a)` | 交换 A、B 的角色各算一遍 |
+| `b_obs = b + s * z[2 * n:]` | B 的观测带噪声 |
+| `hedged_var(a, b, h)` | 注意：用带噪声的数据估比例，但对冲的是真实的 B |
+| `pa = np.cumsum(vol * z1)` | A 的“真实”对数价格：每秒一个正态增量 |
+| `pb = np.cumsum(vol * (rho * z1 + np.sqrt(1 - rho * rho) * z2))` | B 的增量和 A 的相关系数是 rho |
+| `np.where(rng.random(T) < rate_a, idx, 0)` | 每一秒以概率 rate_a 发生一笔成交，记下这一秒的编号 |
+| `last_a = np.maximum.accumulate(...)` | 累计最大值：到每一秒为止，最近一次成交发生在哪一秒 |
+| `oa, ob = pa[last_a], pb[last_b]` | 看到的价格 = 最近一次成交时的真实价格 |
+| `g = np.arange(0, T, dt)` `ra, rb = np.diff(oa[g]), np.diff(ob[g])` | 每 dt 秒采样一次，算收益 |
+| `keep = (g[1:] % secs) >= dt` | 去掉跨过收盘的那一个区间 |
+| `("levels", (np.cumsum(ea), np.cumsum(eb)))` | 伪回归：两条独立随机游走的水平 |
+| `abs(b / se) > 2` | 按普通的 t 检验算“显著”的比例 |
+| `beta = 1.0 + np.cumsum(0.01 * z[:n])` `beta[n // 2:] += 0.4` | 真实 β：慢慢漂移，中间跳一次 |
+| `aw, bw = a[t - W:t], b[t - W:t]` | 第 t 天只用前 W 天（不含当天）的数据估比例 |
+| `res[W] = float(np.mean((a[start:] - h * b[start:]) ** 2))` | 样本外对冲后的平均平方（均值接近 0，就是方差） |
+
+## 8 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/hedge.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `mix(seed + (2 * k + 1) * 0x9E3779B97F4A7C15ULL)` | 和 numpy 向量化的 splitmix64 一样，第 2k+1 个随机整数 |
+| `Mom moments(const Vec& a, const Vec& b, size_t lo, size_t hi)` | 只对 [lo, hi) 这一段算方差和协方差，滚动窗口直接复用 |
+| `m.saa /= n; m.sbb /= n; m.sab /= n;` | 除以长度（ddof = 0），和 Python 一致 |
+| `std::copysign(std::sqrt(m.saa / m.sbb), rho)` | RMA：数值取 σA/σB，符号取相关系数的符号 |
+| `deming(m, 1.0)` | TLS |
+| `acc += 0.01 * z[i];` | β 的随机游走 |
+| `beta[i] = acc + (i >= n / 2 ? 0.4 : 0.0);` | 中间那天开始整体加 0.4 |
+| `const Mom m = moments(a, b, t - W, t);` | 第 t 天只用过去 W 天 |
+| `const double r = a[t] - h * b[t]; s += r * r;` | 第二天的对冲后收益，平方累加 |
+
+```{python}
+print("$ ./hedge")
+print(cpprun.run(EXE, "ratios 500 1\nrolling 3000 11 6 20 60 120 250 500 1000\n"))
+```
+
+和第 3 节第三步、第八步的 Python 结果逐位一致。
+
+## 9 考场上最简洁的写法
+
+```python
+import numpy as np
+def hedge_ratios(a, b):
+    C = np.cov(a, b); saa, sbb, sab = C[0, 0], C[1, 1], C[0, 1]
+    rho = sab / np.sqrt(saa * sbb)
+    ols = sab / sbb                                   # 方差最小：持有 A，卖 ols 份 B
+    rma = np.sign(rho) * np.sqrt(saa / sbb)           # 对称：几何平均
+    w, v = np.linalg.eigh(np.array([[sbb, sab], [sab, saa]]))
+    tls = v[1, -1] / v[0, -1]                         # 对称：第一主成分
+    return ols, rma, tls, (sab / sbb) * (sab / saa)   # 最后一项 = rho²
+```
+
+口头框架：“OLS 斜率是持有 A 时方差最小的比例；坑在方向、漂移、测量误差和不同步（Epps）、价格水平的伪回归、厚尾和单位；两个斜率之积是 $\rho^2$；对称用 RMA 或 TLS，但它们不是方差最小的。”
+
+## 10 追问
+
+- **对冲后还剩多少风险？**方差剩 $1 - \rho^2$。$\rho = 0.6$ 时只对冲掉 36% 的方差，标准差只降了 20%——相关性不高时，对冲的效果比直觉差得多。
+- **两条腿都有交易成本、都要调仓，怎么选比例？**目标函数里加上调仓成本，最优比例会向上一期的比例收缩；实践中设一个“偏离超过阈值才调整”的带宽。
+- **用多个工具对冲呢？**$\min_h\mathrm{Var}(A - h^\top B)$ 的解是 $h = \Sigma_{BB}^{-1}\Sigma_{BA}$，就是多元回归的系数；工具之间高度相关时系数不稳定，要用岭回归之类的收缩（第 59 题）。
+- **为什么 $\beta$ 会在危机里变？**危机时共同因子的波动大幅上升，个股的特有波动占比下降，相关性和 $\beta$ 都会变化；用平静时期估的比例，在最需要对冲的时候可能不够。
+- **协整和相关有什么区别？**相关描述收益（变化）之间的线性关系；协整描述价格水平之间是否有一个长期稳定的组合。两只股票可以收益高度相关但价格不协整（价差一直漂移），也可以相关不高但协整。
+- **TLS 依赖单位，那用收益还是价格？**用收益时两边单位相同（都是百分比），TLS 有意义；用价格时，股价 100 元和 10 元的两只股票放在一起，垂直距离会被股价高的那一边主导，要先标准化。
+
+## 11 面试时一分钟
+
+::: {.oneliner}
+先说清楚什么是对的：如果我持有 A、想用 B 让组合方差最小，A 对 B 回归的斜率，也就是协方差除以 B 的方差，正好就是最优的对冲比例，剩下的方差是 A 的方差乘以一减 ρ 方。会出问题的地方有几个：第一是方向，持有 B 时要用 B 对 A 的斜率，它不等于前一个的倒数；第二是 β 在变，窗口短噪声大、窗口长跟不上，用全样本还用了未来，要做样本外检验来选窗口；第三是 B 有测量误差或者交易不同步，斜率被压向零，对冲不足，高频上尤其严重，采样越密测到的相关越低，这是 Epps 效应，要降低采样频率或者用 Hayashi–Yoshida 这类估计；第四是拿价格水平回归，两条独立的随机游走也经常显著，要用收益，或者先检验协整；还有厚尾、危机里相关上升，以及收益的 β 是金额之比、不是股数之比。两个方向的 β 相乘，等于协方差的平方除以两个方差，就是 ρ 方，所以除非完全相关，两条回归线不重合。要做成对称的，可以用两个斜率的几何平均，也就是符号取 ρ、大小是 σA 除以 σB，或者用垂直距离的总体最小二乘、也就是第一主成分，交换 A 和 B 都正好得到倒数；代价是它们不再是方差最小的，所以持有一边要压风险时用 OLS，描述两者的关系、比如定义配对交易的价差时才用对称的。
+:::
+
+**English version:** “First, what's right: if I hold A and want the minimum-variance hedge with B, the slope of A on B — covariance over B's variance — is exactly optimal, leaving A's variance times one minus rho squared. What can go wrong: direction — if I hold B I need B-on-A, which is not the reciprocal; time variation — short windows are noisy, long ones lag, the full sample uses the future, so pick the window out of sample; measurement error or asynchronous trading in B biases the slope toward zero and under-hedges, which is severe at high frequency — the finer the sampling the lower the measured correlation, the Epps effect — so sample less often or use something like Hayashi–Yoshida; regressing price levels, where two independent random walks often look significant, so use returns or test for cointegration; plus fat tails, correlations rising in crises, and the fact that a return beta is a notional ratio, not a share ratio. The product of the two betas is covariance squared over the two variances, rho squared, so unless correlation is perfect the two regression lines differ. To make it symmetric, use the geometric mean of the two slopes — sign of rho times sigma A over sigma B — or total least squares, the first principal component; swapping A and B gives exactly the reciprocal. The cost is they're no longer minimum variance, so I'd use OLS when I hold one leg and want to cut risk, and a symmetric ratio when I'm describing the relationship, like defining a pairs-trading spread.”
+
+## 参考资料
+
+- L. H. Ederington (1979), *The Hedging Performance of the New Futures Markets*, Journal of Finance 34(1). <https://doi.org/10.1111/j.1540-6261.1979.tb02068.x>
+- T. W. Epps (1979), *Comovements in Stock Prices in the Very Short Run*, JASA 74(366). <https://doi.org/10.1080/01621459.1979.10481022>
+- T. Hayashi, N. Yoshida (2005), *On covariance estimation of non-synchronously observed diffusion processes*, Bernoulli 11(2). <https://doi.org/10.3150/bj/1116340299>
+- E. Dimson (1979), *Risk measurement when shares are subject to infrequent trading*, Journal of Financial Economics 7(2). <https://doi.org/10.1016/0304-405X(79)90013-8>
+- C. W. J. Granger, P. Newbold (1974), *Spurious regressions in econometrics*, Journal of Econometrics 2(2). <https://doi.org/10.1016/0304-4076(74)90034-7>
+- R. F. Engle, C. W. J. Granger (1987), *Co-Integration and Error Correction*, Econometrica 55(2). <https://doi.org/10.2307/1913236>
+- E. Gatev, W. N. Goetzmann, K. G. Rouwenhorst (2006), *Pairs Trading: Performance of a Relative-Value Arbitrage Rule*, Review of Financial Studies 19(3). <https://doi.org/10.1093/rfs/hhj020>
+- 相关的题：第 23 题（市场 β 和行业 β）、第 76 题（微观结构信号）、第 77 题（垂直距离的回归）、第 91 题（$H_0:\beta = 1$ 的检验）。

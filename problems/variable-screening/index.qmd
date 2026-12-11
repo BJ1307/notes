@@ -1,0 +1,509 @@
+---
+title: "10 年数据、1000 个变量怎么回归；降维和 PCA 的问题；高频里用 Ridge 还是 Lasso"
+subtitle: '先做 1000 个单变量回归：每个只要 $\sum x,\sum x^2,\sum xy$ 三个累加器，一遍扫过数据、按年分块并行，代价 $O(np)$，比任何多元方法（$O(np^2)$ 起）便宜几百倍；按 $|t|$ 排序、用 BH 控制错误发现率，留下几十个再做多元回归，并在残差上再筛一轮，找回单独看不显著的变量。PCA 是无监督的：方差大的方向不一定能预测 $y$，它还依赖单位、在特征值接近时单个主成分不稳定、噪声特征值按 Marchenko–Pastur 律散开、用全样本算会偷看未来。高频里信号多而弱且彼此相关时用 Ridge（预测更好、更稳定）；真正有用的特征很少、或者每个特征的计算都花延迟时用 Lasso；常用 Elastic Net 或“Lasso 选、Ridge 重估”。'
+categories: [Headlands, 第一轮]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import screen as S
+
+EXE = cpprun.compile_cpp("code/screen.cpp")
+D = S.make_data(0)
+U = S.univariate(D["X"], D["y"])
+ACT = np.flatnonzero(D["beta"])
+M = S.run_methods(D)
+```
+
+## 0 题目
+
+> **R1 Q2.** If you have 10 years of data of 1000 variables, how would you do the regression? (Follow-ups: PCA takes too long. LASSO takes too long. → Run 1000 univariate regressions.)
+>
+> **R1 list.** 4. Regularization: Ridge vs. Lasso, why is Lasso sparse, which one would you use for HFT? 9. What dimensionality reduction methods do you know? What are the issues with PCA?
+
+中文：（1）有 10 年、1000 个变量的数据，怎么做回归？面试官追问：PCA 太慢，Lasso 也太慢——标准答案是做 1000 个单变量回归。（2）正则化：Ridge 和 Lasso 的区别、为什么 Lasso 稀疏、高频交易里用哪个？（3）知道哪些降维方法？PCA 有什么问题？
+
+（Ridge 和 Lasso 的定义、为什么 Lasso 能出精确的 0，在第 59 题从零讲过，这里只补“高频里用哪个”。）
+
+**答案。**
+
+1. **1000 个单变量回归。**对每个变量 $x_j$ 单独回归 $y = a_j + b_j x_j + \varepsilon$，斜率 $b_j = \frac{\sum(x_j - \bar x_j)(y - \bar y)}{\sum(x_j - \bar x_j)^2}$，$t_j = r_j\sqrt{n-2}/\sqrt{1 - r_j^2}$。它只要每个变量的三个累加器 $\sum x_j$、$\sum x_j^2$、$\sum x_j y$（加上 $\sum y$、$\sum y^2$、$n$），所以：
+   - **一遍扫过数据**，内存 $O(p)$，数据可以放在硬盘上一块块读；
+   - **计算量 $O(np)$**，而多元回归要先算 $X^\top X$（$O(np^2)$），PCA 要做 SVD（$O(np^2)$），Lasso 要迭代很多轮。本页的 C++ 测试里，每行的代价相差近 300 倍：一百万行（约 10 年的分钟数据）单变量回归一两秒，累加 $X^\top X$ 要好几分钟；
+   - **可以并行**：按年、按变量分开算，最后把累加器加起来（结果完全一样）；
+   - **顺便得到每年的 $t$**，可以看信号是不是稳定、有没有衰减。
+2. **然后筛选。**按 $|t|$ 排序。1000 个检验在 5% 的水平下，即使全都没用也会有约 50 个“显著”，所以要么用 Bonferroni（$p < 0.05/1000$），要么用 BH 控制错误发现率，或者直接取前 $d$ 个（$d$ 远小于 $n$）。
+3. **再做多元回归**（OLS、Ridge 或 Lasso）只用筛出来的几十个变量——这时 $p$ 小了，什么方法都快。
+4. **单变量筛选的两个问题和补救**：
+   - 和有用变量相关的无用变量也会显著（本页 138 个“有用变量的同块伙伴”里 75 个 $|t| > 2$），多元那一步会把它们的系数压下去；
+   - 单独看不显著、但和别的变量一起才有用的变量（“抑制变量”）会被漏掉。补救是**迭代**：用选出的变量拟合，在残差上再做一轮单变量回归（本页的抑制变量 $t$ 只有 1.3，迭代一轮后选进来，样本外 $R^2$ 从 0.099 升到 0.122）。
+5. **PCA 的问题**：
+   - 无监督，最大方差的方向不一定和 $y$ 有关（本页前 100 个主成分的样本外 $R^2$ 不到 0.01，真实系数能做到 0.135）；
+   - 依赖单位，要先标准化（一个变量乘以 100，第一主成分就几乎全是它）；
+   - 特征值接近时单个主成分不稳定（两段数据的第一主成分夹角近 90 度），只有子空间是稳定的；
+   - $p/n$ 不小时噪声特征值按 Marchenko–Pastur 律散开，不能把“特征值大于某个数”当成信号；
+   - 线性，对异常值敏感，主成分难解释，符号任意；
+   - 用全样本算主成分会偷看未来，时间序列要滚动计算。
+   - 其他降维方法：偏最小二乘（PLS，有监督）、因子模型、随机投影、自编码器、聚类后取代表、Lasso 本身。
+6. **高频用 Ridge 还是 Lasso：**看信号的结构和延迟预算。很多弱而相关的信号（订单簿特征大多如此）→ Ridge：本页模拟里样本外 $R^2$ 0.073 对 0.055，且相邻窗口的预测相关 0.77 对 0.58。同一信号的多个版本高度相关 → 两者预测差不多，但 Lasso 每个窗口选的版本都不一样（相邻窗口选中集合的重合度只有 0.14）。真正有用的很少 → Lasso（0.041 对 0.029），而且只要算 6 个特征，延迟小。实践中常用 Elastic Net，或“Lasso 选变量、Ridge 重估系数”，Ridge 还可以用 $X^\top X$ 的累加器在线更新。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：1000 种调料，先一种一种单独尝（便宜、可以同时尝），挑出几十种有味道的，再研究怎么搭配；单独尝不出来、搭配才有味道的，在第二轮用“去掉已知味道后的剩余”再找
+
+**先想一个生活里的场景。** 一个厨师有 1000 种调料，想知道哪些能让汤更好喝。把 1000 种的所有组合都试一遍不可能。实际的做法是：每种调料单独放一点尝一尝，1000 次简单的尝试，可以 10 个人同时做；挑出几十种有效果的，再仔细研究它们怎么搭配。这就是“先 1000 个单变量回归，再在少数变量上做多元回归”。代价是：有些调料单独尝没味道，只在和另一种搭配时才出味——第一轮会漏掉它，所以第二轮要在“已经知道的味道”之外再尝一次。
+
+**用 6 行数据手算。** $y = (2, 1, 4, 3, 6, 5)$，两个变量 $x_1 = (1, 2, 3, 4, 5, 6)$，$x_2 = (1, -1, 1, -1, 1, -1)$。其实 $y = x_1 + x_2$，两个都有用。
+
+- 对 $x_1$：一遍扫过去累加 $\sum x_1 = 21$，$\sum x_1^2 = 91$，$\sum x_1 y = 88$，再加上 $\sum y = 21$，$\sum y^2 = 91$，$n = 6$。于是 $\sum(x_1 - \bar x_1)^2 = 91 - 21^2/6 = 17.5$，$\sum(x_1 - \bar x_1)(y - \bar y) = 88 - 21\cdot21/6 = 14.5$，$\sum(y - \bar y)^2 = 17.5$。斜率 $14.5/17.5 = 0.83$，相关系数 $r = 14.5/\sqrt{17.5 \cdot 17.5} = 0.83$，$t = 0.83\sqrt4/\sqrt{1 - 0.69} = 2.96$。
+- 对 $x_2$：$\sum x_2 = 0$，$\sum x_2^2 = 6$，$\sum x_2 y = 3$，斜率 $3/6 = 0.5$，$r = 3/\sqrt{6\cdot17.5} = 0.29$，$t = 0.61$——单独看“不显著”。
+- 原因：$y$ 的波动主要来自 $x_1$（方差 2.9 对 1），$x_2$ 的作用被淹没了。先用 $x_1$ 拟合，残差 $y - 3.5 - 0.83(x_1 - 3.5)$ 里剩下的主要就是 $x_2$，在残差上再对 $x_2$ 做单变量回归，相关系数接近 1。这就是“迭代筛选”。
+
+**为什么单变量回归这么便宜？** 每个变量只要三个数（$\sum x$、$\sum x^2$、$\sum xy$），每来一行数据，每个变量做三次乘加，一行一共 $3p$ 次运算。多元回归需要所有变量两两之间的 $\sum x_j x_k$，一行要 $p^2/2$ 次——$p = 1000$ 时多 160 多倍（实测近 300 倍，因为 $p^2$ 个累加器放不进最快的缓存）。而且三个累加器可以分年算再相加，十年的数据可以十台机器各算一年。
+
+**为什么 PCA 不是好的替代？** PCA 找的是 $X$ 自己波动最大的方向，完全不看 $y$。如果 1000 个变量里有 100 组“同一类特征的不同版本”，PCA 的前 100 个主成分就是这 100 组的共同部分——它们波动大，但真正能预测 $y$ 的可能是“同一组里两个版本的差”，这个方向波动小，被 PCA 当作噪声扔掉了。
+
+**这和题目有什么关系？** 面试官说 PCA 和 Lasso 都太慢，就是在引导你想到“最便宜的东西是单变量回归”。接下来他会问：1000 个检验的多重比较怎么办？相关的变量重复入选怎么办？只有搭配起来才有用的变量会不会漏掉？——这些都在第 3 节用数据回答。
+
+**要小心的地方。**
+
+- 1000 个检验在 5% 下约有 50 个假阳性，必须做多重检验校正或只取前几十个。
+- 单变量的 $t$ 只说明“和 $y$ 有相关”，不说明“在其他变量之外还有增量”；最终的模型还是要多元的。
+- 时间序列的残差有自相关时，$t$ 统计量要用 Newey–West 修正，或者看每年的 $t$ 是否同号。
+
+**记住这一句：** 先 $O(np)$ 一遍扫出 1000 个 $t$，多重检验校正后留几十个，再做多元回归，在残差上再筛一轮；PCA 无监督、依赖单位、不稳定；高频里信号稠密用 Ridge，稀疏或延迟敏感用 Lasso。
+:::
+
+```{python}
+#| fig-cap: "左：1000 个单变量回归的 |t|（6000 行、10 年数据）。蓝色是真正有用的 22 个变量，橙色是和它们在同一块（相关 0.6）的无用变量——它们沾了光，很多也显著；灰色是其他无用变量，大约 5% 超过 2，正是多重检验的问题。紫色是抑制变量（真实系数 −0.12），单独看 t 只有 1.3。虚线是 |t| = 2 和 Bonferroni 门槛（p < 0.05/1000）。右：各方法的样本外 R²（20000 行未见数据），虚线是真实系数能达到的上限。"
+fig, axs = plt.subplots(1, 2, figsize=(9.2, 3.6), layout="constrained", gridspec_kw=dict(width_ratios=[1.25, 1]))
+ax = axs[0]
+t = np.abs(U["t"]); idx = np.arange(1000)
+mates = np.array([j for j in idx if j // 10 in set((ACT // 10).tolist()) and j not in ACT])
+other = np.setdiff1d(idx, np.r_[ACT, mates])
+ax.plot(other, t[other], "o", color=ps.MUTED, ms=2.2, label="其他无用变量")
+ax.plot(mates, t[mates], "o", color=ps.ORANGE, ms=2.8, label="有用变量的同块伙伴")
+ax.plot(ACT, t[ACT], "o", color=ps.BLUE, ms=4, label="真正有用")
+ax.plot([151], [t[151]], "o", color=ps.VIOLET, ms=7, label="抑制变量 151")
+from scipy import stats as _st
+tb = _st.t.isf(0.025 / 1000, 5998)
+for v in (2, tb):
+    ax.axhline(v, color=ps.TEXT2, lw=0.8, ls="--")
+ax.text(1000, tb + 0.2, "Bonferroni", ha="right", fontsize=8, color=ps.TEXT2)
+ax.set_xlabel("变量编号（每 10 个一块）"); ax.set_ylabel("|t|"); ax.legend(frameon=False, fontsize=7.5, loc="upper right")
+ax = axs[1]
+names = [k for k in M if not k.startswith("真实")]
+vals = [M[k]["r2"] for k in names]
+cols = [ps.BLUE if "筛选" in k or "单变量" in k else (ps.AQUA if k.startswith(("Ridge", "Lasso")) else ps.MUTED) for k in names]
+yy = np.arange(len(names))[::-1]
+ax.barh(yy, vals, color=cols, height=0.6)
+ax.set_yticks(yy); ax.set_yticklabels(names, fontsize=7.5)
+ax.axvline(M["真实系数（上限）"]["r2"], color=ps.TEXT2, lw=0.9, ls="--"); ax.axvline(0, color=ps.EDGE, lw=0.8)
+ax.set_xlabel("样本外 R²")
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 单变量回归和它的 $t$
+
+$y_i = a + b x_i + \varepsilon_i$ 的最小二乘解：$\hat b = S_{xy}/S_{xx}$，$\hat a = \bar y - \hat b\bar x$，其中 $S_{xx} = \sum(x_i - \bar x)^2$，$S_{xy} = \sum(x_i - \bar x)(y_i - \bar y)$，$S_{yy} = \sum(y_i - \bar y)^2$。样本相关系数 $r = S_{xy}/\sqrt{S_{xx}S_{yy}}$。斜率的 $t$ 统计量 $t = \hat b/\mathrm{SE}(\hat b) = r\sqrt{n-2}/\sqrt{1 - r^2}$（第 4 节证明）。样本量相同时，按 $|t|$ 排序和按 $|r|$ 排序完全一样。
+
+### 2.2 充分统计量和流式计算
+
+“充分统计量”是指：知道它们就能算出想要的结果，不需要原始数据。单变量回归的充分统计量是 $n, \sum x, \sum x^2, \sum xy, \sum y, \sum y^2$，因为 $S_{xx} = \sum x^2 - (\sum x)^2/n$ 等。它们都是**和**，所以：可以一行一行累加（流式）；两段数据的统计量直接相加就是合并后的统计量（并行、分年）。多元回归的充分统计量是 $X^\top X$（$p \times p$）和 $X^\top y$，同样可以累加，但每行要更新 $p(p+1)/2$ 个数。
+
+### 2.3 多重检验
+
+做 $m$ 个检验、每个在水平 $\alpha$ 下，即使全都没用，期望也有 $m\alpha$ 个“显著”。**Bonferroni**：每个检验用 $\alpha/m$，保证“至少一个假阳性”的概率不超过 $\alpha$，很保守。**Benjamini–Hochberg（BH）**：把 $p$ 值从小到大排成 $p_{(1)} \le \dots \le p_{(m)}$，找最大的 $k$ 使 $p_{(k)} \le qk/m$，拒绝前 $k$ 个；它控制的是“被选中的里面假阳性的比例”（错误发现率）不超过 $q$，检验力高得多。参数：$q$ 是可以容忍的错误发现率。
+
+### 2.4 确定性筛选（SIS）和迭代筛选
+
+Fan 和 Lv（2008）把“按边际相关排序、取前 $d$ 个”叫 sure independence screening：在一定条件下（有用变量的边际相关不太小），当 $n$ 增大时，有用变量以趋于 1 的概率全部入选，$d$ 可以取 $n/\log n$ 量级。迭代版本（ISIS）：先选 $d_1$ 个，拟合，在残差上再按边际相关选 $d_2$ 个，可以找回被别的变量“掩盖”的变量。参数：$d$（或 $d_1, d_2$）是保留的变量个数。
+
+### 2.5 PCA 和主成分回归
+
+把 $X$ 中心化（通常还标准化），样本协方差矩阵 $\Sigma = X^\top X/(n-1)$ 的特征向量 $v_1, v_2, \dots$（按特征值 $\lambda_1 \ge \lambda_2 \ge \dots$ 排）就是主成分方向，$Xv_k$ 是第 $k$ 个主成分得分，$\lambda_k/\sum\lambda$ 是它解释的方差比例。数值上用 SVD：$X = U S V^\top$，$V$ 的列就是 $v_k$，$\lambda_k = s_k^2/(n-1)$。**主成分回归（PCR）**：只用前 $k$ 个主成分得分做回归，$\hat\beta = \sum_{j\le k} v_j\,\frac{u_j^\top y}{s_j}$。参数：$k$（保留的主成分个数），是否标准化。
+
+### 2.6 偏最小二乘（PLS）
+
+和 PCA 一样把 $X$ 压缩成 $k$ 个成分，但每个成分选的是和 $y$ 协方差最大的方向（第一个方向正比于 $X^\top y$，也就是 1000 个单变量回归的 $S_{xy}$ 向量！），再在剩余部分里找下一个。它是有监督的降维。scikit-learn 的 `PLSRegression` 参数：`n_components`（成分个数 $k$），`scale`（是否先标准化 $X$ 和 $y$，本页数据已同尺度，设为 False），`max_iter` 和 `tol`（内部迭代的上限和收敛标准）。
+
+### 2.7 Marchenko–Pastur 律
+
+$n$ 行、$p$ 列、每个元素独立、方差 $\sigma^2$ 的纯噪声矩阵，即使真实协方差是 $\sigma^2 I$（所有特征值相等），样本协方差矩阵的特征值也会散开，当 $n, p \to \infty$ 且 $p/n \to \gamma \le 1$ 时，散布在 $[\sigma^2(1 - \sqrt\gamma)^2, \sigma^2(1 + \sqrt\gamma)^2]$ 上，密度 $f(\lambda) = \frac{\sqrt{(\lambda_+ - \lambda)(\lambda - \lambda_-)}}{2\pi\sigma^2\gamma\lambda}$。所以样本特征值落在这个区间里的，和噪声没有区别。
+
+### 2.8 Ridge、Lasso、Elastic Net 的参数
+
+定义见第 59 题。scikit-learn 里：
+
+- `Lasso(alpha, fit_intercept=True, max_iter=1000, tol=1e-4, selection="cyclic")`：最小化 $\frac1{2n}\|y - X\beta\|^2 + \alpha\|\beta\|_1$；`alpha` 越大越稀疏；`max_iter`、`tol` 控制坐标下降的轮数和停止标准；`selection="random"` 时随机顺序更新坐标，有时收敛更快。
+- `ElasticNet(alpha, l1_ratio)`：罚款 $\alpha\big(\rho\|\beta\|_1 + \frac{1-\rho}2\|\beta\|_2^2\big)$，$\rho$ = `l1_ratio`；$\rho = 1$ 是 Lasso，$\rho = 0$ 是 Ridge。
+- `lasso_path(X, y, alphas=40, eps=1e-3)`：从让所有系数为 0 的最小 $\alpha_{\max}$ 开始，对数均匀地取 40 个 $\alpha$ 到 $\alpha_{\max}\cdot$`eps`，用上一个解热启动，一次算完整条路径。
+- Ridge 本页直接用 SVD 写：$\hat\beta = V\,\mathrm{diag}\big(\frac{s}{s^2 + \lambda}\big)U^\top y$，一次 SVD 后任意多个 $\lambda$ 都很快。
+
+### 2.9 选择稳定性：Jaccard 系数
+
+两个集合 $A, B$ 的 Jaccard 系数 $|A \cap B|/|A \cup B|$，1 表示完全相同，0 表示没有交集。用来衡量相邻两个窗口 Lasso 选中的特征有多一致。
+
+## 3 一步一步
+
+**第一步：第 1 节的 6 行数据。**
+
+```{python}
+#| output: asis
+y6 = np.array([2, 1, 4, 3, 6, 5.]); X6 = np.c_[np.arange(1, 7.), [1, -1, 1, -1, 1, -1.]]
+u6 = S.univariate(X6, y6)
+rows = []
+for j in range(2):
+    x = X6[:, j]
+    rows.append([f"x{j + 1}", f"{x.sum():.0f}", f"{(x * x).sum():.0f}", f"{(x * y6).sum():.0f}", f"{u6['slope'][j]:.3f}", f"{u6['r'][j]:.3f}", f"{u6['t'][j]:.2f}"])
+nb.table(["变量", "Σx", "Σx²", "Σxy", "斜率", "r", "t"], rows)
+c1 = S.ols_fit(X6[:, :1], y6); res6 = y6 - S.ols_pred(c1, X6[:, :1])
+print(f"\nΣy = {y6.sum():.0f}，Σy² = {(y6 * y6).sum():.0f}，n = 6。先用 x1 拟合，残差 = {np.round(res6, 3).tolist()}；残差和 x2 的相关系数 {np.corrcoef(res6, X6[:, 1])[0, 1]:.3f}。两个变量一起做多元回归，系数 {np.round(S.ols_fit(X6, y6)[1:], 3).tolist()}，完美拟合。\n")
+```
+
+**第二步：模拟数据。**10 年、每年 600 行，共 6000 行；1000 个变量分成 100 块，每块 10 个，块内相关 0.6（同一类特征的不同版本）。真正有用的 22 个：
+
+- 块 0–9 的第 0 个，系数 0.06；
+- 块 10–14 的前两个，系数 +0.15 和 −0.15（有用的是“两个版本之差”）；
+- 块 15 的 150 号系数 0.2、151 号 −0.12（抑制变量：$\mathrm{cov}(y, x_{151}) = 0.2\times0.6 - 0.12 = 0$）。
+
+另外 160 号只在前 3 年有 0.2 的作用、之后消失（衰减的信号）。噪声标准差 1，信号只占 $y$ 方差的一成多。未见数据是“现在”的 20000 行。前 3 行、前 6 个变量：
+
+```{python}
+#| output: asis
+nb.table(["行", "年", "x0", "x1", "x2", "x3", "x4", "x5", "…", "y"],
+         [[i, D["year"][i]] + [f"{v:+.3f}" for v in D["X"][i, :6]] + ["…", f"{D['y'][i]:+.3f}"] for i in range(3)])
+```
+
+**第三步：1000 个单变量回归。**$|t|$ 最大的 15 个：
+
+```{python}
+#| output: asis
+grp = {j: g for g, idx in S.GROUPS.items() for j in idx}
+def kind(j):
+    if j in grp:
+        return {"level": "有用（单独）", "spread": "有用（差）", "suppressor": "有用（抑制）", "decayed": "只在前 3 年有用"}[grp[j]]
+    return "无用，但和有用变量同块" if j // 10 in set((ACT // 10).tolist()) else "无用"
+order = np.argsort(-np.abs(U["t"]))
+nb.table(["排名", "变量", "块", "类型", "斜率", "t", "p"],
+         [[r + 1, j, j // 10, kind(j), f"{U['slope'][j]:+.4f}", f"{U['t'][j]:+.2f}", f"{U['p'][j]:.1e}"] for r, j in enumerate(order[:15])])
+```
+
+```{python}
+#| output: asis
+t = np.abs(U["t"])
+mates = [j for j in range(1000) if j // 10 in set((ACT // 10).tolist()) and j not in ACT]
+far = np.setdiff1d(np.arange(1000), np.r_[ACT, mates, [160]])
+bhs = S.bh(U["p"], 0.05)
+nb.table(["量", "值"], [
+    ["t 的绝对值大于 2 的个数", f"{(t > 2).sum()}（其中真正有用的 {np.isin(np.flatnonzero(t > 2), ACT).sum()} 个）"],
+    [f"有用变量的 {len(mates)} 个同块无用伙伴里，t 的绝对值大于 2", f"{(t[mates] > 2).sum()} 个"],
+    [f"其他 {len(far)} 个无用变量里，t 的绝对值大于 2", f"{(t[far] > 2).sum()} 个（{(t[far] > 2).mean():.1%}，接近 5%）"],
+    ["Bonferroni（p < 0.05/1000）", f"{(U['p'] < 5e-5).sum()} 个"],
+    ["BH（q = 5%）", f"{len(bhs)} 个，其中真正有用的 {np.isin(bhs, ACT).sum()} 个"],
+    ["抑制变量 151 的 t", f"{U['t'][151]:+.2f}"],
+])
+```
+
+（同块伙伴：22 个有用变量分布在 16 个块里，$16\times10 - 22 = 138$ 个；“其他”不含只在前 3 年有用的 160 号。）
+
+各种选法找回了多少有用变量（每类的总数：单独 10、差 10、抑制 2、衰减 1）：
+
+```{python}
+#| output: asis
+rows = []
+for name, sel in [("前 20 个", S.sis(D["X"], D["y"], 20)), ("前 50 个", S.sis(D["X"], D["y"], 50)), ("前 100 个", S.sis(D["X"], D["y"], 100)),
+                  (f"BH 选出的 {len(bhs)} 个", bhs), ("迭代：前 30 个 + 残差上再选 20 个", S.isis(D["X"], D["y"], 30, 20))]:
+    rc = S.recall(sel)
+    rows.append([name, rc["level"], rc["spread"], rc["suppressor"], rc["decayed"]])
+nb.table(["选法", "单独有用（10）", "差有用（10）", "抑制（2）", "衰减（1）"], rows)
+```
+
+只按单变量排序，抑制变量 151 排在 100 名以外；迭代一轮后选进来了。
+
+**第四步：分年计算、合并，以及每年的 $t$。**把 10 年各自的累加器相加，得到的斜率和 $t$ 与一次算全部数据的差别：
+
+```{python}
+#| output: asis
+st = S.Stream(1000)
+for k in range(10):
+    m = D["year"] == k; st.update(D["X"][m], D["y"][m])
+rr = st.result()
+print(f"最大差别：斜率 {np.abs(rr['slope'] - U['slope']).max():.1e}，t {np.abs(rr['t'] - U['t']).max():.1e}（只是浮点舍入）。\n")
+PY = S.per_year_t(D["X"], D["y"], D["year"])
+nb.table(["变量"] + [f"第 {k} 年" for k in range(10)] + ["合并"], [[j] + [f"{v:+.1f}" for v in PY[:, j]] + [f"{U['t'][j]:+.1f}"] for j in (150, 0, 160)])
+```
+
+150 号每年都是正的，大多数年份显著；0 号（系数只有 0.06）每年的 $t$ 在 0 到 3 之间跳，有两年接近 0——只用一年的数据很可能漏掉它，十年合起来才显著；160 号前 3 年显著、之后归零——合并的 $t$ 仍有 3.5，只看合并结果会把一个已经失效的信号选进模型。分年的累加器免费给出了这个诊断。
+
+**第五步：筛选之后做多元回归，和其他方法比较。**所有超参数用“前 8 年训练、后 2 年验证”选，再用 10 年全部数据重训：
+
+```{python}
+#| output: asis
+nb.table(["方法", "样本外 R²", "用到的变量数", "耗时（秒）"], [[k, f"{v['r2']:.4f}", v["k"], f"{v['sec']:.2f}"] for k, v in M.items()])
+```
+
+- 1000 个变量直接 OLS：6000 行估 1000 个系数，严重过拟合，样本外 $R^2$ 是负的。
+- 单变量筛选后再 OLS 就到了 0.10 左右；迭代筛选又多找回抑制变量，是所有方法里最好的。
+- Lasso 很接近，但用了两百多个变量；Ridge 在这种“少数变量有用”的数据上不如 Lasso。
+- PCR 和 PLS 很差，原因在第七步。
+
+**第六步：计算量。**在这 6000 × 1000 的数据上（Python/NumPy，两核）：
+
+```{python}
+#| output: asis
+TM = S.timing(D)
+nb.table(["操作", "耗时（秒）", "复杂度"], [[k, f"{v:.3f}", c] for (k, v), c in zip(TM.items(), ["O(np)", "O(np²)", "O(p³)", "O(np²)", "O(np × 迭代次数 × α 个数)"])])
+```
+
+C++ 的流式实现（第 8 节）里每行的代价相差近 300 倍：一百万行的单变量回归一两秒，累加 $X^\top X$ 要好几分钟。10 年的分钟数据约一百万行，秒级数据上亿行，差别就是“几秒”和“几小时”。
+
+**第七步：PCA 的问题。**
+
+（a）**无监督。**前 $k$ 个主成分的回归 vs 偏最小二乘：
+
+```{python}
+#| fig-cap: "样本外 R² 随成分个数的变化。主成分回归（灰）在前 100 个主成分（就是 100 个块的共同因子）之内几乎是 0，因为真正有用的方向（单个变量自己的部分、两个版本之差）都在方差小的方向上；要用到 300 个以上才有一点 R²，此时已经和直接回归差不多了。偏最小二乘（蓝）按和 y 的协方差选方向，1 个成分就比 100 个主成分好，但之后很快过拟合。虚线是单变量筛选 + OLS（50 个变量）和真实系数。"
+ks, pc, pk, pls = S.pcr_pls_curves(D)
+fig, ax = plt.subplots(figsize=(7.6, 3.1), layout="constrained")
+ax.plot(ks, pc, "o-", color=ps.MUTED, lw=1.8, label="主成分回归")
+ax.plot(pk, pls, "o-", color=ps.BLUE, lw=1.8, label="偏最小二乘")
+ax.axhline(M["单变量排序取前 50 个，再 OLS"]["r2"], color=ps.AQUA, ls="--", lw=1, label="单变量筛选 50 个 + OLS")
+ax.axhline(M["真实系数（上限）"]["r2"], color=ps.TEXT2, ls="--", lw=1, label="真实系数")
+ax.axhline(0, color=ps.EDGE, lw=0.8)
+ax.set_xscale("log"); ax.set_xlabel("成分个数 k"); ax.set_ylabel("样本外 R²"); ax.legend(frameon=False, fontsize=8)
+plt.show()
+```
+
+（b）**噪声特征值。**样本协方差矩阵的 1000 个特征值：
+
+```{python}
+#| fig-cap: "样本协方差矩阵的特征值。右边 100 个大的是块因子（理论值都是 1 + 9 × 0.6 = 6.4，样本里散开到 5 到 8）；左边 900 个是块内的独立部分（真实值全是 0.4），按 Marchenko–Pastur 律散布在 0.14 到 0.79 之间（橙线是理论密度）。真实值完全相同的特征值，在样本里差了 5 倍多。"
+ev = S.eigvals(D["X"])
+lo, hi = S.mp_bounds(1000 / 6000, 0.4)
+fig, axs = plt.subplots(1, 2, figsize=(8.6, 3.0), layout="constrained", gridspec_kw=dict(width_ratios=[1.4, 1]))
+ax = axs[0]
+ax.hist(ev[100:], bins=40, density=True, color=ps.BLUE, alpha=0.8)
+g = 1000 / 6000; lam = np.linspace(lo, hi, 300)
+dens = np.sqrt(np.maximum((hi - lam) * (lam - lo), 0)) / (2 * np.pi * 0.4 * g * lam)
+ax.plot(lam, dens, color=ps.ORANGE, lw=1.8)
+ax.axvline(0.4, color=ps.TEXT2, ls="--", lw=0.9); ax.text(0.41, ax.get_ylim()[1] * 0.9, "真实值 0.4", fontsize=8, color=ps.TEXT2)
+ax.set_xlabel("特征值（较小的 900 个）"); ax.set_ylabel("密度")
+ax = axs[1]
+ax.hist(ev[:100], bins=20, color=ps.AQUA, alpha=0.85)
+ax.axvline(6.4, color=ps.TEXT2, ls="--", lw=0.9); ax.text(6.45, 1, "真实值 6.4", fontsize=8, color=ps.TEXT2)
+ax.set_xlabel("特征值（最大的 100 个）"); ax.set_ylabel("个数")
+plt.show()
+```
+
+```{python}
+#| output: asis
+nb.table(["量", "值"], [["最大的特征值", f"{ev[0]:.2f}"], ["第 100 大", f"{ev[99]:.2f}"], ["第 101 大", f"{ev[100]:.3f}"], ["最小", f"{ev[-1]:.3f}"],
+                       ["Marchenko–Pastur 区间（σ² = 0.4，γ = 1/6）", f"[{lo:.3f}, {hi:.3f}]"]])
+```
+
+（c）**单个主成分不稳定。**两段独立的 3000 行数据各做一次 PCA，比较方向（余弦的绝对值，1 表示同一个方向，0 表示垂直）：
+
+```{python}
+#| output: asis
+STB = S.pc_stability()
+nb.table(["数据", "第 1 主成分", "第 2 主成分", "前 100 个张成的子空间（最差的主角度余弦）"],
+         [[k, f"{v['cos_pc1']:.3f}", f"{v['cos_pc2']:.3f}", f"{v['sub_min']:.3f}"] for k, v in STB.items()])
+```
+
+100 个块因子强度相同时，“第 1 主成分”是这 100 个方向里随便哪个组合，换一段数据就完全不同；但前 100 个一起张成的子空间几乎不变。有一个明显更强的因子（像市场因子）时，第 1 主成分很稳定，第 2 个又不稳定了。
+
+（d）**依赖单位。**
+
+```{python}
+#| output: asis
+SC = S.scale_issue(D)
+nb.table(["数据", "第 1 主成分在第 500 个变量上的载荷", "第 1 主成分解释的方差比例"], [[k, f"{v['load']:.4f}", f"{v['share']:.1%}"] for k, v in SC.items()])
+```
+
+**第八步：高频里 Ridge 还是 Lasso。**200 个特征分成 20 块。12 个连续窗口，每个窗口 2000 行，各自训练一次，在同一份 20000 行的未见数据上评估。超参数在第 1 个窗口里选好后固定。三种信号结构：
+
+```{python}
+#| output: asis
+HF = {sc: S.hft_stability(sc) for sc in S.SCENARIOS}
+rows = []
+for sc, (label, _) in S.SCENARIOS.items():
+    for k in ("Ridge", "Lasso", "Elastic Net"):
+        v = HF[sc][k]
+        rows.append([label if k == "Ridge" else "", k, f"{v['r2']:.4f}", f"{v['nnz']:.0f}", f"{v['jaccard']:.2f}", f"{v['pred_corr']:.2f}"])
+    rows.append(["", "真实系数", f"{HF[sc]['_params']['true_r2']:.4f}", "", "", ""])
+nb.table(["信号结构", "方法", "样本外 R²（12 个窗口平均）", "平均用到的特征数", "相邻窗口选中集合的 Jaccard", "相邻窗口的预测相关"], rows)
+```
+
+```{python}
+#| fig-cap: "“同一批信号的 10 个回看窗口版本”情形，前 3 块（30 个特征）在 12 个窗口里的系数。上：Ridge 把系数分摊在同一块的 10 个版本上，每个窗口都差不多。下：Lasso 每个窗口只挑一两个版本，而且挑哪个每次都不同——预测差不多，但“哪个特征重要”的结论每个窗口都在变。"
+fig, axs = plt.subplots(2, 1, figsize=(8.4, 3.6), layout="constrained", sharex=True)
+for ax, k in zip(axs, ("Ridge", "Lasso")):
+    B = HF["versions"][k]["B"][:, :30]
+    vmax = np.abs(HF["versions"]["Lasso"]["B"][:, :30]).max()
+    im = ax.imshow(B, aspect="auto", cmap="RdBu_r", vmin=-vmax, vmax=vmax, interpolation="nearest")
+    ax.set_ylabel(f"{k}\n窗口"); ax.set_yticks([0, 5, 10]); ax.grid(False)
+    for x in (9.5, 19.5):
+        ax.axvline(x, color=ps.TEXT2, lw=0.8)
+axs[1].set_xlabel("特征编号（每 10 个是同一信号的不同版本）")
+fig.colorbar(im, ax=axs, shrink=0.8, label="系数")
+plt.show()
+```
+
+## 4 推导和证明
+
+**单变量斜率的 $t$。**残差平方和 $\mathrm{SSE} = S_{yy} - S_{xy}^2/S_{xx} = S_{yy}(1 - r^2)$，$\hat\sigma^2 = \mathrm{SSE}/(n-2)$，$\mathrm{SE}(\hat b) = \hat\sigma/\sqrt{S_{xx}}$。于是 $t = \frac{S_{xy}/S_{xx}}{\sqrt{S_{yy}(1 - r^2)/((n-2)S_{xx})}} = \frac{S_{xy}}{\sqrt{S_{xx}S_{yy}}}\cdot\frac{\sqrt{n-2}}{\sqrt{1 - r^2}} = \frac{r\sqrt{n-2}}{\sqrt{1 - r^2}}$。它只依赖 $r$ 和 $n$。$\blacksquare$
+
+**累加器可以合并。**两段数据 $A$、$B$，$\sum_{A\cup B} x = \sum_A x + \sum_B x$，其他几个和同理，而 $S_{xx}, S_{xy}, S_{yy}$ 都是这些和的函数，所以分段算再相加和一次算全部完全相同（第 3 节第四步：差别 $10^{-14}$）。实际实现时，数据的均值远离 0 时 $\sum x^2 - (\sum x)^2/n$ 会有抵消误差，可以先减去一个参考值，或者用 Welford/Chan 的合并公式。
+
+**计算量。**单变量：每行每个变量 3 次乘加，共 $3np$。多元：每行更新 $p(p+1)/2$ 个 $\sum x_jx_k$，共约 $np^2/2$，之后解方程 $O(p^3)$。比值约 $p/6$；$p = 1000$ 时约 170 倍（实测近 300 倍，多出来的来自缓存）。PCA 用 SVD 是 $O(np^2)$，Lasso 坐标下降每轮 $O(np)$（或者先算 $X^\top X$，每轮 $O(p^2)$），要几十到几百轮、乘以 $\alpha$ 的个数。
+
+**为什么边际筛选一般能找到有用变量，又什么时候会漏。**$\mathrm{cov}(x_j, y) = \sum_k\Sigma_{jk}\beta_k = (\Sigma\beta)_j$。如果 $\Sigma = I$（变量不相关），边际协方差就是 $\beta_j$，排序完全正确。变量相关时，(1) 无用变量 $j$ 若和有用变量 $k$ 相关，$(\Sigma\beta)_j = \Sigma_{jk}\beta_k \ne 0$——同块伙伴“沾光”；(2) 有用变量的 $(\Sigma\beta)_j$ 可能因为抵消等于 0：本页 $(\Sigma\beta)_{151} = 0.6\times0.2 + 1\times(-0.12) = 0$。在残差 $y - x_{150}\hat b_{150}$ 上，$x_{151}$ 的协方差变成 $-0.12 + 0.6\times(0.2 - \hat b_{150})$，而 $\hat b_{150}$ 是单独回归的斜率 $\approx 0.2 - 0.12\times0.6 = 0.128$（第 3 节实测 0.122），所以协方差约 $-0.12 + 0.6\times0.072 = -0.077$，不再是 0。$\blacksquare$
+
+**第一主成分 = 方差最大的方向。**单位向量 $v$ 上的投影方差是 $v^\top\Sigma v$。把 $\Sigma = \sum_k\lambda_k e_ke_k^\top$ 代入，$v^\top\Sigma v = \sum_k\lambda_k(e_k^\top v)^2 \le \lambda_1\sum_k(e_k^\top v)^2 = \lambda_1$，等号在 $v = e_1$ 时成立。整个推导里没有 $y$——PCA 的方向和 $y$ 无关。$\blacksquare$
+
+**PCR 漏掉了什么。**$y$ 的可预测部分 $X\beta$ 在第 $j$ 个主成分方向上的方差是 $\lambda_j(v_j^\top\beta)^2$。PCR 只保留前 $k$ 个，丢掉的是 $\sum_{j > k}\lambda_j(v_j^\top\beta)^2$。本页 $\beta$ 主要在块内的独立部分上（特征值只有 0.4），而块因子方向上的分量 $v^\top\beta$ 很小（单个有用变量的系数在块因子方向上只投影 $1/\sqrt{10}$；“两个版本之差”在块因子方向上投影为 0）。所以前 100 个主成分几乎不含信号（Jolliffe 1982 举过同样的例子）。
+
+**特征值接近时主成分不稳定。**扰动理论：样本协方差 $\hat\Sigma = \Sigma + E$，第 $j$ 个特征向量的一阶变化是 $\sum_{k\ne j}\frac{e_k^\top Ee_j}{\lambda_j - \lambda_k}e_k$。分母是特征值的间隔——间隔趋于 0 时变化无界，单个特征向量没有意义；但整组特征值和组外的间隔大时，这一组张成的子空间是稳定的（Davis–Kahan 定理）。本页 100 个块因子特征值都是 6.4，和 0.4 之间的间隔很大：单个不稳定，子空间稳定，和第 3 节一致。
+
+**相关特征下 Lasso 为什么在版本之间乱跳。**极端情况：$x_1 = x_2$。任何 $\beta_1 + \beta_2 = c$、两者同号的分法，拟合和 $\ell_1$ 罚款都一样，Lasso 的解不唯一，算法选哪个取决于数据的小扰动。Ridge 的罚款 $\beta_1^2 + \beta_2^2$ 在 $\beta_1 + \beta_2 = c$ 上在 $\beta_1 = \beta_2 = c/2$ 处唯一最小，所以平分。相关很高但不等于 1 时，同样的道理近似成立：Lasso 在一组里挑一个（挑哪个由噪声决定），Ridge 平均分摊。$\blacksquare$
+
+**为什么稠密弱信号时 Ridge 预测更好。**Lasso 的软阈值把 $|\hat\beta_j| < \lambda$ 的系数全部置 0。每个真实系数都很小（本页 0.012）时，大量有用的系数被砍掉，偏差很大；Ridge 按比例收缩，保留所有方向的一部分信号。反过来，真实系数稀疏时，Ridge 给 195 个无用特征也分配了非零系数，带进了噪声，Lasso 把它们置 0 而胜出（第 59 题的模拟有同样的结论）。
+
+## 5 文献和博客里的说法
+
+- **确定性筛选**：Fan 和 Lv（2008）证明，在超高维（$p$ 随 $n$ 指数增长）下，按边际相关保留前 $d$ 个变量，可以以趋于 1 的概率保留所有有用变量，之后再用 Lasso、SCAD 等精选；他们同时提出了迭代版本，用来处理“边际不相关但联合有用”的变量。
+- **多重检验**：Benjamini 和 Hochberg（1995）提出控制错误发现率的逐步程序，在变量很多、预期有一部分真有用时比控制族错误率的 Bonferroni 有效得多。
+- **主成分回归的陷阱**：Jolliffe（1982）指出，方差小的主成分也可能对回归很重要，按方差大小丢主成分可能丢掉所有预测能力。
+- **随机矩阵和金融相关矩阵**：Laloux、Cizeau、Bouchaud 和 Potters（1999）把股票收益的样本相关矩阵的特征值和 Marchenko–Pastur 分布比较，发现绝大部分特征值落在纯噪声的范围内，只有少数（市场、行业）超出——这是在组合优化前“清洗”相关矩阵的出发点。
+- **Elastic Net**：Zou 和 Hastie（2005）指出 Lasso 在一组高度相关的变量里倾向于只选一个，而且 $p > n$ 时最多选 $n$ 个；加上 $\ell_2$ 罚款后相关变量会成组进出（“分组效应”）。
+- **选择的稳定性**：Meinshausen 和 Bühlmann（2010）提出在子样本上反复跑 Lasso，只保留被选中频率高的变量（stability selection），并给出了错误选入个数的上界。
+- **资产定价里的比较**：Gu、Kelly 和 Xiu（2020）在美股横截面收益预测上比较了 OLS、Elastic Net、PCR、PLS、树和神经网络：变量很多时，降维和正则化都比 OLS 好得多，非线性模型最好；也报告了 PCR 和 PLS 之间的差别。
+
+## 6 在高频交易和量化研究里的应用
+
+- **因子挖掘的第一道筛子**：几千个候选特征，先在长历史上做单变量回归（或算信息系数），按年看 $t$ 的符号是否一致、是否在衰减，再用 BH 控制错误发现率。这一步通常在数据库里用分组聚合（`SUM(x)`, `SUM(x*x)`, `SUM(x*y)`）直接完成，不需要把数据取出来。
+- **在线更新**：Ridge 的充分统计量 $X^\top X$、$X^\top y$ 可以按时间累加或指数加权，每次只解一个 $p\times p$ 的方程组，适合日内频繁重估。
+- **延迟预算**：实盘时每个特征都要在几微秒内算出来。Lasso 只用几个特征，计算和数据依赖都少；所以常见的做法是先用 Lasso 或稳定性选择定下特征集，再在这个集合上用 Ridge 估系数（系数更稳、预测更好）。
+- **同一信号的多个版本**：同一个订单簿失衡在 10 个时间窗口上的版本彼此高度相关。用 Lasso 时每次重训挑的版本不同，研究员会误以为“重要的窗口变了”；用 Ridge 或者先把版本合成一个（取平均或第一主成分——这里 PCA 很合适，因为是在同一组内部做）更稳。
+- **PCA 的正确用法**：在收益协方差上去掉市场和行业因子（风险模型、统计套利的残差），而不是用来选择预测变量；滚动计算，避免偷看未来；注意特征值接近时单个主成分的符号和顺序会跳。
+
+## 7 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/screen.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `return sqrt(rho) * np.repeat(f, block, axis=1) + sqrt(1 - rho) * e` | 每块 10 个变量共享一个因子，块内相关 rho、方差 1 |
+| `beta[150], beta[151] = 0.2, -0.12` | 抑制变量：让 x151 和 y 的边际协方差恰好为 0 |
+| `sxx, sxy, syy = (xc * xc).sum(0), xc.T @ yc, yc @ yc` | 1000 个单变量回归一次算完：每列的 S_xx、S_xy 和共同的 S_yy |
+| `t = r * np.sqrt((n - 2) / (1 - r * r))` | 斜率的 t 只依赖相关系数和 n |
+| `self.sx += Xc.sum(0); self.sxx += (Xc * Xc).sum(0); self.sxy += Xc.T @ yc` | 流式：每来一块数据，只更新三个长度为 p 的累加器 |
+| `cxx = self.sxx - self.sx ** 2 / n` | 由累加器还原 Σ(x − x̄)² |
+| `ok = pvals[order] <= q * np.arange(1, m + 1) / m` | BH：第 k 小的 p 值和 qk/m 比较 |
+| `res = y - ols_pred(ols_fit(X[:, s1], y), X[:, s1])` | 迭代筛选：去掉已选变量能解释的部分，在残差上再筛 |
+| `b = Vt.T @ (s / (s * s + lam) * uy)` | Ridge 的 SVD 解：每个主方向上收缩 s²/(s² + λ) |
+| `g = (U.T @ (y - ym)) / s` | 每个主成分上的回归系数 |
+| `b = Vt[:k].T @ g[:k]` | 主成分回归：只用前 k 个主成分，再变回原变量的系数 |
+| `alphas, coefs, _ = lasso_path(X[tr] - X[tr].mean(0), y[tr] - y[tr].mean(), alphas=40, eps=1e-3)` | 整条 Lasso 路径，在验证年份上挑最好的 α |
+| `pl = PLSRegression(k2, scale=False).fit(X, y)` | 偏最小二乘，k2 个成分 |
+| `return np.linalg.eigvalsh(Xc.T @ Xc / (len(X) - 1))[::-1]` | 样本协方差矩阵的特征值，从大到小 |
+| `sv = np.linalg.svd(V[0].T @ V[1], compute_uv=False)` | 两个子空间之间主角度的余弦 |
+| `Xs = X.copy(); Xs[:, j] *= factor` | 把一个变量换个单位，看 PCA 怎么变 |
+| `nz = np.abs(B) > 1e-10` | 每个窗口选中了哪些特征 |
+| `jac = [(nz[i] & nz[i + 1]).sum() / max((nz[i] | nz[i + 1]).sum(), 1) for i in range(windows - 1)]` | 相邻窗口选中集合的 Jaccard 系数 |
+| `P1 = Xte[:2000] @ B.T` | 各窗口的模型在同一批数据上的预测，用来看预测是否稳定 |
+
+## 8 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/screen.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `std::vector<double> sx, sxx, sxy;` | 每个变量三个累加器，内存 O(p)，和数据行数无关 |
+| `sx[j] += x[j]; sxx[j] += x[j] * x[j]; sxy[j] += x[j] * y;` | 每行每个变量 3 次乘加 |
+| `const double cxx = sxx[j] - sx[j] * sx[j] / n;` | 由累加器还原 S_xx |
+| `t = r * std::sqrt((n - 2.0) / (1.0 - r * r));` | 斜率的 t |
+| `for (size_t i = 0; i < rows_uni; ++i) st.update(&X[(i % chunk) * p], y[i % chunk]);` | 测速：反复扫一块 2000 行的数据，模拟一百万行的数据流 |
+| `for (size_t b = a; b < p; ++b) g[b] += xa * x[b];` | 对比：累加 XᵀX 的上三角，每行 p(p+1)/2 次乘加 |
+| `for (auto& v : x) std::cin >> v;` | uni 模式一行一行读，读完就丢 |
+
+在第 3 节数据的前 1500 行、前 40 个变量上运行（只显示前 5 个变量），再和 Python 比较；然后测速：
+
+```{python}
+X0, y0 = D["X"][:1500, :40], D["y"][:1500]
+inp = "1500 40\n" + "\n".join(" ".join(f"{v:.17g}" for v in np.r_[r, yy]) for r, yy in zip(X0, y0)) + "\n"
+out = cpprun.run(EXE, inp)
+print("$ ./screen < data   # 每行：变量  斜率  t")
+print("\n".join(out.splitlines()[:5]))
+arr = np.array([ln.split() for ln in out.splitlines()], float); u0 = S.univariate(X0, y0)
+print(f"... 和 Python 的最大差别：斜率 {np.abs(arr[:, 1] - u0['slope']).max():.1e}，t {np.abs(arr[:, 2] - u0['t']).max():.1e}（输出只保留 6 位小数）")
+print("\n$ ./screen bench")
+import subprocess
+print(subprocess.run([str(EXE), "bench"], capture_output=True, text=True, check=True).stdout)
+```
+
+## 9 考场上最简洁的写法
+
+```python
+import numpy as np
+from scipy import stats
+def screen(X, y, q=0.05):
+    n = len(y); xc = X - X.mean(0); yc = y - y.mean()
+    r = xc.T @ yc / np.sqrt((xc * xc).sum(0) * (yc @ yc))
+    t = r * np.sqrt((n - 2) / (1 - r * r))
+    p = 2 * stats.t.sf(np.abs(t), n - 2)
+    o = np.argsort(p); m = len(p)
+    k = np.max(np.nonzero(p[o] <= q * np.arange(1, m + 1) / m)[0], initial=-1) + 1
+    return np.sort(o[:k]), t                                    # BH 选出的变量、所有 t
+# 然后：sel, t = screen(X, y); 在 X[:, sel] 上做 OLS / Ridge；残差上再 screen 一次
+```
+
+口头框架：“1000 个单变量回归，每个只要 $\sum x$、$\sum x^2$、$\sum xy$，一遍扫过、分年并行、$O(np)$；按 $t$ 排序，用 BH；在留下的几十个上做多元回归；残差上再筛一轮找抑制变量；分年的 $t$ 看稳定性。PCA：无监督、依赖单位、单个主成分不稳定、噪声特征值散开、偷看未来。高频：稠密弱信号 Ridge，稀疏或延迟敏感 Lasso，常用 Elastic Net 或 Lasso 选 Ridge 估。”
+
+## 10 追问
+
+- **10 年的数据，前后关系变了怎么办？**用分年的 $t$（第 3 节第四步）筛掉不稳定或衰减的变量；多元模型用滚动或指数加权的累加器估计，只用最近几年。
+- **$t$ 要不要考虑自相关？**要。目标有重叠（比如每分钟算一次未来 5 分钟收益）时，相邻残差高度相关，普通 $t$ 夸大约 $\sqrt{\text{重叠长度}}$ 倍；用 Newey–West 标准误，或者只用不重叠的样本。
+- **为什么不直接用 $X^\top X$ 一次解多元 OLS？**可以——$p = 1000$ 时 $X^\top X$ 只有 8 MB，一遍扫过数据也能累加出来；但每行代价是单变量的几百倍，而且 1000 个变量的 OLS 方差很大（第 3 节第五步 $R^2 < 0$），还是要正则化或筛选。面试官说“太慢”时，单变量回归是最便宜的第一步。
+- **筛选和最终估计用同一份数据有什么问题？**选择偏差：被选中的变量的系数和 $t$ 都被高估（“赢家的诅咒”）。最终的评估要在没参与筛选的数据上做（第 98 题），或者用样本分割：一半筛选、一半估计。
+- **还有哪些降维方法？**有监督的：PLS、监督 PCA（先按边际相关筛，再在筛出的变量上做 PCA）、降秩回归；无监督的：因子分析、ICA、随机投影（Johnson–Lindenstrauss，保持距离且非常快）、自编码器；变量选择本身也是降维。
+- **Lasso 太慢的话怎么办？**先用 $X^\top X$（$p\times p$）做坐标下降，每轮 $O(p^2)$ 和 $n$ 无关；用“强规则”提前排除肯定为 0 的变量；或者就用单变量筛选把 $p$ 降下来再跑 Lasso。
+- **PCA 一定要标准化吗？**变量单位不同就要；单位相同且方差本身有意义（比如同一组收益）时可以不标准化，这时用的是协方差矩阵而不是相关矩阵。
+
+## 11 面试时一分钟
+
+::: {.oneliner}
+10 年、1000 个变量，我会先做 1000 个单变量回归。每个只需要 x 的和、x 平方的和、x 乘 y 的和这几个累加器，一遍扫过数据，内存只和变量数成正比，可以按年分块、按变量并行，最后把累加器加起来，结果完全一样；计算量是 n 乘 p，而任何多元方法，算 XᵀX、做 PCA 的 SVD、跑 Lasso，都至少是 n 乘 p 的平方，相差几百倍。然后按 t 排序，因为 1000 个检验在 5% 下光是噪声就会有 50 个显著，所以用 Benjamini–Hochberg 控制错误发现率，或者只取前几十个；在这几十个上做多元回归，这时什么方法都很快，多元那一步会把“沾了相关变量的光”的无用变量压下去。单变量筛选会漏掉单独看不显著、和别的变量一起才有用的变量，所以再在残差上筛一轮。分年的 t 还能免费看出信号是否稳定、有没有衰减。PCA 的问题是它无监督，方差大的方向不一定能预测 y；它依赖单位，要先标准化；特征值接近时单个主成分很不稳定，只有子空间稳定；p 比 n 不小的时候噪声特征值会按 Marchenko–Pastur 律散开；还要滚动计算，不能用全样本偷看未来。高频里用 Ridge 还是 Lasso 看信号结构和延迟：很多弱而相关的信号用 Ridge，预测更好也更稳定；真正有用的很少，或者每个特征都要花延迟时用 Lasso；相关特征里 Lasso 每次挑的版本不一样，所以常用 Elastic Net，或者 Lasso 选特征、Ridge 估系数。
+:::
+
+**English version:** “With 10 years and 1000 variables, I'd start with 1000 univariate regressions. Each needs only running sums — of x, x squared and x times y — so it's a single pass over the data with memory proportional to the number of variables; I can split by year and by variable, run in parallel and add the accumulators at the end with identical results. The cost is n times p, while anything multivariate — forming X-transpose-X, the SVD for PCA, a Lasso path — is at least n times p squared, hundreds of times more. Then I rank by t-stat; with 1000 tests at 5% you get about 50 false positives from noise alone, so I'd use Benjamini–Hochberg or keep the top few dozen, and fit a multivariate regression on those, where everything is fast and the multivariate fit shrinks variables that were only riding on correlated ones. Univariate screening misses variables that only matter jointly, so I'd screen again on the residuals. Per-year t-stats also tell me for free whether a signal is stable or decaying. PCA's problems: it's unsupervised, so high-variance directions needn't predict y; it's scale-dependent, so standardize; with close eigenvalues individual components are unstable and only the subspace is stable; when p over n isn't small, noise eigenvalues spread out per Marchenko–Pastur; and it must be computed on a rolling basis to avoid look-ahead. For HFT, ridge versus lasso depends on the signal and the latency budget: many weak, correlated signals favor ridge — better and more stable predictions; a few strong signals, or features that each cost latency, favor lasso. Within correlated groups lasso picks a different version each refit, so in practice I'd use elastic net, or select with lasso and refit with ridge.”
+
+## 参考资料
+
+- J. Fan, J. Lv (2008), *Sure independence screening for ultrahigh dimensional feature space*, JRSS B 70(5). <https://doi.org/10.1111/j.1467-9868.2008.00674.x>
+- Y. Benjamini, Y. Hochberg (1995), *Controlling the False Discovery Rate: A Practical and Powerful Approach to Multiple Testing*, JRSS B 57(1). <https://doi.org/10.1111/j.2517-6161.1995.tb02031.x>
+- I. T. Jolliffe (1982), *A Note on the Use of Principal Components in Regression*, Applied Statistics 31(3). <https://doi.org/10.2307/2348005>
+- L. Laloux, P. Cizeau, J.-P. Bouchaud, M. Potters (1999), *Noise Dressing of Financial Correlation Matrices*, Physical Review Letters 83. <https://doi.org/10.1103/PhysRevLett.83.1467>
+- V. A. Marchenko, L. A. Pastur (1967), *Distribution of eigenvalues for some sets of random matrices*, Math. USSR-Sbornik 1(4). <https://doi.org/10.1070/SM1967v001n04ABEH001994>
+- H. Zou, T. Hastie (2005), *Regularization and variable selection via the elastic net*, JRSS B 67(2). <https://doi.org/10.1111/j.1467-9868.2005.00503.x>
+- N. Meinshausen, P. Bühlmann (2010), *Stability selection*, JRSS B 72(4). <https://doi.org/10.1111/j.1467-9868.2010.00740.x>
+- S. Gu, B. Kelly, D. Xiu (2020), *Empirical Asset Pricing via Machine Learning*, Review of Financial Studies 33(5). <https://doi.org/10.1093/rfs/hhaa009>
+- scikit-learn 文档：Lasso、ElasticNet、PLSRegression。<https://scikit-learn.org/stable/modules/linear_model.html>
+- 相关的题：第 54 题（OLS 假设）、第 57 题（p 值）、第 59 题（正则化）、第 91 题（多重检验）、第 95 题（加一个特征）、第 98 题（过拟合和回测）。

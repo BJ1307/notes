@@ -1,0 +1,2582 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="zh-Hans" xml:lang="zh-Hans"><head>
+
+<meta charset="utf-8">
+<meta name="generator" content="quarto-1.11.9">
+
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+
+
+<title>OLS 和岭回归的 R² 能不能是负的 – 面试题笔记</title>
+<style>
+/* Default styles provided by pandoc.
+** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
+*/
+span.smallcaps{font-variant: small-caps;}
+div.columns{display: flex; gap: 1.5em;}
+div.column{flex: auto;}
+@media screen {
+div.columns{gap: min(4vw, 1.5em);}
+div.column{overflow-x: auto;}
+}
+div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+ul.task-list{list-style: none;}
+ul.task-list li input[type="checkbox"] {
+  width: 0.8em;
+  margin: 0 0.8em 0.2em -1em; /* quarto-specific, see https://github.com/quarto-dev/quarto-cli/issues/4556 */ 
+  vertical-align: middle;
+}
+/* CSS for syntax highlighting */
+html { -webkit-text-size-adjust: 100%; }
+pre > code.sourceCode { white-space: pre; position: relative; }
+pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+pre > code.sourceCode > span:empty { height: 1.2em; }
+.sourceCode { overflow: visible; }
+code.sourceCode > span { color: inherit; text-decoration: inherit; }
+div.sourceCode { margin: 1em 0; }
+pre.sourceCode { margin: 0; }
+@media screen {
+div.sourceCode { overflow: auto; }
+}
+@media print {
+pre > code.sourceCode { white-space: pre-wrap; }
+pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+}
+pre.numberSource code
+  { counter-reset: source-line 0; }
+pre.numberSource code > span
+  { position: relative; left: -4em; counter-increment: source-line; }
+pre.numberSource code > span > a:first-child::before
+  { content: counter(source-line);
+    position: relative; left: -1em; text-align: right; vertical-align: baseline;
+    border: none; display: inline-block;
+    -webkit-touch-callout: none; -webkit-user-select: none;
+    -khtml-user-select: none; -moz-user-select: none;
+    -ms-user-select: none; user-select: none;
+    padding: 0 4px; width: 4em;
+  }
+pre.numberSource { margin-left: 3em;  padding-left: 4px; }
+div.sourceCode
+  {   }
+@media screen {
+pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+}
+</style>
+
+
+<script src="../../site_libs/quarto-nav/quarto-nav.js"></script>
+<script src="../../site_libs/quarto-nav/headroom.min.js"></script>
+<script src="../../site_libs/clipboard/clipboard.min.js"></script>
+<script src="../../site_libs/quarto-search/autocomplete.umd.js"></script>
+<script src="../../site_libs/quarto-search/fuse.min.js"></script>
+<script src="../../site_libs/quarto-search/quarto-search.js"></script>
+<meta name="quarto:offset" content="../../">
+<link href="../../problems/hedge-ratio/index.html" rel="next">
+<link href="../../problems/regression-h0-mle/index.html" rel="prev">
+<script src="../../site_libs/quarto-html/quarto.js" type="module"></script>
+<script src="../../site_libs/quarto-html/tabsets/tabsets.js" type="module"></script>
+<script src="../../site_libs/quarto-html/scrollable-regions/scrollable-regions.js" type="module"></script>
+<script src="../../site_libs/quarto-html/popper.min.js"></script>
+<script src="../../site_libs/quarto-html/tippy.umd.min.js"></script>
+<script src="../../site_libs/quarto-html/anchor.min.js"></script>
+<link href="../../site_libs/quarto-html/tippy.css" rel="stylesheet">
+<link href="../../site_libs/quarto-html/quarto-syntax-highlighting-dark-083d3c9366fabcc23016a89727a8a832.css" rel="stylesheet" id="quarto-text-highlighting-styles">
+<script src="../../site_libs/bootstrap/bootstrap.min.js"></script>
+<link href="../../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
+<link href="../../site_libs/bootstrap/bootstrap-20d6928137f4fe2d0e3b7a179dd8c14b.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="dark">
+<script id="quarto-search-options" type="application/json">{
+  "location": "sidebar",
+  "copy-button": false,
+  "collapse-after": 3,
+  "panel-placement": "start",
+  "type": "textbox",
+  "limit": 50,
+  "keyboard-shortcut": [
+    "f",
+    "/",
+    "s"
+  ],
+  "show-item-context": false,
+  "language": {
+    "search-no-results-text": "没有结果",
+    "search-matching-documents-text": "匹配的文档",
+    "search-copy-link-title": "复制搜索链接",
+    "search-hide-matches-text": "隐藏其它匹配结果",
+    "search-more-match-text": "更多匹配结果",
+    "search-more-matches-text": "更多匹配结果",
+    "search-clear-button-title": "清除",
+    "search-text-placeholder": "",
+    "search-detached-cancel-button-title": "取消",
+    "search-submit-button-title": "提交",
+    "search-label": "搜索"
+  }
+}</script>
+<style>html{ scroll-behavior: smooth; }</style>
+
+  <script>window.backupDefine = window.define; window.define = undefined;</script><script src="../../assets/katex/katex.min.js"></script>
+  <script>document.addEventListener("DOMContentLoaded", function () {
+ var mathElements = document.getElementsByClassName("math");
+ var macros = [];
+ for (var i = 0; i < mathElements.length; i++) {
+  var texText = mathElements[i].firstChild;
+  if (mathElements[i].tagName == "SPAN") {
+   katex.render(texText.data, mathElements[i], {
+    displayMode: mathElements[i].classList.contains('display'),
+    throwOnError: false,
+    macros: macros,
+    fleqn: false
+   });
+}}});
+  </script>
+  <script>window.define = window.backupDefine; window.backupDefine = undefined;</script><link rel="stylesheet" href="../../assets/katex/katex.min.css">
+
+<script type="text/javascript">
+const typesetMath = (el) => {
+  if (window.MathJax) {
+    // MathJax Typeset
+    window.MathJax.typeset([el]);
+  } else if (window.katex) {
+    // KaTeX Render
+    var mathElements = el.getElementsByClassName("math");
+    var macros = [];
+    for (var i = 0; i < mathElements.length; i++) {
+      var texText = mathElements[i].firstChild;
+      if (mathElements[i].tagName == "SPAN" && texText && texText.data) {
+        window.katex.render(texText.data, mathElements[i], {
+          displayMode: mathElements[i].classList.contains('display'),
+          throwOnError: false,
+          macros: macros,
+          fleqn: false
+        });
+      }
+    }
+  }
+}
+window.Quarto = {
+  typesetMath
+};
+</script>
+
+<link rel="stylesheet" href="../../styles.css">
+</head>
+
+<body class="nav-sidebar docked quarto-light"><a id="quarto-skip-link" class="visually-hidden-focusable" href="#quarto-document-content">跳至主要内容</a>
+
+<div id="quarto-search-results"></div>
+  <header id="quarto-header" class="headroom fixed-top">
+  <nav class="quarto-secondary-nav" aria-label="工具栏">
+    <div class="container-fluid d-flex">
+      <button type="button" class="quarto-btn-toggle btn" data-bs-toggle="collapse" role="button" data-bs-target=".quarto-sidebar-collapse-item" aria-controls="quarto-sidebar" aria-expanded="false" aria-label="展开或折叠侧边栏导航" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">
+        <i class="bi bi-layout-text-sidebar-reverse"></i>
+      </button>
+        <nav class="quarto-page-breadcrumbs" aria-label="路径"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="../../problems/headlands-r1-summary/index.html">Headlands · 第一轮</a></li><li class="breadcrumb-item"><a href="../../problems/negative-r2/index.html">92 · OLS 和岭回归的 R² 能为负吗</a></li></ol></nav>
+        <a class="flex-grow-1" data-bs-toggle="collapse" data-bs-target=".quarto-sidebar-collapse-item" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">      
+        </a>
+      <button type="button" class="btn quarto-search-button" aria-label="搜索" onclick="window.quartoOpenSearch();">
+        <i class="bi bi-search"></i>
+      </button>
+    </div>
+  </nav>
+</header>
+<!-- content -->
+<div id="quarto-content" class="quarto-container page-columns page-rows-contents page-layout-article">
+<!-- sidebar -->
+  <nav id="quarto-sidebar" class="sidebar collapse collapse-horizontal quarto-sidebar-collapse-item sidebar-navigation docked overflow-auto" aria-label="网站">
+    <div class="pt-lg-2 mt-2 text-left sidebar-header">
+    <div class="sidebar-title mb-0 py-0">
+      <a href="../../">面试题笔记</a> 
+    </div>
+      </div>
+        <div class="mt-2 flex-shrink-0 align-items-center">
+        <div class="sidebar-search">
+        <div id="quarto-search" class="" title="搜索"></div>
+        </div>
+        </div>
+    <div class="sidebar-menu-container"> 
+    <ul class="list-unstyled mt-1">
+        <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">首页</span></a>
+  </div>
+</li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-1" aria-controls="quarto-sidebar-section-1" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-1-label">Headlands · on-site</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-1" aria-labelledby="quarto-sidebar-section-1-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-2" aria-controls="quarto-sidebar-section-2" aria-expanded="false">
+ <span class="menu-text" id="quarto-sidebar-section-2-label">1 · 均匀重采样</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-2" aria-labelledby="quarto-sidebar-section-2-label" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/uniform-resampler/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">主讲义</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/uniform-resampler/followups.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">追问与实际用途</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/uniform-resampler/engineering.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">代码与工程</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/uniform-resampler/faq.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">疑难问答与自测</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-3" aria-controls="quarto-sidebar-section-3" aria-expanded="false">
+ <span class="menu-text" id="quarto-sidebar-section-3-label">2 · 依赖排序</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-3" aria-labelledby="quarto-sidebar-section-3-label" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/topo-sort/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">主讲义</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/topo-sort/followups.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">追问与实际用途</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/topo-sort/engineering.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">代码、工程与自测</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/subjective-code-alpha/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">14 · 主观题：好代码、代码库、判断 alpha</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/param-change-backtest/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">15 · 改参数后回测变好：真的吗</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/optimal-trade-size/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">16 · 15 分钟 alpha 交易多少</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/subjective-trading-python/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">17 · 主观题：交易 vs AI；改 Python</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/count-inversions/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">18 · 数逆序对 O(N log N)</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/sliding-variance/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">19 · 最近 k 个数的方差</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/lost-boarding-pass/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">20 · 丢了登机牌的乘客</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/volume-alpha/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">21 · 用成交量构造 alpha</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/twitter-signal/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">22 · 推特帖子变成收益信号</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/market-industry-beta/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">23 · 市场 beta 和行业 beta</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/r2-vs-profit/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">24 · R² 更高为什么赚得更少</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/validate-predictor/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">25 · 验证日频信号要多少数据</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/pvalue-sample-size/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">26 · 同样的 p 值、不同的样本量</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/ridge-via-ols/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">27 · 用 OLS 求解器做岭回归</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/car-groups/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">28 · 单车道车队数 H_n</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/flight-occupancy/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">29 · 乘客看到的上座率 2/3</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/ooo-kv-store/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">31 · 乱序消息的键值表</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/tick-ladder/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">32 · 可配置的价格阶梯</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/machine-allocation-debug/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">33 · C++ 调试：任务分配给最少的机器</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/abc-subsequences/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">34 · 数 abc 子序列：一次扫描常数空间</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/ridge-relative-change/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">35 · 岭回归相对 OLS 的变化与量纲</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/ridge-penalty-constraint/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">36 · 岭回归：惩罚形式与约束形式</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/added-predictor-corr/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">37 · 加入自变量后 ŷ_old 与 Δŷ 不相关</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/pooled-r2-bounds/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">38 · 四组合并后 R² 的上下界</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/coin-100-tail/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">39 · 100 枚硬币多于 60 个正面</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/coefficient-sign-flip/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">40 · 加入 X2 后 X1 的系数变号</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/open-tank-min-area/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">41 · 体积为 1 的无盖鱼缸，面积最小</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/median-two-sorted/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">42 · 两个有序数组的中位数（二分）</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/backtest-vs-live/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">43 · 回测好、实盘不赚钱：原因与排查</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/hft-vs-mft/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">44 · 夏普相同的 HFT 与 MFT 怎么选</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-4" aria-controls="quarto-sidebar-section-4" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-4-label">Headlands · 第一轮</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-4" aria-labelledby="quarto-sidebar-section-4-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/headlands-r1-summary/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">总结 · 第一轮考什么、先复习什么</span></a>
+  </div>
+</li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-5" aria-controls="quarto-sidebar-section-5" aria-expanded="false">
+ <span class="menu-text" id="quarto-sidebar-section-5-label">3 · 随机子空间投影</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-5" aria-labelledby="quarto-sidebar-section-5-label" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/random-subspace/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">主讲义</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/random-subspace/followups.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">追问与实际用途</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/random-subspace/engineering.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">代码、工程与自测</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/regression-confidence/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">45 · 回归的 confidence 指标与样本量</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/rolling-std-plot/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">46 · 滚动训练：目标与预测的标准差</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/fibonacci-paths/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">47 · 有向图里的 Fibonacci 路径计数</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/matrix-chain-abx/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">48 · 优化 A @ B @ X</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/matrix-power-vector/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">49 · 优化 A^k @ x（矩阵幂乘向量）</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/sum-matrix-product/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">50 · 优化 A @ B 所有元素之和</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/pairwise-sq-dist/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">51 · 所有样本对的平方距离之和</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/list-vs-tuple/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">52 · list 和 tuple；tuple 何时可变</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/generator-vs-list/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">53 · generator 和 list</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/ols-assumptions/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">54 · OLS 的假设</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/ab-test-proportions/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">55 · A/B 测试：p_A = p_B 吗</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/winrate-ci/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">56 · 胜率 ±2% 要多少笔交易</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/pvalue-definition/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">57 · 什么是 p 值</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/ols-basics/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">58 · OLS 两句话 + 损失函数</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/regularization/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">59 · 正则化；Ridge 对 OLS，Lasso 对 Ridge</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/feed-delay-500ms/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">60 · 行情固定 500ms 延迟怎么办</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/convince-improvement/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">61 · 怎么说服同事改进有效</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/trading-system-design/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">62 · 自动交易系统怎么拆</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/cpp-vs-python/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">63 · C++ 和 Python 的区别</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/cpp-smart-pointers/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">64 · C++ 智能指针</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/top-k-notional/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">65 · 按成交额取 top K（ticker 取最大）</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/order-queue-position/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">66 · 订单队列：前面有几笔、多少量</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/memory-pool/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">67 · 固定大小的内存池</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/lockfree-design/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">68 · 无锁数据结构：SPSC 队列与 ABA</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/stack-increment/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">69 · LeetCode 1381 带增量的栈</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/stock-buy-sell/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">70 · LeetCode 121/122 买卖股票</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/house-robber/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">71 · LeetCode 198 打家劫舍</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/merge-intervals/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">72 · LeetCode 56 合并区间</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/model-evaluation/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">73 · 好的假设；R² 当准则的问题</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/beyond-linear-regression/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">74 · 线性回归之外的回归模型</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/sample-from-data/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">75 · 按一组数的分布随机生成</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/microstructure-signals/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">76 · 微观结构信号；单资产订单数据</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/orthogonal-regression/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">77 · OLS 的依据；何时用垂直距离</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/selection-correlation/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">78 · 只看大学生，IQ 与 EQ 还不相关吗</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/categorical-clustering/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">79 · 类别特征（问卷投票）怎么聚类</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/asof-join/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">80 · C++：as-of join</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/cpp17-constructors/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">81 · C++17 新特性；调用的是哪个构造函数</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/oop-event-filter/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">83 · OOP 事件过滤器</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/ticker-hash/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">84 · ticker 变成 64 位整数</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/multi-frequency-features/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">85 · 不同频率的特征怎么合并</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/new-feature-short-history/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">86 · 历史很短的新特征</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/mutable-default-arg/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">87 · 默认参数为什么别用空列表</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/significance-power/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">88 · 显著性和检验力；R² 小 β 显著</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/tail-recursion/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">89 · 尾递归</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/josephus/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">90 · 约瑟夫环 F(N, k)</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/regression-h0-mle/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">91 · 回归的 H0、α、MLE 解析解、R²</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/negative-r2/index.html" class="sidebar-item-text sidebar-link active">
+ <span class="menu-text">92 · OLS 和岭回归的 R² 能为负吗</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/hedge-ratio/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">93 · 对冲比例：β 的问题与对称版本</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/robust-hyperparameter/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">94 · 超参数：选平坦高原不选尖峰</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/feature-inclusion-test/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">95 · 加第 101 个特征；比较两个模型</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/variable-screening/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">96 · 1000 个变量；PCA 的问题；HFT 选 Ridge 还是 Lasso</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/arima-assumptions/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">97 · ARIMA 的假设与违反</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/overfitting-backtest/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">98 · 过拟合；时间序列回测</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-6" aria-controls="quarto-sidebar-section-6" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-6-label">Three Red Partners</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-6" aria-labelledby="quarto-sidebar-section-6-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-7" aria-controls="quarto-sidebar-section-7" aria-expanded="false">
+ <span class="menu-text" id="quarto-sidebar-section-7-label">4 · 订单簿 code test</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-7" aria-labelledby="quarto-sidebar-section-7-label" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/lob-code-test/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">题目与总览</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/lob-code-test/eda.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">数据全貌（EDA）</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/lob-code-test/part1.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Part 1：C++ 重建订单簿</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/lob-code-test/part2.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Part 2：面试官想要的做法</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-8" aria-controls="quarto-sidebar-section-8" aria-expanded="false">
+ <span class="menu-text" id="quarto-sidebar-section-8-label">5 · TWAP 母单识别</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-8" aria-labelledby="quarto-sidebar-section-8-label" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/twap/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">主讲义</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/twap/followups.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">追问与实际用途</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/twap/engineering.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">代码、工程与自测</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-9" aria-controls="quarto-sidebar-section-9" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-9-label">Arrowstreet · on-site</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-9" aria-labelledby="quarto-sidebar-section-9-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/portfolio-cash/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">6 · 风险资产与现金</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/two-assets/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">7 · 两项风险资产</span></a>
+  </div>
+</li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-10" aria-controls="quarto-sidebar-section-10" aria-expanded="false">
+ <span class="menu-text" id="quarto-sidebar-section-10-label">8 · 自相关与反向回归</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-10" aria-labelledby="quarto-sidebar-section-10-label" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/autocorr-regression/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">A：自相关下的样本方差</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/autocorr-regression/reverse.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">B：反向回归</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/interaction-attenuation/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">9 · 交互项与衰减偏差</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/max-sharpe-two/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">30 · 两个 Sharpe 组合的最大 Sharpe</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-11" aria-controls="quarto-sidebar-section-11" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-11-label">HRT · 第一轮</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-11" aria-labelledby="quarto-sidebar-section-11-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/islands/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">10 · 岛屿与飞地</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/dice-game/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">11 · 骰子游戏</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/is-square/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">12 · 判断正方形</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/swap-square/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">13 · 交换恢复 a² = b</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-12" aria-controls="quarto-sidebar-section-12" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-12-label">杂题</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-12" aria-labelledby="quarto-sidebar-section-12-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/poly-reciprocal/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">82 · p(n) = 1/n，求 p(101)</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+    </ul>
+    </div>
+</nav>
+<div id="quarto-sidebar-glass" class="quarto-sidebar-collapse-item" data-bs-toggle="collapse" data-bs-target=".quarto-sidebar-collapse-item"></div>
+<!-- margin-sidebar -->
+    <div id="quarto-margin-sidebar" class="sidebar margin-sidebar">
+        <nav id="TOC" role="doc-toc" aria-labelledby="toc-title" class="toc-active">
+    <h2 id="toc-title">本页目录</h2>
+   
+  <ul>
+  <li><a href="#题目" id="toc-题目" class="nav-link active" data-scroll-target="#题目">0 题目</a></li>
+  <li><a href="#先看直觉" id="toc-先看直觉" class="nav-link" data-scroll-target="#先看直觉">1 先看直觉</a></li>
+  <li><a href="#工具箱从零讲起" id="toc-工具箱从零讲起" class="nav-link" data-scroll-target="#工具箱从零讲起">2 工具箱：从零讲起</a>
+  <ul class="collapse">
+  <li><a href="#三个平方和" id="toc-三个平方和" class="nav-link" data-scroll-target="#三个平方和">2.1 三个平方和</a></li>
+  <li><a href="#截距的作用" id="toc-截距的作用" class="nav-link" data-scroll-target="#截距的作用">2.2 截距的作用</a></li>
+  <li><a href="#岭回归和它的两种写法" id="toc-岭回归和它的两种写法" class="nav-link" data-scroll-target="#岭回归和它的两种写法">2.3 岭回归和它的两种写法</a></li>
+  <li><a href="#未中心化的-r2" id="toc-未中心化的-r2" class="nav-link" data-scroll-target="#未中心化的-r2">2.4 未中心化的 <span class="math inline">R^2</span></a></li>
+  <li><a href="#样本外-r2-的两种分母" id="toc-样本外-r2-的两种分母" class="nav-link" data-scroll-target="#样本外-r2-的两种分母">2.5 样本外 <span class="math inline">R^2</span> 的两种分母</a></li>
+  </ul></li>
+  <li><a href="#一步一步" id="toc-一步一步" class="nav-link" data-scroll-target="#一步一步">3 一步一步</a></li>
+  <li><a href="#推导和证明" id="toc-推导和证明" class="nav-link" data-scroll-target="#推导和证明">4 推导和证明</a></li>
+  <li><a href="#文献和博客里的说法" id="toc-文献和博客里的说法" class="nav-link" data-scroll-target="#文献和博客里的说法">5 文献和博客里的说法</a></li>
+  <li><a href="#在高频交易和量化研究里的应用" id="toc-在高频交易和量化研究里的应用" class="nav-link" data-scroll-target="#在高频交易和量化研究里的应用">6 在高频交易和量化研究里的应用</a></li>
+  <li><a href="#python-代码逐行注释" id="toc-python-代码逐行注释" class="nav-link" data-scroll-target="#python-代码逐行注释">7 Python 代码（逐行注释）</a></li>
+  <li><a href="#c-代码逐行注释" id="toc-c-代码逐行注释" class="nav-link" data-scroll-target="#c-代码逐行注释">8 C++ 代码（逐行注释）</a></li>
+  <li><a href="#考场上最简洁的写法" id="toc-考场上最简洁的写法" class="nav-link" data-scroll-target="#考场上最简洁的写法">9 考场上最简洁的写法</a></li>
+  <li><a href="#追问" id="toc-追问" class="nav-link" data-scroll-target="#追问">10 追问</a></li>
+  <li><a href="#面试时一分钟" id="toc-面试时一分钟" class="nav-link" data-scroll-target="#面试时一分钟">11 面试时一分钟</a></li>
+  <li><a href="#参考资料" id="toc-参考资料" class="nav-link" data-scroll-target="#参考资料">参考资料</a></li>
+  </ul>
+</nav>
+    </div>
+<!-- main -->
+<main class="content" id="quarto-document-content" tabindex="-1">
+
+<header id="title-block-header" class="quarto-title-block default"><nav class="quarto-page-breadcrumbs quarto-title-breadcrumbs d-none d-lg-block" aria-label="路径"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="../../problems/headlands-r1-summary/index.html">Headlands · 第一轮</a></li><li class="breadcrumb-item"><a href="../../problems/negative-r2/index.html">92 · OLS 和岭回归的 R² 能为负吗</a></li></ol></nav>
+<div class="quarto-title">
+<h1 class="title">OLS 和岭回归的 R² 能不能是负的</h1>
+<p class="subtitle lead"><span class="math inline">R^2 = 1 - \mathrm{SSE}/\mathrm{SST}</span> 是在和“永远猜 <span class="math inline">\bar y</span>”比。带截距的 OLS 在样本内可以选到这个模型，所以 <span class="math inline">0 \le R^2 \le 1</span>；不带截距、在样本外、或者系数是固定的时候，<span class="math inline">R^2</span> 可以是负的。岭回归如果不惩罚截距，<span class="math inline">\mathrm{SSE} + \lambda\lVert\hat\beta\rVert^2 \le \mathrm{SST}</span>，样本内 <span class="math inline">R^2</span> 在 <span class="math inline">[0, R^2_{\text{OLS}}]</span> 之间，随 <span class="math inline">\lambda</span> 增大单调下降到 0；如果截距也被惩罚（或者不带截距），<span class="math inline">\lambda \to \infty</span> 时 <span class="math inline">R^2 \to -n\bar y^2/\mathrm{SST}</span>，可以是很大的负数；样本外两种情况都可以是负的。</p>
+  <div class="quarto-categories">
+    <div class="quarto-category">Headlands</div>
+    <div class="quarto-category">第一轮</div>
+  </div>
+  </div>
+
+
+
+<div class="quarto-title-meta">
+
+    
+  
+    
+  </div>
+  
+
+
+</header>
+
+
+<section id="题目" class="level2">
+<h2 class="anchored" data-anchor-id="题目">0 题目</h2>
+<blockquote class="blockquote">
+<ol type="1">
+<li>Can R squared ever be negative for OLS?</li>
+<li>Can R squared ever be negative for ridge regression?</li>
+</ol>
+</blockquote>
+<p>中文：（1）OLS 的 <span class="math inline">R^2</span> 能不能是负的？（2）岭回归的 <span class="math inline">R^2</span> 能不能是负的？</p>
+<p><strong>答案。</strong>先说定义：<span class="math inline">R^2 = 1 - \mathrm{SSE}/\mathrm{SST}</span>，<span class="math inline">\mathrm{SST} = \sum(y_i - \bar y)^2</span>。它是在和“不管 <span class="math inline">x</span> 是多少，都猜 <span class="math inline">\bar y</span>”这个最简单的模型比。</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">情况</th>
+<th style="text-align: left;">OLS</th>
+<th style="text-align: left;">岭回归</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">样本内、带截距（截距不惩罚）</td>
+<td style="text-align: left;"><strong>不会</strong>，<span class="math inline">0 \le R^2 \le 1</span></td>
+<td style="text-align: left;"><strong>不会</strong>，<span class="math inline">0 \le R^2 \le R^2_{\text{OLS}}</span>，随 <span class="math inline">\lambda</span> 单调下降，<span class="math inline">\lambda \to \infty</span> 时趋于 0</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">样本内、不带截距（过原点）</td>
+<td style="text-align: left;"><strong>会</strong>：<span class="math inline">y</span> 的均值离 0 越远越负</td>
+<td style="text-align: left;"><strong>会</strong></td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">样本内、截距也被惩罚</td>
+<td style="text-align: left;">不适用</td>
+<td style="text-align: left;"><strong>会</strong>：<span class="math inline">\lambda \to \infty</span> 时 <span class="math inline">R^2 \to -n\bar y^2/\mathrm{SST}</span></td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">样本外</td>
+<td style="text-align: left;"><strong>会</strong>：预测比“猜均值”还差</td>
+<td style="text-align: left;"><strong>会</strong>；但选对 <span class="math inline">\lambda</span> 通常比 OLS 好</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">系数不是估出来的（按理论固定、从别的时期拿来）</td>
+<td style="text-align: left;"><strong>会</strong></td>
+<td style="text-align: left;"><strong>会</strong></td>
+</tr>
+</tbody>
+</table>
+<p>还有两点：有的软件在不带截距时报告的是“未中心化的 <span class="math inline">R^2</span>” <span class="math inline">1 - \mathrm{SSE}/\sum y_i^2</span>，它不会是负的，但不能和通常的 <span class="math inline">R^2</span> 比较；把 <span class="math inline">R^2</span> 定义成 <span class="math inline">\mathrm{corr}(y, \hat y)^2</span> 时永远不是负的，但那就不是 <span class="math inline">1 - \mathrm{SSE}/\mathrm{SST}</span> 了。Lasso 和弹性网的结论和岭回归一样。</p>
+</section>
+<section id="先看直觉" class="level2">
+<h2 class="anchored" data-anchor-id="先看直觉">1 先看直觉</h2>
+<div class="callout callout-style-default callout-tip callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">提示</span>一句话：<span class="math inline">R^2</span> 是在和“永远猜平均数”比；只要模型还能退回到“猜平均数”，它就不会比这更差，<span class="math inline">R^2 \ge 0</span>；一旦这条退路被堵死（没有截距、截距被往 0 拉、在新数据上、系数被固定），<span class="math inline">R^2</span> 就可以是负的
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p><strong>先想一个生活里的场景。</strong> 一个天气预报员，最笨的办法是每天都报“历史平均气温”。<span class="math inline">R^2</span> 衡量的是：你的预报比这个笨办法好多少。<span class="math inline">R^2 = 0</span> 是“一样好”，<span class="math inline">R^2 &lt; 0</span> 是“比每天报平均气温还差”。如果规定预报员可以选择“就报平均气温”（模型里有截距、斜率可以是 0），那他至少能做到 <span class="math inline">R^2 = 0</span>，所以在用来练习的那段历史数据上，<span class="math inline">R^2</span> 不会是负的。</p>
+<p><strong>用三个点手算。</strong> <span class="math inline">x = -1, 0, 1</span>，<span class="math inline">y = 4, 5, 6</span>，<span class="math inline">\bar y = 5</span>，<span class="math inline">\mathrm{SST} = 1 + 0 + 1 = 2</span>。</p>
+<ul>
+<li><strong>带截距</strong>：直线 <span class="math inline">y = 5 + x</span> 正好穿过三个点，<span class="math inline">\mathrm{SSE} = 0</span>，<span class="math inline">R^2 = 1</span>。</li>
+<li><strong>过原点</strong>（不带截距）：斜率 <span class="math inline">= \sum xy / \sum x^2 = (-4 + 0 + 6)/2 = 1</span>，预测是 <span class="math inline">-1, 0, 1</span>，残差 <span class="math inline">5, 5, 5</span>，<span class="math inline">\mathrm{SSE} = 75</span>，<span class="math inline">R^2 = 1 - 75/2 = -36.5</span>。直线被钉在原点，而数据在 5 附近，它连“猜 5”都做不到。</li>
+<li><strong>岭回归、截距不惩罚</strong>，<span class="math inline">\lambda = 3</span>：因为 <span class="math inline">\bar x = 0</span>，截距仍是 <span class="math inline">\bar y = 5</span>；斜率 <span class="math inline">= \sum xy/(\sum x^2 + \lambda) = 2/5 = 0.4</span>。预测 <span class="math inline">4.6, 5, 5.4</span>，残差 <span class="math inline">-0.6, 0, 0.6</span>，<span class="math inline">\mathrm{SSE} = 0.72</span>，<span class="math inline">R^2 = 1 - 0.72/2 = 0.64</span>。惩罚把斜率往 0 拉，也就是往“猜平均数”拉，最多拉到 <span class="math inline">R^2 = 0</span>，不会更低。</li>
+<li><strong>岭回归、截距也惩罚</strong>，<span class="math inline">\lambda = 3</span>：截距变成 <span class="math inline">\sum y/(n + \lambda) = 15/6 = 2.5</span>，斜率仍是 0.4。预测 <span class="math inline">2.1, 2.5, 2.9</span>，残差 <span class="math inline">1.9, 2.5, 3.1</span>，<span class="math inline">\mathrm{SSE} = 19.47</span>，<span class="math inline">R^2 = 1 - 19.47/2 \approx -8.7</span>。惩罚把截距往 0 拉，就是往“猜 0”拉——“猜 0”比“猜 5”差得多。</li>
+</ul>
+<p><strong>为什么样本外可以是负的？</strong> 在练习数据上，模型是专门挑来让误差最小的；换到新数据上，它挑中的那些“规律”有一部分只是噪声，预测就可能比“猜平均数”还差。特征多、样本少时尤其如此（第 3 节：40 个特征、60 个样本，OLS 的样本外 <span class="math inline">R^2</span> 是 −1.9）。</p>
+<p><strong>这和题目有什么关系？</strong> 面试官问“能不能为负”，想听的就是“取决于有没有截距、是不是样本内、截距有没有被惩罚”，再加一个证明：带截距的 OLS 可以退回到“猜均值”，不带惩罚截距的岭回归满足 <span class="math inline">\mathrm{SSE} + \lambda\lVert\beta\rVert^2 \le \mathrm{SST}</span>。</p>
+<p><strong>要小心的地方。</strong></p>
+<ul>
+<li>用 <code>sklearn</code> 时：<code>Ridge(fit_intercept=True)</code> 不惩罚截距；如果自己先加了一列 1、再设 <code>fit_intercept=False</code>，这一列的系数就会被惩罚。</li>
+<li>样本外 <span class="math inline">R^2</span> 的分母用测试集自己的均值还是训练集的均值，结论会不一样（第 3 节）。金融里的样本外 <span class="math inline">R^2</span> 通常和“历史均值”比。</li>
+<li>负的 <span class="math inline">R^2</span> 本身不是 bug：它是在告诉你，这个模型（或者这个设定）连常数预测都不如。</li>
+</ul>
+<p><strong>记住这一句：</strong> 带截距、样本内、截距不惩罚——OLS 和岭回归的 <span class="math inline">R^2</span> 都不会是负的；拿掉截距、惩罚截距、换到样本外、或者固定系数，都可以是负的。</p>
+</div>
+</div>
+<div id="77d64fd1" class="cell" data-execution_count="2">
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb1"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a>fig, axs <span class="op">=</span> plt.subplots(<span class="dv">1</span>, <span class="dv">3</span>, figsize<span class="op">=</span>(<span class="fl">9.6</span>, <span class="fl">3.2</span>), layout<span class="op">=</span><span class="st">"constrained"</span>)</span>
+<span id="cb1-2"><a href="#cb1-2" aria-hidden="true" tabindex="-1"></a>ax <span class="op">=</span> axs[<span class="dv">0</span>]</span>
+<span id="cb1-3"><a href="#cb1-3" aria-hidden="true" tabindex="-1"></a>ax.plot(XO, YO, <span class="st">"o"</span>, color<span class="op">=</span>ps.MUTED, ms<span class="op">=</span><span class="dv">4</span>)</span>
+<span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a>xx <span class="op">=</span> np.linspace(XO.<span class="bu">min</span>() <span class="op">-</span> <span class="fl">0.2</span>, XO.<span class="bu">max</span>() <span class="op">+</span> <span class="fl">0.2</span>, <span class="dv">20</span>)</span>
+<span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a>b_i, _ <span class="op">=</span> N.ols_fit(XO, YO)<span class="op">;</span> b_o, _ <span class="op">=</span> N.ols_fit(XO, YO, <span class="va">False</span>)</span>
+<span id="cb1-6"><a href="#cb1-6" aria-hidden="true" tabindex="-1"></a>ax.plot(xx, b_i[<span class="dv">0</span>] <span class="op">+</span> b_i[<span class="dv">1</span>] <span class="op">*</span> xx, color<span class="op">=</span>ps.BLUE, lw<span class="op">=</span><span class="fl">1.8</span>, label<span class="op">=</span><span class="ss">f"带截距 R² = </span><span class="sc">{</span>N<span class="sc">.</span>r2(YO, N.ols_fit(XO, YO)[<span class="dv">1</span>])<span class="sc">:.3f}</span><span class="ss">"</span>)</span>
+<span id="cb1-7"><a href="#cb1-7" aria-hidden="true" tabindex="-1"></a>ax.plot(xx, b_o[<span class="dv">0</span>] <span class="op">*</span> xx, color<span class="op">=</span>ps.ORANGE, lw<span class="op">=</span><span class="fl">1.8</span>, label<span class="op">=</span><span class="ss">f"过原点 R² = </span><span class="sc">{</span>N<span class="sc">.</span>r2(YO, N.ols_fit(XO, YO, <span class="va">False</span>)[<span class="dv">1</span>])<span class="sc">:.1f}</span><span class="ss">"</span>)</span>
+<span id="cb1-8"><a href="#cb1-8" aria-hidden="true" tabindex="-1"></a>ax.axhline(<span class="dv">0</span>, color<span class="op">=</span>ps.EDGE, lw<span class="op">=</span><span class="fl">0.6</span>)</span>
+<span id="cb1-9"><a href="#cb1-9" aria-hidden="true" tabindex="-1"></a>ax.set_xlabel(<span class="st">"x"</span>)<span class="op">;</span> ax.set_ylabel(<span class="st">"y"</span>)<span class="op">;</span> ax.legend(frameon<span class="op">=</span><span class="va">False</span>, fontsize<span class="op">=</span><span class="fl">7.5</span>, loc<span class="op">=</span><span class="st">"center left"</span>)</span>
+<span id="cb1-10"><a href="#cb1-10" aria-hidden="true" tabindex="-1"></a>lams <span class="op">=</span> np.logspace(<span class="op">-</span><span class="dv">2</span>, <span class="dv">5</span>, <span class="dv">60</span>)</span>
+<span id="cb1-11"><a href="#cb1-11" aria-hidden="true" tabindex="-1"></a>path <span class="op">=</span> N.ridge_path(XO, YO, lams)</span>
+<span id="cb1-12"><a href="#cb1-12" aria-hidden="true" tabindex="-1"></a>ax <span class="op">=</span> axs[<span class="dv">1</span>]</span>
+<span id="cb1-13"><a href="#cb1-13" aria-hidden="true" tabindex="-1"></a>ax.plot(lams, [r[<span class="st">"r2_c"</span>] <span class="cf">for</span> r <span class="kw">in</span> path], color<span class="op">=</span>ps.BLUE, lw<span class="op">=</span><span class="dv">2</span>)</span>
+<span id="cb1-14"><a href="#cb1-14" aria-hidden="true" tabindex="-1"></a>ax.axhline(<span class="dv">0</span>, color<span class="op">=</span>ps.TEXT2, lw<span class="op">=</span><span class="fl">0.8</span>, ls<span class="op">=</span><span class="st">"--"</span>)</span>
+<span id="cb1-15"><a href="#cb1-15" aria-hidden="true" tabindex="-1"></a>ax.set_xscale(<span class="st">"log"</span>)<span class="op">;</span> ax.set_xlabel(<span class="st">"λ"</span>)<span class="op">;</span> ax.set_ylabel(<span class="st">"样本内 R²"</span>)<span class="op">;</span> ax.set_title(<span class="st">"截距不惩罚"</span>, fontsize<span class="op">=</span><span class="dv">9</span>)</span>
+<span id="cb1-16"><a href="#cb1-16" aria-hidden="true" tabindex="-1"></a>ax <span class="op">=</span> axs[<span class="dv">2</span>]</span>
+<span id="cb1-17"><a href="#cb1-17" aria-hidden="true" tabindex="-1"></a>ax.plot(lams, [r[<span class="st">"r2_all"</span>] <span class="cf">for</span> r <span class="kw">in</span> path], color<span class="op">=</span>ps.ORANGE, lw<span class="op">=</span><span class="dv">2</span>)</span>
+<span id="cb1-18"><a href="#cb1-18" aria-hidden="true" tabindex="-1"></a>lim <span class="op">=</span> <span class="op">-</span><span class="bu">len</span>(YO) <span class="op">*</span> YO.mean() <span class="op">**</span> <span class="dv">2</span> <span class="op">/</span> np.<span class="bu">sum</span>((YO <span class="op">-</span> YO.mean()) <span class="op">**</span> <span class="dv">2</span>)</span>
+<span id="cb1-19"><a href="#cb1-19" aria-hidden="true" tabindex="-1"></a>ax.axhline(lim, color<span class="op">=</span>ps.TEXT2, lw<span class="op">=</span><span class="fl">0.8</span>, ls<span class="op">=</span><span class="st">"--"</span>)<span class="op">;</span> ax.axhline(<span class="dv">0</span>, color<span class="op">=</span>ps.EDGE, lw<span class="op">=</span><span class="fl">0.6</span>)</span>
+<span id="cb1-20"><a href="#cb1-20" aria-hidden="true" tabindex="-1"></a>ax.set_xscale(<span class="st">"log"</span>)<span class="op">;</span> ax.set_xlabel(<span class="st">"λ"</span>)<span class="op">;</span> ax.set_title(<span class="st">"截距也惩罚"</span>, fontsize<span class="op">=</span><span class="dv">9</span>)</span>
+<span id="cb1-21"><a href="#cb1-21" aria-hidden="true" tabindex="-1"></a>plt.show()</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="cell-output cell-output-display">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><img src="index_files/figure-html/cell-3-output-1.png" width="1068" height="364" class="figure-img"></p>
+<figcaption>左：均值约为 5 的数据（40 个点）。蓝线是带截距的 OLS（R² = 0.023），橙线是过原点的 OLS（R² = −24.4），它被钉在原点，离数据很远。中：截距不惩罚的岭回归，R² 从 OLS 的 0.023 单调下降到 0，始终不是负的。右：截距也惩罚的岭回归，λ 越大截距越被拉向 0，R² 一路降到 −n·ȳ²/SST ≈ −27（虚线）。</figcaption>
+</figure>
+</div>
+</div>
+</div>
+</section>
+<section id="工具箱从零讲起" class="level2">
+<h2 class="anchored" data-anchor-id="工具箱从零讲起">2 工具箱：从零讲起</h2>
+<section id="三个平方和" class="level3">
+<h3 class="anchored" data-anchor-id="三个平方和">2.1 三个平方和</h3>
+<p><span class="math inline">\mathrm{SST} = \sum(y_i - \bar y)^2</span>：用 <span class="math inline">\bar y</span> 预测时的误差平方和。<span class="math inline">\mathrm{SSE} = \sum(y_i - \hat y_i)^2</span>：用模型预测时的误差平方和。<span class="math inline">R^2 = 1 - \mathrm{SSE}/\mathrm{SST}</span>。所以 <span class="math inline">R^2 &lt; 0</span> 等价于 <span class="math inline">\mathrm{SSE} &gt; \mathrm{SST}</span>：模型比“猜均值”差。</p>
+</section>
+<section id="截距的作用" class="level3">
+<h3 class="anchored" data-anchor-id="截距的作用">2.2 截距的作用</h3>
+<p>带截距的模型 <span class="math inline">\hat y = a + x^\top\beta</span> 里，取 <span class="math inline">\beta = 0</span>、<span class="math inline">a = \bar y</span> 就是“猜均值”。不带截距的模型 <span class="math inline">\hat y = x^\top\beta</span> 里，<span class="math inline">\beta = 0</span> 对应的是“猜 0”，“猜均值”这个选项不在模型里。</p>
+</section>
+<section id="岭回归和它的两种写法" class="level3">
+<h3 class="anchored" data-anchor-id="岭回归和它的两种写法">2.3 岭回归和它的两种写法</h3>
+<p>岭回归最小化 <span class="math inline">\sum(y_i - a - x_i^\top\beta)^2 + \lambda\lVert\beta\rVert^2</span>。<span class="math inline">\lambda \ge 0</span> 是惩罚强度：<span class="math inline">\lambda = 0</span> 就是 OLS，<span class="math inline">\lambda \to \infty</span> 时 <span class="math inline">\beta \to 0</span>。通常的做法是<strong>不惩罚截距</strong>：先把 <span class="math inline">X</span> 和 <span class="math inline">y</span> 都减去均值，在中心化的数据上求 <span class="math inline">\hat\beta = (X_c^\top X_c + \lambda I)^{-1}X_c^\top y_c</span>，再令 <span class="math inline">\hat a = \bar y - \bar x^\top\hat\beta</span>。如果把全 1 的一列当成普通特征一起惩罚，就是<strong>惩罚截距</strong>的写法，截距也会被拉向 0。</p>
+</section>
+<section id="未中心化的-r2" class="level3">
+<h3 class="anchored" data-anchor-id="未中心化的-r2">2.4 未中心化的 <span class="math inline">R^2</span></h3>
+<p><span class="math inline">R^2_{\text{u}} = 1 - \mathrm{SSE}/\sum y_i^2</span>，和“猜 0”比。过原点的 OLS 满足 <span class="math inline">\sum y_i^2 = \sum\hat y_i^2 + \mathrm{SSE}</span>，所以 <span class="math inline">R^2_{\text{u}} \in [0, 1]</span>。一些统计软件对不带截距的模型报告这个数，它通常很大，但和带截距模型的 <span class="math inline">R^2</span> 没法比。</p>
+</section>
+<section id="样本外-r2-的两种分母" class="level3">
+<h3 class="anchored" data-anchor-id="样本外-r2-的两种分母">2.5 样本外 <span class="math inline">R^2</span> 的两种分母</h3>
+<p><span class="math inline">R^2_{\text{OOS}} = 1 - \frac{\sum_{\text{测试}}(y - \hat y)^2}{\sum_{\text{测试}}(y - \bar y_\star)^2}</span>，<span class="math inline">\bar y_\star</span> 可以是测试集自己的均值（<code>sklearn.metrics.r2_score</code>），也可以是训练集的均值（Campbell–Thompson 的样本外 <span class="math inline">R^2</span>，和“历史均值预测”比）。前者用到了测试期的信息，后者才是真正能实施的基准。</p>
+</section>
+</section>
+<section id="一步一步" class="level2">
+<h2 class="anchored" data-anchor-id="一步一步">3 一步一步</h2>
+<p><strong>第一步：第 1 节的三个点，四种拟合。</strong></p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb2"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a>x3, y3 <span class="op">=</span> np.array([<span class="op">-</span><span class="dv">1</span>, <span class="dv">0</span>, <span class="fl">1.0</span>]), np.array([<span class="dv">4</span>, <span class="dv">5</span>, <span class="fl">6.0</span>])</span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a>fits <span class="op">=</span> {<span class="st">"带截距的 OLS"</span>: N.ols_fit(x3, y3)[<span class="dv">1</span>], <span class="st">"过原点的 OLS"</span>: N.ols_fit(x3, y3, <span class="va">False</span>)[<span class="dv">1</span>],</span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a>        <span class="st">"岭回归 λ=3，截距不惩罚"</span>: N.ridge_centered(x3, y3, <span class="fl">3.0</span>)[<span class="dv">2</span>], <span class="st">"岭回归 λ=3，截距也惩罚"</span>: N.ridge_all(x3, y3, <span class="fl">3.0</span>)[<span class="dv">1</span>]}</span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"拟合"</span>, <span class="st">"预测 ŷ"</span>, <span class="st">"残差"</span>, <span class="st">"SSE"</span>, <span class="st">"R² = 1 − SSE/2"</span>],</span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a>         [[k, <span class="st">" "</span>.join(<span class="ss">f"</span><span class="sc">{</span>v<span class="sc">:.2f}</span><span class="ss">"</span> <span class="cf">for</span> v <span class="kw">in</span> yh), <span class="st">" "</span>.join(<span class="ss">f"</span><span class="sc">{</span>v<span class="sc">:+.2f}</span><span class="ss">"</span> <span class="cf">for</span> v <span class="kw">in</span> y3 <span class="op">-</span> yh), <span class="ss">f"</span><span class="sc">{</span>np<span class="sc">.</span><span class="bu">sum</span>((y3 <span class="op">-</span> yh) <span class="op">**</span> <span class="dv">2</span>)<span class="sc">:.2f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>N<span class="sc">.</span>r2(y3, yh)<span class="sc">:.2f}</span><span class="ss">"</span>] <span class="cf">for</span> k, yh <span class="kw">in</span> fits.items()])</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">拟合</th>
+<th style="text-align: right;">预测 ŷ</th>
+<th style="text-align: right;">残差</th>
+<th style="text-align: right;">SSE</th>
+<th style="text-align: right;">R² = 1 − SSE/2</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">带截距的 OLS</td>
+<td style="text-align: right;">4.00 5.00 6.00</td>
+<td style="text-align: right;">-0.00 -0.00 -0.00</td>
+<td style="text-align: right;">0.00</td>
+<td style="text-align: right;">1.00</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">过原点的 OLS</td>
+<td style="text-align: right;">-1.00 0.00 1.00</td>
+<td style="text-align: right;">+5.00 +5.00 +5.00</td>
+<td style="text-align: right;">75.00</td>
+<td style="text-align: right;">-36.50</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">岭回归 λ=3，截距不惩罚</td>
+<td style="text-align: right;">4.60 5.00 5.40</td>
+<td style="text-align: right;">-0.60 +0.00 +0.60</td>
+<td style="text-align: right;">0.72</td>
+<td style="text-align: right;">0.64</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">岭回归 λ=3，截距也惩罚</td>
+<td style="text-align: right;">2.10 2.50 2.90</td>
+<td style="text-align: right;">+1.90 +2.50 +3.10</td>
+<td style="text-align: right;">19.47</td>
+<td style="text-align: right;">-8.73</td>
+</tr>
+</tbody>
+</table>
+<p><strong>第二步：均值离 0 很远的数据。</strong><span class="math inline">y = 5 + 0.3x + \varepsilon</span>，40 个点，前 5 行：</p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb3"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"x"</span>, <span class="st">"y"</span>], [[<span class="ss">f"</span><span class="sc">{</span>a<span class="sc">:+.3f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>b<span class="sc">:.3f}</span><span class="ss">"</span>] <span class="cf">for</span> a, b <span class="kw">in</span> <span class="bu">zip</span>(XO[:<span class="dv">5</span>], YO[:<span class="dv">5</span>])])</span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a>rows <span class="op">=</span> []</span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a>sst, sy2 <span class="op">=</span> np.<span class="bu">sum</span>((YO <span class="op">-</span> YO.mean()) <span class="op">**</span> <span class="dv">2</span>), np.<span class="bu">sum</span>(YO <span class="op">**</span> <span class="dv">2</span>)</span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> name, intercept <span class="kw">in</span> [(<span class="st">"带截距"</span>, <span class="va">True</span>), (<span class="st">"过原点"</span>, <span class="va">False</span>)]:</span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a>    b, yh <span class="op">=</span> N.ols_fit(XO, YO, intercept)</span>
+<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a>    sse <span class="op">=</span> np.<span class="bu">sum</span>((YO <span class="op">-</span> yh) <span class="op">**</span> <span class="dv">2</span>)</span>
+<span id="cb3-7"><a href="#cb3-7" aria-hidden="true" tabindex="-1"></a>    rows.append([name, <span class="st">" "</span>.join(<span class="ss">f"</span><span class="sc">{</span>v<span class="sc">:.4f}</span><span class="ss">"</span> <span class="cf">for</span> v <span class="kw">in</span> b), <span class="ss">f"</span><span class="sc">{</span>sse<span class="sc">:.2f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>sst<span class="sc">:.2f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span><span class="dv">1</span> <span class="op">-</span> sse <span class="op">/</span> sst<span class="sc">:.4f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span><span class="dv">1</span> <span class="op">-</span> sse <span class="op">/</span> sy2<span class="sc">:.4f}</span><span class="ss">"</span>])</span>
+<span id="cb3-8"><a href="#cb3-8" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>()</span>
+<span id="cb3-9"><a href="#cb3-9" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"OLS"</span>, <span class="st">"系数"</span>, <span class="st">"SSE"</span>, <span class="st">"SST"</span>, <span class="st">"R² = 1 − SSE/SST"</span>, <span class="st">"未中心化 R² = 1 − SSE/Σy²"</span>], rows)</span>
+<span id="cb3-10"><a href="#cb3-10" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"</span><span class="ch">\n</span><span class="ss">ȳ = </span><span class="sc">{</span>YO<span class="sc">.</span>mean()<span class="sc">:.3f}</span><span class="ss">，n·ȳ² = </span><span class="sc">{</span><span class="bu">len</span>(YO) <span class="op">*</span> YO<span class="sc">.</span>mean() <span class="op">**</span> <span class="dv">2</span><span class="sc">:.1f}</span><span class="ss">，比 SST 大得多：过原点的直线要“解释”的主要是这个均值，而它解释不了。</span><span class="ch">\n</span><span class="ss">"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: left;">x</th>
+<th style="text-align: right;">y</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">-0.028</td>
+<td style="text-align: right;">5.161</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">-0.228</td>
+<td style="text-align: right;">5.928</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">+0.103</td>
+<td style="text-align: right;">5.841</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">-0.506</td>
+<td style="text-align: right;">5.378</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">+0.432</td>
+<td style="text-align: right;">4.990</td>
+</tr>
+</tbody>
+</table>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 16%">
+<col style="width: 16%">
+<col style="width: 16%">
+<col style="width: 16%">
+<col style="width: 16%">
+<col style="width: 16%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">OLS</th>
+<th style="text-align: right;">系数</th>
+<th style="text-align: right;">SSE</th>
+<th style="text-align: right;">SST</th>
+<th style="text-align: right;">R² = 1 − SSE/SST</th>
+<th style="text-align: right;">未中心化 R² = 1 − SSE/Σy²</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">带截距</td>
+<td style="text-align: right;">5.0590 0.1550</td>
+<td style="text-align: right;">38.00</td>
+<td style="text-align: right;">38.90</td>
+<td style="text-align: right;">0.0232</td>
+<td style="text-align: right;">0.9648</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">过原点</td>
+<td style="text-align: right;">1.5057</td>
+<td style="text-align: right;">988.07</td>
+<td style="text-align: right;">38.90</td>
+<td style="text-align: right;">-24.3977</td>
+<td style="text-align: right;">0.0848</td>
+</tr>
+</tbody>
+</table>
+<p>ȳ = 5.101，n·ȳ² = 1040.7，比 SST 大得多：过原点的直线要“解释”的主要是这个均值，而它解释不了。</p>
+<p><strong>第三步：两种岭回归，<span class="math inline">\lambda</span> 从 0 到 1000。</strong>最后一列检验第 4 节证明的不等式：</p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb4"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a>rows <span class="op">=</span> []</span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> r <span class="kw">in</span> N.ridge_path(XO, YO, [<span class="dv">0</span>, <span class="dv">1</span>, <span class="dv">10</span>, <span class="dv">100</span>, <span class="dv">1000</span>, <span class="fl">1e5</span>]):</span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a>    a_c <span class="op">=</span> r[<span class="st">"a_c"</span>]<span class="op">;</span> b_c <span class="op">=</span> r[<span class="st">"beta_c"</span>][<span class="dv">0</span>]</span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a>    rows.append([<span class="ss">f"</span><span class="sc">{</span>r[<span class="st">'lam'</span>]<span class="sc">:g}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>a_c<span class="sc">:.3f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>b_c<span class="sc">:.4f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>r[<span class="st">'r2_c'</span>]<span class="sc">:.5f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>r[<span class="st">'a_all'</span>]<span class="sc">:.3f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>r[<span class="st">'beta_all'</span>][<span class="dv">0</span>]<span class="sc">:.4f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>r[<span class="st">'r2_all'</span>]<span class="sc">:.3f}</span><span class="ss">"</span>, <span class="st">"成立"</span> <span class="cf">if</span> r[<span class="st">"ok"</span>] <span class="cf">else</span> <span class="st">"不成立"</span>])</span>
+<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"λ"</span>, <span class="st">"截距（不惩罚）"</span>, <span class="st">"斜率"</span>, <span class="st">"R²"</span>, <span class="st">"截距（惩罚）"</span>, <span class="st">"斜率"</span>, <span class="st">"R²"</span>, <span class="st">"SSE + λβ² ≤ SST"</span>], rows)</span>
+<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"</span><span class="ch">\n</span><span class="ss">λ → ∞ 时“截距也惩罚”的 R² 的极限 −n·ȳ²/SST = </span><span class="sc">{</span><span class="op">-</span><span class="bu">len</span>(YO) <span class="op">*</span> YO<span class="sc">.</span>mean() <span class="op">**</span> <span class="dv">2</span> <span class="op">/</span> sst<span class="sc">:.3f}</span><span class="ss">。</span><span class="ch">\n</span><span class="ss">"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 12%">
+<col style="width: 12%">
+<col style="width: 12%">
+<col style="width: 12%">
+<col style="width: 12%">
+<col style="width: 12%">
+<col style="width: 12%">
+<col style="width: 12%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">λ</th>
+<th style="text-align: right;">截距（不惩罚）</th>
+<th style="text-align: right;">斜率</th>
+<th style="text-align: right;">R²</th>
+<th style="text-align: right;">截距（惩罚）</th>
+<th style="text-align: right;">斜率</th>
+<th style="text-align: right;">R²</th>
+<th style="text-align: right;">SSE + λβ² ≤ SST</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">0</td>
+<td style="text-align: right;">5.059</td>
+<td style="text-align: right;">0.1550</td>
+<td style="text-align: right;">0.02316</td>
+<td style="text-align: right;">5.059</td>
+<td style="text-align: right;">0.1550</td>
+<td style="text-align: right;">0.023</td>
+<td style="text-align: right;">成立</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">1</td>
+<td style="text-align: right;">5.060</td>
+<td style="text-align: right;">0.1510</td>
+<td style="text-align: right;">0.02314</td>
+<td style="text-align: right;">4.928</td>
+<td style="text-align: right;">0.1855</td>
+<td style="text-align: right;">0.007</td>
+<td style="text-align: right;">成立</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">10</td>
+<td style="text-align: right;">5.068</td>
+<td style="text-align: right;">0.1224</td>
+<td style="text-align: right;">0.02213</td>
+<td style="text-align: right;">4.005</td>
+<td style="text-align: right;">0.3498</td>
+<td style="text-align: right;">-1.044</td>
+<td style="text-align: right;">成立</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">100</td>
+<td style="text-align: right;">5.089</td>
+<td style="text-align: right;">0.0423</td>
+<td style="text-align: right;">0.01090</td>
+<td style="text-align: right;">1.432</td>
+<td style="text-align: right;">0.3231</td>
+<td style="text-align: right;">-13.190</td>
+<td style="text-align: right;">成立</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">1000</td>
+<td style="text-align: right;">5.099</td>
+<td style="text-align: right;">0.0056</td>
+<td style="text-align: right;">0.00164</td>
+<td style="text-align: right;">0.196</td>
+<td style="text-align: right;">0.0564</td>
+<td style="text-align: right;">-24.572</td>
+<td style="text-align: right;">成立</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">100000</td>
+<td style="text-align: right;">5.101</td>
+<td style="text-align: right;">0.0001</td>
+<td style="text-align: right;">0.00002</td>
+<td style="text-align: right;">0.002</td>
+<td style="text-align: right;">0.0006</td>
+<td style="text-align: right;">-26.728</td>
+<td style="text-align: right;">成立</td>
+</tr>
+</tbody>
+</table>
+<p>λ → ∞ 时“截距也惩罚”的 R² 的极限 −n·ȳ²/SST = -26.751。</p>
+<p><strong>第四步：随机找反例——带截距的 OLS。</strong>2 万个随机数据集（10 个样本、3 个特征，<span class="math inline">y</span> 的均值和尺度随机），样本内 <span class="math inline">R^2</span> 的最小值：</p>
+<div id="32e95524" class="cell" data-execution_count="6">
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb5"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"最小的样本内 R² = </span><span class="sc">{</span>N<span class="sc">.</span>random_ols_min_r2()<span class="sc">:.6f}</span><span class="ss">（不会小于 0）"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="cell-output cell-output-stdout">
+<pre><code>最小的样本内 R² = 0.000609（不会小于 0）</code></pre>
+</div>
+</div>
+<p><strong>第五步：样本外。</strong>真实模型里 5 个特征有用、35 个是噪声，训练集只有 60 个样本，测试集 2000 个：</p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb7"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a>oos <span class="op">=</span> N.oos_experiment()</span>
+<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"λ"</span>, <span class="st">"样本内 R²"</span>, <span class="st">"样本外 R²（测试集均值）"</span>, <span class="st">"样本外 R²（训练集均值）"</span>],</span>
+<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a>         [[<span class="ss">f"</span><span class="sc">{</span>lam<span class="sc">:g}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>a<span class="sc">:.3f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>b<span class="sc">:.3f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>c<span class="sc">:.3f}</span><span class="ss">"</span>] <span class="cf">for</span> lam, a, b, c <span class="kw">in</span> oos[::<span class="dv">5</span>]])</span>
+<span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a>best <span class="op">=</span> <span class="bu">max</span>(oos, key<span class="op">=</span><span class="kw">lambda</span> r: r[<span class="dv">3</span>])</span>
+<span id="cb7-5"><a href="#cb7-5" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"</span><span class="ch">\n</span><span class="ss">样本外最好的是 λ ≈ </span><span class="sc">{</span>best[<span class="dv">0</span>]<span class="sc">:.0f}</span><span class="ss">，R² = </span><span class="sc">{</span>best[<span class="dv">3</span>]<span class="sc">:.3f}</span><span class="ss">。λ 很小时（接近 OLS）样本内 0.83、样本外 −1.9：40 个系数里大多是在拟合噪声。λ 很大时模型退化成常数：分母用训练集均值时趋于 0，用测试集均值时略小于 0（训练集和测试集的均值不同）。</span><span class="ch">\n</span><span class="ss">"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: left;">λ</th>
+<th style="text-align: right;">样本内 R²</th>
+<th style="text-align: right;">样本外 R²（测试集均值）</th>
+<th style="text-align: right;">样本外 R²（训练集均值）</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">0.001</td>
+<td style="text-align: right;">0.829</td>
+<td style="text-align: right;">-1.905</td>
+<td style="text-align: right;">-1.748</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">0.01</td>
+<td style="text-align: right;">0.829</td>
+<td style="text-align: right;">-1.899</td>
+<td style="text-align: right;">-1.741</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">0.1</td>
+<td style="text-align: right;">0.829</td>
+<td style="text-align: right;">-1.833</td>
+<td style="text-align: right;">-1.679</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">1</td>
+<td style="text-align: right;">0.826</td>
+<td style="text-align: right;">-1.363</td>
+<td style="text-align: right;">-1.235</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">10</td>
+<td style="text-align: right;">0.772</td>
+<td style="text-align: right;">-0.364</td>
+<td style="text-align: right;">-0.290</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">100</td>
+<td style="text-align: right;">0.504</td>
+<td style="text-align: right;">0.028</td>
+<td style="text-align: right;">0.081</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">1000</td>
+<td style="text-align: right;">0.118</td>
+<td style="text-align: right;">-0.024</td>
+<td style="text-align: right;">0.032</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">10000</td>
+<td style="text-align: right;">0.014</td>
+<td style="text-align: right;">-0.053</td>
+<td style="text-align: right;">0.004</td>
+</tr>
+</tbody>
+</table>
+<p>样本外最好的是 λ ≈ 158，R² = 0.083。λ 很小时（接近 OLS）样本内 0.83、样本外 −1.9：40 个系数里大多是在拟合噪声。λ 很大时模型退化成常数：分母用训练集均值时趋于 0，用测试集均值时略小于 0（训练集和测试集的均值不同）。</p>
+<div id="d30dadb6" class="cell" data-execution_count="8">
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb8"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a>fig, ax <span class="op">=</span> plt.subplots(figsize<span class="op">=</span>(<span class="fl">7.4</span>, <span class="fl">3.0</span>), layout<span class="op">=</span><span class="st">"constrained"</span>)</span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a>oo <span class="op">=</span> N.oos_experiment(lams<span class="op">=</span>np.logspace(<span class="op">-</span><span class="dv">3</span>, <span class="dv">4</span>, <span class="dv">60</span>))</span>
+<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a>L <span class="op">=</span> [r[<span class="dv">0</span>] <span class="cf">for</span> r <span class="kw">in</span> oo]</span>
+<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a>ax.plot(L, [r[<span class="dv">1</span>] <span class="cf">for</span> r <span class="kw">in</span> oo], color<span class="op">=</span>ps.MUTED, lw<span class="op">=</span><span class="fl">1.8</span>, label<span class="op">=</span><span class="st">"样本内"</span>)</span>
+<span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a>ax.plot(L, [r[<span class="dv">3</span>] <span class="cf">for</span> r <span class="kw">in</span> oo], color<span class="op">=</span>ps.BLUE, lw<span class="op">=</span><span class="fl">1.8</span>, label<span class="op">=</span><span class="st">"样本外（训练集均值）"</span>)</span>
+<span id="cb8-6"><a href="#cb8-6" aria-hidden="true" tabindex="-1"></a>ax.plot(L, [r[<span class="dv">2</span>] <span class="cf">for</span> r <span class="kw">in</span> oo], color<span class="op">=</span>ps.ORANGE, lw<span class="op">=</span><span class="fl">1.4</span>, ls<span class="op">=</span><span class="st">"--"</span>, label<span class="op">=</span><span class="st">"样本外（测试集均值）"</span>)</span>
+<span id="cb8-7"><a href="#cb8-7" aria-hidden="true" tabindex="-1"></a>ax.axhline(<span class="dv">0</span>, color<span class="op">=</span>ps.TEXT2, lw<span class="op">=</span><span class="fl">0.8</span>)</span>
+<span id="cb8-8"><a href="#cb8-8" aria-hidden="true" tabindex="-1"></a>ax.set_xscale(<span class="st">"log"</span>)<span class="op">;</span> ax.set_xlabel(<span class="st">"λ"</span>)<span class="op">;</span> ax.set_ylabel(<span class="st">"R²"</span>)<span class="op">;</span> ax.legend(frameon<span class="op">=</span><span class="va">False</span>, fontsize<span class="op">=</span><span class="dv">8</span>)</span>
+<span id="cb8-9"><a href="#cb8-9" aria-hidden="true" tabindex="-1"></a>plt.show()</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="cell-output cell-output-display">
+<div class="quarto-figure quarto-figure-center">
+<figure class="figure">
+<p><img src="index_files/figure-html/cell-9-output-1.png" width="826" height="342" class="figure-img"></p>
+<figcaption>60 个样本、40 个特征的岭回归。灰线：样本内 R²，λ 越小越高。蓝线和橙线：样本外 R²（分母分别用训练集均值和测试集均值），λ 小时远低于 0，在中间某个 λ 达到最高，λ 很大时回到 0 附近。</figcaption>
+</figure>
+</div>
+</div>
+</div>
+<p><strong>第六步：系数是固定的。</strong>A 对 B 的真实斜率是 0.5，有人沿用了别的时期的 1.2：</p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb9"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a>fixed, est <span class="op">=</span> N.fixed_coef_r2()</span>
+<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"怎么得到系数"</span>, <span class="st">"R²"</span>], [[<span class="st">"固定为 1.2"</span>, <span class="ss">f"</span><span class="sc">{</span>fixed<span class="sc">:.3f}</span><span class="ss">"</span>], [<span class="st">"在这段数据上用 OLS 估计"</span>, <span class="ss">f"</span><span class="sc">{</span>est<span class="sc">:.3f}</span><span class="ss">"</span>]])</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: left;">怎么得到系数</th>
+<th style="text-align: right;">R²</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">固定为 1.2</td>
+<td style="text-align: right;">-0.201</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">在这段数据上用 OLS 估计</td>
+<td style="text-align: right;">0.487</td>
+</tr>
+</tbody>
+</table>
+</section>
+<section id="推导和证明" class="level2">
+<h2 class="anchored" data-anchor-id="推导和证明">4 推导和证明</h2>
+<p><strong>带截距的 OLS：<span class="math inline">0 \le R^2 \le 1</span>。</strong>OLS 在所有 <span class="math inline">(a, \beta)</span> 里最小化 SSE。<span class="math inline">(a, \beta) = (\bar y, 0)</span> 是其中一个候选，它的 SSE 就是 SST。所以 <span class="math inline">\mathrm{SSE}_{\text{OLS}} \le \mathrm{SST}</span>，<span class="math inline">R^2 \ge 0</span>；SSE 非负，所以 <span class="math inline">R^2 \le 1</span>。<span class="math inline">\blacksquare</span></p>
+<p>（更强的结论：有截距时残差和 <span class="math inline">\hat y - \bar y</span> 正交，<span class="math inline">\mathrm{SST} = \mathrm{SSR} + \mathrm{SSE}</span>，<span class="math inline">R^2 = \mathrm{SSR}/\mathrm{SST}</span>。）</p>
+<p><strong>不带截距：<span class="math inline">R^2</span> 可以任意负。</strong>过原点的 OLS 只能在 <span class="math inline">\{\hat y = x^\top\beta\}</span> 里选。取 <span class="math inline">y_i = c + \varepsilon_i</span>、<span class="math inline">x</span> 和 <span class="math inline">y</span> 无关，<span class="math inline">\hat\beta \approx 0</span>，<span class="math inline">\mathrm{SSE} \approx \sum y_i^2 = \mathrm{SST} + n\bar y^2</span>，于是 <span class="math inline">R^2 \approx -n\bar y^2/\mathrm{SST}</span>，<span class="math inline">c</span> 越大越负。但未中心化的 <span class="math inline">R^2_{\text{u}}</span> 不会负：<span class="math inline">\hat y</span> 是 <span class="math inline">y</span> 在 <span class="math inline">X</span> 列空间上的投影，<span class="math inline">\sum y^2 = \sum\hat y^2 + \mathrm{SSE}</span>。<span class="math inline">\blacksquare</span></p>
+<p><strong>截距不惩罚的岭回归：<span class="math inline">0 \le R^2 \le R^2_{\text{OLS}}</span>。</strong>对任意固定的 <span class="math inline">\beta</span>，最优截距是 <span class="math inline">\bar y - \bar x^\top\beta</span>，代入后目标函数是 <span class="math inline">J(\beta) = \mathrm{SSE}(\beta) + \lambda\lVert\beta\rVert^2</span>（SSE 在中心化数据上算）。<span class="math inline">\hat\beta</span> 是 <span class="math inline">J</span> 的最小点，<span class="math inline">\beta = 0</span> 是一个候选，<span class="math inline">J(0) = \mathrm{SST}</span>。所以 <span class="math display">\mathrm{SSE}(\hat\beta) \le \mathrm{SSE}(\hat\beta) + \lambda\lVert\hat\beta\rVert^2 = J(\hat\beta) \le J(0) = \mathrm{SST},</span> <span class="math inline">R^2 \ge 0</span>。又 OLS 的 SSE 是所有 <span class="math inline">\beta</span> 里最小的，<span class="math inline">\mathrm{SSE}(\hat\beta) \ge \mathrm{SSE}_{\text{OLS}}</span>，所以 <span class="math inline">R^2 \le R^2_{\text{OLS}}</span>。<span class="math inline">\blacksquare</span></p>
+<p><strong>它随 <span class="math inline">\lambda</span> 单调下降。</strong>设 <span class="math inline">\lambda_1 &lt; \lambda_2</span>，最优解分别是 <span class="math inline">\beta_1, \beta_2</span>。由最优性，<span class="math inline">\mathrm{SSE}(\beta_1) + \lambda_1\lVert\beta_1\rVert^2 \le \mathrm{SSE}(\beta_2) + \lambda_1\lVert\beta_2\rVert^2</span>，以及 <span class="math inline">\mathrm{SSE}(\beta_2) + \lambda_2\lVert\beta_2\rVert^2 \le \mathrm{SSE}(\beta_1) + \lambda_2\lVert\beta_1\rVert^2</span>。两式相加得 <span class="math inline">(\lambda_2 - \lambda_1)(\lVert\beta_2\rVert^2 - \lVert\beta_1\rVert^2) \le 0</span>，即 <span class="math inline">\lVert\beta_2\rVert \le \lVert\beta_1\rVert</span>。代回第一式：<span class="math inline">\mathrm{SSE}(\beta_1) \le \mathrm{SSE}(\beta_2) + \lambda_1(\lVert\beta_2\rVert^2 - \lVert\beta_1\rVert^2) \le \mathrm{SSE}(\beta_2)</span>。所以 SSE 随 <span class="math inline">\lambda</span> 不减，<span class="math inline">R^2</span> 不增。<span class="math inline">\lambda \to \infty</span> 时 <span class="math inline">\hat\beta \to 0</span>，<span class="math inline">R^2 \to 0</span>。<span class="math inline">\blacksquare</span></p>
+<p>同样的论证对 Lasso、弹性网成立，只要惩罚项在 <span class="math inline">\beta = 0</span> 处为 0、截距不惩罚。</p>
+<p><strong>截距也惩罚：<span class="math inline">R^2</span> 可以是负的。</strong><span class="math inline">\lambda \to \infty</span> 时所有系数（包括截距）<span class="math inline">\to 0</span>，<span class="math inline">\hat y \to 0</span>，<span class="math inline">\mathrm{SSE} \to \sum y_i^2 = \mathrm{SST} + n\bar y^2</span>，所以 <span class="math inline">R^2 \to -n\bar y^2/\mathrm{SST}</span>。只要 <span class="math inline">\bar y \ne 0</span>，足够大的 <span class="math inline">\lambda</span> 就让 <span class="math inline">R^2 &lt; 0</span>。第 3 节的数据里这个极限约是 −27。<span class="math inline">\blacksquare</span></p>
+<p><strong>样本外：没有任何保证。</strong>测试数据没有参与拟合，“<span class="math inline">\hat\beta</span> 是最优的”这个论证不再成立；第 3 节第五步给出了 −1.9 的例子。</p>
+</section>
+<section id="文献和博客里的说法" class="level2">
+<h2 class="anchored" data-anchor-id="文献和博客里的说法">5 文献和博客里的说法</h2>
+<ul>
+<li><strong>软件的定义</strong>：<code>scikit-learn</code> 的 <code>r2_score</code> 文档明确写着，最好的分数是 1.0，而且分数可以是负的，因为模型可以任意地差；一个总是预测 <span class="math inline">y</span> 均值的常数模型得分是 0。</li>
+<li><strong>过原点回归的 <span class="math inline">R^2</span></strong>：Eisenhauer（2003）讨论过过原点回归里 <span class="math inline">R^2</span> 的两种定义——用中心化的 SST 时可能为负，很多软件因此改报未中心化的版本，而后者通常虚高，不能和带截距的模型比较。</li>
+<li><strong>样本外 <span class="math inline">R^2</span></strong>：Campbell 和 Thompson（2008）、Welch 和 Goyal（2008）都用“和历史均值比”的样本外 <span class="math inline">R^2</span> 评估股票收益的预测变量；Welch 和 Goyal 发现，大量文献里的预测变量样本外 <span class="math inline">R^2</span> 是负的，也就是不如历史均值。</li>
+<li><strong>岭回归不惩罚截距</strong>：Hastie、Tibshirani 和 Friedman 的《统计学习基础》第 3.4 节指出，惩罚截距会让结果依赖于 <span class="math inline">y</span> 的原点，这通常是不希望的，所以标准做法是中心化后只惩罚斜率。</li>
+</ul>
+</section>
+<section id="在高频交易和量化研究里的应用" class="level2">
+<h2 class="anchored" data-anchor-id="在高频交易和量化研究里的应用">6 在高频交易和量化研究里的应用</h2>
+<ul>
+<li><strong>收益预测几乎都在 0 附近</strong>：日收益的 <span class="math inline">R^2</span> 本来就只有百分之零点几到一（第 24 题），样本外经常是负的。负的样本外 <span class="math inline">R^2</span> 的含义是“直接用历史平均收益都比这个模型好”，模型应该被拒绝或者被大幅收缩。</li>
+<li><strong>基准的选择</strong>：评估日内收益预测时，常把基准设为 0（假设期望收益为 0），而不是历史均值；这时 <span class="math inline">1 - \mathrm{SSE}/\sum y^2</span> 相当于“和猜 0 比”，结论和用均值时不同，报告时要写清楚。</li>
+<li><strong>岭回归的实现细节</strong>：在因子模型、信号组合里用岭回归时，如果特征没有中心化、又用了 <code>fit_intercept=False</code>，截距（或者一个近似常数的特征）会被惩罚，模型会系统性地低估平均水平。</li>
+<li><strong>固定系数的模型</strong>：对冲比例、因子暴露经常沿用上个季度的估计值。用它们去“解释”这个季度的收益，<span class="math inline">R^2</span> 是负的就说明这些系数已经过时，比不对冲还差（第 93 题）。</li>
+<li><strong>调参</strong>：第 3 节的曲线就是选 <span class="math inline">\lambda</span> 的依据——用验证集上的样本外 <span class="math inline">R^2</span>，而不是样本内的（第 94 题讨论怎么让这个选择更稳健）。</li>
+</ul>
+</section>
+<section id="python-代码逐行注释" class="level2">
+<h2 class="anchored" data-anchor-id="python-代码逐行注释">7 Python 代码（逐行注释）</h2>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb10"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a>nb.show_code(<span class="st">"code/negr2.py"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="code-with-filename">
+<div class="code-with-filename-file">
+<pre><strong>negr2.py</strong></pre>
+</div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb11" data-filename="negr2.py"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="co">"""第 92 题：OLS 和岭回归的 R² 能不能是负的。</span></span>
+<span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb11-3"><a href="#cb11-3" aria-hidden="true" tabindex="-1"></a><span class="co">R² 一律按 1 − SSE/SST 算，SST = Σ(y − ȳ)²（用 y 自己的均值，sklearn 的 r2_score 也是这样）。</span></span>
+<span id="cb11-4"><a href="#cb11-4" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb11-5"><a href="#cb11-5" aria-hidden="true" tabindex="-1"></a><span class="co">  normals(seed, n)              splitmix64 + Box–Muller（向量化，和 C++ 一致）</span></span>
+<span id="cb11-6"><a href="#cb11-6" aria-hidden="true" tabindex="-1"></a><span class="co">  make_offset_data(n, seed)     y 的均值离 0 很远的一元数据：y = 5 + 0.3x + ε</span></span>
+<span id="cb11-7"><a href="#cb11-7" aria-hidden="true" tabindex="-1"></a><span class="co">  r2(y, yhat)                   1 − SSE/SST</span></span>
+<span id="cb11-8"><a href="#cb11-8" aria-hidden="true" tabindex="-1"></a><span class="co">  ols_fit(X, y, intercept)      带 / 不带截距的 OLS</span></span>
+<span id="cb11-9"><a href="#cb11-9" aria-hidden="true" tabindex="-1"></a><span class="co">  ridge_centered(X, y, lam)     截距不惩罚：先中心化，再对斜率做岭回归，截距 = ȳ − x̄ᵀβ</span></span>
+<span id="cb11-10"><a href="#cb11-10" aria-hidden="true" tabindex="-1"></a><span class="co">  ridge_all(X, y, lam)          截距也惩罚：在 [1, X] 上对所有系数做岭回归（不中心化）</span></span>
+<span id="cb11-11"><a href="#cb11-11" aria-hidden="true" tabindex="-1"></a><span class="co">  ridge_path(X, y, lams)        两种岭回归在一串 λ 上的样本内 R²，以及“SSE + λ‖β‖² ≤ SST”是否成立</span></span>
+<span id="cb11-12"><a href="#cb11-12" aria-hidden="true" tabindex="-1"></a><span class="co">  random_ols_min_r2(...)        很多随机数据集上，带截距的 OLS 的样本内 R² 最小是多少</span></span>
+<span id="cb11-13"><a href="#cb11-13" aria-hidden="true" tabindex="-1"></a><span class="co">  oos_experiment(...)           特征很多、样本很少时，样本外 R² 随 λ 的变化（两种“均值”的定义）</span></span>
+<span id="cb11-14"><a href="#cb11-14" aria-hidden="true" tabindex="-1"></a><span class="co">  fixed_coef_r2(...)            系数不是估出来的（按理论固定），R² 可以是负的</span></span>
+<span id="cb11-15"><a href="#cb11-15" aria-hidden="true" tabindex="-1"></a><span class="co">"""</span></span>
+<span id="cb11-16"><a href="#cb11-16" aria-hidden="true" tabindex="-1"></a><span class="im">import</span> numpy <span class="im">as</span> np</span>
+<span id="cb11-17"><a href="#cb11-17" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb11-18"><a href="#cb11-18" aria-hidden="true" tabindex="-1"></a>MASK <span class="op">=</span> np.uint64(<span class="bn">0xFFFFFFFFFFFFFFFF</span>)</span>
+<span id="cb11-19"><a href="#cb11-19" aria-hidden="true" tabindex="-1"></a>GOLDEN <span class="op">=</span> np.uint64(<span class="bn">0x9E3779B97F4A7C15</span>)</span>
+<span id="cb11-20"><a href="#cb11-20" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb11-21"><a href="#cb11-21" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb11-22"><a href="#cb11-22" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> splitmix64(seed, n):</span>
+<span id="cb11-23"><a href="#cb11-23" aria-hidden="true" tabindex="-1"></a>    <span class="cf">with</span> np.errstate(over<span class="op">=</span><span class="st">"ignore"</span>):</span>
+<span id="cb11-24"><a href="#cb11-24" aria-hidden="true" tabindex="-1"></a>        z <span class="op">=</span> np.uint64(seed) <span class="op">+</span> np.arange(<span class="dv">1</span>, n <span class="op">+</span> <span class="dv">1</span>, dtype<span class="op">=</span>np.uint64) <span class="op">*</span> GOLDEN</span>
+<span id="cb11-25"><a href="#cb11-25" aria-hidden="true" tabindex="-1"></a>        z <span class="op">=</span> (z <span class="op">^</span> (z <span class="op">&gt;&gt;</span> np.uint64(<span class="dv">30</span>))) <span class="op">*</span> np.uint64(<span class="bn">0xBF58476D1CE4E5B9</span>)</span>
+<span id="cb11-26"><a href="#cb11-26" aria-hidden="true" tabindex="-1"></a>        z <span class="op">=</span> (z <span class="op">^</span> (z <span class="op">&gt;&gt;</span> np.uint64(<span class="dv">27</span>))) <span class="op">*</span> np.uint64(<span class="bn">0x94D049BB133111EB</span>)</span>
+<span id="cb11-27"><a href="#cb11-27" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> z <span class="op">^</span> (z <span class="op">&gt;&gt;</span> np.uint64(<span class="dv">31</span>))</span>
+<span id="cb11-28"><a href="#cb11-28" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb11-29"><a href="#cb11-29" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb11-30"><a href="#cb11-30" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> normals(seed, n):</span>
+<span id="cb11-31"><a href="#cb11-31" aria-hidden="true" tabindex="-1"></a>    o <span class="op">=</span> splitmix64(seed, <span class="dv">2</span> <span class="op">*</span> n)</span>
+<span id="cb11-32"><a href="#cb11-32" aria-hidden="true" tabindex="-1"></a>    u1 <span class="op">=</span> ((o[<span class="dv">0</span>::<span class="dv">2</span>] <span class="op">&gt;&gt;</span> np.uint64(<span class="dv">11</span>)).astype(np.float64) <span class="op">+</span> <span class="fl">1.0</span>) <span class="op">*</span> <span class="fl">2.0</span> <span class="op">**</span> <span class="op">-</span><span class="dv">53</span></span>
+<span id="cb11-33"><a href="#cb11-33" aria-hidden="true" tabindex="-1"></a>    u2 <span class="op">=</span> (o[<span class="dv">1</span>::<span class="dv">2</span>] <span class="op">&gt;&gt;</span> np.uint64(<span class="dv">11</span>)).astype(np.float64) <span class="op">*</span> <span class="fl">2.0</span> <span class="op">**</span> <span class="op">-</span><span class="dv">53</span></span>
+<span id="cb11-34"><a href="#cb11-34" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> np.sqrt(<span class="op">-</span><span class="fl">2.0</span> <span class="op">*</span> np.log(u1)) <span class="op">*</span> np.cos(<span class="fl">2.0</span> <span class="op">*</span> np.pi <span class="op">*</span> u2)</span>
+<span id="cb11-35"><a href="#cb11-35" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb11-36"><a href="#cb11-36" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb11-37"><a href="#cb11-37" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> make_offset_data(n<span class="op">=</span><span class="dv">40</span>, seed<span class="op">=</span><span class="dv">1</span>, mean<span class="op">=</span><span class="fl">5.0</span>, slope<span class="op">=</span><span class="fl">0.3</span>):</span>
+<span id="cb11-38"><a href="#cb11-38" aria-hidden="true" tabindex="-1"></a>    z <span class="op">=</span> normals(seed, <span class="dv">2</span> <span class="op">*</span> n)</span>
+<span id="cb11-39"><a href="#cb11-39" aria-hidden="true" tabindex="-1"></a>    x <span class="op">=</span> z[:n]</span>
+<span id="cb11-40"><a href="#cb11-40" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> x, mean <span class="op">+</span> slope <span class="op">*</span> x <span class="op">+</span> z[n:]</span>
+<span id="cb11-41"><a href="#cb11-41" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb11-42"><a href="#cb11-42" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb11-43"><a href="#cb11-43" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> r2(y, yhat):</span>
+<span id="cb11-44"><a href="#cb11-44" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="fl">1.0</span> <span class="op">-</span> np.<span class="bu">sum</span>((y <span class="op">-</span> yhat) <span class="op">**</span> <span class="dv">2</span>) <span class="op">/</span> np.<span class="bu">sum</span>((y <span class="op">-</span> np.mean(y)) <span class="op">**</span> <span class="dv">2</span>)</span>
+<span id="cb11-45"><a href="#cb11-45" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb11-46"><a href="#cb11-46" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb11-47"><a href="#cb11-47" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> ols_fit(X, y, intercept<span class="op">=</span><span class="va">True</span>):</span>
+<span id="cb11-48"><a href="#cb11-48" aria-hidden="true" tabindex="-1"></a>    X <span class="op">=</span> np.atleast_2d(X.T).T</span>
+<span id="cb11-49"><a href="#cb11-49" aria-hidden="true" tabindex="-1"></a>    A <span class="op">=</span> np.c_[np.ones(<span class="bu">len</span>(y)), X] <span class="cf">if</span> intercept <span class="cf">else</span> X</span>
+<span id="cb11-50"><a href="#cb11-50" aria-hidden="true" tabindex="-1"></a>    b <span class="op">=</span> np.linalg.lstsq(A, y, rcond<span class="op">=</span><span class="va">None</span>)[<span class="dv">0</span>]</span>
+<span id="cb11-51"><a href="#cb11-51" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> b, A <span class="op">@</span> b</span>
+<span id="cb11-52"><a href="#cb11-52" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb11-53"><a href="#cb11-53" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb11-54"><a href="#cb11-54" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> ridge_centered(X, y, lam):</span>
+<span id="cb11-55"><a href="#cb11-55" aria-hidden="true" tabindex="-1"></a>    X <span class="op">=</span> np.atleast_2d(X.T).T</span>
+<span id="cb11-56"><a href="#cb11-56" aria-hidden="true" tabindex="-1"></a>    xm, ym <span class="op">=</span> X.mean(<span class="dv">0</span>), y.mean()</span>
+<span id="cb11-57"><a href="#cb11-57" aria-hidden="true" tabindex="-1"></a>    Xc, yc <span class="op">=</span> X <span class="op">-</span> xm, y <span class="op">-</span> ym</span>
+<span id="cb11-58"><a href="#cb11-58" aria-hidden="true" tabindex="-1"></a>    beta <span class="op">=</span> np.linalg.solve(Xc.T <span class="op">@</span> Xc <span class="op">+</span> lam <span class="op">*</span> np.eye(X.shape[<span class="dv">1</span>]), Xc.T <span class="op">@</span> yc)</span>
+<span id="cb11-59"><a href="#cb11-59" aria-hidden="true" tabindex="-1"></a>    a <span class="op">=</span> ym <span class="op">-</span> xm <span class="op">@</span> beta</span>
+<span id="cb11-60"><a href="#cb11-60" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> a, beta, a <span class="op">+</span> X <span class="op">@</span> beta</span>
+<span id="cb11-61"><a href="#cb11-61" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb11-62"><a href="#cb11-62" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb11-63"><a href="#cb11-63" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> ridge_all(X, y, lam):</span>
+<span id="cb11-64"><a href="#cb11-64" aria-hidden="true" tabindex="-1"></a>    X <span class="op">=</span> np.atleast_2d(X.T).T</span>
+<span id="cb11-65"><a href="#cb11-65" aria-hidden="true" tabindex="-1"></a>    A <span class="op">=</span> np.c_[np.ones(<span class="bu">len</span>(y)), X]</span>
+<span id="cb11-66"><a href="#cb11-66" aria-hidden="true" tabindex="-1"></a>    b <span class="op">=</span> np.linalg.solve(A.T <span class="op">@</span> A <span class="op">+</span> lam <span class="op">*</span> np.eye(A.shape[<span class="dv">1</span>]), A.T <span class="op">@</span> y)</span>
+<span id="cb11-67"><a href="#cb11-67" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> b, A <span class="op">@</span> b</span>
+<span id="cb11-68"><a href="#cb11-68" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb11-69"><a href="#cb11-69" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb11-70"><a href="#cb11-70" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> ridge_path(X, y, lams):</span>
+<span id="cb11-71"><a href="#cb11-71" aria-hidden="true" tabindex="-1"></a>    X <span class="op">=</span> np.atleast_2d(X.T).T</span>
+<span id="cb11-72"><a href="#cb11-72" aria-hidden="true" tabindex="-1"></a>    sst <span class="op">=</span> np.<span class="bu">sum</span>((y <span class="op">-</span> y.mean()) <span class="op">**</span> <span class="dv">2</span>)</span>
+<span id="cb11-73"><a href="#cb11-73" aria-hidden="true" tabindex="-1"></a>    rows <span class="op">=</span> []</span>
+<span id="cb11-74"><a href="#cb11-74" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> lam <span class="kw">in</span> lams:</span>
+<span id="cb11-75"><a href="#cb11-75" aria-hidden="true" tabindex="-1"></a>        a, beta, yh <span class="op">=</span> ridge_centered(X, y, lam)</span>
+<span id="cb11-76"><a href="#cb11-76" aria-hidden="true" tabindex="-1"></a>        sse <span class="op">=</span> np.<span class="bu">sum</span>((y <span class="op">-</span> yh) <span class="op">**</span> <span class="dv">2</span>)</span>
+<span id="cb11-77"><a href="#cb11-77" aria-hidden="true" tabindex="-1"></a>        b2, yh2 <span class="op">=</span> ridge_all(X, y, lam)</span>
+<span id="cb11-78"><a href="#cb11-78" aria-hidden="true" tabindex="-1"></a>        rows.append(<span class="bu">dict</span>(lam<span class="op">=</span>lam, r2_c<span class="op">=</span><span class="dv">1</span> <span class="op">-</span> sse <span class="op">/</span> sst, ok<span class="op">=</span>sse <span class="op">+</span> lam <span class="op">*</span> beta <span class="op">@</span> beta <span class="op">&lt;=</span> sst <span class="op">+</span> <span class="fl">1e-9</span>,</span>
+<span id="cb11-79"><a href="#cb11-79" aria-hidden="true" tabindex="-1"></a>                         a_c<span class="op">=</span>a, beta_c<span class="op">=</span>beta, r2_all<span class="op">=</span>r2(y, yh2), a_all<span class="op">=</span>b2[<span class="dv">0</span>], beta_all<span class="op">=</span>b2[<span class="dv">1</span>:]))</span>
+<span id="cb11-80"><a href="#cb11-80" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> rows</span>
+<span id="cb11-81"><a href="#cb11-81" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb11-82"><a href="#cb11-82" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb11-83"><a href="#cb11-83" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> random_ols_min_r2(reps<span class="op">=</span><span class="dv">20000</span>, n<span class="op">=</span><span class="dv">10</span>, p<span class="op">=</span><span class="dv">3</span>, seed<span class="op">=</span><span class="dv">5</span>):</span>
+<span id="cb11-84"><a href="#cb11-84" aria-hidden="true" tabindex="-1"></a>    rng <span class="op">=</span> np.random.default_rng(seed)</span>
+<span id="cb11-85"><a href="#cb11-85" aria-hidden="true" tabindex="-1"></a>    worst <span class="op">=</span> <span class="fl">1.0</span></span>
+<span id="cb11-86"><a href="#cb11-86" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> _ <span class="kw">in</span> <span class="bu">range</span>(reps):</span>
+<span id="cb11-87"><a href="#cb11-87" aria-hidden="true" tabindex="-1"></a>        X <span class="op">=</span> rng.standard_normal((n, p)) <span class="op">*</span> rng.exponential(<span class="dv">1</span>, p)</span>
+<span id="cb11-88"><a href="#cb11-88" aria-hidden="true" tabindex="-1"></a>        y <span class="op">=</span> rng.standard_normal(n) <span class="op">*</span> <span class="dv">3</span> <span class="op">+</span> rng.normal(<span class="dv">0</span>, <span class="dv">10</span>)</span>
+<span id="cb11-89"><a href="#cb11-89" aria-hidden="true" tabindex="-1"></a>        worst <span class="op">=</span> <span class="bu">min</span>(worst, r2(y, ols_fit(X, y)[<span class="dv">1</span>]))</span>
+<span id="cb11-90"><a href="#cb11-90" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> worst</span>
+<span id="cb11-91"><a href="#cb11-91" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb11-92"><a href="#cb11-92" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb11-93"><a href="#cb11-93" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> oos_experiment(n_train<span class="op">=</span><span class="dv">60</span>, n_test<span class="op">=</span><span class="dv">2000</span>, p<span class="op">=</span><span class="dv">40</span>, k_true<span class="op">=</span><span class="dv">5</span>, signal<span class="op">=</span><span class="fl">0.3</span>, seed<span class="op">=</span><span class="dv">9</span>, lams<span class="op">=</span><span class="va">None</span>):</span>
+<span id="cb11-94"><a href="#cb11-94" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""y = Σ_{j&lt;k_true} signal·x_j + ε；训练集小、特征多。样本外 R² 两种定义：</span></span>
+<span id="cb11-95"><a href="#cb11-95" aria-hidden="true" tabindex="-1"></a><span class="co">    分母用测试集自己的均值（sklearn 的 r2_score）或训练集的均值（金融里常用的样本外 R²）。"""</span></span>
+<span id="cb11-96"><a href="#cb11-96" aria-hidden="true" tabindex="-1"></a>    rng <span class="op">=</span> np.random.default_rng(seed)</span>
+<span id="cb11-97"><a href="#cb11-97" aria-hidden="true" tabindex="-1"></a>    beta <span class="op">=</span> np.r_[np.full(k_true, signal), np.zeros(p <span class="op">-</span> k_true)]</span>
+<span id="cb11-98"><a href="#cb11-98" aria-hidden="true" tabindex="-1"></a>    Xtr, Xte <span class="op">=</span> rng.standard_normal((n_train, p)), rng.standard_normal((n_test, p))</span>
+<span id="cb11-99"><a href="#cb11-99" aria-hidden="true" tabindex="-1"></a>    ytr <span class="op">=</span> <span class="fl">0.2</span> <span class="op">+</span> Xtr <span class="op">@</span> beta <span class="op">+</span> rng.standard_normal(n_train)</span>
+<span id="cb11-100"><a href="#cb11-100" aria-hidden="true" tabindex="-1"></a>    yte <span class="op">=</span> <span class="fl">0.2</span> <span class="op">+</span> Xte <span class="op">@</span> beta <span class="op">+</span> rng.standard_normal(n_test)</span>
+<span id="cb11-101"><a href="#cb11-101" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> lams <span class="kw">is</span> <span class="va">None</span>:</span>
+<span id="cb11-102"><a href="#cb11-102" aria-hidden="true" tabindex="-1"></a>        lams <span class="op">=</span> np.logspace(<span class="op">-</span><span class="dv">3</span>, <span class="dv">4</span>, <span class="dv">36</span>)</span>
+<span id="cb11-103"><a href="#cb11-103" aria-hidden="true" tabindex="-1"></a>    rows <span class="op">=</span> []</span>
+<span id="cb11-104"><a href="#cb11-104" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> lam <span class="kw">in</span> lams:</span>
+<span id="cb11-105"><a href="#cb11-105" aria-hidden="true" tabindex="-1"></a>        a, b, _ <span class="op">=</span> ridge_centered(Xtr, ytr, lam)</span>
+<span id="cb11-106"><a href="#cb11-106" aria-hidden="true" tabindex="-1"></a>        pred <span class="op">=</span> a <span class="op">+</span> Xte <span class="op">@</span> b</span>
+<span id="cb11-107"><a href="#cb11-107" aria-hidden="true" tabindex="-1"></a>        sse <span class="op">=</span> np.<span class="bu">sum</span>((yte <span class="op">-</span> pred) <span class="op">**</span> <span class="dv">2</span>)</span>
+<span id="cb11-108"><a href="#cb11-108" aria-hidden="true" tabindex="-1"></a>        rows.append((lam, r2(ytr, a <span class="op">+</span> Xtr <span class="op">@</span> b), <span class="dv">1</span> <span class="op">-</span> sse <span class="op">/</span> np.<span class="bu">sum</span>((yte <span class="op">-</span> yte.mean()) <span class="op">**</span> <span class="dv">2</span>),</span>
+<span id="cb11-109"><a href="#cb11-109" aria-hidden="true" tabindex="-1"></a>                     <span class="dv">1</span> <span class="op">-</span> sse <span class="op">/</span> np.<span class="bu">sum</span>((yte <span class="op">-</span> ytr.mean()) <span class="op">**</span> <span class="dv">2</span>)))</span>
+<span id="cb11-110"><a href="#cb11-110" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> rows</span>
+<span id="cb11-111"><a href="#cb11-111" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb11-112"><a href="#cb11-112" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb11-113"><a href="#cb11-113" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> fixed_coef_r2(n<span class="op">=</span><span class="dv">250</span>, seed<span class="op">=</span><span class="dv">4</span>):</span>
+<span id="cb11-114"><a href="#cb11-114" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""两只股票，A 对 B 的真实斜率是 0.5；有人沿用别的时期的 1.2，用 1.2·B 去“解释” A。"""</span></span>
+<span id="cb11-115"><a href="#cb11-115" aria-hidden="true" tabindex="-1"></a>    z <span class="op">=</span> normals(seed, <span class="dv">2</span> <span class="op">*</span> n)</span>
+<span id="cb11-116"><a href="#cb11-116" aria-hidden="true" tabindex="-1"></a>    b <span class="op">=</span> z[:n]</span>
+<span id="cb11-117"><a href="#cb11-117" aria-hidden="true" tabindex="-1"></a>    a <span class="op">=</span> <span class="fl">0.5</span> <span class="op">*</span> b <span class="op">+</span> <span class="fl">0.6</span> <span class="op">*</span> z[n:]</span>
+<span id="cb11-118"><a href="#cb11-118" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> r2(a, <span class="fl">1.2</span> <span class="op">*</span> b), r2(a, ols_fit(b, a)[<span class="dv">1</span>])</span>
+<span id="cb11-119"><a href="#cb11-119" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb11-120"><a href="#cb11-120" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb11-121"><a href="#cb11-121" aria-hidden="true" tabindex="-1"></a><span class="cf">if</span> <span class="va">__name__</span> <span class="op">==</span> <span class="st">"__main__"</span>:</span>
+<span id="cb11-122"><a href="#cb11-122" aria-hidden="true" tabindex="-1"></a>    x, y <span class="op">=</span> make_offset_data()</span>
+<span id="cb11-123"><a href="#cb11-123" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(<span class="st">"OLS 有截距"</span>, r2(y, ols_fit(x, y)[<span class="dv">1</span>]), <span class="st">"无截距"</span>, r2(y, ols_fit(x, y, <span class="va">False</span>)[<span class="dv">1</span>]))</span>
+<span id="cb11-124"><a href="#cb11-124" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> r <span class="kw">in</span> ridge_path(x, y, [<span class="dv">0</span>, <span class="dv">1</span>, <span class="dv">10</span>, <span class="dv">100</span>, <span class="dv">1000</span>]):</span>
+<span id="cb11-125"><a href="#cb11-125" aria-hidden="true" tabindex="-1"></a>        <span class="bu">print</span>(r[<span class="st">"lam"</span>], <span class="bu">round</span>(r[<span class="st">"r2_c"</span>], <span class="dv">4</span>), r[<span class="st">"ok"</span>], <span class="bu">round</span>(r[<span class="st">"r2_all"</span>], <span class="dv">4</span>), <span class="bu">round</span>(r[<span class="st">"a_all"</span>], <span class="dv">3</span>))</span>
+<span id="cb11-126"><a href="#cb11-126" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(random_ols_min_r2(<span class="dv">2000</span>))</span>
+<span id="cb11-127"><a href="#cb11-127" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> r <span class="kw">in</span> oos_experiment()[::<span class="dv">5</span>]:</span>
+<span id="cb11-128"><a href="#cb11-128" aria-hidden="true" tabindex="-1"></a>        <span class="bu">print</span>([<span class="bu">round</span>(v, <span class="dv">4</span>) <span class="cf">for</span> v <span class="kw">in</span> r])</span>
+<span id="cb11-129"><a href="#cb11-129" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(fixed_coef_r2())</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</div>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>代码</th>
+<th>意思</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>z = np.uint64(seed) + np.arange(1, n + 1, dtype=np.uint64) * GOLDEN</code></td>
+<td>splitmix64 的第 i 个状态 = 种子 + i·常数，向量化一次算 n 个</td>
+</tr>
+<tr class="even">
+<td><code>with np.errstate(over="ignore"):</code></td>
+<td>64 位无符号乘法溢出是故意的（就是模 2⁶⁴），关掉 numpy 的警告</td>
+</tr>
+<tr class="odd">
+<td><code>u1 = ((o[0::2] &gt;&gt; np.uint64(11)).astype(np.float64) + 1.0) * 2.0 ** -53</code></td>
+<td>偶数位的随机数做 (0, 1] 的均匀数</td>
+</tr>
+<tr class="even">
+<td><code>return x, mean + slope * x + z[n:]</code></td>
+<td>均值为 5 的数据：前 n 个正态数当 x，后 n 个当噪声</td>
+</tr>
+<tr class="odd">
+<td><code>1.0 - np.sum((y - yhat) ** 2) / np.sum((y - np.mean(y)) ** 2)</code></td>
+<td>R² 的定义，分母用 y 自己的均值</td>
+</tr>
+<tr class="even">
+<td><code>A = np.c_[np.ones(len(y)), X] if intercept else X</code></td>
+<td>带截距时在最前面加一列 1</td>
+</tr>
+<tr class="odd">
+<td><code>xm, ym = X.mean(0), y.mean()</code> <code>Xc, yc = X - xm, y - ym</code></td>
+<td>不惩罚截距的岭回归：先中心化</td>
+</tr>
+<tr class="even">
+<td><code>beta = np.linalg.solve(Xc.T @ Xc + lam * np.eye(X.shape[1]), Xc.T @ yc)</code></td>
+<td>岭回归的闭式解（只对斜率）</td>
+</tr>
+<tr class="odd">
+<td><code>a = ym - xm @ beta</code></td>
+<td>截距由均值反推，不受惩罚</td>
+</tr>
+<tr class="even">
+<td><code>b = np.linalg.solve(A.T @ A + lam * np.eye(A.shape[1]), A.T @ y)</code></td>
+<td>惩罚截距的版本：全 1 列也加 λ</td>
+</tr>
+<tr class="odd">
+<td><code>ok=sse + lam * beta @ beta &lt;= sst + 1e-9</code></td>
+<td>检验第 4 节的不等式，留一点浮点误差的余地</td>
+</tr>
+<tr class="even">
+<td><code>X = rng.standard_normal((n, p)) * rng.exponential(1, p)</code></td>
+<td>随机反例：每个特征的尺度随机</td>
+</tr>
+<tr class="odd">
+<td><code>y = rng.standard_normal(n) * 3 + rng.normal(0, 10)</code></td>
+<td>y 的均值随机、离 0 可能很远</td>
+</tr>
+<tr class="even">
+<td><code>ytr = 0.2 + Xtr @ beta + rng.standard_normal(n_train)</code></td>
+<td>样本外实验：40 个特征里 5 个有用</td>
+</tr>
+<tr class="odd">
+<td><code>1 - sse / np.sum((yte - yte.mean()) ** 2)</code></td>
+<td>样本外 R²，分母用测试集均值</td>
+</tr>
+<tr class="even">
+<td><code>1 - sse / np.sum((yte - ytr.mean()) ** 2)</code></td>
+<td>分母用训练集均值（真正能实施的基准）</td>
+</tr>
+<tr class="odd">
+<td><code>return r2(a, 1.2 * b), r2(a, ols_fit(b, a)[1])</code></td>
+<td>固定系数 1.2 和现估的系数分别算 R²</td>
+</tr>
+</tbody>
+</table>
+</section>
+<section id="c-代码逐行注释" class="level2">
+<h2 class="anchored" data-anchor-id="c-代码逐行注释">8 C++ 代码（逐行注释）</h2>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb12"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a>nb.show_code(<span class="st">"code/negr2.cpp"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="code-with-filename">
+<div class="code-with-filename-file">
+<pre><strong>negr2.cpp</strong></pre>
+</div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb13" data-filename="negr2.cpp"><pre class="sourceCode cpp code-with-copy"><code class="sourceCode cpp"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="co">// 第 92 题：同一组数据上，带 / 不带截距的 OLS 和两种岭回归的样本内 R²（C++17，只用标准库）。</span></span>
+<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a><span class="co">// 用法（stdin）："n seed mean slope λ1 λ2 … λm"，λ 的个数由行尾决定（这里固定读 5 个）。</span></span>
+<span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a><span class="co">// 数据：x = 前 n 个正态数，y = mean + slope·x + 后 n 个正态数（和 Python 的 make_offset_data 一致）。</span></span>
+<span id="cb13-4"><a href="#cb13-4" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;cmath&gt;</span></span>
+<span id="cb13-5"><a href="#cb13-5" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;cstdint&gt;</span></span>
+<span id="cb13-6"><a href="#cb13-6" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;cstdio&gt;</span></span>
+<span id="cb13-7"><a href="#cb13-7" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;iostream&gt;</span></span>
+<span id="cb13-8"><a href="#cb13-8" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;vector&gt;</span></span>
+<span id="cb13-9"><a href="#cb13-9" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb13-10"><a href="#cb13-10" aria-hidden="true" tabindex="-1"></a><span class="at">static</span> <span class="dt">uint64_t</span> mix<span class="op">(</span><span class="dt">uint64_t</span> z<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb13-11"><a href="#cb13-11" aria-hidden="true" tabindex="-1"></a>    z <span class="op">=</span> <span class="op">(</span>z <span class="op">^</span> <span class="op">(</span>z <span class="op">&gt;&gt;</span> <span class="dv">30</span><span class="op">))</span> <span class="op">*</span> <span class="bn">0xBF58476D1CE4E5B9</span><span class="bu">ULL</span><span class="op">;</span></span>
+<span id="cb13-12"><a href="#cb13-12" aria-hidden="true" tabindex="-1"></a>    z <span class="op">=</span> <span class="op">(</span>z <span class="op">^</span> <span class="op">(</span>z <span class="op">&gt;&gt;</span> <span class="dv">27</span><span class="op">))</span> <span class="op">*</span> <span class="bn">0x94D049BB133111EB</span><span class="bu">ULL</span><span class="op">;</span></span>
+<span id="cb13-13"><a href="#cb13-13" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> z <span class="op">^</span> <span class="op">(</span>z <span class="op">&gt;&gt;</span> <span class="dv">31</span><span class="op">);</span></span>
+<span id="cb13-14"><a href="#cb13-14" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb13-15"><a href="#cb13-15" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb13-16"><a href="#cb13-16" aria-hidden="true" tabindex="-1"></a><span class="co">// 和 numpy 向量化版本一致：第 i 个（从 1 数）64 位数是 mix(seed + i·黄金常数)</span></span>
+<span id="cb13-17"><a href="#cb13-17" aria-hidden="true" tabindex="-1"></a><span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;</span> normals<span class="op">(</span><span class="dt">uint64_t</span> seed<span class="op">,</span> <span class="dt">size_t</span> n<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb13-18"><a href="#cb13-18" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;</span> out<span class="op">(</span>n<span class="op">);</span></span>
+<span id="cb13-19"><a href="#cb13-19" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> k <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> k <span class="op">&lt;</span> n<span class="op">;</span> <span class="op">++</span>k<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb13-20"><a href="#cb13-20" aria-hidden="true" tabindex="-1"></a>        <span class="at">const</span> <span class="dt">uint64_t</span> a <span class="op">=</span> mix<span class="op">(</span>seed <span class="op">+</span> <span class="op">(</span><span class="dv">2</span> <span class="op">*</span> k <span class="op">+</span> <span class="dv">1</span><span class="op">)</span> <span class="op">*</span> <span class="bn">0x9E3779B97F4A7C15</span><span class="bu">ULL</span><span class="op">);</span></span>
+<span id="cb13-21"><a href="#cb13-21" aria-hidden="true" tabindex="-1"></a>        <span class="at">const</span> <span class="dt">uint64_t</span> b <span class="op">=</span> mix<span class="op">(</span>seed <span class="op">+</span> <span class="op">(</span><span class="dv">2</span> <span class="op">*</span> k <span class="op">+</span> <span class="dv">2</span><span class="op">)</span> <span class="op">*</span> <span class="bn">0x9E3779B97F4A7C15</span><span class="bu">ULL</span><span class="op">);</span></span>
+<span id="cb13-22"><a href="#cb13-22" aria-hidden="true" tabindex="-1"></a>        <span class="at">const</span> <span class="dt">double</span> u1 <span class="op">=</span> <span class="op">(</span><span class="kw">static_cast</span><span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;(</span>a <span class="op">&gt;&gt;</span> <span class="dv">11</span><span class="op">)</span> <span class="op">+</span> <span class="fl">1.0</span><span class="op">)</span> <span class="op">*</span> <span class="bu">std::</span>ldexp<span class="op">(</span><span class="fl">1.0</span><span class="op">,</span> <span class="op">-</span><span class="dv">53</span><span class="op">);</span></span>
+<span id="cb13-23"><a href="#cb13-23" aria-hidden="true" tabindex="-1"></a>        <span class="at">const</span> <span class="dt">double</span> u2 <span class="op">=</span> <span class="kw">static_cast</span><span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;(</span>b <span class="op">&gt;&gt;</span> <span class="dv">11</span><span class="op">)</span> <span class="op">*</span> <span class="bu">std::</span>ldexp<span class="op">(</span><span class="fl">1.0</span><span class="op">,</span> <span class="op">-</span><span class="dv">53</span><span class="op">);</span></span>
+<span id="cb13-24"><a href="#cb13-24" aria-hidden="true" tabindex="-1"></a>        out<span class="op">[</span>k<span class="op">]</span> <span class="op">=</span> <span class="bu">std::</span>sqrt<span class="op">(-</span><span class="fl">2.0</span> <span class="op">*</span> <span class="bu">std::</span>log<span class="op">(</span>u1<span class="op">))</span> <span class="op">*</span> <span class="bu">std::</span>cos<span class="op">(</span><span class="fl">2.0</span> <span class="op">*</span> M_PI <span class="op">*</span> u2<span class="op">);</span></span>
+<span id="cb13-25"><a href="#cb13-25" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb13-26"><a href="#cb13-26" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> out<span class="op">;</span></span>
+<span id="cb13-27"><a href="#cb13-27" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb13-28"><a href="#cb13-28" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb13-29"><a href="#cb13-29" aria-hidden="true" tabindex="-1"></a><span class="kw">struct</span> Fit <span class="op">{</span> <span class="dt">double</span> a<span class="op">,</span> b<span class="op">;</span> <span class="op">};</span></span>
+<span id="cb13-30"><a href="#cb13-30" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb13-31"><a href="#cb13-31" aria-hidden="true" tabindex="-1"></a><span class="co">// 一元的情形可以直接写出 2×2 方程组的解</span></span>
+<span id="cb13-32"><a href="#cb13-32" aria-hidden="true" tabindex="-1"></a>Fit ridge_centered<span class="op">(</span><span class="at">const</span> <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;&amp;</span> x<span class="op">,</span> <span class="at">const</span> <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;&amp;</span> y<span class="op">,</span> <span class="dt">double</span> lam<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb13-33"><a href="#cb13-33" aria-hidden="true" tabindex="-1"></a>    <span class="dt">double</span> mx <span class="op">=</span> <span class="dv">0</span><span class="op">,</span> my <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb13-34"><a href="#cb13-34" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> x<span class="op">.</span>size<span class="op">();</span> <span class="op">++</span>i<span class="op">)</span> <span class="op">{</span> mx <span class="op">+=</span> x<span class="op">[</span>i<span class="op">];</span> my <span class="op">+=</span> y<span class="op">[</span>i<span class="op">];</span> <span class="op">}</span></span>
+<span id="cb13-35"><a href="#cb13-35" aria-hidden="true" tabindex="-1"></a>    mx <span class="op">/=</span> x<span class="op">.</span>size<span class="op">();</span> my <span class="op">/=</span> y<span class="op">.</span>size<span class="op">();</span></span>
+<span id="cb13-36"><a href="#cb13-36" aria-hidden="true" tabindex="-1"></a>    <span class="dt">double</span> sxx <span class="op">=</span> <span class="dv">0</span><span class="op">,</span> sxy <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb13-37"><a href="#cb13-37" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> x<span class="op">.</span>size<span class="op">();</span> <span class="op">++</span>i<span class="op">)</span> <span class="op">{</span> sxx <span class="op">+=</span> <span class="op">(</span>x<span class="op">[</span>i<span class="op">]</span> <span class="op">-</span> mx<span class="op">)</span> <span class="op">*</span> <span class="op">(</span>x<span class="op">[</span>i<span class="op">]</span> <span class="op">-</span> mx<span class="op">);</span> sxy <span class="op">+=</span> <span class="op">(</span>x<span class="op">[</span>i<span class="op">]</span> <span class="op">-</span> mx<span class="op">)</span> <span class="op">*</span> <span class="op">(</span>y<span class="op">[</span>i<span class="op">]</span> <span class="op">-</span> my<span class="op">);</span> <span class="op">}</span></span>
+<span id="cb13-38"><a href="#cb13-38" aria-hidden="true" tabindex="-1"></a>    <span class="at">const</span> <span class="dt">double</span> b <span class="op">=</span> sxy <span class="op">/</span> <span class="op">(</span>sxx <span class="op">+</span> lam<span class="op">);</span>              <span class="co">// 只惩罚斜率</span></span>
+<span id="cb13-39"><a href="#cb13-39" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="op">{</span>my <span class="op">-</span> mx <span class="op">*</span> b<span class="op">,</span> b<span class="op">};</span></span>
+<span id="cb13-40"><a href="#cb13-40" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb13-41"><a href="#cb13-41" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb13-42"><a href="#cb13-42" aria-hidden="true" tabindex="-1"></a>Fit ridge_all<span class="op">(</span><span class="at">const</span> <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;&amp;</span> x<span class="op">,</span> <span class="at">const</span> <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;&amp;</span> y<span class="op">,</span> <span class="dt">double</span> lam<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb13-43"><a href="#cb13-43" aria-hidden="true" tabindex="-1"></a>    <span class="at">const</span> <span class="dt">double</span> n <span class="op">=</span> <span class="kw">static_cast</span><span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;(</span>x<span class="op">.</span>size<span class="op">());</span></span>
+<span id="cb13-44"><a href="#cb13-44" aria-hidden="true" tabindex="-1"></a>    <span class="dt">double</span> sx <span class="op">=</span> <span class="dv">0</span><span class="op">,</span> sxx <span class="op">=</span> <span class="dv">0</span><span class="op">,</span> sy <span class="op">=</span> <span class="dv">0</span><span class="op">,</span> sxy <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb13-45"><a href="#cb13-45" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> x<span class="op">.</span>size<span class="op">();</span> <span class="op">++</span>i<span class="op">)</span> <span class="op">{</span> sx <span class="op">+=</span> x<span class="op">[</span>i<span class="op">];</span> sxx <span class="op">+=</span> x<span class="op">[</span>i<span class="op">]</span> <span class="op">*</span> x<span class="op">[</span>i<span class="op">];</span> sy <span class="op">+=</span> y<span class="op">[</span>i<span class="op">];</span> sxy <span class="op">+=</span> x<span class="op">[</span>i<span class="op">]</span> <span class="op">*</span> y<span class="op">[</span>i<span class="op">];</span> <span class="op">}</span></span>
+<span id="cb13-46"><a href="#cb13-46" aria-hidden="true" tabindex="-1"></a>    <span class="co">// [[n + λ, sx], [sx, sxx + λ]] · [a, b] = [sy, sxy]，截距和斜率都加 λ</span></span>
+<span id="cb13-47"><a href="#cb13-47" aria-hidden="true" tabindex="-1"></a>    <span class="at">const</span> <span class="dt">double</span> a11 <span class="op">=</span> n <span class="op">+</span> lam<span class="op">,</span> a12 <span class="op">=</span> sx<span class="op">,</span> a22 <span class="op">=</span> sxx <span class="op">+</span> lam<span class="op">,</span> det <span class="op">=</span> a11 <span class="op">*</span> a22 <span class="op">-</span> a12 <span class="op">*</span> a12<span class="op">;</span></span>
+<span id="cb13-48"><a href="#cb13-48" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="op">{(</span>a22 <span class="op">*</span> sy <span class="op">-</span> a12 <span class="op">*</span> sxy<span class="op">)</span> <span class="op">/</span> det<span class="op">,</span> <span class="op">(</span>a11 <span class="op">*</span> sxy <span class="op">-</span> a12 <span class="op">*</span> sy<span class="op">)</span> <span class="op">/</span> det<span class="op">};</span></span>
+<span id="cb13-49"><a href="#cb13-49" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb13-50"><a href="#cb13-50" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb13-51"><a href="#cb13-51" aria-hidden="true" tabindex="-1"></a><span class="dt">double</span> r2<span class="op">(</span><span class="at">const</span> <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;&amp;</span> x<span class="op">,</span> <span class="at">const</span> <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;&amp;</span> y<span class="op">,</span> Fit f<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb13-52"><a href="#cb13-52" aria-hidden="true" tabindex="-1"></a>    <span class="dt">double</span> my <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb13-53"><a href="#cb13-53" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">double</span> v <span class="op">:</span> y<span class="op">)</span> my <span class="op">+=</span> v<span class="op">;</span></span>
+<span id="cb13-54"><a href="#cb13-54" aria-hidden="true" tabindex="-1"></a>    my <span class="op">/=</span> y<span class="op">.</span>size<span class="op">();</span></span>
+<span id="cb13-55"><a href="#cb13-55" aria-hidden="true" tabindex="-1"></a>    <span class="dt">double</span> sse <span class="op">=</span> <span class="dv">0</span><span class="op">,</span> sst <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb13-56"><a href="#cb13-56" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> x<span class="op">.</span>size<span class="op">();</span> <span class="op">++</span>i<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb13-57"><a href="#cb13-57" aria-hidden="true" tabindex="-1"></a>        <span class="at">const</span> <span class="dt">double</span> r <span class="op">=</span> y<span class="op">[</span>i<span class="op">]</span> <span class="op">-</span> f<span class="op">.</span>a <span class="op">-</span> f<span class="op">.</span>b <span class="op">*</span> x<span class="op">[</span>i<span class="op">];</span></span>
+<span id="cb13-58"><a href="#cb13-58" aria-hidden="true" tabindex="-1"></a>        sse <span class="op">+=</span> r <span class="op">*</span> r<span class="op">;</span></span>
+<span id="cb13-59"><a href="#cb13-59" aria-hidden="true" tabindex="-1"></a>        sst <span class="op">+=</span> <span class="op">(</span>y<span class="op">[</span>i<span class="op">]</span> <span class="op">-</span> my<span class="op">)</span> <span class="op">*</span> <span class="op">(</span>y<span class="op">[</span>i<span class="op">]</span> <span class="op">-</span> my<span class="op">);</span></span>
+<span id="cb13-60"><a href="#cb13-60" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb13-61"><a href="#cb13-61" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="fl">1.0</span> <span class="op">-</span> sse <span class="op">/</span> sst<span class="op">;</span></span>
+<span id="cb13-62"><a href="#cb13-62" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb13-63"><a href="#cb13-63" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb13-64"><a href="#cb13-64" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> main<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb13-65"><a href="#cb13-65" aria-hidden="true" tabindex="-1"></a>    <span class="dt">size_t</span> n<span class="op">;</span></span>
+<span id="cb13-66"><a href="#cb13-66" aria-hidden="true" tabindex="-1"></a>    <span class="dt">uint64_t</span> seed<span class="op">;</span></span>
+<span id="cb13-67"><a href="#cb13-67" aria-hidden="true" tabindex="-1"></a>    <span class="dt">double</span> mean<span class="op">,</span> slope<span class="op">;</span></span>
+<span id="cb13-68"><a href="#cb13-68" aria-hidden="true" tabindex="-1"></a>    <span class="cf">while</span> <span class="op">(</span><span class="bu">std::</span>cin <span class="op">&gt;&gt;</span> n <span class="op">&gt;&gt;</span> seed <span class="op">&gt;&gt;</span> mean <span class="op">&gt;&gt;</span> slope<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb13-69"><a href="#cb13-69" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;</span> lams<span class="op">(</span><span class="dv">5</span><span class="op">);</span></span>
+<span id="cb13-70"><a href="#cb13-70" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="kw">auto</span><span class="op">&amp;</span> l <span class="op">:</span> lams<span class="op">)</span> <span class="bu">std::</span>cin <span class="op">&gt;&gt;</span> l<span class="op">;</span></span>
+<span id="cb13-71"><a href="#cb13-71" aria-hidden="true" tabindex="-1"></a>        <span class="at">const</span> <span class="kw">auto</span> z <span class="op">=</span> normals<span class="op">(</span>seed<span class="op">,</span> <span class="dv">2</span> <span class="op">*</span> n<span class="op">);</span></span>
+<span id="cb13-72"><a href="#cb13-72" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;</span> x<span class="op">(</span>z<span class="op">.</span>begin<span class="op">(),</span> z<span class="op">.</span>begin<span class="op">()</span> <span class="op">+</span> n<span class="op">),</span> y<span class="op">(</span>n<span class="op">);</span></span>
+<span id="cb13-73"><a href="#cb13-73" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> n<span class="op">;</span> <span class="op">++</span>i<span class="op">)</span> y<span class="op">[</span>i<span class="op">]</span> <span class="op">=</span> mean <span class="op">+</span> slope <span class="op">*</span> x<span class="op">[</span>i<span class="op">]</span> <span class="op">+</span> z<span class="op">[</span>n <span class="op">+</span> i<span class="op">];</span></span>
+<span id="cb13-74"><a href="#cb13-74" aria-hidden="true" tabindex="-1"></a>        <span class="dt">double</span> sxx <span class="op">=</span> <span class="dv">0</span><span class="op">,</span> sxy <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb13-75"><a href="#cb13-75" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> n<span class="op">;</span> <span class="op">++</span>i<span class="op">)</span> <span class="op">{</span> sxx <span class="op">+=</span> x<span class="op">[</span>i<span class="op">]</span> <span class="op">*</span> x<span class="op">[</span>i<span class="op">];</span> sxy <span class="op">+=</span> x<span class="op">[</span>i<span class="op">]</span> <span class="op">*</span> y<span class="op">[</span>i<span class="op">];</span> <span class="op">}</span></span>
+<span id="cb13-76"><a href="#cb13-76" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>printf<span class="op">(</span><span class="st">"OLS_intercept </span><span class="sc">%.10f</span><span class="st"> OLS_origin </span><span class="sc">%.10f\n</span><span class="st">"</span><span class="op">,</span> r2<span class="op">(</span>x<span class="op">,</span> y<span class="op">,</span> ridge_centered<span class="op">(</span>x<span class="op">,</span> y<span class="op">,</span> <span class="fl">0.0</span><span class="op">)),</span></span>
+<span id="cb13-77"><a href="#cb13-77" aria-hidden="true" tabindex="-1"></a>                    r2<span class="op">(</span>x<span class="op">,</span> y<span class="op">,</span> Fit<span class="op">{</span><span class="fl">0.0</span><span class="op">,</span> sxy <span class="op">/</span> sxx<span class="op">}));</span></span>
+<span id="cb13-78"><a href="#cb13-78" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="dt">double</span> lam <span class="op">:</span> lams<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb13-79"><a href="#cb13-79" aria-hidden="true" tabindex="-1"></a>            <span class="at">const</span> Fit c <span class="op">=</span> ridge_centered<span class="op">(</span>x<span class="op">,</span> y<span class="op">,</span> lam<span class="op">),</span> a <span class="op">=</span> ridge_all<span class="op">(</span>x<span class="op">,</span> y<span class="op">,</span> lam<span class="op">);</span></span>
+<span id="cb13-80"><a href="#cb13-80" aria-hidden="true" tabindex="-1"></a>            <span class="bu">std::</span>printf<span class="op">(</span><span class="st">"lam </span><span class="sc">%g</span><span class="st"> centered </span><span class="sc">%.10f</span><span class="st"> all </span><span class="sc">%.10f</span><span class="st"> intercept_all </span><span class="sc">%.6f\n</span><span class="st">"</span><span class="op">,</span> lam<span class="op">,</span> r2<span class="op">(</span>x<span class="op">,</span> y<span class="op">,</span> c<span class="op">),</span> r2<span class="op">(</span>x<span class="op">,</span> y<span class="op">,</span> a<span class="op">),</span> a<span class="op">.</span>a<span class="op">);</span></span>
+<span id="cb13-81"><a href="#cb13-81" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb13-82"><a href="#cb13-82" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb13-83"><a href="#cb13-83" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb13-84"><a href="#cb13-84" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</div>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>代码</th>
+<th>意思</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>mix(seed + (2 * k + 1) * 0x9E3779B97F4A7C15ULL)</code></td>
+<td>和 numpy 向量化版本相同的第 2k+1 个随机整数；无符号溢出在 C++ 里有定义，就是模 2⁶⁴</td>
+</tr>
+<tr class="even">
+<td><code>const double b = sxy / (sxx + lam);</code></td>
+<td>一元、截距不惩罚的岭回归：斜率 = S_xy/(S_xx + λ)</td>
+</tr>
+<tr class="odd">
+<td><code>return {my - mx * b, b};</code></td>
+<td>截距 = ȳ − x̄·b</td>
+</tr>
+<tr class="even">
+<td><code>const double a11 = n + lam, a12 = sx, a22 = sxx + lam</code></td>
+<td>截距也惩罚：2×2 正规方程 (AᵀA + λI)[a, b] = Aᵀy，对角线都加 λ</td>
+</tr>
+<tr class="odd">
+<td><code>(a22 * sy - a12 * sxy) / det</code></td>
+<td>克拉默法则解 2×2 方程组</td>
+</tr>
+<tr class="even">
+<td><code>Fit{0.0, sxy / sxx}</code></td>
+<td>过原点的 OLS：斜率 = Σxy/Σx²，截距固定为 0</td>
+</tr>
+<tr class="odd">
+<td><code>sst += (y[i] - my) * (y[i] - my);</code></td>
+<td>分母始终是中心化的 SST</td>
+</tr>
+</tbody>
+</table>
+<div id="94a92fdc" class="cell" data-execution_count="12">
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb14"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="st">"$ ./negr2  （输入：n seed mean slope 和 5 个 λ）"</span>)</span>
+<span id="cb14-2"><a href="#cb14-2" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(cpprun.run(EXE, <span class="st">"40 1 5.0 0.3 0 1 10 100 1000</span><span class="ch">\n</span><span class="st">"</span>))</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="cell-output cell-output-stdout">
+<pre><code>$ ./negr2  （输入：n seed mean slope 和 5 个 λ）
+OLS_intercept 0.0231564501 OLS_origin -24.3977189241
+lam 0 centered 0.0231564501 all 0.0231564501 intercept_all 5.058981
+lam 1 centered 0.0231408071 all 0.0066579029 intercept_all 4.927575
+lam 10 centered 0.0221290349 all -1.0442151151 intercept_all 4.005201
+lam 100 centered 0.0109039167 all -13.1904050650 intercept_all 1.432482
+lam 1000 centered 0.0016426622 all -24.5716586818 intercept_all 0.195599
+</code></pre>
+</div>
+</div>
+<p>和第 3 节 Python 的结果逐位一致。</p>
+</section>
+<section id="考场上最简洁的写法" class="level2">
+<h2 class="anchored" data-anchor-id="考场上最简洁的写法">9 考场上最简洁的写法</h2>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb16"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb16-1"><a href="#cb16-1" aria-hidden="true" tabindex="-1"></a><span class="im">import</span> numpy <span class="im">as</span> np</span>
+<span id="cb16-2"><a href="#cb16-2" aria-hidden="true" tabindex="-1"></a>r2 <span class="op">=</span> <span class="kw">lambda</span> y, yh: <span class="dv">1</span> <span class="op">-</span> np.<span class="bu">sum</span>((y <span class="op">-</span> yh) <span class="op">**</span> <span class="dv">2</span>) <span class="op">/</span> np.<span class="bu">sum</span>((y <span class="op">-</span> y.mean()) <span class="op">**</span> <span class="dv">2</span>)</span>
+<span id="cb16-3"><a href="#cb16-3" aria-hidden="true" tabindex="-1"></a>x <span class="op">=</span> np.array([<span class="op">-</span><span class="dv">1</span>, <span class="dv">0</span>, <span class="fl">1.</span>])<span class="op">;</span> y <span class="op">=</span> np.array([<span class="dv">4</span>, <span class="dv">5</span>, <span class="fl">6.</span>])</span>
+<span id="cb16-4"><a href="#cb16-4" aria-hidden="true" tabindex="-1"></a>b0 <span class="op">=</span> (x <span class="op">@</span> y) <span class="op">/</span> (x <span class="op">@</span> x)                     <span class="co"># 过原点</span></span>
+<span id="cb16-5"><a href="#cb16-5" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(r2(y, b0 <span class="op">*</span> x))                       <span class="co"># -36.5</span></span>
+<span id="cb16-6"><a href="#cb16-6" aria-hidden="true" tabindex="-1"></a><span class="co"># 岭回归（截距不惩罚）：中心化后 β = (XcᵀXc + λI)⁻¹Xcᵀyc，a = ȳ − x̄ᵀβ</span></span>
+<span id="cb16-7"><a href="#cb16-7" aria-hidden="true" tabindex="-1"></a><span class="co"># 证明：SSE(β̂) ≤ SSE(β̂) + λ‖β̂‖² ≤ SSE(0) = SST</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+<p>口头框架：“<span class="math inline">R^2</span> 是和‘猜均值’比；带截距的 OLS 能退回到猜均值，所以样本内非负；没截距、样本外、固定系数就可能负。岭回归不惩罚截距时 <span class="math inline">\mathrm{SSE} + \lambda\lVert\beta\rVert^2 \le \mathrm{SST}</span>，非负且随 <span class="math inline">\lambda</span> 降到 0；惩罚截距时趋于 <span class="math inline">-n\bar y^2/\mathrm{SST}</span>。”</p>
+</section>
+<section id="追问" class="level2">
+<h2 class="anchored" data-anchor-id="追问">10 追问</h2>
+<ul>
+<li><strong>调整 <span class="math inline">R^2</span> 能不能是负的？</strong>能，而且带截距的 OLS 样本内也能：<span class="math inline">\bar R^2 = 1 - (1 - R^2)\frac{n-1}{n-p}</span>，<span class="math inline">R^2</span> 很小、变量很多时就是负的（第 73 题）。</li>
+<li><strong>加权最小二乘、广义最小二乘呢？</strong>如果 <span class="math inline">R^2</span> 用加权的 SSE 和加权的 SST（围绕加权均值）算，同样的论证成立；如果混用加权的拟合和不加权的 <span class="math inline">R^2</span>，就可能是负的。</li>
+<li><strong>两阶段最小二乘（工具变量）呢？</strong>第二阶段的系数不是在原始 <span class="math inline">x</span> 上最小化 SSE 得到的，用原始 <span class="math inline">x</span> 算的 <span class="math inline">R^2</span> 可以是负的，这在计量里很常见，也没有意义。</li>
+<li><strong>非线性模型（树、神经网络）呢？</strong>样本内只要模型能表示常数，并且训练过程真的找到了最优解，就不会负；但很多模型没有训练到最优（早停、正则化、随机梯度），样本内也可能为负。</li>
+<li><strong><span class="math inline">R^2 = \mathrm{corr}(y, \hat y)^2</span> 不会负，用它不行吗？</strong>它衡量的是线性相关，不惩罚偏差和尺度错误：预测值整体偏高 10 倍，相关系数照样可以是 1。评估预测时 <span class="math inline">1 - \mathrm{SSE}/\mathrm{SST}</span> 更诚实。</li>
+<li><strong>为什么岭回归的截距通常不惩罚？</strong>因为截距只反映 <span class="math inline">y</span> 的整体水平；惩罚它会让结果随着 <span class="math inline">y</span> 平移而改变（把 <span class="math inline">y</span> 都加 100，模型就变了），这没有道理。</li>
+</ul>
+</section>
+<section id="面试时一分钟" class="level2">
+<h2 class="anchored" data-anchor-id="面试时一分钟">11 面试时一分钟</h2>
+<div class="oneliner">
+<p>R² 等于 1 减 SSE 除以 SST，SST 用的是 y 自己的均值，所以它是在和“永远猜均值”这个模型比，负的就是比猜均值还差。带截距的 OLS 在样本内不会负：斜率取零、截距取均值本身就是一个候选，OLS 的 SSE 只能更小，所以 R² 在 0 到 1 之间。但不带截距、过原点回归时，y 的均值离零越远，直线越拟合不了，R² 可以是很大的负数；样本外、或者系数是固定的、从别的时期拿来的，也都可以是负的。岭回归要看截距有没有被惩罚：标准做法是中心化以后只惩罚斜率，这时目标函数 SSE 加 λ 乘 β 的平方和，在 β 等于零处等于 SST，所以最优解的 SSE 不超过 SST，R² 非负，而且可以证明它随 λ 单调下降，从 OLS 的 R² 降到零。如果截距也被惩罚，或者没有截距，λ 很大时所有系数都被拉到零，预测变成零，R² 趋于负的 n 乘 ȳ 平方除以 SST，可以很负。样本外两种都可能是负的，特征多、样本少时 OLS 的样本外 R² 常常是负的，选对 λ 的岭回归会好一些。</p>
+</div>
+<p><strong>English version:</strong> “R² is one minus SSE over SST, with SST centered at y’s own mean, so it compares the model to always predicting the mean; negative means worse than that. In-sample OLS with an intercept can’t be negative: zero slope with the mean as intercept is one of the candidates, so the OLS SSE is no larger than SST and R² is between zero and one. Without an intercept — regression through the origin — the further the mean of y is from zero, the worse the fit, and R² can be very negative; out of sample, or with coefficients fixed from some other period, it can also be negative. For ridge, it depends on whether the intercept is penalized. The standard approach centers the data and penalizes only the slopes; then the objective, SSE plus lambda times the squared norm of beta, equals SST at beta equal zero, so the optimal SSE is at most SST, R² is non-negative, and one can show it decreases monotonically in lambda from the OLS R² to zero. If the intercept is penalized too, or omitted, a large lambda pulls everything to zero, predictions go to zero, and R² tends to minus n times ȳ squared over SST, which can be very negative. Out of sample both can be negative; with many features and few samples OLS often is, and ridge with a well-chosen lambda does better.”</p>
+</section>
+<section id="参考资料" class="level2">
+<h2 class="anchored" data-anchor-id="参考资料">参考资料</h2>
+<ul>
+<li>scikit-learn 文档，<em>sklearn.metrics.r2_score</em>（“分数可以是负的”）. <a href="https://scikit-learn.org/stable/modules/generated/sklearn.metrics.r2_score.html" class="uri">https://scikit-learn.org/stable/modules/generated/sklearn.metrics.r2_score.html</a></li>
+<li>J. G. Eisenhauer (2003), <em>Regression through the Origin</em>, Teaching Statistics 25(3). <a href="https://doi.org/10.1111/1467-9639.00136" class="uri">https://doi.org/10.1111/1467-9639.00136</a></li>
+<li>J. Y. Campbell, S. B. Thompson (2008), <em>Predicting Excess Stock Returns Out of Sample</em>, Review of Financial Studies 21(4). <a href="https://doi.org/10.1093/rfs/hhm055" class="uri">https://doi.org/10.1093/rfs/hhm055</a></li>
+<li>I. Welch, A. Goyal (2008), <em>A Comprehensive Look at the Empirical Performance of Equity Premium Prediction</em>, Review of Financial Studies 21(4). <a href="https://doi.org/10.1093/rfs/hhm014" class="uri">https://doi.org/10.1093/rfs/hhm014</a></li>
+<li>T. Hastie, R. Tibshirani, J. Friedman, <em>The Elements of Statistical Learning</em>, 2nd ed., §3.4.1（岭回归不惩罚截距）. <a href="https://hastie.su.domains/ElemStatLearn/" class="uri">https://hastie.su.domains/ElemStatLearn/</a></li>
+<li>相关的题：第 24 题（R² 和赚钱）、第 59 题（正则化）、第 73 题（R² 当准则的问题）、第 91 题（R² 怎么求）、第 93 题（对冲比例）。</li>
+</ul>
+
+
+</section>
+
+</main> <!-- /main -->
+<script>
+/* 访问提醒：有人打开本站页面时，通过 Bark 推送到手机。
+   - 只在 bj1307.github.io 上运行（本地预览不推送）。
+   - 自己的设备打开一次任意页面并在网址后加 ?notrack ，这台设备以后不再推送；加 ?track 恢复。
+   - 同一次浏览里刷新同一页不重复推送；爬虫和自动化浏览器不推送。
+   - 大致位置和网络来自公开的 IP 查询服务（ipapi.co，失败时用 ipwho.is）。 */
+(function () {
+  try {
+    var host = location.hostname;
+    if (!/\.github\.io$/.test(host)) return;
+    var ls = window.localStorage, ss = window.sessionStorage;
+    var q = location.search;
+    if (/[?&]notrack\b/.test(q)) { ls.setItem("nt_off", "1"); return; }
+    if (/[?&]track\b/.test(q)) { ls.removeItem("nt_off"); }
+    if (ls.getItem("nt_off") === "1") return;
+    var ua = navigator.userAgent || "";
+    if (navigator.webdriver || /bot|crawl|spider|slurp|headless|lighthouse|preview|facebookexternalhit|inspectiontool|python|curl|wget/i.test(ua)) return;
+    var seenKey = "nt_seen:" + location.pathname;
+    if (ss.getItem(seenKey)) return;
+    ss.setItem(seenKey, "1");
+
+    var K = ["aAEyh9RT", "KBCptRz", "is2gDf3"].join("");          // Bark 设备 key
+
+    // 访客编号、第几次来、这次看到第几页
+    var vid = ls.getItem("nt_vid");
+    if (!vid) { vid = Math.random().toString(16).slice(2, 6); ls.setItem("nt_vid", vid); }
+    if (!ss.getItem("nt_session")) {
+      ss.setItem("nt_session", "1");
+      ls.setItem("nt_visits", String(Number(ls.getItem("nt_visits") || 0) + 1));
+    }
+    var visits = ls.getItem("nt_visits") || "1";
+    var pages = Number(ss.getItem("nt_pages") || 0) + 1;
+    ss.setItem("nt_pages", String(pages));
+
+    // 设备、系统、浏览器
+    var os = /iPhone/.test(ua) ? "iPhone" : /iPad/.test(ua) ? "iPad" : /Android/.test(ua) ? "Android" :
+             /Mac OS X/.test(ua) ? "Mac" : /Windows/.test(ua) ? "Windows" : /CrOS/.test(ua) ? "ChromeOS" : /Linux/.test(ua) ? "Linux" : "其他系统";
+    var br = /MicroMessenger/.test(ua) ? "微信" : /LinkedInApp/.test(ua) ? "LinkedIn App" : /Edg\//.test(ua) ? "Edge" :
+             /OPR\//.test(ua) ? "Opera" : /CriOS|Chrome\//.test(ua) ? "Chrome" : /FxiOS|Firefox\//.test(ua) ? "Firefox" :
+             /Safari\//.test(ua) ? "Safari" : "其他浏览器";
+    var tz = "", lang = navigator.language || "";
+    try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (e) {}
+
+    // 从哪来
+    var ref = document.referrer || "";
+    var from = "直接打开（书签、输入网址或聊天软件里点开）";
+    if (ref) {
+      try {
+        var r = new URL(ref);
+        from = r.hostname === host ? "站内：" + decodeURIComponent(r.pathname) : r.hostname + decodeURIComponent(r.pathname === "/" ? "" : r.pathname);
+      } catch (e) { from = ref; }
+    }
+
+    var page = (document.title || "").replace(/\s*[–-]\s*面试题笔记\s*$/, "") || location.pathname;
+
+    function timeout(ms) {
+      return new Promise(function (_, rej) { setTimeout(function () { rej(new Error("timeout")); }, ms); });
+    }
+    function getJSON(url) {
+      return Promise.race([fetch(url, { cache: "no-store" }).then(function (r) { return r.json(); }), timeout(3000)]);
+    }
+    function lookup() {
+      var cached = ss.getItem("nt_geo");
+      if (cached) return Promise.resolve(JSON.parse(cached));
+      return getJSON("https://ipapi.co/json/").then(function (j) {
+        if (!j || j.error || !j.ip) throw new Error("ipapi");
+        return { ip: j.ip, city: j.city, region: j.region, country: j.country_name, org: j.org };
+      }).catch(function () {
+        return getJSON("https://ipwho.is/").then(function (j) {
+          if (!j || j.success === false) throw new Error("ipwho");
+          var c = j.connection || {};
+          return { ip: j.ip, city: j.city, region: j.region, country: j.country, org: c.org || c.isp };
+        });
+      }).then(function (g) { ss.setItem("nt_geo", JSON.stringify(g)); return g; })
+        .catch(function () { return null; });
+    }
+
+    lookup().then(function (g) {
+      var where = g ? [g.city, g.region, g.country].filter(Boolean).join(", ") : "（IP 查询失败）";
+      var lines = [
+        "访客 #" + vid + "（第 " + visits + " 次来，这次第 " + pages + " 页）",
+        "位置：" + where,
+        "网络：" + (g && g.org ? g.org : "未知"),
+        "IP：" + (g && g.ip ? g.ip : "未知"),
+        "来源：" + from,
+        "设备：" + os + " · " + br + "；语言 " + lang + "；时区 " + tz + "；屏幕 " + screen.width + "×" + screen.height
+      ];
+      var url = "https://api.day.app/" + K + "/" + encodeURIComponent("笔记网站：" + page) + "/" +
+                encodeURIComponent(lines.join("\n")) +
+                "?group=" + encodeURIComponent("笔记网站") + "&isArchive=1&url=" + encodeURIComponent(location.href);
+      try { fetch(url, { mode: "no-cors", keepalive: true }); }
+      catch (e) { new Image().src = url; }
+    });
+  } catch (e) {}
+})();
+</script>
+<script id="quarto-html-after-body" type="application/javascript">
+  window.document.addEventListener("DOMContentLoaded", function (event) {
+    const icon = "";
+    const anchorJS = new window.AnchorJS();
+    anchorJS.options = {
+      placement: 'right',
+      icon: icon
+    };
+    anchorJS.add('.anchored');
+    const isCodeAnnotation = (el) => {
+      for (const clz of el.classList) {
+        if (clz.startsWith('code-annotation-')) {                     
+          return true;
+        }
+      }
+      return false;
+    }
+    const onCopySuccess = function(e) {
+      // button target
+      const button = e.trigger;
+      // don't keep focus
+      button.blur();
+      // flash "checked"
+      button.classList.add('code-copy-button-checked');
+      var currentTitle = button.getAttribute("title");
+      button.setAttribute("title", "已复制");
+      let tooltip;
+      if (window.bootstrap) {
+        button.setAttribute("data-bs-toggle", "tooltip");
+        button.setAttribute("data-bs-placement", "left");
+        button.setAttribute("data-bs-title", "已复制");
+        tooltip = new bootstrap.Tooltip(button, 
+          { trigger: "manual", 
+            customClass: "code-copy-button-tooltip",
+            offset: [0, -8]});
+        tooltip.show();    
+      }
+      setTimeout(function() {
+        if (tooltip) {
+          tooltip.hide();
+          button.removeAttribute("data-bs-title");
+          button.removeAttribute("data-bs-toggle");
+          button.removeAttribute("data-bs-placement");
+        }
+        button.setAttribute("title", currentTitle);
+        button.classList.remove('code-copy-button-checked');
+      }, 1000);
+      // clear code selection
+      e.clearSelection();
+    }
+    const getTextToCopy = function(trigger) {
+      const outerScaffold = trigger.parentElement.cloneNode(true);
+      const codeEl = outerScaffold.querySelector('code');
+      for (const childEl of codeEl.children) {
+        if (isCodeAnnotation(childEl)) {
+          childEl.remove();
+        }
+      }
+      return codeEl.innerText;
+    }
+    const clipboard = new window.ClipboardJS('.code-copy-button:not([data-in-quarto-modal])', {
+      text: getTextToCopy
+    });
+    clipboard.on('success', onCopySuccess);
+    if (window.document.getElementById('quarto-embedded-source-code-modal')) {
+      const clipboardModal = new window.ClipboardJS('.code-copy-button[data-in-quarto-modal]', {
+        text: getTextToCopy,
+        container: window.document.getElementById('quarto-embedded-source-code-modal')
+      });
+      clipboardModal.on('success', onCopySuccess);
+    }
+      var localhostRegex = new RegExp(/^(?:http|https):\/\/localhost\:?[0-9]*\//);
+      var mailtoRegex = new RegExp(/^mailto:/);
+        var filterRegex = new RegExp('/' + window.location.host + '/');
+      var isInternal = (href) => {
+          return filterRegex.test(href) || localhostRegex.test(href) || mailtoRegex.test(href);
+      }
+      // Inspect non-navigation links and adorn them if external
+      window.quartoDecorateExternalLinks = function (root) {
+     var links = (root || window.document).querySelectorAll('a[href]:not(.nav-link):not(.navbar-brand):not(.toc-action):not(.sidebar-link):not(.sidebar-item-toggle):not(.pagination-link):not(.no-external):not([aria-hidden]):not(.dropdown-item):not(.quarto-navigation-tool):not(.about-link)');
+      for (var i=0; i<links.length; i++) {
+        const link = links[i];
+        if (!isInternal(link.href)) {
+          // undo the damage that might have been done by quarto-nav.js in the case of
+          // links that we want to consider external
+          if (link.dataset.originalHref !== undefined) {
+            link.href = link.dataset.originalHref;
+          }
+          if (!link.classList.contains('no-external-icon')) {
+          }
+        }
+      }
+      };
+      window.quartoDecorateExternalLinks(window.document);
+    // Esc closes the popup (WCAG 1.4.13) and focus leaving both trigger and
+    // popup closes it (WCAG 2.4.11); tippy handles neither for interactive popups.
+    const hideOnEscAndFocusOut = {
+      name: 'hideOnEscAndFocusOut',
+      defaultValue: true,
+      fn(instance) {
+        const dismiss = () => {
+          // A show scheduled by the trigger delay would otherwise reopen it
+          instance.clearDelayTimeouts();
+          instance.hide();
+        };
+        const onKeyDown = (event) => {
+          if (event.key !== 'Escape') {
+            return;
+          }
+          // Keep Esc from also reaching page handlers (e.g. reveal.js overview),
+          // except an open reveal.js slide menu, which Esc should close too.
+          // The menu handles keys only when its keyboard option is on.
+          const menuHandlesEsc = window.Reveal?.getPlugin?.('menu')?.isOpen() &&
+            window.Reveal.getConfig().menu?.keyboard !== false;
+          if (!menuHandlesEsc) {
+            event.stopPropagation();
+          }
+          if (instance.popper.contains(window.document.activeElement)) {
+            // Disabled while refocusing so the focus trigger does not reopen it
+            instance.disable();
+            instance.reference.focus();
+            instance.enable();
+          }
+          dismiss();
+        };
+        const onFocusOut = (event) => {
+          const target = event.relatedTarget;
+          if (target && !instance.reference.contains(target) &&
+              !instance.popper.contains(target)) {
+            dismiss();
+          }
+        };
+        // On the trigger too: a click trigger (code-annotations: select) has no
+        // blur handling. Attached for the instance's lifetime so leaving the
+        // trigger also cancels a show still pending on the trigger delay.
+        instance.reference.addEventListener('focusout', onFocusOut);
+        return {
+          onShow() {
+            window.document.addEventListener('keydown', onKeyDown, true);
+            instance.popper.addEventListener('focusout', onFocusOut);
+          },
+          onHide() {
+            window.document.removeEventListener('keydown', onKeyDown, true);
+            instance.popper.removeEventListener('focusout', onFocusOut);
+          },
+          onDestroy() {
+            instance.reference.removeEventListener('focusout', onFocusOut);
+          },
+        };
+      },
+    };
+    function tippyHover(el, contentFn, onTriggerFn, onUntriggerFn) {
+      const config = {
+        allowHTML: true,
+        maxWidth: 500,
+        delay: 100,
+        arrow: false,
+        appendTo: function(el) {
+            return el.parentElement;
+        },
+        interactive: true,
+        interactiveBorder: 10,
+        theme: 'quarto',
+        placement: 'bottom-start',
+        plugins: [hideOnEscAndFocusOut],
+      };
+      if (contentFn) {
+        config.content = contentFn;
+      }
+      if (onTriggerFn) {
+        config.onTrigger = onTriggerFn;
+      }
+      if (onUntriggerFn) {
+        config.onUntrigger = onUntriggerFn;
+      }
+      window.tippy(el, config); 
+    }
+    const noterefs = window.document.querySelectorAll('a[role="doc-noteref"]');
+    for (var i=0; i<noterefs.length; i++) {
+      const ref = noterefs[i];
+      tippyHover(ref, function() {
+        // use id or data attribute instead here
+        let href = ref.getAttribute('data-footnote-href') || ref.getAttribute('href');
+        try { href = new URL(href).hash; } catch {}
+        const id = href.replace(/^#\/?/, "");
+        const note = window.document.getElementById(id);
+        if (note) {
+          return note.innerHTML;
+        } else {
+          return "";
+        }
+      });
+    }
+    const xrefs = window.document.querySelectorAll('a.quarto-xref');
+    const processXRef = (id, note) => {
+      // Strip column container classes
+      const stripColumnClz = (el) => {
+        el.classList.remove("page-full", "page-columns");
+        if (el.children) {
+          for (const child of el.children) {
+            stripColumnClz(child);
+          }
+        }
+      }
+      stripColumnClz(note)
+      if (id === null || id.startsWith('sec-')) {
+        // Special case sections, only their first couple elements
+        const container = document.createElement("div");
+        if (note.children && note.children.length > 2) {
+          container.appendChild(note.children[0].cloneNode(true));
+          for (let i = 1; i < note.children.length; i++) {
+            const child = note.children[i];
+            if (child.tagName === "P" && child.innerText === "") {
+              continue;
+            } else {
+              container.appendChild(child.cloneNode(true));
+              break;
+            }
+          }
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(container);
+          }
+          return container.innerHTML
+        } else {
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(note);
+          }
+          return note.innerHTML;
+        }
+      } else {
+        // Remove any anchor links if they are present
+        const anchorLink = note.querySelector('a.anchorjs-link');
+        if (anchorLink) {
+          anchorLink.remove();
+        }
+        if (window.Quarto?.typesetMath) {
+          window.Quarto.typesetMath(note);
+        }
+        if (note.classList.contains("callout")) {
+          return note.outerHTML;
+        } else {
+          return note.innerHTML;
+        }
+      }
+    }
+    for (var i=0; i<xrefs.length; i++) {
+      const xref = xrefs[i];
+      tippyHover(xref, undefined, function(instance) {
+        instance.disable();
+        let url = xref.getAttribute('href');
+        let hash = undefined; 
+        if (url.startsWith('#')) {
+          hash = url;
+        } else {
+          try { hash = new URL(url).hash; } catch {}
+        }
+        if (hash) {
+          const id = hash.replace(/^#\/?/, "");
+          const note = window.document.getElementById(id);
+          if (note !== null) {
+            try {
+              const html = processXRef(id, note.cloneNode(true));
+              instance.setContent(html);
+            } finally {
+              instance.enable();
+              instance.show();
+            }
+          } else {
+            // See if we can fetch this
+            fetch(url.split('#')[0])
+            .then(res => res.text())
+            .then(html => {
+              const parser = new DOMParser();
+              const htmlDoc = parser.parseFromString(html, "text/html");
+              const note = htmlDoc.getElementById(id);
+              if (note !== null) {
+                const html = processXRef(id, note);
+                instance.setContent(html);
+              } 
+            }).finally(() => {
+              instance.enable();
+              instance.show();
+            });
+          }
+        } else {
+          // See if we can fetch a full url (with no hash to target)
+          // This is a special case and we should probably do some content thinning / targeting
+          fetch(url)
+          .then(res => res.text())
+          .then(html => {
+            const parser = new DOMParser();
+            const htmlDoc = parser.parseFromString(html, "text/html");
+            const note = htmlDoc.querySelector('main.content');
+            if (note !== null) {
+              // This should only happen for chapter cross references
+              // (since there is no id in the URL)
+              // remove the first header
+              if (note.children.length > 0 && note.children[0].tagName === "HEADER") {
+                note.children[0].remove();
+              }
+              const html = processXRef(null, note);
+              instance.setContent(html);
+            } 
+          }).finally(() => {
+            instance.enable();
+            instance.show();
+          });
+        }
+      }, function(instance) {
+      });
+    }
+        let selectedAnnoteEl;
+        const selectorForAnnotation = ( cell, annotation) => {
+          let cellAttr = 'data-code-cell="' + cell + '"';
+          let lineAttr = 'data-code-annotation="' +  annotation + '"';
+          const selector = 'span[' + cellAttr + '][' + lineAttr + ']';
+          return selector;
+        }
+        const selectCodeLines = (annoteEl) => {
+          const doc = window.document;
+          const targetCell = annoteEl.getAttribute("data-target-cell");
+          const targetAnnotation = annoteEl.getAttribute("data-target-annotation");
+          const annoteSpan = window.document.querySelector(selectorForAnnotation(targetCell, targetAnnotation));
+          const lines = annoteSpan.getAttribute("data-code-lines").split(",");
+          const lineIds = lines.map((line) => {
+            return targetCell + "-" + line;
+          })
+          // Each band is positioned against its own containing block, which is
+          // not the offsetParent of the lines, so place it from client rects.
+          const placeBand = (band, firstEl, lastEl, codeBlock) => {
+            const container = band.offsetParent;
+            if (container === null) {
+              return;
+            }
+            const containerRect = container.getBoundingClientRect();
+            // Reveal.js scales slides with a transform, so convert client
+            // pixels back to the CSS pixels of the container.
+            const scale = containerRect.height / container.offsetHeight || 1;
+            const firstRect = firstEl.getBoundingClientRect();
+            const lastRect = lastEl.getBoundingClientRect();
+            const top = (firstRect.top - containerRect.top) / scale - container.clientTop + container.scrollTop;
+            const height = (lastRect.bottom - firstRect.top) / scale;
+            band.style.top = top - 2 + "px";
+            band.style.height = height + 4 + "px";
+            if (codeBlock) {
+              // Without the copy button wrapper, the containing block is wider
+              // than the code block, so span the code block explicitly.
+              const blockRect = codeBlock.getBoundingClientRect();
+              band.style.left = (blockRect.left - containerRect.left) / scale - container.clientLeft + container.scrollLeft + "px";
+              band.style.width = blockRect.width / scale + "px";
+            }
+          };
+          if (lineIds.length > 0) {
+            const el = window.document.getElementById(lineIds[0]);
+            const lastEl = window.document.getElementById(lineIds[lineIds.length - 1]);
+            const parent = el.parentElement.parentElement;
+            // cook up a div (if necessary) and position it
+            let div = window.document.getElementById("code-annotation-line-highlight");
+            if (div === null) {
+              div = window.document.createElement("div");
+              div.setAttribute("id", "code-annotation-line-highlight");
+              div.style.position = 'absolute';
+              parent.appendChild(div);
+            }
+            placeBand(div, el, lastEl, parent.closest("div.sourceCode") || parent);
+            let gutterDiv = window.document.getElementById("code-annotation-line-highlight-gutter");
+            if (gutterDiv === null) {
+              gutterDiv = window.document.createElement("div");
+              gutterDiv.setAttribute("id", "code-annotation-line-highlight-gutter");
+              gutterDiv.style.position = 'absolute';
+              const codeCell = window.document.getElementById(targetCell);
+              const gutter = codeCell.querySelector('.code-annotation-gutter');
+              gutter.appendChild(gutterDiv);
+            }
+            placeBand(gutterDiv, el, lastEl);
+            selectedAnnoteEl = annoteEl;
+          }
+        };
+        const unselectCodeLines = () => {
+          const elementsIds = ["code-annotation-line-highlight", "code-annotation-line-highlight-gutter"];
+          elementsIds.forEach((elId) => {
+            const div = window.document.getElementById(elId);
+            if (div) {
+              div.remove();
+            }
+          });
+          selectedAnnoteEl = undefined;
+        };
+          // Handle positioning of the toggle
+      window.addEventListener(
+        "resize",
+        throttle(() => {
+          elRect = undefined;
+          if (selectedAnnoteEl) {
+            selectCodeLines(selectedAnnoteEl);
+          }
+        }, 10)
+      );
+      function throttle(fn, ms) {
+      let throttle = false;
+      let timer;
+        return (...args) => {
+          if(!throttle) { // first call gets through
+              fn.apply(this, args);
+              throttle = true;
+          } else { // all the others get throttled
+              if(timer) clearTimeout(timer); // cancel #2
+              timer = setTimeout(() => {
+                fn.apply(this, args);
+                timer = throttle = false;
+              }, ms);
+          }
+        };
+      }
+        // Attach click handler to the DT
+        const annoteDls = window.document.querySelectorAll('dt[data-target-cell]');
+        for (const annoteDlNode of annoteDls) {
+          annoteDlNode.addEventListener('click', (event) => {
+            const clickedEl = event.target;
+            if (clickedEl !== selectedAnnoteEl) {
+              unselectCodeLines();
+              const activeEl = window.document.querySelector('dt[data-target-cell].code-annotation-active');
+              if (activeEl) {
+                activeEl.classList.remove('code-annotation-active');
+              }
+              selectCodeLines(clickedEl);
+              clickedEl.classList.add('code-annotation-active');
+            } else {
+              // Unselect the line
+              unselectCodeLines();
+              clickedEl.classList.remove('code-annotation-active');
+            }
+          });
+        }
+    const findCites = (el) => {
+      const parentEl = el.parentElement;
+      if (parentEl) {
+        const cites = parentEl.dataset.cites;
+        if (cites) {
+          return {
+            el,
+            cites: cites.split(' ')
+          };
+        } else {
+          return findCites(el.parentElement)
+        }
+      } else {
+        return undefined;
+      }
+    };
+    var bibliorefs = window.document.querySelectorAll('a[role="doc-biblioref"]');
+    for (var i=0; i<bibliorefs.length; i++) {
+      const ref = bibliorefs[i];
+      const citeInfo = findCites(ref);
+      if (citeInfo) {
+        tippyHover(citeInfo.el, function() {
+          var popup = window.document.createElement('div');
+          citeInfo.cites.forEach(function(cite) {
+            var citeDiv = window.document.createElement('div');
+            citeDiv.classList.add('hanging-indent');
+            citeDiv.classList.add('csl-entry');
+            var biblioDiv = window.document.getElementById('ref-' + cite);
+            if (biblioDiv) {
+              citeDiv.innerHTML = biblioDiv.innerHTML;
+            }
+            popup.appendChild(citeDiv);
+          });
+          return popup.innerHTML;
+        });
+      }
+    }
+  });
+  </script>
+  <script type="application/javascript">
+  window.quartoScrollableRegionsLabels = {"code":"可滚动的代码","output":"可滚动的输出"};
+  </script>
+<nav class="page-navigation" aria-label="页面">
+  <div class="nav-page nav-page-previous">
+      <a href="../../problems/regression-h0-mle/index.html" class="pagination-link" aria-label="91 · 回归的 H0、α、MLE 解析解、R²">
+        <i class="bi bi-arrow-left-short"></i> <span class="nav-page-text">91 · 回归的 H0、α、MLE 解析解、R²</span>
+      </a>          
+  </div>
+  <div class="nav-page nav-page-next">
+      <a href="../../problems/hedge-ratio/index.html" class="pagination-link" aria-label="93 · 对冲比例：β 的问题与对称版本">
+        <span class="nav-page-text">93 · 对冲比例：β 的问题与对称版本</span> <i class="bi bi-arrow-right-short"></i>
+      </a>
+  </div>
+</nav>
+</div> <!-- /content -->
+
+
+
+
+<script src="../../site_libs/quarto-html/zenscroll-min.js"></script>
+</body></html>

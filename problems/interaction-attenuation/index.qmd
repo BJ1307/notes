@@ -28,6 +28,8 @@ def ptxt(p):
 > 4. 在另一项分析中，$X_1,X_2$ 分别单独预测 $Y$ 时都显著。把它们同时放进同一个模型后，$X_2$ 的 $p$ 值变为 0.35。单变量和多变量回归中，所检验的系数分别代表什么？给出两种可能解释，并说明要检查回归表里的哪些数字。
 > 5. 在单独的一元回归中，真实模型为 $Y=\alpha+2X^*+\varepsilon$，你只能观测到 $X=X^*+u$。假设 $X^*,u,\varepsilon$ 两两不相关，误差均值为零，且 $\operatorname{Var}(X^*)=3$，$\operatorname{Var}(u)=1$。求使用观测 $X$ 预测 $Y$ 时的总体斜率，解释 attenuation bias。
 > 6. 如果 $X^*$ 能准确测量，而独立测量噪声加到了 $Y$ 上，总体斜率和估计精度分别怎样变化？
+>
+> 追问（Headlands 第一轮）：What is the effect on the slope and the **intercept** if we add normal noise to $Y$? To $X$?
 
 （题目来自面经回忆，原题号是第 5 题。补充变题保留了最核心的三个，合并到相应的小问里。）
 
@@ -48,7 +50,7 @@ def ptxt(p):
 
 ::: {.callout-tip}
 ## 30 秒答案
-$D=0$：$\hat Y=5+2X$；$D=1$：$\hat Y=8+1.5X$。2 是第 0 组的斜率，3 是 $X=0$ 时两组的差，−0.5 是两组斜率之差。两组差 $3-0.5X$：$X=0$ 时差 3，$X=4$ 时差 1，$X=6$ 时相同。检验：斜率相同是 $\beta_3=0$（单个系数）；第 1 组斜率为零是 $\beta_1+\beta_3=0$（线性组合，标准误要用协方差）；两组斜率都为零是 $\beta_1=\beta_3=0$（联合 $F$ 检验）。$X_2$ 加进多变量后不显著：单变量系数是“总关联”，多变量是“控制 $X_1$ 后的部分”；要么系数本身变小（$X_2$ 的信息被 $X_1$ 包含），要么系数还在但标准误暴涨（共线性）。测量误差：斜率 $=2\times\frac{3}{3+1}=1.5$，被压扁；误差在 $Y$ 上时斜率仍是 2，只是标准误变大。
+$D=0$：$\hat Y=5+2X$；$D=1$：$\hat Y=8+1.5X$。2 是第 0 组的斜率，3 是 $X=0$ 时两组的差，−0.5 是两组斜率之差。两组差 $3-0.5X$：$X=0$ 时差 3，$X=4$ 时差 1，$X=6$ 时相同。检验：斜率相同是 $\beta_3=0$（单个系数）；第 1 组斜率为零是 $\beta_1+\beta_3=0$（线性组合，标准误要用协方差）；两组斜率都为零是 $\beta_1=\beta_3=0$（联合 $F$ 检验）。$X_2$ 加进多变量后不显著：单变量系数是“总关联”，多变量是“控制 $X_1$ 后的部分”；要么系数本身变小（$X_2$ 的信息被 $X_1$ 包含），要么系数还在但标准误暴涨（共线性）。测量误差：斜率 $=2\times\frac{3}{3+1}=1.5$，被压扁；误差在 $Y$ 上时斜率仍是 2，只是标准误变大。截距：回归直线总过 $(\bar x,\bar y)$，斜率被压扁时直线绕这个点转，截距变成 $\alpha+\beta(1-\lambda)\mu_{X^*}$（$X^*$ 均值不为 0 时变大或变小，噪声均值不为 0 时再减 $\lambda\beta\,\mathbb E u$）；噪声在 $Y$ 上，截距只多出 $\mathbb E v$，均值为 0 的噪声不影响截距。
 :::
 
 ## 先看直觉
@@ -299,12 +301,44 @@ for name, k, th in [("测一次", 1, 2 * 3 / 4), ("测两次取平均", 2, 2 * 3
 nb.table(["", "理论斜率", "模拟（40 万个点）"], rows)
 ```
 
+### 5.1 追问：截距会怎样
+
+**一步一步算。** 回归直线一定经过均值点 $(\bar x,\bar y)$，所以截距 $=\bar y-\text{斜率}\times\bar x$。设 $\mathbb EX^*=\mu$，测量误差的均值 $\mathbb Eu=m$（通常 $m=0$）：
+
+1. $\bar y\to\alpha+\beta\mu$（$Y$ 没变）；
+2. $\bar x\to\mu+m$；
+3. 斜率 $\to\lambda\beta$；
+4. 截距 $\to\alpha+\beta\mu-\lambda\beta(\mu+m)=\alpha+\beta(1-\lambda)\mu-\lambda\beta m$。
+
+**直觉：直线绕着均值点转。** 斜率被压扁时，直线以 $(\bar x,\bar y)$ 为支点往水平方向转。支点在 $x=0$ 右边（$\mu>0$、$\beta>0$）时，左端抬高，截距变大；$\mu=0$ 时支点就在 $x=0$ 上，截距不变——本题的数据 $X^*$ 均值为 0，所以截距没有变化。噪声本身有偏（$m\ne0$，比如传感器读数系统性偏高）时，整条线再向左平移，截距再减 $\lambda\beta m$。
+
+```{python}
+#| output: asis
+rng = np.random.default_rng(4)
+n, mu = 400_000, 2.0
+Xs = mu + np.sqrt(3) * rng.standard_normal(n)
+Yt = 1 + 2 * Xs + rng.standard_normal(n)
+cases = [("没有噪声", Xs, Yt, 1.0, 2.0),
+         ("X 加噪声，均值 0", Xs + rng.standard_normal(n), Yt, 1 + 2 * 0.25 * mu, 1.5),
+         ("X 加噪声，均值 0.5", Xs + 0.5 + rng.standard_normal(n), Yt, 1 + 2 * 0.25 * mu - 0.75 * 2 * 0.5, 1.5),
+         ("Y 加噪声（方差 3），均值 0", Xs, Yt + np.sqrt(3) * rng.standard_normal(n), 1.0, 2.0),
+         ("Y 加噪声（方差 3），均值 0.5", Xs, Yt + 0.5 + np.sqrt(3) * rng.standard_normal(n), 1.5, 2.0)]
+rows = []
+for name, x, y, a_th, b_th in cases:
+    b = r.ols(y, x)["beta"]
+    rows.append([name, f"{a_th:.3f}", f"{b[0]:.3f}", f"{b_th:.3f}", f"{b[1]:.3f}"])
+nb.table(["真实模型 Y = 1 + 2·（真实 X），真实 X 的均值 2、方差 3", "理论截距", "模拟截距", "理论斜率", "模拟斜率"], rows)
+```
+
+所以“截距有没有偏”取决于 $X^*$ 的均值和噪声的均值；“斜率有没有偏”只取决于噪声在哪一边。
+
 ## 6 第 6 问：噪声加在 $Y$ 上
 
 观测到的是 $\tilde Y=Y+v$，$X^*$ 准确。
 
 - **斜率不变**：$\operatorname{Cov}(\tilde Y,X^*)=\operatorname{Cov}(Y,X^*)+\operatorname{Cov}(v,X^*)=2\operatorname{Var}(X^*)+0$，除以 $\operatorname{Var}(X^*)$ 还是 2。$Y$ 上的噪声只是并进了误差项，和 $X$ 无关，不会带偏斜率。
 - **精度变差**：误差项的方差从 $\operatorname{Var}(\varepsilon)$ 变成 $\operatorname{Var}(\varepsilon)+\operatorname{Var}(v)$，斜率的标准误按 $\sqrt{\text{误差方差}}$ 变大，$R^2$ 变小。
+- **截距**：$\bar{\tilde y}=\bar y+\mathbb Ev$，斜率不变，所以截距只多出噪声的均值 $\mathbb Ev$：均值为 0 的噪声（题目说的“正态噪声”）不影响截距，只让截距的标准误变大；有偏的噪声把截距整体平移（5.1 节表的最后两行）。
 
 ```{python}
 #| output: asis
@@ -330,7 +364,7 @@ print("误差方差从 1 变成 4，标准误约变成 2 倍（√4 = 2）。")
 ## 8 面试时一分钟的回答
 
 ::: {.oneliner}
-代入 $D$：第 0 组 $5+2X$，第 1 组 $8+1.5X$。2 是第 0 组的斜率，3 是 $X=0$ 处的组间差，−0.5 是斜率之差；组间差是 $3-0.5X$，$X=4$ 时差 1，$X=6$ 时相等。斜率相同检验 $\beta_3=0$，用单个 $t$；第 1 组斜率为零检验 $\beta_1+\beta_3=0$，是线性组合，标准误需要两者的协方差；两组都为零是 $\beta_1=\beta_3=0$，用 $F$ 联合检验。多变量里不显著时，要看是系数变小（信息被别的变量包含）还是标准误暴涨（共线性），后者联合检验通常仍显著。测量误差：斜率 $=\operatorname{Cov}(Y,X)/\operatorname{Var}(X)=2\times3/4=1.5$，被信度压扁，样本再多也不消失；误差在 $Y$ 上时斜率仍是 2，只是标准误变大。
+代入 $D$：第 0 组 $5+2X$，第 1 组 $8+1.5X$。2 是第 0 组的斜率，3 是 $X=0$ 处的组间差，−0.5 是斜率之差；组间差是 $3-0.5X$，$X=4$ 时差 1，$X=6$ 时相等。斜率相同检验 $\beta_3=0$，用单个 $t$；第 1 组斜率为零检验 $\beta_1+\beta_3=0$，是线性组合，标准误需要两者的协方差；两组都为零是 $\beta_1=\beta_3=0$，用 $F$ 联合检验。多变量里不显著时，要看是系数变小（信息被别的变量包含）还是标准误暴涨（共线性），后者联合检验通常仍显著。测量误差：斜率 $=\operatorname{Cov}(Y,X)/\operatorname{Var}(X)=2\times3/4=1.5$，被信度压扁，样本再多也不消失；误差在 $Y$ 上时斜率仍是 2，只是标准误变大。截距等于 $\bar y$ 减斜率乘 $\bar x$：$X$ 上有噪声时直线绕均值点转，$X$ 的均值不为 0 截距就跟着变；$Y$ 上的噪声只要均值为 0，截距不变。
 :::
 
-**English version:** “Plugging in $D$ gives $5+2X$ and $8+1.5X$: 2 is the baseline slope, 3 the gap at $X=0$, −0.5 the slope difference; the lines cross at $X=6$. Equal slopes is $\beta_3=0$, a single $t$-test; zero slope in group 1 is $\beta_1+\beta_3=0$, which needs their covariance; both zero is a joint $F$-test. When a variable loses significance, check whether the coefficient shrank or the standard error blew up. With noise in $X$ the slope is attenuated to $2\times3/4=1.5$ regardless of sample size; noise in $Y$ leaves it unbiased but less precise.”
+**English version:** “Plugging in $D$ gives $5+2X$ and $8+1.5X$: 2 is the baseline slope, 3 the gap at $X=0$, −0.5 the slope difference; the lines cross at $X=6$. Equal slopes is $\beta_3=0$, a single $t$-test; zero slope in group 1 is $\beta_1+\beta_3=0$, which needs their covariance; both zero is a joint $F$-test. When a variable loses significance, check whether the coefficient shrank or the standard error blew up. With noise in $X$ the slope is attenuated to $2\times3/4=1.5$ regardless of sample size; noise in $Y$ leaves it unbiased but less precise. The intercept is $\bar y$ minus slope times $\bar x$: with noise in $X$ the line pivots around the mean point, so the intercept moves unless $X$ has mean zero; zero-mean noise in $Y$ leaves the intercept unchanged.”

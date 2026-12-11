@@ -1,0 +1,449 @@
+---
+title: "约瑟夫环：F(N, k) 的递推、k = 1 的闭式、O(k log N) 算法和复杂度追问"
+subtitle: '“删掉前方第 $k$ 个”等于“每数到第 $m = k+1$ 个就删”（当前位置自己算第 1 个），所以 $F(N,k)$ 就是从 0 号开始数的标准约瑟夫问题：$F(1)=0$，$F(n) = (F(n-1) + k + 1) \bmod n$。$k=1$ 时 $N = 2^a + L$，$F = 2L$，$F(1000,1) = 976$；$F(1000,10) = 521$。一般的 $k$ 没有简单的闭式。一圈可以批量删掉 $\lfloor n/m\rfloor$ 个，所以 $O(k\log N)$ 就够；递推的 $O(N)$ 是对“输入的数值”线性，而不是对输入长度线性，所以 $\Omega(N)$ 不是下界。目前没有证明 $\Omega(k\log N)$ 是下界。'
+categories: [Headlands, 第一轮]
+---
+
+```{python}
+#| include: false
+import sys, math
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+from matplotlib.patches import Circle, FancyBboxPatch
+import plotstyle as ps
+import nb
+import cpprun
+import josephus as J
+
+EXE = cpprun.compile_cpp("code/josephus.cpp")
+```
+
+## 0 题目
+
+> **Setup.** Let $N$ positive integers $0, 1, 2, \dots, N-1$ be arranged clockwise on a circle. The process starts at index 0. For parameter $k$, from the current position remove the $k$-th available number ahead, then move to the next available number after the removed number and continue around the circle. Thus $k = 1$ means removing the immediately next available number. Let $F(N, k)$ be the final remaining index, using zero-based indexing.
+>
+> **1. Base case: $N = 1000$, $k = 1$.** (a) Compute $F(1000, 1)$. (b) Confirm the circular interpretation: after deleting $1, 3, 5, \dots, 999$, the process continues from 998 back to 0; it does not reset by “round.” (c) Find a closed-form expression for $F(N, 1)$.
+>
+> **2. General $k$.** (a) Derive a recurrence for $F(N, k)$. (b) Apply the setup to $F(1000, 10)$. (c) Is $F(1000, 10)$ reasonably calculable by hand? (d) Can you find a simple closed-form formula for general $k$ analogous to the $k = 1$ case? (e) If not, give an exact algorithm for computing $F(N, k)$ and state its time and space complexity.
+>
+> **3. Complexity follow-ups.** (a) Does the $O(N)$ recurrence amount to brute-forcing the states $1, 2, \dots, N$? (b) Is $\Omega(N)$ a theoretical lower bound for this problem? (c) Since the input is only $N$ and $k$, can multiple eliminations be batched instead of processing one state reduction at a time? (d) For fixed $k$, what faster asymptotic running time might batching achieve? (e) Is $O(k\log N)$ achievable? (f) If $O(k\log N)$ is achievable, is $\Omega(k\log N)$ also a proven theoretical lower bound, or could the problem potentially be solved even faster?
+
+中文：$0, 1, \dots, N-1$ 顺时针排成一圈，从 0 开始。每一步从当前位置出发，删掉前方第 $k$ 个还在的数，然后把当前位置移到被删的数之后的下一个还在的数，接着绕圈。$k = 1$ 就是删掉紧挨着的下一个。最后剩下的数记为 $F(N, k)$。
+
+**答案一览。**
+
+| 问 | 答 |
+|:---|:---|
+| 1(a) | $F(1000, 1) = 976$ |
+| 1(b) | 对：删完 $1, 3, \dots, 999$ 之后，999 后面的下一个还在的数是 0，当前位置就是 0，下一步删 2；整个过程是一条连续的绕圈路线，不按“轮”重新开始。区别在第 4 圈显现：那时剩 125 个（奇数），当前位置停在 992，下一步删掉的是 **0**。如果每轮都从最小的数重新开始，0 永远不会被删，答案会变成 0 |
+| 1(c) | 写成 $N = 2^a + L$（$2^a$ 是不超过 $N$ 的最大的 2 的幂，$0 \le L < 2^a$），$F(N, 1) = 2L = 2N - 2^{\lfloor\log_2 N\rfloor + 1}$。二进制：去掉 $N$ 最高位的 1，再左移一位 |
+| 2(a) | 记 $m = k+1$。$F(1, k) = 0$，$F(n, k) = \big(F(n-1, k) + m\big) \bmod n$ |
+| 2(b) | $F(1000, 10) = 521$ |
+| 2(c) | 用递推要做 999 次“加 11 再取模”，在纸上能做但很费时间、容易出错；用第 2 节的上取整序列只要 78 步“$D \leftarrow D + \lceil D/10\rceil$”，纸上十几分钟可以做完。面试里心算不现实 |
+| 2(d) | 没有简单的闭式。Odlyzko 和 Wilf 把答案写成一个常数 $K(q)$ 乘以几何级数再取整，但这个常数本身只能用同一个序列算出来，$K(3)$ 的闭式至今未知 |
+| 2(e) | $k \ge N$ 时用递推：时间 $O(N)$，空间 $O(1)$。否则用批量算法：时间 $O(k\log(N/k) + k)$，空间 $O(k\log N)$；或上取整序列：时间 $O(k\log N)$，空间 $O(1)$。合起来是 $O(\min(N,\ k\log N))$ |
+| 3(a) | 是在依次求解规模 $1, 2, \dots, N$ 的子问题（动态规划），但每个规模只花 $O(1)$，不模拟删除过程（真的模拟要 $O(Nk)$ 或用树状数组 $O(N\log N)$）。不过 $O(N)$ 对输入的**长度**（约 $\log_2 N$ 位）来说是指数级的，叫伪多项式 |
+| 3(b) | 不是。$k$ 远小于 $N/\log N$ 时，批量算法用的步数远少于 $N$ |
+| 3(c) | 可以：$n \ge m$ 时，绕一圈会删掉位置 $m-1, 2m-1, \dots$，一共 $\lfloor n/m\rfloor$ 个，一次算完，再给剩下的人重新编号 |
+| 3(d) | $k$ 固定时，每一圈让人数乘以 $1 - \frac1m$，$O(\log N)$ 圈就到了 $m$ 以下：总共 $O(\log N)$ 步 |
+| 3(e) | 能。批量算法和上取整序列都是 $O(k\log N)$（$k < N$ 时） |
+| 3(f) | 没有被证明。我查到的文献里只有平凡的下界：在单位代价的 RAM 模型里是 $\Omega(1)$ 次运算，按位计算是 $\Omega(\log N)$（至少要读入 $N$）。能不能比 $O(k\log N)$ 更快，是开放的；特殊情况已经更快（$k = 1$ 只要 $O(1)$ 次字运算） |
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：每删一个数，圈就少一个；把剩下的数重新从 0 编号，$n$ 个数的答案就是 $n-1$ 个数的答案整体往后挪 $k+1$ 格——所以只要记住一个数，从 1 个数一路推到 $N$ 个数
+
+**先想一个生活里的场景。** 10 个人围着桌子报数，规则是“从当前的人开始，下一个人出列，然后从出列者后面的人继续”。这就是 $k = 1$：当前的人报 1，下一个报 2 并出列。
+
+**用 $N = 10$、$k = 1$ 手算一遍。** 从 0 开始：删 1，当前到 2；删 3，当前到 4；删 5、7、9，删完 9 以后，9 后面的下一个还在的数是 0，当前回到 0。此时剩 0、2、4、6、8。从 0 出发删 2，当前到 4；删 6，当前到 8；8 后面是 0，删 0，当前回到 4；剩 4 和 8，从 4 出发删 8。最后剩 **4**。删除顺序是 1、3、5、7、9、2、6、0、8。
+
+**为什么 $N$ 是 2 的幂时答案是 0？** $N = 8$：第一圈删掉 1、3、5、7，正好一半，删完 7 以后当前回到 0；剩下 4 个数，又是 2 的幂，第二圈删 2、6，当前又回到 0……每一圈都“整整齐齐”删一半，当前位置每次都回到 0，所以 0 活到最后。
+
+**为什么一般的 $N$ 答案是 $2L$？** 把 $N$ 写成 $2^a + L$。先删 $L$ 个数：1、3、……、$2L - 1$。这时还剩 $N - L = 2^a$ 个，当前位置在 $2L$。从这里开始，局面就是“$2^a$ 个数、从当前位置开始”，根据上一段，当前位置上的那个数活到最后——它就是 $2L$。$N = 1000 = 512 + 488$：删掉 1、3、……、975 这 488 个以后，剩 512 个，当前在 976，所以 $F(1000, 1) = 976$。
+
+**一般的 $k$ 怎么办？换个编号。** 第一步删掉的是 $k$，当前位置移到 $k + 1$。现在剩 $n - 1$ 个数，规则完全一样，只是起点变成了 $k + 1$。如果把 $k + 1$ 重新叫作 0、它后面的叫 1……那就是一个 $n - 1$ 个数的同样问题，答案是 $F(n-1)$（新编号）。换回原来的编号，只要加上 $k + 1$ 再对 $n$ 取模。用 $N = 5$、$k = 2$ 手算：$F(1) = 0$，$F(2) = (0 + 3) \bmod 2 = 1$，$F(3) = (1 + 3) \bmod 3 = 1$，$F(4) = (1 + 3) \bmod 4 = 0$，$F(5) = (0 + 3) \bmod 5 = 3$。直接模拟：删 2、0、4、1，剩下 3，对得上。
+
+**这和题目有什么关系？** 题目的三组问题正好是三层：第 1 组是 $k = 1$ 的特殊结构（每圈删一半），第 2 组是一般的递推，第 3 组问“递推是不是已经最快”——答案是不是，因为一圈里的删除可以一次算完（第 2 节）。
+
+**要小心的地方。**
+
+- **差一**：“前方第 $k$ 个”不算当前位置，换成“数到第几个就删”时是第 $k + 1$ 个。标准约瑟夫问题里的“每 $q$ 个删一个”，这里 $q = k + 1$。
+- **连续绕圈 vs 按轮重置**：第 1(b) 问就是在确认这一点。两种理解在 $N = 1000$ 时给出 976 和 0 两个不同的答案（第 3 节）。
+- **从 0 还是从 1 编号**：很多书上的公式是从 1 编号的，答案要减 1。
+
+**记住这一句：** $F(1) = 0$，$F(n) = (F(n-1) + k + 1) \bmod n$；$k = 1$ 时 $F = 2(N - 2^{\lfloor\log_2 N\rfloor})$；一圈能批量删 $\lfloor n/(k+1)\rfloor$ 个，所以 $O(k\log N)$ 就够，$\Omega(N)$ 不是下界。
+:::
+
+```{python}
+#| fig-cap: "左：N = 10、k = 1 时每个数被删的顺序（圈里的小数字），最后剩下 4（蓝色）。中：F(N, 1) 随 N 的变化，每到 2 的幂（竖虚线）就掉回 0，之后每多一个数答案加 2，是一条锯齿线（N = 1000 时是 976）。右：F(N, 10)，没有这样整齐的结构。"
+fig, axs = plt.subplots(1, 3, figsize=(9.6, 3.3), layout="constrained", gridspec_kw={"width_ratios": [1, 1.25, 1.25]})
+ax = axs[0]
+N0 = 10
+surv, order = J.simulate(N0, 1)
+step_of = {x: i + 1 for i, x in enumerate(order)}
+for i in range(N0):
+    ang = math.pi / 2 - 2 * math.pi * i / N0
+    x, y = math.cos(ang), math.sin(ang)
+    face = ps.BLUE if i == surv else ps.FILL
+    ax.add_patch(Circle((x, y), 0.17, facecolor=face, edgecolor=ps.EDGE, lw=0.8))
+    ax.text(x, y, str(i), ha="center", va="center", fontsize=9, color="white" if i == surv else ps.TEXT)
+    if i in step_of:
+        ax.text(0.68 * x, 0.68 * y, str(step_of[i]), ha="center", va="center", fontsize=8, color=ps.ORANGE)
+ax.text(0, 0, "第几个\n被删", ha="center", va="center", fontsize=8, color=ps.ORANGE)
+ax.set_xlim(-1.3, 1.3); ax.set_ylim(-1.3, 1.3); ax.set_aspect("equal"); ax.axis("off")
+ax.set_title("N = 10，k = 1", fontsize=9)
+ax = axs[1]
+ns = np.arange(1, 131)
+ax.plot(ns, [J.f_k1(int(n)) for n in ns], color=ps.BLUE, lw=1.4)
+for p in (2, 4, 8, 16, 32, 64, 128):
+    ax.axvline(p, color=ps.MUTED, lw=0.8, ls="--")
+ax.set_xlabel("N"); ax.set_ylabel("F(N, 1)"); ax.set_title("k = 1：锯齿", fontsize=9)
+ax = axs[2]
+ns2 = np.arange(1, 1001)
+vals = np.zeros(len(ns2)); r = 0
+for i, n in enumerate(ns2):
+    r = (r + 11) % n if n > 1 else 0
+    vals[i] = r
+ax.plot(ns2, vals, color=ps.VIOLET, lw=0.6)
+ax.plot([1000], [vals[-1]], "o", color=ps.ORANGE, ms=5)
+ax.annotate(f"F(1000, 10) = {int(vals[-1])}", (1000, vals[-1]), (430, 880), fontsize=8, color=ps.TEXT,
+            arrowprops=dict(arrowstyle="-", color=ps.MUTED, lw=0.8))
+ax.set_xlabel("N"); ax.set_ylabel("F(N, 10)"); ax.set_title("k = 10", fontsize=9)
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 和标准约瑟夫问题的对应
+
+标准的约瑟夫问题：$n$ 个人围成圈，从某人开始报数，报到 $q$ 的人出列，下一个人从 1 重新报。本题“从当前位置删掉前方第 $k$ 个”，当前位置报 1，前方第 $k$ 个报 $k + 1$，所以 $q = m = k + 1$，而且第一次从 0 号开始报数。从 1 编号的书上写作 $J_q(n)$，本题 $F(N, k) = J_{k+1}(N) - 1$。
+
+### 2.2 递推：删一个、重新编号
+
+$n$ 个数 $0, \dots, n-1$，从 0 开始。第一个被删的是 $m - 1 = k$，当前位置到 $m \bmod n$。把位置 $m$ 重新编为 0、$m+1$ 编为 1……就是 $n - 1$ 个数的同样问题。新编号 $j$ 对应旧编号 $(j + m) \bmod n$。所以 $F(n) = (F(n-1) + m) \bmod n$。这个递推只依赖上一项，一个变量就够，时间 $O(N)$、空间 $O(1)$。
+
+### 2.3 $k = 1$ 的闭式和二进制
+
+$m = 2$ 时，偶数个和奇数个分开看（第 4 节证明）：$F(2n) = 2F(n)$，$F(2n+1) = 2F(n) + 2$，$F(1) = 0$。解出来是 $F(N) = 2L$，$N = 2^a + L$。二进制里：$N = 1000 = 1111101000_2$，去掉最高位的 1 得 $111101000_2 = 488 = L$，再左移一位得 $976$。
+
+### 2.4 批量删除
+
+$n \ge m$ 时，从 0 开始绕一圈，被删的位置是 $m-1, 2m-1, \dots, cm - 1$，$c = \lfloor n/m\rfloor$；这一圈之后当前位置是 $cm$（如果 $cm < n$），剩 $n - c$ 个。把 $cm$ 重新编为 0，往后依次编号：
+
+- 新编号 $0, \dots, t-1$（$t = n - cm = n \bmod m$）对应旧位置 $cm, \dots, n-1$，这一段没被动过；
+- 新编号 $t + s$（$s \ge 0$）对应旧位置 $0, \dots, cm - 1$ 里第 $s$ 个没被删的。这一段里每 $m$ 个位置删一个，也就是每 $m - 1$ 个幸存者之后跳过一个，所以旧位置 $= s + \lfloor s/(m-1)\rfloor$。
+
+一次就处理了 $c$ 个删除。人数每圈乘以大约 $1 - \frac1m$。
+
+```{python}
+#| fig-cap: "批量删除的重新编号，N = 10、k = 2（每数到 3 个删一个）。上排是旧位置，一圈删掉 2、5、8（灰色划掉），之后当前位置在 9。下排是新编号：9 → 0（没被动过的尾巴），然后 0、1、3、4、6、7 → 1 到 6（跳过被删的位置）。新圈的答案 F(7) 换回旧编号，就得到 F(10)。"
+fig, ax = plt.subplots(figsize=(8.2, 2.3), layout="constrained")
+n, m = 10, 3
+c, tail = n // m, n % m
+removed = {m * j - 1 for j in range(1, c + 1)}
+new_of = {}
+for t in range(tail):
+    new_of[c * m + t] = t
+s = 0
+for p in range(c * m):
+    if p not in removed:
+        new_of[p] = tail + s; s += 1
+for p in range(n):
+    face = ps.FILL_SOFT if p in removed else ps.FILL
+    ax.add_patch(FancyBboxPatch((p + 0.08, 1.2), 0.84, 0.6, boxstyle="round,pad=0,rounding_size=0.08", facecolor=face, edgecolor=ps.EDGE, lw=0.8))
+    ax.text(p + 0.5, 1.5, str(p), ha="center", va="center", fontsize=9, color=ps.MUTED if p in removed else ps.TEXT)
+    if p in removed:
+        ax.plot([p + 0.2, p + 0.8], [1.3, 1.7], color=ps.MUTED, lw=1)
+    else:
+        q = new_of[p]
+        ax.add_patch(FancyBboxPatch((q + 0.08, 0.0), 0.84, 0.6, boxstyle="round,pad=0,rounding_size=0.08",
+                                    facecolor=ps.BLUE if p >= c * m else ps.AQUA, edgecolor=ps.EDGE, lw=0.8))
+        ax.text(q + 0.5, 0.3, str(q), ha="center", va="center", fontsize=9, color="white")
+        ax.annotate("", (q + 0.5, 0.62), (p + 0.5, 1.18), arrowprops=dict(arrowstyle="->", color=ps.MUTED, lw=0.7))
+ax.text(-0.2, 1.5, "旧位置", ha="right", va="center", fontsize=9)
+ax.text(-0.2, 0.3, "新编号", ha="right", va="center", fontsize=9)
+ax.set_xlim(-1.4, 10.2); ax.set_ylim(-0.1, 1.9); ax.axis("off")
+plt.show()
+```
+
+### 2.5 上取整序列（《具体数学》§3.3）
+
+另一种 $O(k\log N)$ 的方法只有三行：$D \leftarrow 1$；只要 $D \le (m-1)N$，就令 $D \leftarrow \lceil \frac{m}{m-1} D\rceil$；最后从 1 编号的答案是 $mN + 1 - D$，从 0 编号就是 $mN - D$。$D$ 每步乘以约 $\frac{m}{m-1}$，到 $(m-1)N$ 要 $\log_{m/(m-1)}\big((m-1)N\big) \approx m\ln(kN)$ 步。它是把“批量删除”反过来、从最后一个被删的位置往回追踪得到的（Graham、Knuth、Patashnik，第 3.3 节）。$m = 11$ 时这一步就是 $D \leftarrow D + \lceil D/10\rceil$，用手算很方便。
+
+### 2.6 复杂度是相对于什么的
+
+输入只有两个整数 $N$、$k$，写下来只要 $\log_2 N + \log_2 k$ 位。算法的“多项式时间”通常是对输入长度说的。$O(N)$ 对数值是线性的，对长度 $\log N$ 却是 $2^{\log N}$，指数级，这叫**伪多项式**。$O(k\log N)$ 对 $N$ 的长度是多项式的，对 $k$ 的数值仍是线性的。
+
+### 2.7 按题意模拟：树状数组
+
+要知道完整的删除顺序，就得模拟：用一个树状数组记录每个位置在不在（第 66 题），“前方第 $k$ 个还在的”就是一次按前缀和的二分（二进制倍增），每步 $O(\log N)$，总共 $O(N\log N)$。只要最后剩下谁，不需要模拟。
+
+## 3 一步一步
+
+**第一步：$N = 10$、$k = 1$，每一步删掉谁、当前移到哪。**
+
+```{python}
+#| output: asis
+def trace(N, k):
+    alive, cur, rows = list(range(N)), 0, []
+    while len(alive) > 1:
+        before = alive[cur]
+        t = (cur + k) % len(alive)
+        x = alive.pop(t)
+        cur = t % len(alive)
+        rows.append([len(rows) + 1, before, x, alive[cur], " ".join(map(str, alive))])
+    return rows
+nb.table(["第几步", "当前", "删掉", "新的当前", "还剩下"], trace(10, 1))
+```
+
+**第二步：$N = 1000$、$k = 1$，按“绕原来的圆走了几圈”分组。**每当从当前数走到被删的数、或从被删的数走到新的当前数时经过了 999 → 0 这个接口，就算进入新的一圈：
+
+```{python}
+#| output: asis
+rows, s1000 = J.laps(1000, 1)
+show = lambda xs: " ".join(map(str, xs)) if len(xs) <= 6 else " ".join(map(str, xs[:3])) + " … " + " ".join(map(str, xs[-2:]))
+nb.table(["圈", "这圈开始时还剩", "开始时的当前数", "这圈删掉几个", "删掉的数"],
+         [[i + 1, a, b, len(c), show(c)] for i, (a, b, c) in enumerate(rows)])
+print(f"\n最后剩下 {s1000}。如果按“每轮从最小的幸存者重新开始”的错误理解，答案是 {J.simulate_rounds(1000)}。\n")
+```
+
+前三圈每次都正好删一半（1000、500、250 都是偶数），删完以后当前位置回到 0。第 4 圈开始时剩 125 个（0、8、16、……、992），是奇数：删到 984 以后当前在 992，992 后面是 0，于是**删掉 0**——这就是“连续绕圈”和“按轮重置”分道扬镳的地方。按轮重置的话，每轮都从 0 重新数，0 永远是“当前位置”，永远不会被删。
+
+**第三步：$k = 1$ 的闭式，$N = 1$ 到 16。**
+
+```{python}
+#| output: asis
+rows = []
+for N in range(1, 17):
+    a = N.bit_length() - 1
+    rows.append([N, f"{N:05b}", 2 ** a, N - 2 ** a, J.f_k1(N), J.f_rec(N, 1), J.simulate(N, 1)[0]])
+nb.table(["N", "二进制", "2^a", "L = N − 2^a", "2L", "递推", "模拟"], rows)
+N = 1000
+print(f"\nN = 1000 = {N:b}₂，2^a = {2 ** (N.bit_length() - 1)}，L = {N - 2 ** (N.bit_length() - 1)}，F = 2L = {J.f_k1(N)}。\n")
+```
+
+**第四步：一般 $k$ 的递推。**$k = 2$（$m = 3$）的前 10 行，以及 $k = 10$（$m = 11$）的最后 6 行：
+
+```{python}
+#| output: asis
+rows = [[n, "—" if p is None else p, "—" if a is None else a, r] for n, p, a, r in J.f_rec_table(10, 2)]
+nb.table(["n", "F(n−1)", "F(n−1) + 3", "F(n) = 上一列 mod n"], rows)
+print()
+tab = J.f_rec_table(1000, 10)
+nb.table(["n", "F(n−1)", "F(n−1) + 11", "F(n) = 上一列 mod n"], [[n, p, a, r] for n, p, a, r in tab[-6:]])
+print(f"\nF(1000, 10) = {J.f_rec(1000, 10)}，直接模拟得到 {J.simulate(1000, 10)[0]}。\n")
+```
+
+**第五步：批量算法，$N = 1000$、$k = 10$ 的每一行。**往下走时人数 $1000 \to 910 \to 828 \to \cdots$，到 10 个人（少于 $m = 11$）时改用普通递推，再一层层往回还原：
+
+```{python}
+#| output: asis
+r, steps, log = J.f_batch(1000, 10)
+rows = []
+for n, c, tail, rr, new in log:
+    if n == "递推到":
+        rows.append([f"{c}（普通递推）", "—", "—", "—", new, "F(10, 10) 用 9 步普通递推得到"])
+        continue
+    how = f"{rr} < {tail}：落在尾巴上，+{c}×11" if rr < tail else f"s = {rr} − {tail} = {rr - tail}，s + ⌊s/10⌋"
+    rows.append([n, c, tail, rr, new, how])
+nb.table(["n", "这圈删几个 c = ⌊n/11⌋", "尾巴 t = n mod 11", "n − c 个人时的答案", "n 个人时的答案", "怎么换回来"], rows)
+print(f"\n一共 {len(log) - 1} 次批量还原 + 9 次普通递推 = {steps} 步，答案 {r}。\n")
+```
+
+**第六步：上取整序列，$N = 1000$、$k = 10$。**每步 $D \leftarrow D + \lceil D/10\rceil$，直到 $D > 10 \times 1000 = 10000$：
+
+```{python}
+#| output: asis
+d = J.dseq_table(1000, 10)
+per = 10
+rows = [[f"D{i}–D{min(i + per, len(d)) - 1}", " ".join(map(str, d[i:i + per]))] for i in range(0, len(d), per)]
+nb.table(["项", "值"], rows)
+print(f"\n一共 {len(d) - 1} 步，最后 D = {d[-1]}，答案 = 11 × 1000 − {d[-1]} = {11 * 1000 - d[-1]}。\n")
+```
+
+**第七步：三种算法各要多少步。**
+
+```{python}
+#| output: asis
+rows = []
+for N in (10 ** 3, 10 ** 6, 10 ** 9, 10 ** 12, 10 ** 18):
+    row = [f"10^{int(round(math.log10(N)))}"]
+    for k in (1, 10, 100):
+        oc = J.op_counts(N, k) if N <= 10 ** 6 else {"rec": N - 1, "batch": J.f_batch(N, k)[1], "dseq": len(J.dseq_table(N, k)) - 1}
+        row.append(f"{oc['batch']} / {oc['dseq']}")
+    rows.append(row)
+nb.table(["N", "k = 1：批量 / 上取整", "k = 10", "k = 100"], rows)
+```
+
+递推要 $N - 1$ 步；另外两种只随 $\log N$ 增长，随 $k$ 大致线性增长。
+
+```{python}
+#| fig-cap: "三种算法的步数。左：k = 10，N 从 10 到 10¹⁸（双对数坐标），递推是一条斜率为 1 的直线，批量和上取整序列几乎是水平的。右：N = 10⁶，k 从 1 到 10⁵，批量和上取整序列随 k 线性增长；k 接近 N 时，它们不再比递推快，所以实际用 min(N, k log N)。"
+fig, axs = plt.subplots(1, 2, figsize=(8.6, 3.2), layout="constrained")
+Ns = [int(10 ** e) for e in np.arange(1, 18.5, 0.5)]
+ax = axs[0]
+ax.plot(Ns, [N - 1 for N in Ns], color=ps.MUTED, lw=1.6, label="递推 O(N)")
+ax.plot(Ns, [J.f_batch(N, 10)[1] for N in Ns], color=ps.BLUE, lw=1.8, label="批量")
+ax.plot(Ns, [len(J.dseq_table(N, 10)) - 1 for N in Ns], color=ps.ORANGE, lw=1.8, ls="--", label="上取整序列")
+ax.set_xscale("log"); ax.set_yscale("log"); ax.set_xlabel("N"); ax.set_ylabel("步数"); ax.set_title("k = 10", fontsize=9)
+ax.legend(frameon=False, fontsize=8)
+ax = axs[1]
+ks = sorted({int(x) for x in np.logspace(0, 5, 26)})
+ax.plot(ks, [10 ** 6 - 1] * len(ks), color=ps.MUTED, lw=1.6, label="递推 O(N)")
+ax.plot(ks, [J.f_batch(10 ** 6, k)[1] for k in ks], color=ps.BLUE, lw=1.8, label="批量")
+ax.plot(ks, [len(J.dseq_table(10 ** 6, k)) - 1 for k in ks], color=ps.ORANGE, lw=1.8, ls="--", label="上取整序列")
+ax.set_xscale("log"); ax.set_yscale("log"); ax.set_xlabel("k"); ax.set_title("N = 10⁶", fontsize=9)
+plt.show()
+```
+
+## 4 推导和证明
+
+**递推的正确性。**设 $n \ge 2$。第一步删掉位置 $k$（因为 $k < n$ 时前方第 $k$ 个就是 $k$；$k \ge n$ 时绕圈，删掉的是 $k \bmod n$——下面的论证对 $m \bmod n$ 同样成立）。之后当前位置是 $m \bmod n$，剩 $n - 1$ 个数，规则不变。定义新编号：从当前位置开始顺时针，第 $j$ 个还在的数编为 $j$。旧位置 $(m + j) \bmod n$ 对 $j = 0, \dots, n-2$ 正好跑遍所有没被删的位置（被删的是 $(m - 1) \bmod n$，也就是 $j = n - 1$ 的那个）。新局面的幸存者在新编号下是 $F(n-1)$，换回旧编号是 $(F(n-1) + m) \bmod n$。$\blacksquare$
+
+**$k = 1$ 的闭式。**$m = 2$。设 $N = 2n$。第一圈删掉所有奇数 $1, 3, \dots, 2n-1$，删完 $2n - 1$ 以后当前回到 0，剩下 $0, 2, \dots, 2n-2$，从 0 开始——这是 $n$ 个数的同样问题，每个编号乘以 2。所以 $F(2n) = 2F(n)$。设 $N = 2n + 1$。第一圈删掉 $1, 3, \dots, 2n-1$，当前到 $2n$；下一步删掉 0，当前到 2。剩下 $2, 4, \dots, 2n$ 共 $n$ 个，从 2 开始；新编号 $j$ 对应旧编号 $2j + 2$。所以 $F(2n+1) = 2F(n) + 2$。
+
+用归纳法验证 $F(2^a + L) = 2L$（$0 \le L < 2^a$）：$a = 0$ 时 $F(1) = 0$。若 $N = 2^a + L$ 是偶数，$L$ 是偶数，$N/2 = 2^{a-1} + L/2$，$F(N) = 2 \cdot 2 \cdot \frac{L}{2} = 2L$。若 $N$ 是奇数，$L$ 是奇数，$n = (N-1)/2 = 2^{a-1} + \frac{L-1}{2}$，$F(N) = 2(L - 1) + 2 = 2L$。$\blacksquare$
+
+**批量还原的正确性。**第 2.4 节已经说明了新编号和旧位置的对应；它是一个双射，而且新局面从新编号 0 开始、规则不变，所以 $F(n) = $ 把 $F(n - c)$ 按这个对应换回旧位置。前提是 $n \ge m$（至少删一个），否则用单步递推。$\blacksquare$
+
+**批量算法的步数。**令 $n_0 = N$，$n_{i+1} = n_i - \lfloor n_i/m\rfloor \le n_i(1 - \frac1m) + 1$。只要 $n_i \ge 2m$，就有 $n_{i+1} \le n_i(1 - \frac{1}{2m})$。所以从 $N$ 降到 $2m$ 以下最多 $2m\ln(N/(2m))$ 圈；从 $2m$ 降到 $m$ 以下最多 $O(m)$ 圈；最后的普通递推不到 $m$ 步。总共 $O(m\log(N/m) + m) = O(k\log N)$（$k < N$ 时）。空间：迭代写法要记住每一层的人数，$O(k\log N)$ 个整数。$\blacksquare$
+
+**上取整序列的步数。**$D_{j+1} \ge \frac{m}{m-1}D_j$，所以 $D_j \ge (\frac{m}{m-1})^j$；超过 $(m-1)N$ 需要 $j \le \ln((m-1)N)/\ln\frac{m}{m-1} + 1 \le m\ln((m-1)N) + 1$（因为 $\ln\frac{m}{m-1} \ge \frac1m$）。每步 $O(1)$ 次运算，只存一个数。$\blacksquare$
+
+**为什么 $\Omega(N)$ 不是下界。**下界必须对**所有**正确的算法成立。批量算法对 $k = 10$、$N = 10^{18}$ 只用了 425 步，远小于 $N$；只要存在这样一个算法，“任何算法都要 $\Omega(N)$ 步”就是错的。$\blacksquare$
+
+**关于下界，能说的只有这些。**单位代价的 RAM 模型里，至少要做一次运算输出答案，$\Omega(1)$；按位计算时，至少要读完 $N$ 和 $k$ 的二进制，$\Omega(\log N + \log k)$。在这两个平凡下界和 $O(\min(N, k\log N))$ 之间，没有已知的证明。特殊情况已经比 $O(k\log N)$ 好：$k = 1$ 只要常数次字运算。所以合理的回答是：$O(k\log N)$ 是已知最好的通用上界之一，$\Omega(k\log N)$ 并没有被证明，可能存在更快的方法，也可能不存在。
+
+## 5 文献和博客里的说法
+
+- **上取整序列**：《具体数学》第 3.3 节给出了“$D \leftarrow \lceil \frac{q}{q-1}D\rceil$ 直到 $D > (q-1)n$，答案 $qn + 1 - D$”的算法（从 1 编号）。卡内基梅隆大学和维也纳工业大学的课程页面都实现过这个三行算法，并分析了它的迭代次数。
+- **常数 $K(q)$**：Odlyzko 和 Wilf（1991）证明了这个序列可以被一个常数 $K(q)$ 乘以 $(\frac{q}{q-1})^j$ 很好地近似，从而得到一个“看起来像闭式”的公式；$q = 2$ 时 $K = 1$，退化成熟悉的 $2(n - 2^{\lfloor\log_2 n\rfloor}) + 1$。但他们也指出，计算 $K(3)$ 本身就要用到同一个序列。OEIS 上记录的 $K(3) \approx 1.6222705$，Ralf Stephan 在 2003 年的文章里说它的闭式仍然未知。
+- **已知的算法**：cp-algorithms 给出了 $O(n)$ 的递推和 $O(k\log n)$ 的批量算法；更早有 Knuth 的 $O(n\log n)$ 和 Lloyd（1983）的 $O(n\log m)$（求完整删除顺序）。2024 年 Manabe、Miyadera 等人基于“最大 Nim”博弈给出了一个新的 $O(k\log n)$、$O(1)$ 空间、不用递归的算法，并说它和已有的 $O(k\log n)$ 算法同一个量级——也就是说，到 2024 年这仍然是文献里的标准量级。
+- **显式公式**：Halbeisen 和 Hungerbühler（1997）给出了 $j(n, k, i)$（第 $i$ 个被删的是谁）的显式界和一个基于这些界的快速算法。
+
+## 6 在高频交易和量化研究里的应用
+
+约瑟夫环本身在交易系统里很少直接出现，但这道题考的两个思路很常用：
+
+- **“删一个、重新编号”的递推**：把问题规模减一、把剩下的部分重新编号，然后只记住一个数——这是很多“在线”算法的结构。例如环形缓冲区（第 68 题的 SPSC 队列）里所有的下标都是“计数器 mod 容量”，和这里的 $(F + m) \bmod n$ 是同一种取模换算。
+- **能批量就不要逐步模拟**：回测或行情回放里，如果一段时间内什么都不会发生（没有成交、信号不变），就直接跳到下一个事件，而不是逐个 tick 走；计算多步复利、衰减时用幂次一次算出，而不是循环乘。这和本题“一圈删 $\lfloor n/m\rfloor$ 个、一次算完”是同一个想法。
+- **复杂度要看相对于什么**：当 $N$ 是一个参数（比如“第 $10^{18}$ 步之后的状态”）而不是数据量时，$O(N)$ 就是不可接受的；要找 $O(\log N)$ 的方法（矩阵快速幂、倍增、批量）。第 49 题（$A^k x$）就是这个问题。
+- **轮询（round-robin）分配**：把订单轮流发到几个交易场所、把任务轮流分给几个线程，“某个场所暂时不可用就跳过它”，下标的换算和本题的“跳过已删的位置”一样，用树状数组可以在 $O(\log n)$ 内找到“下一个可用的第 $k$ 个”。
+
+## 7 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/josephus.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `alive = list(range(N))` | 模拟：还在的数，按顺时针顺序 |
+| `t = (cur + k) % len(alive)` | 当前在下标 `cur`，前方第 `k` 个还在的数在下标 `cur + k`，超过末尾就绕回开头 |
+| `order.append(alive.pop(t))` | 删掉它并记录顺序；`pop` 要挪动后面的元素，所以模拟是 O(N²) |
+| `cur = t % len(alive)` | 删掉以后，原来排在 `t` 后面的数挪到了下标 `t`，它就是新的当前；如果删的是最后一个，`% len` 让它回到 0 |
+| `alive = alive[0::2]` | 错误理解的“按轮重置”：每轮只留下下标为偶数的，下一轮又从开头数 |
+| `if x < before:` | 分圈：被删的数比出发时的当前数小，说明路上经过了 N−1 → 0 |
+| `if alive[cur] < x and len(alive) > 1:` | 删完后移到新的当前数时经过了接口，也算新的一圈 |
+| `m, r = k + 1, 0` | 每数到第 m 个删一个；一个数时答案是 0 |
+| `r = (r + m) % n` | 递推：n−1 个数的答案整体往后挪 m 格，再对 n 取模 |
+| `a = N.bit_length() - 1` | `bit_length` 是二进制的位数，减一就是最高位的位置，`1 << a` 是不超过 N 的最大的 2 的幂 |
+| `return 2 * (N - (1 << a))` | k = 1 的闭式 2L |
+| `while n >= m and n > 1: sizes.append(n); n -= n // m` | 批量：往下走，每圈删 ⌊n/m⌋ 个，记住每层的人数 |
+| `for j in range(2, n + 1): r = (r + m) % j` | 人数少于 m 时，一圈删不满一个，改用普通递推 |
+| `c, tail = n // m, n % m` | 往回走：这一圈删了 `c` 个；位置 cm … n−1 这 `tail` 个没被动过 |
+| `if r < tail: new = r + c * m` | 新编号落在尾巴上，旧位置 = 新编号 + cm |
+| `s = r - tail` `new = s + s // (m - 1)` | 否则是前面那一段里第 `s` 个幸存者；每 m−1 个幸存者之后有一个被删的位置，所以加上 ⌊s/(m−1)⌋ |
+| `D = (m * D + m - 2) // (m - 1)` | 整数的上取整：⌈a/b⌉ = (a + b − 1) // b，这里 a = mD，b = m − 1 |
+| `return m * N - D` | 《具体数学》的答案 mN + 1 − D 是从 1 编号的，减 1 |
+| `return {"rec": N - 1, "batch": b, "dseq": len(dseq_table(N, k)) - 1}` | 三种算法的步数，用来画第 3 节的图 |
+
+## 8 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/josephus.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `using u128 = unsigned __int128;` | GCC 的 128 位无符号整数；上取整序列里 m·D 可能超过 64 位 |
+| `for (u64 n = 2; n <= N; ++n) r = (r + m) % n;` | O(N) 递推，一个变量 |
+| `std::vector<u64> sizes;` | 批量算法往下走时每一层的人数，往回走时倒着用 |
+| `n -= n / m;` | 一圈删掉 ⌊n/m⌋ 个 |
+| `*steps = (n > 0 ? n - 1 : 0) + sizes.size();` | 步数 = 普通递推的步数 + 批量的层数 |
+| `for (auto it = sizes.rbegin(); it != sizes.rend(); ++it)` | 反向迭代器：从最后记下的（最小的）人数往回走 |
+| `if (r < tail) { r += c * m; }` | 落在没被动过的尾巴上 |
+| `r = s + s / (m - 1);` | 落在前面那一段，补回被删的位置 |
+| `const u128 m = k + 1, limit = (m - 1) * static_cast<u128>(N);` | 先把 N 转成 128 位再乘，防止 64 位乘法溢出 |
+| `D = (m * D + m - 2) / (m - 1);` | 上取整 |
+| `return static_cast<u64>(m * N - D);` | 答案小于 N，能放回 64 位 |
+| `bit[i] += 1; const size_t j = i + (i & (~i + 1)); if (j <= n) bit[j] += bit[i];` | O(n) 建树状数组：每个节点把自己的和加到父节点上 |
+| `for (size_t step = LOG; step; step >>= 1)` | 二进制倍增找第 t 个还在的：从最大的 2 的幂开始试，前缀和还不够 t 就往右跳 |
+| `if (pos + step <= n && static_cast<size_t>(bit[pos + step]) < t) { pos += step; t -= bit[pos]; }` | 跳过一整段 `bit[pos + step]` 个还在的数 |
+| `for (; i <= n; i += i & (~i + 1)) bit[i] -= 1;` | 删除：沿着父节点链减 1 |
+| `const size_t t = (cur + k) % alive;` | 当前排第 `cur`，前方第 `k` 个排第 `cur + k`（绕圈取模） |
+| `cur = t % alive;` | 删掉以后，排在它后面的那个数现在排第 `t` |
+| `volatile u64 sink = 0;` | 测速时把结果写进 `volatile`，防止编译器把整个计算优化掉 |
+| `for (int i = 0; i < 1000; ++i) rb = f_batch(N, k, &sb);` | 快的算法只要几微秒，重复 1000 次再取平均 |
+
+```{python}
+inp = "".join(f"all {N} {k}\n" for N, k in [(10, 1), (1000, 1), (1000, 10), (10 ** 6, 10), (10 ** 6, 999)])
+inp += "".join(f"bench {N} {k}\n" for N, k in [(10 ** 6, 10), (10 ** 8, 10), (10 ** 18, 10), (10 ** 18, 1), (10 ** 6, 100000)])
+print(cpprun.run(EXE, inp))
+```
+
+四种算法（递推、批量、上取整序列、树状数组模拟）的答案逐个一致。$N = 10^8$ 时递推要几百毫秒，批量和上取整序列只要几微秒；$N = 10^{18}$ 时递推根本跑不完，另外两种也只要几微秒。最后一行 $k = 10^5$、$N = 10^6$：$k\log N$ 已经和 $N$ 同一个量级，批量和上取整序列反而比递推慢，这就是要取 $\min(N, k\log N)$ 的原因。
+
+## 9 考场上最简洁的写法
+
+```python
+def F(N, k):                       # O(N)，k ≥ N 时用它
+    r = 0
+    for n in range(2, N + 1):
+        r = (r + k + 1) % n
+    return r
+
+def F1(N):                         # k = 1 的闭式
+    return 2 * (N - (1 << (N.bit_length() - 1)))
+
+def F_fast(N, k):                  # O(k log N) 时间、O(1) 空间
+    m, D = k + 1, 1
+    while D <= (m - 1) * N:
+        D = (m * D + m - 2) // (m - 1)
+    return m * N - D
+```
+
+口头框架：“当前位置自己算第 1 个，所以是每数到 $k+1$ 个删一个；删一个、重新编号得到递推；$k = 1$ 时按奇偶拆开得 $2L$；一圈能批量删 $\lfloor n/(k+1)\rfloor$ 个，所以是 $O(k\log N)$；$O(N)$ 对输入长度是指数级的，不是下界；更强的下界没有被证明。”
+
+## 10 追问
+
+- **要输出完整的删除顺序呢？**这时输出本身就有 $N$ 个数，必须 $\Omega(N)$；用树状数组或平衡树模拟，$O(N\log N)$；Lloyd 的算法是 $O(N\log m)$。
+- **问第 $i$ 个被删的是谁（不是最后一个）？**同样可以“删一个、重新编号”递推，只是从第 $i$ 步开始而不是从 1 个人开始；Halbeisen 和 Hungerbühler 给出了这类问题的显式界。
+- **$k$ 比 $N$ 大很多呢？**批量算法里 $n < m$ 的部分就是普通递推，所以会自动退化成 $O(N)$；上取整序列却要 $m\ln(kN)$ 步，会比递推慢，这时直接用递推。
+- **为什么 $k = 1$ 这么特殊？**每圈正好删一半，当前位置的规律和二进制完全对应；$k \ge 2$ 时一圈删掉的比例是 $\frac{1}{k+1}$，和整数进位不再对齐，答案的结构就乱了（第 1 节右图）。
+- **从 1 编号、第一个报数的人是 1 号的版本？**答案加 1；如果“当前位置不算”变成“当前位置算第 1 个”，就把 $k$ 换成 $k - 1$。面试里最好先用 $N = 5$ 这种小例子确认题意。
+- **数字很大时会溢出吗？**上取整序列里会出现 $m \cdot D \approx m^2 N$，$N = 10^{18}$、$k = 10$ 时超过 64 位，C++ 里要用 128 位整数（本页就是这样做的）；Python 的整数没有上限。
+
+## 11 面试时一分钟
+
+::: {.oneliner}
+先把题意对齐：当前位置自己算第一个，删前方第 k 个就是每数到第 k 加 1 个删一个，所以这是从 0 号开始数的标准约瑟夫问题。k 等于 1 时每圈删一半：一千个数第一圈删掉所有奇数，999 后面是 0，当前回到 0，接着删 2，是连续绕圈，不按轮重置；第四圈剩 125 个是奇数，会删到 0，按轮重置的话 0 永远不会被删、答案会变成 0。闭式是把 N 写成 2 的 a 次方加 L，答案是 2L，因为先删掉 L 个之后正好剩 2 的幂、当前位置就是 2L；一千等于 512 加 488，所以 F 等于 976。一般的 k，删掉一个以后把新的当前位置重新编成 0，就得到 F(n) 等于 F(n−1) 加 k 加 1 再对 n 取模，F(1000, 10) 是 521。一般 k 没有简单闭式，只有一个要靠同一个序列才能算出来的常数。算法上，递推是 O(N) 时间、O(1) 空间，它是按规模做动态规划，但对输入的位数来说是指数级的，所以 Ω(N) 不是下界：人数不少于 k 加 1 时，一圈可以一次删掉 n 除以 k 加 1 个，再重新编号，人数每圈乘以 1 减 1/(k+1)，总共 O(k log N) 步，k 固定时就是 O(log N)；也可以用具体数学里的上取整序列，O(k log N) 时间、O(1) 空间。至于 Ω(k log N)，并没有被证明是下界，已知的只有读入输入的平凡下界，更快的方法存不存在是开放的。
+:::
+
+**English version:** “First, pin down the indexing: the current position counts as the first, so removing the k-th available ahead means every (k+1)-th is removed, starting the count at 0 — the standard Josephus problem. For k = 1 each lap removes half: with a thousand numbers the first lap removes all the odds, 999 is followed by 0, so the pointer is at 0 and the next removal is 2 — it's one continuous walk around the circle, not a per-round reset. The difference shows up in the fourth lap, which starts with 125 survivors; the walk eventually removes 0, whereas a per-round reset would never remove 0 and would answer 0. The closed form: write N as 2^a plus L; the answer is 2L, because after removing L numbers exactly a power of two remain and the pointer sits on 2L. A thousand is 512 plus 488, so F is 976. For general k, after one removal I relabel the new current position as 0, which gives F(n) = (F(n−1) + k + 1) mod n; F(1000, 10) is 521. There's no simple closed form for general k — only an expression in terms of a constant that itself needs the same sequence to compute. Algorithmically the recurrence is O(N) time and O(1) space; it's dynamic programming over circle sizes, but it's exponential in the bit length of the input, so Ω(N) isn't a lower bound. When n ≥ k+1, one lap removes ⌊n/(k+1)⌋ people at once and I can relabel; each lap shrinks n by a factor 1 − 1/(k+1), so the total is O(k log N), and O(log N) for fixed k. The ceiling-sequence method from Concrete Mathematics also gives O(k log N) time with O(1) space. As for Ω(k log N), it isn't a proven lower bound — the only known bound is the trivial one of reading the input — and whether something faster exists is open.”
+
+## 参考资料
+
+- R. L. Graham, D. E. Knuth, O. Patashnik, *Concrete Mathematics*, 2nd ed., §1.3 和 §3.3（约瑟夫问题、上取整序列 $D$）. Addison-Wesley, 1994.
+- A. M. Odlyzko, H. S. Wilf (1991), *Functional iteration and the Josephus problem*, Glasgow Mathematical Journal 33, 235–240. <https://doi.org/10.1017/S0017089500008272>
+- cp-algorithms, *Josephus Problem*（$O(n)$ 递推和 $O(k\log n)$ 批量算法）. <https://cp-algorithms.com/others/josephus_problem.html>
+- H. Manabe, R. Miyadera 等 (2024), *A New O(k log n) Algorithm for Josephus Problem*. <https://arxiv.org/abs/2411.16696>
+- L. Halbeisen, N. Hungerbühler (1997), *The Josephus Problem*, Journal de Théorie des Nombres de Bordeaux 9(2), 303–318. <https://www.numdam.org/item/JTNB_1997__9_2_303_0/>
+- OEIS A083287，$K(3)$ 的连分数展开. <https://oeis.org/A083287>
+- R. Stephan (2003), *On a sequence related to the Josephus problem*（指出 $K(3)$ 的闭式未知）. <https://arxiv.org/abs/math/0305348>
+- CMU 15-299 课程页面，*Josephus' Problem*（上取整序列算法的实现）. <https://www.cs.cmu.edu/afs/cs/academic/class/15299/images/josephus.html>
+- 相关的题：第 66 题（树状数组）、第 49 题（$A^k x$：参数很大时找 $O(\log k)$ 的方法）、第 68 题（环形缓冲区的取模下标）。

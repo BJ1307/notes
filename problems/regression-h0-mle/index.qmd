@@ -1,0 +1,403 @@
+---
+title: "回归里的原假设怎么设、显著性水平怎么选；最大似然的解析解；R² 怎么求"
+subtitle: '原假设是一个可以被数据推翻的、带等号的具体说法，最常见的是 $H_0:\beta_j = 0$，也可以是 $\beta_j = 1$、$R\beta = r$。显著性水平 $\alpha$ 是事先选定的误报率，按误报和漏报的代价、真效应的先验比例、检验的次数和检验力来选。正态误差下对数似然是 $-\frac n2\log(2\pi\sigma^2) - \frac{\lVert y - X\beta\rVert^2}{2\sigma^2}$，解析解是 $\hat\beta = (X^\top X)^{-1}X^\top y$（就是 OLS）、$\hat\sigma^2 = \mathrm{SSE}/n$（有偏，无偏的是除以 $n-p$）。$R^2 = 1 - \mathrm{SSE}/\mathrm{SST} = \mathrm{corr}(y,\hat y)^2 = 1 - e^{-\mathrm{LR}/n}$。'
+categories: [Headlands, 第一轮]
+---
+
+```{python}
+#| include: false
+import sys
+from math import log, sqrt
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+from scipy import stats
+import plotstyle as ps
+import nb
+import cpprun
+import regmle as R
+
+EXE = cpprun.compile_cpp("code/regmle.cpp")
+X, Y = R.make_data(200, [0.5, 1.0, 0.0], 2.0, 3)
+FIT = R.fit(X, Y)
+```
+
+## 0 题目
+
+> 面经原话：regression 里面的 $H_0$ 如何 set，如何选择 significance level；后面问了 maximum likelihood 的解析解是什么，how to solve $R^2$。
+
+英文：How do you set up the null hypothesis in a regression, and how do you choose the significance level? What is the closed-form maximum-likelihood solution? How do you compute $R^2$?
+
+**答案。**
+
+- **原假设**：写成一个带等号的具体说法，它是“没有效应”或“现状”，是你想找证据去推翻的那一方。只有这样才能算出检验统计量在 $H_0$ 下的分布。回归里最常见的是 $H_0:\beta_j = 0$（控制其他变量后，$x_j$ 对 $y$ 没有线性作用），对立假设 $H_1:\beta_j \ne 0$；事先有方向时可以用单侧。其他常见的有：$H_0:\beta_j = 1$（对冲比例是 1、预测没有偏差），所有斜率同时为 0（整体的 $F$ 检验），一般的线性约束 $R\beta = r$。$H_0$ 要在看数据之前定好；“不显著”不等于“$H_0$ 是对的”。
+- **显著性水平**：$\alpha$ 是 $H_0$ 成立时却拒绝它的概率，研究者事先选。5% 只是习惯。要按四件事选：误报和漏报各自的代价、真效应的先验比例、同时检验了多少个（多重检验要更严）、样本量和检验力（样本很大时几乎什么都显著，要同时看效应大小）。量化研究里试过的东西很多，常把门槛提到 $|t| > 3$ 左右，或者用 Bonferroni、BH 这类修正。
+- **最大似然的解析解**：$y = X\beta + \varepsilon$，$\varepsilon \sim N(0, \sigma^2 I)$。对数似然对 $\beta$ 求导得到正规方程，$\hat\beta_{\text{MLE}} = (X^\top X)^{-1}X^\top y$，和 OLS 完全一样；对 $\sigma^2$ 求导得 $\hat\sigma^2_{\text{MLE}} = \mathrm{SSE}/n$。最大的对数似然是 $-\frac n2\big(\log(2\pi\,\mathrm{SSE}/n) + 1\big)$。$\hat\sigma^2_{\text{MLE}}$ 偏小，期望是 $\sigma^2(n-p)/n$；做 $t$ 检验用的是无偏的 $s^2 = \mathrm{SSE}/(n-p)$。
+- **$R^2$**：$1 - \mathrm{SSE}/\mathrm{SST}$。有截距时等于 $\mathrm{SSR}/\mathrm{SST}$，也等于 $y$ 和 $\hat y$ 相关系数的平方；一元回归时就是 $r^2$。用似然表示：$R^2 = 1 - e^{-\mathrm{LR}/n}$，LR 是“全模型对只有截距的模型”的似然比统计量。和 $F$ 的关系：$F = \frac{R^2/(p-1)}{(1-R^2)/(n-p)}$。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：原假设是“被告无罪”，$\alpha$ 是“冤枉好人的概率”，按冤枉和放过的代价来定；最大似然是“哪组参数让看到的数据最不意外”，正态误差下它就是让残差平方和最小，所以答案就是 OLS
+
+**先想一个生活里的场景。** 法庭上的无罪推定：默认被告无罪（$H_0$），只有证据足够强才定罪（拒绝 $H_0$）。“足够强”的门槛就是 $\alpha$：门槛越低，冤枉的好人越多；门槛越高，放过的坏人越多。这个门槛要在开庭前定，而且要看冤枉一个人和放过一个人分别有多严重。证据不够定罪时，法官说的是“不能证明有罪”，而不是“证明了无罪”——这就是“不显著不等于 $H_0$ 对”。
+
+**用三个点手算最大似然。** 数据 $(0, 1)$、$(1, 3)$、$(2, 4)$，模型 $y = a + bx + \varepsilon$，$\varepsilon \sim N(0, \sigma^2)$。
+
+- 每个点出现的“可能性”（概率密度）是 $\frac{1}{\sqrt{2\pi\sigma^2}}e^{-r_i^2/(2\sigma^2)}$，$r_i$ 是这个点的残差。三个点独立，乘起来是 $(2\pi\sigma^2)^{-3/2}e^{-\sum r_i^2/(2\sigma^2)}$。
+- 不管 $\sigma^2$ 是多少，要让它最大，就要让 $\sum r_i^2$ 最小——这正是 OLS。$\bar x = 1$，$\bar y = 8/3$，斜率 $b = \frac{\sum(x - \bar x)(y - \bar y)}{\sum(x - \bar x)^2} = \frac{3}{2} = 1.5$，截距 $a = \frac83 - 1.5 = \frac76$。
+- 残差是 $-\frac16$、$\frac13$、$-\frac16$，$\mathrm{SSE} = \frac{1}{36} + \frac{4}{36} + \frac{1}{36} = \frac16$。
+- 再对 $\sigma^2$ 求最大：$\hat\sigma^2 = \mathrm{SSE}/n = \frac{1}{18}$——就是“残差平方的平均”。
+- $R^2$：$\mathrm{SST} = (1 - \frac83)^2 + (3 - \frac83)^2 + (4 - \frac83)^2 = \frac{14}{3}$，$R^2 = 1 - \frac{1/6}{14/3} = \frac{27}{28} \approx 0.964$。
+
+**为什么 $\hat\sigma^2_{\text{MLE}}$ 偏小？** 残差是用**估出来**的直线算的，而这条直线本来就是让这三个点的残差平方和最小的那条，它比真实的直线更“贴”这些点。三个点、两个参数，只剩 $3 - 2 = 1$ 个“自由度”在衡量噪声；除以 $n$ 就低估了，除以 $n - p$ 才无偏。$n$ 大、$p$ 小时两者差不多。
+
+**$R^2$ 和似然有什么关系？** 只有截距的模型，最大似然的 $\hat\sigma^2_0 = \mathrm{SST}/n$；全模型是 $\hat\sigma^2_1 = \mathrm{SSE}/n$。两者之比就是 $1 - R^2$。对数似然的差 $\ell_1 - \ell_0 = -\frac n2\log(1 - R^2)$，所以 $R^2 = 1 - e^{-2(\ell_1 - \ell_0)/n}$。$R^2$ 就是“多了 $x$ 以后，噪声方差的最大似然估计缩小了多少”。
+
+**这和题目有什么关系？** 面试官把这三问放在一起，是想看你知不知道它们是同一个模型的三面：正态线性模型下，OLS 是最大似然估计；$t$、$F$ 检验和似然比检验都是在问“去掉某个参数，似然掉了多少”；$R^2$ 是似然比的一个单调变换。
+
+**要小心的地方。**
+
+- $H_0$ 不能写成你想证明的东西：想证明“这个因子没有作用”，不能用“不显著”当证据，要用等价性检验（证明效应落在一个很小的区间里）。
+- 5% 的 $\alpha$ 是单次检验的误报率。试了 100 个信号，即使全是噪声，也平均会有 5 个“显著”。
+- “OLS = MLE”只在误差正态、独立、同方差时成立；误差是厚尾的，最大似然会变成更稳健的估计（例如拉普拉斯误差对应最小绝对偏差）。
+
+**记住这一句：** $H_0$ 是带等号、要被推翻的“没有效应”；$\alpha$ 按代价、先验、检验次数和检验力来选；正态误差下 $\hat\beta_{\text{MLE}} = (X^\top X)^{-1}X^\top y$、$\hat\sigma^2 = \mathrm{SSE}/n$；$R^2 = 1 - \mathrm{SSE}/\mathrm{SST} = 1 - e^{-\mathrm{LR}/n}$。
+:::
+
+```{python}
+#| fig-cap: "左：三个点和最小二乘直线 y = 7/6 + 1.5x，竖线是残差。中：200 个模拟数据点上，对数似然作为第一个斜率的函数（其他参数取各自的最大似然值），最高点就在 OLS 的估计值（蓝色竖线）。右：固定 β = β̂，对数似然作为 σ² 的函数，最高点在 SSE/n（蓝色），无偏的 s² = SSE/(n − p)（橙色）在它的右边一点点。"
+fig, axs = plt.subplots(1, 3, figsize=(9.6, 3.2), layout="constrained")
+ax = axs[0]
+x3, y3 = np.array([0, 1, 2.0]), np.array([1, 3, 4.0])
+ax.plot(x3, y3, "o", color=ps.BLUE, ms=7)
+xx = np.linspace(-0.3, 2.3, 10)
+ax.plot(xx, 7 / 6 + 1.5 * xx, color=ps.TEXT2, lw=1.4)
+for a_, b_ in zip(x3, y3):
+    ax.plot([a_, a_], [b_, 7 / 6 + 1.5 * a_], color=ps.ORANGE, lw=1.6)
+ax.set_xlabel("x"); ax.set_ylabel("y"); ax.set_title("三个点：SSE = 1/6", fontsize=9)
+ax = axs[1]
+b1s = np.linspace(FIT["beta"][1] - 0.6, FIT["beta"][1] + 0.6, 121)
+prof = []
+for b1 in b1s:
+    yy = Y - b1 * X[:, 1]
+    Xr = X[:, [0, 2]]
+    br = np.linalg.lstsq(Xr, yy, rcond=None)[0]
+    rr = yy - Xr @ br
+    prof.append(-0.5 * len(Y) * (log(2 * np.pi * (rr @ rr) / len(Y)) + 1))
+ax.plot(b1s, prof, color=ps.VIOLET, lw=1.8)
+ax.axvline(FIT["beta"][1], color=ps.BLUE, lw=1.2)
+ax.set_xlabel("斜率 β₁"); ax.set_ylabel("对数似然"); ax.set_title("对 β 最大化 = 最小化 SSE", fontsize=9)
+ax = axs[2]
+s2s = np.linspace(2.4, 4.6, 200)
+ax.plot(s2s, [R.loglik(X, Y, FIT["beta"], v) for v in s2s], color=ps.VIOLET, lw=1.8)
+ax.axvline(FIT["s2_mle"], color=ps.BLUE, lw=1.2, label="SSE/n（MLE）")
+ax.axvline(FIT["s2"], color=ps.ORANGE, lw=1.2, ls="--", label="SSE/(n−p)")
+ax.set_xlabel("σ²"); ax.set_title("对 σ² 最大化", fontsize=9); ax.legend(frameon=False, fontsize=8, loc="lower right")
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 假设检验的几个词
+
+- **原假设 $H_0$**：要被检验、默认成立的说法，必须能算出“它成立时检验统计量的分布”，所以通常是一个等式（$\beta_j = 0$）。
+- **对立假设 $H_1$**：$H_0$ 不成立时的说法；双侧 $\beta_j \ne 0$，单侧 $\beta_j > 0$。单侧要在看数据之前就有方向的理由。
+- **检验统计量**：把数据压缩成一个数，例如 $t = (\hat\beta_j - b_0)/\mathrm{SE}(\hat\beta_j)$。
+- **$p$ 值**：$H_0$ 成立时，得到至少这么极端的统计量的概率（第 57 题）。
+- **显著性水平 $\alpha$**：事先定好的门槛，$p < \alpha$ 就拒绝 $H_0$。$\alpha$ 就是第一类错误（误报）的概率。
+- **检验力**：$H_1$ 成立时拒绝 $H_0$ 的概率（第 88 题）。
+
+### 2.2 回归里常见的几种原假设
+
+| 原假设 | 意思 | 用什么检验 |
+|:---|:---|:---|
+| $\beta_j = 0$ | 控制其他变量后，$x_j$ 没有线性作用 | $t$ 检验 |
+| $\beta_j = b_0$（例如 1） | 斜率等于某个理论值：对冲比例是 1、预测没有偏差 | $t = (\hat\beta_j - b_0)/\mathrm{SE}$ |
+| 所有斜率 $= 0$ | 模型整体没有解释力 | $F$ 检验（和 $R^2$ 一一对应） |
+| 一组系数 $= 0$ | 加进来的一组变量没有增量作用 | 偏 $F$ 检验，或似然比检验 |
+| $R\beta = r$ | 任意线性约束，例如 $\beta_1 = \beta_2$ | Wald（$F$）检验 |
+| $a = 0, b = 1$（预测 $\hat y$ 对实际 $y$ 回归） | 预测是无偏、有效的（Mincer–Zarnowitz 回归） | 联合 $F$ 检验 |
+
+### 2.3 正态线性模型和似然
+
+$y = X\beta + \varepsilon$，$X$ 是 $n \times p$ 的矩阵（第一列是 1），$\varepsilon_i$ 独立、都服从 $N(0, \sigma^2)$。**似然**是把参数看成变量、数据看成固定时的联合概率密度：
+$$L(\beta, \sigma^2) = \prod_{i=1}^n \frac{1}{\sqrt{2\pi\sigma^2}}\exp\Big(-\frac{(y_i - x_i^\top\beta)^2}{2\sigma^2}\Big),\quad \ell = \log L = -\frac n2\log(2\pi\sigma^2) - \frac{\lVert y - X\beta\rVert^2}{2\sigma^2}.$$
+**最大似然估计**就是让 $\ell$ 最大的参数。
+
+### 2.4 几个平方和
+
+$\mathrm{SST} = \sum(y_i - \bar y)^2$（总平方和），$\mathrm{SSE} = \sum(y_i - \hat y_i)^2$（残差平方和），$\mathrm{SSR} = \sum(\hat y_i - \bar y)^2$（回归平方和）。有截距时 $\mathrm{SST} = \mathrm{SSR} + \mathrm{SSE}$（第 92 题证明）。
+
+### 2.5 三种检验：Wald、似然比、得分
+
+- **Wald**：在大模型里看估计值离 $H_0$ 有多远（除以标准误），$t$ 和 $F$ 都是这一类。
+- **似然比（LR）**：分别在大模型和满足 $H_0$ 的小模型里最大化似然，$\mathrm{LR} = 2(\ell_{\text{大}} - \ell_{\text{小}})$，近似服从自由度为约束个数的 $\chi^2$。线性回归里 $\mathrm{LR} = n\log(\mathrm{SSE}_{\text{小}}/\mathrm{SSE}_{\text{大}})$。
+- **得分（LM）**：只在小模型里算似然的斜率。
+
+线性正态模型里三者在大样本下等价，$F$ 是精确的有限样本版本。
+
+### 2.6 多重检验的修正
+
+- **Bonferroni**：$m$ 个检验，每个用 $\alpha/m$，保证“至少一个误报”的概率不超过 $\alpha$。很严。
+- **Benjamini–Hochberg（BH）**：把 $p$ 值从小到大排成 $p_{(1)} \le \dots \le p_{(m)}$，找最大的 $i$ 使 $p_{(i)} \le \frac{i}{m}q$，拒绝前 $i$ 个。控制的是“发现里假发现的比例”（FDR）的期望不超过 $q$。
+
+## 3 一步一步
+
+**第一步：第 1 节手算的三个点。**
+
+```{python}
+#| output: asis
+X3 = np.c_[np.ones(3), [0, 1, 2.0]]
+y3 = np.array([1, 3, 4.0])
+f3 = R.fit(X3, y3)
+nb.table(["x", "y", "ŷ = a + bx", "残差", "残差²", "(y − ȳ)²"],
+         [[f"{a:g}", f"{b:g}", f"{h:.4f}", f"{b - h:+.4f}", f"{(b - h) ** 2:.4f}", f"{(b - y3.mean()) ** 2:.4f}"] for a, b, h in zip(X3[:, 1], y3, f3["yhat"])])
+print(f"\na = {f3['beta'][0]:.4f}（7/6），b = {f3['beta'][1]:.4f}；SSE = {f3['sse']:.4f}（1/6），σ̂²(MLE) = SSE/3 = {f3['s2_mle']:.4f}（1/18），s² = SSE/1 = {f3['s2']:.4f}；SST = {f3['sst']:.4f}（14/3），R² = {f3['R2']:.4f}（27/28）。\n")
+```
+
+**第二步：模拟数据。**$n = 200$，真实模型 $y = 0.5 + 1.0\,x_1 + 0\cdot x_2 + \varepsilon$，$\sigma = 2$。前 5 行：
+
+```{python}
+#| output: asis
+nb.table(["截距列", "x₁", "x₂", "y"], [[f"{r[0]:g}", f"{r[1]:+.3f}", f"{r[2]:+.3f}", f"{v:+.3f}"] for r, v in zip(X[:5], Y[:5])])
+```
+
+**第三步：闭式解和“不用公式、直接数值最大化似然”的结果。**
+
+```{python}
+#| output: asis
+bn, s2n, lln = R.mle_numeric(X, Y)
+rows = [[f"β{j}", f"{FIT['beta'][j]:.8f}", f"{bn[j]:.8f}"] for j in range(3)]
+rows += [["σ²", f"{FIT['s2_mle']:.8f}（SSE/n）", f"{s2n:.8f}"], ["最大对数似然", f"{FIT['ll1']:.6f}", f"{lln:.6f}"]]
+nb.table(["参数", "闭式解", "BFGS 数值最大化"], rows)
+print(f"\n闭式的最大对数似然 = −n/2·(log(2π·SSE/n) + 1) = {-0.5 * 200 * (log(2 * np.pi * FIT['sse'] / 200) + 1):.6f}。\n")
+```
+
+**第四步：$\hat\sigma^2_{\text{MLE}}$ 的偏差。**$n = 20$、$p = 3$、$\sigma^2 = 1$，重复 2 万次：
+
+```{python}
+#| output: asis
+mle, unb, th = R.mle_s2_bias()
+nb.table(["估计量", "2 万次的平均", "理论期望"], [["SSE/n（MLE）", f"{mle:.4f}", f"σ²(n−p)/n = {th:.4f}"], ["SSE/(n−p)", f"{unb:.4f}", "σ² = 1"]])
+```
+
+**第五步：系数表。**
+
+```{python}
+#| output: asis
+nb.table(["系数", "真实值", "估计", "标准误 √(s²·[(XᵀX)⁻¹]ⱼⱼ)", "t", "p 值"],
+         [[f"β{j}", t, f"{FIT['beta'][j]:.4f}", f"{FIT['se'][j]:.4f}", f"{FIT['t'][j]:.2f}", f"{FIT['pval'][j]:.4f}"] for j, t in enumerate([0.5, 1.0, 0.0])])
+```
+
+$\beta_2$ 的真实值是 0，这组数据上它的 $p = 0.049$，在 5% 的门槛下“显著”——这就是第一类错误：$H_0$ 是对的，我们却拒绝了它。用 5% 的门槛，这种事在 20 次里平均发生 1 次。
+
+**第六步：针对不同原假设的检验。**
+
+```{python}
+#| output: asis
+rows = []
+t, p = R.t_test(FIT, 1, 0.0); rows.append(["β₁ = 0", "t", f"{t:.3f}", f"{p:.2e}", "拒绝"])
+t, p = R.t_test(FIT, 1, 1.0); rows.append(["β₁ = 1（理论值）", "t", f"{t:.3f}", f"{p:.3f}", "不拒绝" if p > 0.05 else "拒绝"])
+t, p = R.t_test(FIT, 2, 0.0); rows.append(["β₂ = 0", "t", f"{t:.3f}", f"{p:.3f}", "拒绝（误报）" if p < 0.05 else "不拒绝"])
+F, p = R.wald_linear(X, Y, [[0, 0, 1]], [0]); rows.append(["β₂ = 0", "F（= t²）", f"{F:.3f}", f"{p:.3f}", "同上"])
+F, p = R.wald_linear(X, Y, [[0, 1, 0], [0, 0, 1]], [0, 0]); rows.append(["β₁ = β₂ = 0", "F", f"{F:.2f}", f"{p:.2e}", "拒绝"])
+L_, p = R.lr_test(X, Y, [1, 2]); rows.append(["β₁ = β₂ = 0", "LR ~ χ²(2)", f"{L_:.2f}", f"{p:.2e}", "拒绝"])
+F, p = R.wald_linear(X, Y, [[0, 1, -1]], [0]); rows.append(["β₁ = β₂", "F", f"{F:.2f}", f"{p:.2e}", "拒绝"])
+nb.table(["原假设", "统计量", "值", "p 值", "5% 下的结论"], rows)
+```
+
+**第七步：$R^2$ 的几种算法。**
+
+```{python}
+#| output: asis
+nb.table(["算法", "公式", "值"], [
+    ["定义", "1 − SSE/SST", f"{FIT['R2']:.10f}"],
+    ["回归平方和", "SSR/SST（要有截距）", f"{FIT['R2_ssr']:.10f}"],
+    ["相关系数", "corr(y, ŷ)²", f"{FIT['R2_corr']:.10f}"],
+    ["似然比", "1 − exp(−LR/n)", f"{FIT['R2_lik']:.10f}"],
+    ["调整 R²", "1 − (1 − R²)(n − 1)/(n − p)", f"{FIT['adjR2']:.10f}"],
+    ["和 F 的关系", "F = [R²/(p−1)] / [(1−R²)/(n−p)]", f"F = {FIT['F']:.4f}"],
+    ["和 LR 的关系", "LR = −n·log(1 − R²)", f"LR = {FIT['LR']:.4f} = {-200 * log(1 - FIT['R2']):.4f}"],
+])
+```
+
+**第八步：$\alpha$ 怎么选——同时检验很多信号时。**1000 个候选信号，其中 10% 是真的（和收益的相关系数 0.15），其余是纯噪声，每个用 250 天的数据做 $t$ 检验：
+
+```{python}
+#| output: asis
+out, PV, TRUE = R.multiple_testing()
+nb.table(["规则", "发现几个", "其中假的", "检验力（真信号被发现的比例）", "假发现比例"],
+         [[a, b, c, f"{d:.2f}", f"{e:.2f}"] for a, b, c, d, e in out])
+```
+
+用 5% 的门槛，107 个“发现”里有 46 个是假的；把门槛收到 0.1%，假发现比例降到 10%，但真信号只找到了 18%。门槛越严，误报越少、漏报越多——这就是要按代价来选的原因。
+
+**第九步：从代价出发选 $\alpha$。**上线一个真信号赚 1，上线一个假信号亏 $c$。对不同的 $c$，期望净值最大的 $\alpha$：
+
+```{python}
+#| output: asis
+rows = []
+for cost in (0.1, 0.5, 1.0, 3.0):
+    al, vals = R.expected_value_vs_alpha(PV, TRUE, 1.0, cost)
+    i = int(np.argmax(vals))
+    rows.append([cost, f"{al[i]:.1e}", f"{vals[i]:.1f}", f"{vals[np.argmin(np.abs(al - 0.05))]:.1f}"])
+nb.table(["假信号的代价 c（真信号收益 = 1）", "最好的 α", "最好的期望净值", "用 α = 5% 时的净值"], rows)
+```
+
+```{python}
+#| fig-cap: "左：1000 个信号的 p 值分布。900 个噪声信号的 p 值是均匀分布（灰色平台），100 个真信号的 p 值堆在 0 附近（蓝色）。门槛 α 就是在左边切一刀：切得越靠左，混进来的灰色越少，但切掉的蓝色也越多。右：期望净值随 α 的变化（横轴对数，α 只画到 0.3），圆点是每条曲线的最高点：假信号的代价越高，最好的 α 越小，曲线在 α 变大以后掉得越快。"
+fig, axs = plt.subplots(1, 2, figsize=(8.6, 3.2), layout="constrained")
+ax = axs[0]
+bins = np.linspace(0, 1, 41)
+ax.hist([PV[~TRUE], PV[TRUE]], bins=bins, stacked=True, color=[ps.MUTED, ps.BLUE], label=["噪声信号", "真信号"])
+ax.set_xlabel("p 值"); ax.set_ylabel("信号个数"); ax.legend(frameon=False, fontsize=8)
+ax = axs[1]
+for cost, col in [(0.1, ps.AQUA), (0.5, ps.BLUE), (1.0, ps.VIOLET), (3.0, ps.ORANGE)]:
+    al, vals = R.expected_value_vs_alpha(PV, TRUE, 1.0, cost, np.logspace(-6, np.log10(0.3), 80))
+    ax.plot(al, vals, color=col, lw=1.8, label=f"c = {cost}")
+    i = int(np.argmax(vals)); ax.plot(al[i], vals[i], "o", color=col, ms=5)
+ax.axvline(0.05, color=ps.TEXT2, lw=0.8, ls="--"); ax.axhline(0, color=ps.EDGE, lw=0.6)
+ax.set_ylim(-60, 80)
+ax.set_xscale("log"); ax.set_xlabel("α（虚线是 5%）"); ax.set_ylabel("期望净值"); ax.legend(frameon=False, fontsize=8, loc="lower left")
+plt.show()
+```
+
+## 4 推导和证明
+
+**$\hat\beta$ 的闭式解。**$\ell(\beta, \sigma^2) = -\frac n2\log(2\pi\sigma^2) - \frac{1}{2\sigma^2}(y - X\beta)^\top(y - X\beta)$。对 $\beta$ 求梯度：$\nabla_\beta \ell = \frac{1}{\sigma^2}X^\top(y - X\beta)$。令它为 0：$X^\top X\beta = X^\top y$。$X$ 列满秩时 $X^\top X$ 可逆，$\hat\beta = (X^\top X)^{-1}X^\top y$。海森矩阵 $-\frac{1}{\sigma^2}X^\top X$ 负定，所以是最大值。这个解和 $\sigma^2$ 无关。$\blacksquare$
+
+**$\hat\sigma^2$ 的闭式解。**代入 $\hat\beta$，$\ell = -\frac n2\log(2\pi\sigma^2) - \frac{\mathrm{SSE}}{2\sigma^2}$。对 $\sigma^2$ 求导：$-\frac{n}{2\sigma^2} + \frac{\mathrm{SSE}}{2\sigma^4} = 0$，得 $\hat\sigma^2 = \mathrm{SSE}/n$。代回去，最大对数似然 $= -\frac n2\big(\log(2\pi\,\mathrm{SSE}/n) + 1\big)$。$\blacksquare$
+
+**$\hat\sigma^2_{\text{MLE}}$ 的偏差。**残差 $e = (I - H)\varepsilon$，$H = X(X^\top X)^{-1}X^\top$ 是投影矩阵。$\mathbb E[e^\top e] = \sigma^2\operatorname{tr}(I - H) = \sigma^2(n - p)$，因为 $\operatorname{tr}H = \operatorname{tr}\big((X^\top X)^{-1}X^\top X\big) = p$。所以 $\mathbb E[\mathrm{SSE}/n] = \sigma^2(n-p)/n$，$\mathbb E[\mathrm{SSE}/(n-p)] = \sigma^2$。$\blacksquare$
+
+**$\hat\beta$ 的方差。**$\hat\beta - \beta = (X^\top X)^{-1}X^\top\varepsilon$，$\operatorname{Var}(\hat\beta) = (X^\top X)^{-1}X^\top(\sigma^2 I)X(X^\top X)^{-1} = \sigma^2(X^\top X)^{-1}$。这正好是费舍尔信息 $\frac{1}{\sigma^2}X^\top X$ 的逆：最大似然估计达到了克拉美–罗下界。标准误用 $s^2$ 代替 $\sigma^2$。$\blacksquare$
+
+**$R^2$ 的几种写法相等。**有截距时，残差和每一列（包括全 1 列）正交，所以 $\sum e_i = 0$，$\bar{\hat y} = \bar y$，并且 $\sum(\hat y_i - \bar y)e_i = 0$。于是 $\mathrm{SST} = \sum(\hat y_i - \bar y + e_i)^2 = \mathrm{SSR} + \mathrm{SSE}$，$1 - \mathrm{SSE}/\mathrm{SST} = \mathrm{SSR}/\mathrm{SST}$。又 $\operatorname{cov}(y, \hat y) = \operatorname{cov}(\hat y + e, \hat y) = \operatorname{var}(\hat y)$，所以 $\mathrm{corr}(y, \hat y)^2 = \frac{\operatorname{var}(\hat y)^2}{\operatorname{var}(y)\operatorname{var}(\hat y)} = \frac{\mathrm{SSR}}{\mathrm{SST}}$。似然：$\ell_1 - \ell_0 = -\frac n2\log\frac{\mathrm{SSE}}{\mathrm{SST}} = -\frac n2\log(1 - R^2)$，所以 $R^2 = 1 - e^{-2(\ell_1 - \ell_0)/n} = 1 - e^{-\mathrm{LR}/n}$。$\blacksquare$
+
+**$t$ 检验和 $F$ 检验在单个系数上等价。**$H_0:\beta_j = 0$ 的 Wald $F$ 统计量是 $\hat\beta_j^2 / (s^2[(X^\top X)^{-1}]_{jj}) = t^2$，而自由度 $(1, n-p)$ 的 $F$ 分布就是自由度 $n - p$ 的 $t$ 分布的平方。第三节第六步的数值验证了这一点。$\blacksquare$
+
+**选 $\alpha$ 的决策论写法。**设候选里真效应的比例是 $\pi$，真效应被发现的概率是检验力 $1 - \beta(\alpha)$，噪声被误报的概率是 $\alpha$；上线一个真效应收益 $G$，上线一个假效应损失 $C$。期望净值 $\propto \pi G(1 - \beta(\alpha)) - (1-\pi)C\alpha$。对 $\alpha$ 求导，最优的 $\alpha$ 满足 $\pi G\cdot\frac{d(1-\beta)}{d\alpha} = (1 - \pi)C$：检验力对 $\alpha$ 的边际增长乘以真效应的价值，等于多放进一点噪声的边际代价。$\pi$ 越小、$C/G$ 越大，最优的 $\alpha$ 越小。
+
+## 5 文献和博客里的说法
+
+- **$\alpha = 0.05$ 是习惯不是定律**：美国统计协会 2016 年关于 $p$ 值的声明强调，$p$ 值不衡量效应大小，科学结论不应只看它是否越过某个门槛。也有一批统计学家（Benjamin 等，2018）建议把新发现的门槛从 0.05 收紧到 0.005。
+- **量化研究里提高门槛**：Harvey、Liu 和 Zhu（2016）统计了几百个已发表的收益因子，认为考虑到大量的数据挖掘，新因子的 $t$ 统计量至少应该超过 3.0，而不是 2.0。
+- **控制假发现比例**：Benjamini 和 Hochberg（1995）提出了控制 FDR 的方法，比控制“至少一个误报”的 Bonferroni 更有检验力，适合“从很多候选里筛选”的场景。
+- **OLS 就是正态误差下的最大似然**：标准的计量教材（例如 Greene 的《计量经济分析》）都会推导 $\hat\beta_{\text{MLE}} = \hat\beta_{\text{OLS}}$、$\hat\sigma^2_{\text{MLE}} = \mathrm{SSE}/n$ 以及三种检验（Wald、LR、LM）的关系。
+
+## 6 在高频交易和量化研究里的应用
+
+- **检验 alpha**：把策略收益对因子收益回归，$H_0$：截距（alpha）$= 0$。日内或重叠的收益残差有自相关，标准误要用 Newey–West 或按天聚类，否则 $t$ 被高估（第 85 题）。
+- **检验预测是否无偏**：把实际的收益对预测值回归，$H_0$：截距 0、斜率 1（Mincer–Zarnowitz）。斜率显著小于 1 说明预测过于激进，应该缩小仓位（第 59 题的收缩）。
+- **检验对冲比例**：$H_0$：对冲比例等于 1（例如用期货对冲现货），拒绝了就按估计值调整（第 93 题）。
+- **门槛和研究流程**：一个研究员一年可能测几百个想法。按第三节第八、九步的思路，门槛要随“测了多少个”和“上线一个假信号要付出多少”（交易成本、风险预算、占用的研发时间）来定；最好再留一段从没碰过的样本做最终检验（第 15、43 题）。
+- **最大似然的其他用途**：GARCH 的波动率模型、订单到达的点过程（霍克斯过程）、成交概率的逻辑回归（第 74 题），都是写出似然再最大化；只有正态线性模型有这样简单的闭式解。
+
+## 7 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/regmle.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `s = (s + 0x9E3779B97F4A7C15) & MASK` | splitmix64：状态加一个固定的奇数常数；`& MASK` 模拟 64 位无符号整数的溢出 |
+| `u1 = ((vals[0] >> 11) + 1) * 2.0 ** -53` | 取 53 位做成 (0, 1] 的均匀数；加 1 避免 log(0) |
+| `out[i] = sqrt(-2.0 * log(u1)) * np.cos(2.0 * pi * u2)` | Box–Muller：两个均匀数变一个标准正态 |
+| `X[:, 1:] = z[: n * (p - 1)].reshape(n, p - 1)` | 前 n(p−1) 个正态数按行填进自变量 |
+| `y = X @ beta + sigma * z[n * (p - 1):]` | 再用 n 个正态数当误差 |
+| `L = np.linalg.cholesky(X.T @ X)` | XᵀX = LLᵀ（对称正定矩阵的 Cholesky 分解） |
+| `np.linalg.solve(L.T, np.linalg.solve(L, X.T @ y))` | 先解 Lz = Xᵀy，再解 Lᵀβ = z，就是正规方程的解 |
+| `-0.5 * n * log(2 * pi * s2) - (r @ r) / (2 * s2)` | 对数似然 |
+| `nll = lambda th: -loglik(X, y, th[:p], exp(th[p]))` | 负对数似然；σ² 用 exp(θ) 表示，保证它是正的，优化时不用加约束 |
+| `optimize.minimize(nll, np.zeros(p + 1), method="BFGS", ...)` | 拟牛顿法数值最小化，检验闭式解 |
+| `s2_mle, s2 = sse / n, sse / (n - p)` | 最大似然的 σ² 和无偏的 s² |
+| `cov = s2 * np.linalg.inv(X.T @ X)` | β̂ 的协方差矩阵的估计 |
+| `pv = 2 * stats.t.sf(np.abs(t), n - p)` | 双侧 p 值（存在 `"pval"` 里；`"p"` 是参数个数）；`sf` 是 1 − 分布函数 |
+| `ll0 = loglik(np.ones((n, 1)), y, np.array([y.mean()]), sst / n)` | 只有截距的模型的最大对数似然：截距 = 均值，σ² = SST/n |
+| `"R2_lik": 1 - exp(-2 * (ll1 - ll0) / n)` | 用似然算 R² |
+| `t = (f["beta"][j] - b0) / f["se"][j]` | H0: β_j = b0 的 t 统计量 |
+| `d = R @ f["beta"] - r` | 线性约束 Rβ = r 被违反了多少 |
+| `F = float(d @ np.linalg.solve(M, d) / q / f["s2"])` | Wald F 统计量：违反量按它的协方差标准化，再除以约束个数 |
+| `LR = len(y) * log(small["sse"] / big["sse"])` | 线性回归的似然比统计量 |
+| `y = rho[:, None] * x + np.sqrt(1 - rho[:, None] ** 2) * ...` | 每个信号和收益的相关系数正好是 ρ（真信号）或 0（噪声） |
+| `r = np.sum(xc * yc, 1) / np.sqrt(...)` | 一次算出 1000 个信号各自的样本相关系数 |
+| `t = r * np.sqrt(n - 2) / np.sqrt(1 - r ** 2)` | 一元回归斜率的 t 统计量（第 88 题） |
+| `thresh = 0.05 * np.arange(1, m + 1) / m` | BH：第 i 小的 p 值和 i·q/m 比较 |
+| `rej[order[: below[-1] + 1]] = True` | 找到满足条件的最大的 i，拒绝 p 值最小的前 i 个 |
+| `gain * np.sum((p < a) & is_true) - cost * np.sum((p < a) & ~is_true)` | 按门槛 α 上线后的净值 |
+| `R = E - E @ H.T` | 残差 = (I − H)ε，只取决于噪声，所以偏差的模拟不需要真实的 β |
+
+## 8 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/regmle.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `class Normals { … double next() … }` | 和 Python 完全一样的随机数，按同样的顺序取，所以两边的数据逐位相同 |
+| `X[i][j] = z[i * (p - 1) + (j - 1)];` | 和 numpy 的 `reshape(n, p − 1)` 一样按行填 |
+| `y[i] = mu + sigma * z[n * (p - 1) + i];` | 误差用后面的 n 个数 |
+| `A[a][b] += X[i][a] * X[i][b];` | 累加 XᵀX |
+| `L[j][j] = std::sqrt(s);` `L[i][j] = t / L[j][j];` | Cholesky 分解 |
+| `b[i] /= L[i][i];`（两次） | 前代解 Lz = b，回代解 Lᵀx = z |
+| `for (size_t i = p; i-- > 0;)` | 从后往前循环，先判断再减，避免无符号数减到负 |
+| `const double ll1 = -0.5 * n * (std::log(2 * M_PI * s2_mle) + 1.0);` | 最大对数似然的闭式 |
+| `const double ll0 = -0.5 * n * (std::log(2 * M_PI * sst / n) + 1.0);` | 只有截距的模型 |
+| `Vec e(p, 0.0); e[j] = 1.0; const Vec col = chol_solve(L, e);` | 解 (XᵀX)x = 单位向量，得到逆矩阵的第 j 列，取它的第 j 个元素算标准误 |
+| `syh * syh / (syy * shh)` | corr(y, ŷ)² |
+
+```{python}
+print("$ ./regmle  （输入：n p sigma seed β0 β1 β2）")
+print(cpprun.run(EXE, "200 3 2.0 3 0.5 1.0 0.0\n"))
+print(f"Python：beta {FIT['beta'].round(12)}  s2_mle {FIT['s2_mle']:.12f}  R2 {FIT['R2']:.12f}  LR {FIT['LR']:.10f}")
+```
+
+## 9 考场上最简洁的写法
+
+```python
+import numpy as np
+from scipy import stats
+def ols_mle(X, y):                              # X 带一列 1
+    n, p = X.shape
+    b = np.linalg.lstsq(X, y, rcond=None)[0]    # = (XᵀX)⁻¹Xᵀy，MLE
+    e = y - X @ b; sse = e @ e
+    s2_mle, s2 = sse / n, sse / (n - p)
+    se = np.sqrt(s2 * np.diag(np.linalg.inv(X.T @ X)))
+    t = b / se; pv = 2 * stats.t.sf(abs(t), n - p)
+    r2 = 1 - sse / np.sum((y - y.mean()) ** 2)
+    return b, s2_mle, se, t, pv, r2
+```
+
+口头框架：“$H_0$ 是带等号的‘没有效应’，事先定、只能被推翻；$\alpha$ 按误报漏报代价、先验、检验次数和检验力选，多重检验要更严；正态误差下 MLE 就是 OLS，$\hat\sigma^2 = \mathrm{SSE}/n$ 偏小；$R^2 = 1 - \mathrm{SSE}/\mathrm{SST}$，也是 $\mathrm{corr}(y,\hat y)^2$ 和 $1 - e^{-\mathrm{LR}/n}$。”
+
+## 10 追问
+
+- **误差不是正态的，OLS 还是最大似然吗？**不是。拉普拉斯误差的最大似然是最小绝对偏差（中位数回归），$t$ 分布误差的最大似然对大残差降权（第 74 题的 Huber 回归思路类似）。但 OLS 在误差均值为零、同方差、不相关时仍然是最优线性无偏估计（高斯–马尔可夫定理，第 54 题）。
+- **误差有异方差或自相关，最大似然怎么写？**$\varepsilon \sim N(0, \Sigma)$，MLE 是广义最小二乘 $\hat\beta = (X^\top\Sigma^{-1}X)^{-1}X^\top\Sigma^{-1}y$；$\Sigma$ 未知时要和 $\beta$ 一起估计，一般没有闭式解。实践中常用 OLS 加稳健标准误。
+- **为什么不能把想证明的东西放在 $H_0$？**检验只控制“$H_0$ 对却被拒绝”的概率。不拒绝 $H_0$ 可能只是检验力不够（第 88 题）。要证明“没有作用”，用等价性检验：$H_0$ 是 $|\beta| \ge \delta$，拒绝它才说明效应小于 $\delta$。
+- **单侧还是双侧？**事先有明确方向、而且反方向的结果对决策没有意义时用单侧；单侧的 5% 相当于双侧的 10%，事后改成单侧是作弊。
+- **$R^2$ 能不能是负的？**有截距的 OLS 样本内不会；没有截距、样本外、或岭回归惩罚了截距时可以（第 92 题）。
+- **$\alpha$ 和样本量有什么关系？**$n$ 很大时，极小的效应也显著（第 88 题），这时应该同时看效应大小、甚至随 $n$ 收紧 $\alpha$；$n$ 很小时检验力低，显著的结果会被夸大。
+
+## 11 面试时一分钟
+
+::: {.oneliner}
+原假设要写成一个带等号、能被数据推翻的具体说法，通常是“没有效应”，比如控制其他变量后 β_j 等于零，对立假设是不等于零，事先有方向才用单侧；也可以是 β 等于 1 这样的理论值、所有斜率同时为零的 F 检验，或者一般的线性约束 Rβ 等于 r，而且要在看数据之前定好，不显著也不代表原假设成立。显著性水平是原假设成立时拒绝它的概率，5% 只是习惯，我会看误报和漏报的代价、真效应的先验比例、一共试了多少个——多重检验要用 Bonferroni 或者 BH，量化研究里常把 t 的门槛提到 3 左右——以及检验力和样本量，样本很大时还要看效应大小。最大似然：误差独立正态，对数似然是负的 n/2 乘 log(2πσ²) 再减去残差平方和除以 2σ²，对 β 求导得到正规方程，解就是 (XᵀX)⁻¹Xᵀy，和 OLS 一样；对 σ² 求导得 SSE 除以 n，它偏小，期望是 σ² 乘 (n−p)/n，做 t 检验用的是除以 n−p 的无偏版本；β̂ 的方差是 σ²(XᵀX)⁻¹，正好是费舍尔信息的逆。R² 等于 1 减 SSE/SST，有截距时也等于 SSR/SST 和 y 与 ŷ 相关系数的平方；用似然写，R² 等于 1 减 e 的负 LR/n 次方，所以它是似然比检验的一个单调变换，和 F 统计量也一一对应。
+:::
+
+**English version:** “The null should be a specific equality that the data can reject — usually 'no effect', like β_j = 0 given the other regressors, against β_j ≠ 0, one-sided only if the direction is fixed in advance. It can also be a theoretical value like β = 1, all slopes zero for the overall F-test, or a general linear restriction Rβ = r. It must be set before looking at the data, and failing to reject doesn't prove it. The significance level is the probability of rejecting a true null; 5% is just convention. I'd choose it from the costs of false positives versus misses, the prior share of real effects, how many things were tested — with Bonferroni or Benjamini–Hochberg, and in quant research often a t-threshold around 3 — and the power and sample size; with huge samples I'd also look at effect size. For maximum likelihood with i.i.d. normal errors, the log-likelihood is −n/2 log(2πσ²) minus the sum of squared residuals over 2σ². Setting the gradient in β to zero gives the normal equations, so β̂ = (XᵀX)⁻¹Xᵀy — exactly OLS. The σ² derivative gives SSE/n, which is biased down by (n−p)/n; t-tests use SSE/(n−p). The variance of β̂ is σ²(XᵀX)⁻¹, the inverse Fisher information. R² is 1 − SSE/SST; with an intercept it equals SSR/SST and the squared correlation between y and ŷ. In likelihood terms R² = 1 − exp(−LR/n), so it's a monotone transform of the likelihood-ratio statistic, and it maps one-to-one to the F-statistic.”
+
+## 参考资料
+
+- R. L. Wasserstein, N. A. Lazar (2016), *The ASA Statement on p-Values: Context, Process, and Purpose*, The American Statistician 70(2). <https://doi.org/10.1080/00031305.2016.1154108>
+- D. J. Benjamin 等 (2018), *Redefine statistical significance*, Nature Human Behaviour 2. <https://doi.org/10.1038/s41562-017-0189-z>
+- C. R. Harvey, Y. Liu, H. Zhu (2016), *… and the Cross-Section of Expected Returns*, Review of Financial Studies 29(1). <https://doi.org/10.1093/rfs/hhv059>
+- Y. Benjamini, Y. Hochberg (1995), *Controlling the False Discovery Rate*, JRSS B 57(1). <https://doi.org/10.1111/j.2517-6161.1995.tb02031.x>
+- J. Mincer, V. Zarnowitz (1969), *The Evaluation of Economic Forecasts*, NBER. <https://www.nber.org/books-and-chapters/economic-forecasts-and-expectations-analysis-forecasting-behavior-and-performance/evaluation-economic-forecasts>
+- W. H. Greene, *Econometric Analysis*（最大似然估计、Wald/LR/LM 检验）.
+- 相关的题：第 54 题（OLS 的假设）、第 57 题（p 值）、第 58 题（OLS 和损失函数）、第 88 题（显著性和检验力）、第 92 题（R² 能不能为负）。

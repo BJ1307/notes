@@ -1,0 +1,353 @@
+---
+title: "超参数搜索：要平坦的高原，不要孤立的尖峰"
+subtitle: '把“取验证分最高的 $\theta$”换成“取稳健分最高的 $\theta$”：稳健分 $= $ 邻域加权平均（$\theta$ 会漂移时的期望表现 $E_\delta f(\theta+\delta)$）、邻域均值减 $\lambda$ 倍标准差、或邻域里的最坏值。权衡参数（带宽 $h$、半径、$\lambda$）的意义是“部署后 $\theta$ 实际会偏多少”：最好的 $h$ 约等于这个漂移 $\tau$；不知道 $\tau$ 时，用嵌套验证选——一折选 $\theta$、另一折在邻域里打分。搜索中可以自适应：带宽随局部采样密度收缩但不低于 $\tau$，在候选附近加密、对候选重复评估，或者在代理模型（高斯过程）上优化稳健目标。'
+categories: [Headlands, 第一轮]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import robusthp as R
+
+EXE = cpprun.compile_cpp("code/robusthp.cpp")
+EVAL = R.evaluate(reps=300)
+HT = R.h_vs_tau(reps=200)
+```
+
+## 0 题目
+
+> **Scenario: Optimizing Hyperparameter Searches.** You're conducting an automated search (e.g., grid or random search) for an optimal hyperparameter, θ, for a model. For each value of θ tested, you calculate a performance metric, such as accuracy or loss.
+>
+> **The Dilemma: Spiky vs. Smooth Optima.** When you visualize the model's performance against different values of θ, the resulting landscape can be either: *Smooth and Well-Behaved* — performance changes gradually, revealing a broad region where the model performs well; the optimum is stable and robust to small changes in θ. *Spiky and Noisy* — the performance landscape is erratic; an isolated value of θ achieves very high performance, but its immediate neighbors perform poorly.
+>
+> The core challenge is that a “spiky” optimum, while technically the highest-performing, is often less desirable because it's not robust. The goal is to modify the search procedure to favor a smoother, more stable optimum over an isolated spike, even if the spike's peak performance is slightly higher. This requires establishing a clear tradeoff between maximum performance and solution robustness.
+>
+> 1. How can the selection process be modified to incorporate a preference for smoothness and robustness?
+> 2. If this method uses a parameter to control the tradeoff, how should that parameter be tuned? How could the selection rule be designed to adapt dynamically during the search?
+
+中文：自动搜索一个超参数 $\theta$，每个 $\theta$ 算一个表现指标。表现随 $\theta$ 的曲线可能很平滑（有一片高原），也可能很尖（某个孤立的 $\theta$ 特别好，旁边都很差）。尖峰虽然最高，但不稳健。（1）怎么改选择规则，让它偏好平滑、稳健的最优点？（2）如果规则里有一个控制权衡的参数，怎么调？怎么让选择规则在搜索过程中自适应？
+
+**答案（1）：把“取最大”换成“取稳健分最大”。**先把“稳健”写成一个目标：上线以后，实际生效的参数会偏离选定值（数据分布变了、换了品种、实现细节），记偏离为 $\delta$，我们真正关心的是 $R(\theta) = \mathbb E_\delta[g(\theta + \delta)]$。几种可以直接用的规则：
+
+| 规则 | 公式 | 偏好什么 |
+|:---|:---|:---|
+| 邻域平滑（核加权平均） | $S_h(\theta) = \sum_j w_h(\theta - \theta_j)f(\theta_j) / \sum_j w_h(\theta - \theta_j)$ | 周围都好的点；$h = \tau$ 时就是在估计 $R(\theta)$ |
+| 均值减标准差 | 邻域均值 $- \lambda\cdot$ 邻域标准差 | 又高又平的地方；$\lambda$ 是风险厌恶程度 |
+| 最坏情况 | $\max_\theta\min_{\lvert\theta' - \theta\rvert \le r}f(\theta')$ | 邻域里最差的也不差的点 |
+| 代理模型 | 拟合高斯过程或平滑样条，在后验均值（或均值减 $\kappa$ 倍标准差）上取最大 | 把噪声平均掉；要在模型上优化稳健目标，而不是插值 |
+| 跨折、跨时期 | 每折各算一遍，取均值减 $\lambda$ 倍标准误，或“1 倍标准误规则” | 在不同数据上都好的点 |
+| 高原中心 | 所有分数不低于 $\max - \varepsilon$ 的点里，取最大连通区域的中心 | 离悬崖最远的点 |
+
+第 3 节在 300 个随机地形上比较：直接取最大有 86% 的概率选中尖峰，平均稳健遗憾约 0.47；按 $h = 0.02$ 平滑后从不选尖峰，遗憾约 0.002。
+
+**答案（2）：权衡参数怎么调、怎么自适应。**
+
+- **它有物理意义**：带宽 $h$（或半径 $r$）就是“部署后 $\theta$ 会偏多少”。最好的 $h$ 约等于漂移的标准差 $\tau$——第 3 节在 $\tau = 0.005, 0.02, 0.05$ 下，最好的固定 $h$ 分别是 0.005、0.02、0.04。$\tau$ 可以从走步验证里“每段时期各自的最优 $\theta$ 有多分散”估出来，或者从业务上知道参数能控制到多精确。
+- **不知道 $\tau$ 时用嵌套验证**：一折上用每个候选 $h$ 选出 $\theta_h$，另一折在 $\theta_h$ 的邻域里给它打分，两折互换取平均，选得分最高的 $h$。第 3 节里它在三种 $\tau$ 下都和最好的固定 $h$ 差不多。
+- **$\lambda$（风险厌恶）**：用评估噪声 $\hat\sigma$ 来定尺度，例如邻域均值减 $\lambda\hat\sigma/\sqrt{n_{\text{邻域}}}$；邻域里的点越多，惩罚自动越小。
+- **搜索中自适应**：带宽 $h_t = \max(\tau, c\cdot\text{候选附近的平均间距})$，随着候选附近点变密而收缩，但不低于 $\tau$；新点主要放在候选附近（按 $N(\text{候选}, h_t^2)$ 抽样），并定期对候选重复评估、估计噪声；候选的平滑分领先第二名超过两个标准误时停止。用高斯过程做贝叶斯优化时，每轮重新估计长度尺度和噪声，但给长度尺度设下限 $\tau$，并在后验均值上再按 $\tau$ 平滑——否则边际似然会选很短的长度尺度去“解释”尖峰（第 3 节：不加限制的 GP 有 24% 的概率选中尖峰）。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：不要问“哪个点最高”，要问“站在这个点上、脚下稍微一滑，平均还能站多高”——这个“稍微一滑”有多大，就是要调的那个参数
+
+**先想一个生活里的场景。** 你在雾里找一个地方搭帐篷，地图上有两处高地：一处是宽阔的平顶山，海拔 750 米；另一处是一根细细的石柱，顶上海拔 820 米，但只有一个人站得下。你的 GPS 有几米的误差。选石柱，稍有偏差就掉下去；选平顶山，GPS 偏多少都还在 750 米附近。GPS 误差越大，越应该选平顶山；误差几乎为 0，石柱才值得考虑。“误差有多大”就是题目里那个权衡参数。
+
+**用九个格点手算。** $\theta = 1, \dots, 9$ 的验证分数是：
+
+$$0.70,\ 0.74,\ 0.76,\ 0.75,\ 0.72,\ 0.55,\ \mathbf{0.82},\ 0.54,\ 0.50.$$
+
+- **直接取最大**：$\theta = 7$，0.82。但它两边是 0.55 和 0.54。
+- **三点平均**（自己和左右邻居）：$\theta = 3$ 是 $(0.74 + 0.76 + 0.75)/3 = 0.75$；$\theta = 7$ 是 $(0.55 + 0.82 + 0.54)/3 \approx 0.64$。选 $\theta = 3$。
+- **邻域最坏值**：$\theta = 3$ 的邻域最差是 0.74；$\theta = 7$ 的是 0.54。还是选 $\theta = 3$。
+- 如果 $\theta$ 上线后可能偏一格，选 $\theta = 7$ 的期望表现大约是 0.64，选 $\theta = 3$ 大约是 0.75——平滑分就是在估计这个期望。
+
+**为什么尖峰常常是假的？** 尖峰有两种来源。一种是真的很窄的最优（某个参数组合恰好对上了这段数据的某个特点），上线后数据一变就没了；另一种是**评估噪声**：验证集有限，每个 $\theta$ 的分数都带噪声，几百个格点里总有一个噪声特别大的——取最大，就是在挑噪声最大的那个（第 88 题的赢家诅咒）。第 3 节里，没有真尖峰、只有噪声时，直接取最大选中的点，观测分数平均比它的真实分数高 0.30。
+
+**为什么平滑能同时解决这两个问题？** 平均邻居的分数，一方面把独立的噪声平均掉了（$k$ 个邻居，噪声的标准差降到 $1/\sqrt k$）；另一方面，平均的权重如果按“部署后 $\theta$ 会怎么偏”来定，平均出来的就正好是我们关心的稳健价值。
+
+**这和题目有什么关系？** 第一问要的是一个明确的选择规则（不是“凭感觉挑平滑的”）；第二问要的是这个规则里的参数怎么定——答案是把它和一个可以测量的东西（部署后的漂移、评估噪声）对应起来，测不出来就用嵌套验证去选。
+
+**要小心的地方。**
+
+- 平滑过头也会出错：带宽比真正的好区域还宽时，会把一个窄但真实的好区域抹平，选到一个更宽但更矮的区域（第 3 节 $h = 0.16$ 的遗憾反而变大）。
+- 平滑分会低估峰值的高度，但选的位置更准；报告预期表现时，应该在独立的数据上重新评估选中的 $\theta$。
+- 多个超参数时，“邻域”是高维的，平滑要按每个参数的尺度（例如对数尺度的学习率）来定。
+
+**记住这一句：** 稳健选择 = 在“$\theta$ 会漂移 $\tau$”下的期望表现最大；带宽就是 $\tau$，不知道就嵌套验证；搜索中带宽随采样变密而收缩、但不低于 $\tau$。
+:::
+
+```{python}
+#| fig-cap: "一个随机地形（第 3 号）。灰线：真实表现 g(θ)，有一个宽山包、一个窄山包和一根很高的尖峰。灰点：两个验证折平均后的观测分数。紫色虚线：稳健价值 R(θ)（θ 上线后会偏 τ = 0.02）。蓝线：按 h = 0.02 平滑后的分数。橙色竖线是直接取最大选中的点（正好在尖峰上），蓝色竖线是平滑后选中的点。"
+g, Rv, params = R.landscape(3)
+f1, f2 = R.observe(g, 0.08, 10003)
+f = (f1 + f2) / 2
+fig, ax = plt.subplots(figsize=(8.6, 3.3), layout="constrained")
+ax.plot(R.THETA, f, "o", color=ps.MUTED, ms=2.5, alpha=0.8, label="观测分数")
+ax.plot(R.THETA, g, color=ps.TEXT2, lw=1.3, label="真实 g(θ)")
+ax.plot(R.THETA, Rv, color=ps.VIOLET, lw=1.6, ls="--", label="稳健价值 R(θ)")
+ax.plot(R.THETA, R.smooth(f, 0.02), color=ps.BLUE, lw=2, label="平滑分（h = 0.02）")
+ax.axvline(R.THETA[R.select_raw(f)], color=ps.ORANGE, lw=1.4)
+ax.axvline(R.THETA[R.select_smooth(f, 0.02)], color=ps.BLUE, lw=1.4)
+ax.set_xlabel("θ"); ax.set_ylabel("表现"); ax.legend(frameon=False, fontsize=8, ncol=2, loc="upper left")
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 稳健目标
+
+设真实的期望表现是 $g(\theta)$，部署后实际生效的参数是 $\theta + \delta$，$\delta \sim N(0, \tau^2)$。稳健价值 $R(\theta) = \mathbb E[g(\theta + \delta)] = \int g(\theta + d)\,\phi_\tau(d)\,dd$，就是 $g$ 和宽度 $\tau$ 的高斯核做卷积。如果 $g$ 是一个高斯形的山包 $a\,e^{-(\theta - c)^2/(2w^2)}$，卷积后还是高斯形：宽度变成 $\sqrt{w^2 + \tau^2}$，高度乘以 $w/\sqrt{w^2 + \tau^2}$。宽 0.005、高 1.2 的尖峰，$\tau = 0.02$ 时高度只剩 $1.2 \times 0.005/0.0206 \approx 0.29$；宽 0.1、高 0.9 的山包，高度还有 $0.9 \times 0.98 = 0.88$。
+
+### 2.2 核平滑（Nadaraya–Watson）
+
+$S_h(\theta) = \frac{\sum_j K((\theta - \theta_j)/h)f(\theta_j)}{\sum_j K((\theta - \theta_j)/h)}$，$K$ 取高斯函数。$h$ 叫带宽：$h$ 越大，参与平均的邻居越多、越平滑。格点等距、$h = \tau$ 时，$\mathbb E[S_\tau(\theta)] \approx R(\theta)$。
+
+### 2.3 均值–方差和最坏情况
+
+均值减 $\lambda$ 倍标准差借用了投资组合的思路：标准差大，说明在这个邻域里表现对 $\theta$ 很敏感。最坏情况（max–min）对应 $\lambda \to \infty$ 的极端风险厌恶，在贝叶斯优化里有对应的“对抗稳健”版本（Bogunovic 等，2018）。
+
+### 2.4 高斯过程代理模型
+
+高斯过程把 $g$ 看成一个随机函数，任意几个点上的值服从联合正态分布，协方差由核 $k(\theta, \theta') = s^2 e^{-(\theta - \theta')^2/(2\ell^2)}$ 决定。参数：$s^2$（信号方差）、$\ell$（长度尺度：相隔多远的两个点就不太相关了）、$\sigma_n^2$（观测噪声）。用观测数据最大化边际似然来选 $\ell$ 和 $\sigma_n$。后验均值 $\mu(\theta) = k_*^\top(K + \sigma_n^2 I)^{-1}(f - \bar f) + \bar f$ 是一条光滑的拟合曲线，后验标准差反映不确定性。
+
+### 2.5 嵌套验证
+
+把验证数据分成两折 $f^{(1)}, f^{(2)}$。对每个候选带宽 $h$：在 $f^{(1)}$ 上平滑并选出 $\theta_h$，在 $f^{(2)}$ 上用宽度 $\tau$ 的核在 $\theta_h$ 附近加权打分；两折互换再做一遍，取平均。分数最高的 $h$ 就是 $h^*$，最后在两折平均的分数上用 $h^*$ 选 $\theta$。关键是“选”和“评”用不同的数据，否则会偏向噪声。
+
+### 2.6 遗憾
+
+$\text{regret} = \max_\theta R(\theta) - R(\hat\theta)$：选出来的点比真正最稳健的点差多少。用来比较选择规则。
+
+## 3 一步一步
+
+**第一步：第 1 节的九个格点。**
+
+```{python}
+#| output: asis
+f9 = np.array([0.70, 0.74, 0.76, 0.75, 0.72, 0.55, 0.82, 0.54, 0.50])
+rows = []
+for i in range(9):
+    nb_ = f9[max(0, i - 1):i + 2]
+    rows.append([i + 1, f"{f9[i]:.2f}", " ".join(f"{v:.2f}" for v in nb_), f"{nb_.mean():.4f}", f"{nb_.min():.2f}", f"{nb_.mean() - nb_.std():.4f}"])
+nb.table(["θ", "分数", "邻域（含自己）", "三点平均", "邻域最坏值", "均值 − 1·标准差"], rows)
+print(f"\n直接取最大：θ = {int(np.argmax(f9)) + 1}；三点平均：θ = {int(np.argmax([float(np.mean(f9[max(0, i - 1):i + 2])) for i in range(9)])) + 1}；最坏值：θ = {int(np.argmax([float(np.min(f9[max(0, i - 1):i + 2])) for i in range(9)])) + 1}。\n")
+```
+
+**第二步：图 1 那个地形的参数和各方法的选择。**
+
+```{python}
+#| output: asis
+nb.table(["成分", "中心", "宽度", "高度", "卷积后（τ = 0.02）的高度"],
+         [[n, f"{c:.3f}", f"{w:.3f}", f"{a:.3f}", f"{a * w / np.sqrt(w * w + 0.02 ** 2):.3f}"] for n, (c, w, a) in zip(["宽山包", "窄山包", "尖峰"], params)])
+print()
+rows = []
+for k in ["直接取最大", "平滑 h=0.02", "平滑 h=0.16", "邻域均值 − 1·标准差（r=0.03）", "邻域最坏值（r=0.02）", "GP 后验均值", "GP 后验均值再按 τ 平滑", "嵌套验证选 h"]:
+    i = R.METHODS[k](f1, f2)
+    rows.append([k, f"{R.THETA[i]:.3f}", f"{f[i]:.3f}", f"{g[i]:.3f}", f"{Rv[i]:.3f}", f"{Rv.max() - Rv[i]:.4f}"])
+nb.table(["规则", "选中的 θ", "观测分数", "真实 g", "稳健价值 R", "遗憾"], rows)
+```
+
+**第三步：300 个随机地形。**每个地形有一个宽山包、一个窄山包和一根更高的尖峰，位置和大小随机；评估噪声 $\sigma = 0.08$，两折；漂移 $\tau = 0.02$：
+
+```{python}
+#| output: asis
+nb.table(["规则", "平均稳健遗憾", "标准误", "选中尖峰的比例"], [[k, f"{m:.4f}", f"{se:.4f}", f"{sp:.0%}"] for k, m, se, sp in EVAL])
+```
+
+- 直接取最大几乎总是被尖峰骗走。
+- 平滑的带宽有一个最好的范围：$h = 0.01$ 还会受噪声影响，$h = 0.16$ 太宽，把窄而真实的山包抹平了。
+- 不加限制的高斯过程用边际似然选了很短的长度尺度去拟合尖峰；限制长度尺度 $\ge \tau$ 好一些，但真正解决问题的是“在后验均值上再按 $\tau$ 平滑”，也就是在代理模型上优化稳健目标。
+- 嵌套验证选 $h$ 和最好的固定 $h$ 差不多，而它不需要事先知道哪个 $h$ 最好。
+
+**第四步：漂移 $\tau$ 不同，最好的 $h$ 跟着变。**每个 $\tau$ 下各 200 个地形：
+
+```{python}
+#| output: asis
+hs = (0.005, 0.01, 0.02, 0.04, 0.08, 0.16)
+rows = []
+for tau, (reg, nest, pick) in HT.items():
+    best = hs[int(np.argmin(reg))]
+    rows.append([tau] + [f"{v:.4f}" for v in reg] + [best, f"{nest:.4f}", " ".join(f"{h:g}:{p:.0%}" for h, p in pick.items() if p >= 0.1)])
+nb.table(["τ"] + [f"h={h:g}" for h in hs] + ["最好的 h", "嵌套验证", "嵌套验证常选的 h"], rows)
+```
+
+**第五步：没有真尖峰、只有噪声时，直接取最大有多乐观。**只有两个山包，评估噪声 $\sigma = 0.15$，300 个地形：
+
+```{python}
+#| output: asis
+op = R.noise_only()
+nb.table(["量", "平均值"], [["直接取最大：选中点的观测分数 − 真实分数（乐观偏差）", f"{op[0]:+.3f}"], ["直接取最大：真实分数比最好的低多少", f"{op[1]:.3f}"],
+                          ["平滑（h = 0.02）：真实分数比最好的低多少", f"{op[2]:.3f}"], ["平滑：选中点的平滑分 − 真实分数", f"{op[3]:+.3f}"]])
+```
+
+**第六步：预算有限的序贯搜索。**一共 60 次评估：随机搜索取观测最大 vs 自适应规则（先随机 20 个点；之后带宽 $h_t = \max(\tau, 1.5\times$候选附近 6 个点的平均距离$)$，在平滑分最高的候选附近按 $N(\text{候选}, h_t^2)$ 抽新点，每 4 步对候选重复评估一次），200 个地形：
+
+```{python}
+#| output: asis
+cs = R.compare_search(200)
+nb.table(["方法（60 次评估）", "平均稳健遗憾", "标准误"], [[k, f"{m:.4f}", f"{se:.4f}"] for k, (m, se) in cs.items()])
+fin, xs, ys, cands, ga, Ra, pa = R.adaptive_search(3001)
+print()
+nb.table(["步", "候选 θ", "当前带宽 h_t"], [[t + 1, f"{c:.3f}", f"{h:.4f}"] for t, (c, h) in enumerate(cands) if t % 5 == 0 or t == len(cands) - 1])
+```
+
+```{python}
+#| fig-cap: "左：不同漂移 τ 下，平均稳健遗憾随带宽 h 的变化（对数坐标）。每条曲线都是 U 形，最低点在 h ≈ τ 附近；虚线是嵌套验证选 h 的遗憾，和各自曲线的最低点差不多。右：一次自适应搜索（第 3001 号地形）。灰点是前 20 个随机点，蓝点是之后按候选加密的点（越往后颜色越深），竖线是真实最稳健的位置；新点很快集中到稳健的山包上，没有被尖峰吸走。"
+fig, axs = plt.subplots(1, 2, figsize=(8.8, 3.3), layout="constrained")
+ax = axs[0]
+for (tau, (reg, nest, pick)), c in zip(HT.items(), [ps.AQUA, ps.BLUE, ps.ORANGE]):
+    ax.plot(hs, reg, "o-", color=c, lw=1.8, label=f"τ = {tau}")
+    ax.axhline(nest, color=c, lw=0.9, ls="--")
+ax.set_xscale("log"); ax.set_yscale("log"); ax.set_xlabel("带宽 h"); ax.set_ylabel("平均稳健遗憾"); ax.legend(frameon=False, fontsize=8)
+ax = axs[1]
+ax.plot(R.THETA, ga, color=ps.TEXT2, lw=1.1)
+ax.plot(xs[:20], ys[:20], "o", color=ps.MUTED, ms=4)
+ax.scatter(xs[20:], ys[20:], c=np.arange(len(xs) - 20), cmap="Blues", s=14, vmin=-10)
+ax.axvline(R.THETA[int(np.argmax(Ra))], color=ps.VIOLET, lw=1.2, ls="--")
+ax.set_xlabel("θ"); ax.set_ylabel("观测分数")
+plt.show()
+```
+
+## 4 推导和证明
+
+**平滑分是稳健价值的估计。**格点间距为 $\Delta$，$f(\theta_j) = g(\theta_j) + \varepsilon_j$。$S_\tau(\theta) = \sum_j w_j f(\theta_j)$，$w_j \propto \phi_\tau(\theta - \theta_j)$，$\sum w_j = 1$。期望 $\mathbb E S_\tau(\theta) = \sum_j w_j g(\theta_j) \approx \int g(\theta')\phi_\tau(\theta - \theta')\,d\theta' = R(\theta)$（把求和看成黎曼和，$\Delta \ll \tau$ 时误差很小）。方差 $\sigma^2\sum_j w_j^2 \approx \sigma^2\Delta/(2\sqrt\pi\,\tau)$：带宽越宽，噪声越小。$\blacksquare$
+
+**为什么最好的 $h$ 约等于 $\tau$，而不是越大越好。**用带宽 $h$ 平滑估计的是 $g * \phi_h$，而目标是 $g * \phi_\tau$。$h < \tau$ 时估计的目标“太尖”，会偏向窄峰，而且噪声更大；$h > \tau$ 时目标“太平”，窄但真实的好区域被过度惩罚。所以有偏差–方差的权衡：偏差在 $h = \tau$ 时为 0，方差随 $h$ 增大而减小，最优的 $h$ 在 $\tau$ 附近、略大一点（噪声越大越偏大）。第 3 节第四步：$\tau = 0.05$ 时最好的是 $h = 0.04$，$\tau = 0.005$ 时是 $h = 0.005$。
+
+**为什么直接取最大会乐观。**$m$ 个格点的分数各有独立的噪声 $N(0, \sigma^2)$。即使所有 $g$ 都一样，$\max_j f_j - g$ 的期望约是 $\sigma\sqrt{2\ln m}$。$m = 201$、$\sigma = 0.15$ 时这是 $0.15 \times 3.26 \approx 0.49$；真实地形里不是所有点都同样高，被选中的通常在峰附近，有效的“候选数”少一些，模拟得到 0.30。平滑后每个分数的噪声降低、而且相邻分数高度相关，有效候选数大大减少，乐观偏差几乎消失。$\blacksquare$
+
+**为什么嵌套验证能选出合适的 $h$。**选 $\theta$ 用第一折，评价用第二折，第二折的噪声和选择过程独立，所以“在第二折上、$\theta_h$ 邻域里的加权分数”是 $R(\theta_h)$ 的无偏估计（如果权重宽度就是 $\tau$）。比较这些无偏估计，就是在近似比较各个 $h$ 的稳健价值。代价是每一折只有一半的数据，选择本身更嘈杂；两折互换平均可以缓解。
+
+## 5 文献和博客里的说法
+
+- **平坦的最小值泛化更好**：Hochreiter 和 Schmidhuber（1997）提出，训练损失的“平坦最小值”比尖锐的最小值泛化更好；Foret 等（2021）的 SAM（锐度感知最小化）直接最小化邻域里的最坏损失。这是同一个思想在模型参数（而不是超参数）上的版本。
+- **对抗稳健的贝叶斯优化**：Bogunovic 等（2018）的 StableOpt 在高斯过程代理模型上优化 $\max_\theta\min_{\lVert\delta\rVert \le \varepsilon}f(\theta + \delta)$，正是题目要的“偏好邻域都好的点”；他们也指出，普通的贝叶斯优化会找到这种稳健目标下很差的点。
+- **1 倍标准误规则**：Hastie、Tibshirani 和 Friedman 在《统计学习基础》里建议，在交叉验证误差离最小值不超过 1 个标准误的模型里，选最简单（正则化最强）的那个——用一点期望表现换稳定性。
+- **回测里的参数稳健性**：Bailey、Borwein、López de Prado 和 Zhu（2014）讨论回测过拟合，指出在大量参数组合里挑最好的，样本外表现会系统性地变差；实践中常建议选“参数高原”的中心，而不是最高点。
+
+## 6 在高频交易和量化研究里的应用
+
+- **策略参数**：信号的回看窗口、入场阈值、止损距离，回测时常常出现某个特定值特别好。按本页的规则，应该选一片高原的中心；带宽可以按“这个参数在不同品种、不同时期的最优值有多分散”来定。
+- **模型超参数**：正则化强度、树的深度、学习率。噪声大、数据非平稳时，验证集上的最优点本身就不稳定，用跨时期的走步验证，每段时期都算一遍，取“均值减标准误”最大的。
+- **执行参数**：下单的分片大小、挂单的价格偏移量，上线后市场状态会变，参数的“有效值”会漂移，选稳健的区域比选回测最优更重要。
+- **和多重检验的关系**：试的参数组合越多，直接取最大的乐观偏差越大（$\sigma\sqrt{2\ln m}$）。平滑相当于减少了有效的检验次数（第 15、91 题）。
+- **报告预期表现**：选定参数以后，要在没有参与选择的数据上重新评估，才能得到无偏的预期；平滑分本身会低估峰值（第 3 节第五步），观测最大值会高估。
+
+## 7 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/robusthp.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `THETA = np.linspace(0.0, 1.0, G)` | 201 个等距格点，间距 0.005 |
+| `amp * np.exp(-0.5 * ((theta - c) / w) ** 2)` | 一个高斯形的山包：中心 c、宽度 w、高度 amp |
+| `s = np.sqrt(w * w + tau * tau)` `amp * (w / s) * np.exp(...)` | 山包和漂移分布卷积后的闭式：宽度变成 s，高度乘以 w/s |
+| `if min(abs(cs_[0] - cs_[1]), ...) > 0.2: break` | 三个成分的中心至少相隔 0.2，互不重叠 |
+| `params.append((cs_[2], rng.uniform(0.003, 0.008), rng.uniform(1.05, 1.3)))` | 尖峰：很窄、但比两个山包都高 |
+| `return [g + sigma * rng.standard_normal(len(g)) for _ in range(folds)]` | 两折独立的噪声评估 |
+| `W = W / W.sum(1, keepdims=True)` | 核矩阵按行归一化：每一行是一组加起来为 1 的权重 |
+| `_KCACHE[key] = W` | 同一个带宽的核矩阵只算一次 |
+| `return kernel_matrix(h, theta) @ f` | 平滑：矩阵乘法，一次算出所有格点的加权平均 |
+| `m = np.abs(THETA - THETA[i]) <= r + 1e-12` | 邻域：距离不超过 r 的格点（加一点余量防浮点误差） |
+| `out[i] = f[m].mean() - lam * f[m].std()` | 邻域均值减 λ 倍标准差 |
+| `f[np.abs(THETA - t) <= r + 1e-12].min()` | 邻域里的最坏值 |
+| `Kxx = sf2 * np.exp(-0.5 * ((theta[:, None] - theta[None, :]) / ell) ** 2)` | 高斯过程的 RBF 核矩阵 |
+| `lml = -0.5 * y @ alpha - np.log(np.diag(L)).sum()` | 对数边际似然（省略常数）：数据拟合项减复杂度项，用来选长度尺度和噪声 |
+| `mu = Ks @ alpha + f.mean()` | 后验均值 |
+| `sd = np.sqrt(np.maximum(sf2 - np.sum(v * v, 0), 0))` | 后验标准差 |
+| `int(np.argmax(smooth(gp_fit(THETA, (f1 + f2) / 2)[0], 0.02)))` | 在代理模型的后验均值上再按 τ 平滑，优化的是稳健目标 |
+| `i = select_smooth(a, h); s += W[i] @ b` | 嵌套验证：一折选、另一折在邻域里按 τ 打分 |
+| `h_star = hs[int(np.argmax(scores))]` | 选出得分最高的带宽 |
+| `regret[k].append(R.max() - R[i])` | 稳健遗憾 |
+| `on_spike[k].append(abs(THETA[i] - cs) < 3 * ws)` | 选中的点是否落在尖峰上（三倍宽度以内） |
+| `rows.append((f[i_raw] - g[i_raw], ...))` | 乐观偏差：观测分数减真实分数 |
+| `np.where(dens > 1.0, S, -np.inf)` | 序贯搜索里，附近几乎没有评估过的位置不当候选 |
+| `h = max(tau, 1.5 * near.mean())` | 自适应带宽：随候选附近变密而收缩，但不低于 τ |
+| `x = c if t % replicate_every == ... else float(np.clip(rng.normal(c, h), 0, 1))` | 每 4 步对候选重复评估一次，其余在候选附近抽新点 |
+
+## 8 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/robusthp.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `const double d = (static_cast<double>(i) - static_cast<double>(j)) / (G - 1) / h;` | 格点 i 和 j 的距离是 (i − j)/(G − 1)，再除以带宽 |
+| `for (double& v : K[i]) v /= s;` | 每一行归一化 |
+| `if (v[i] > v[best]) best = i;` | 严格大于：平局取下标小的，和 numpy 的 argmax 一致 |
+| `smooth_vec(const Mat& K, const Vec& f)` | 平滑：矩阵乘向量，O(G²)；名字不叫 `apply`，避免和 `std::apply` 冲突 |
+| `f[i] = (f1[i] + f2[i]) / 2;` | 两折平均 |
+| `const Mat W = kernel(G, tau);` | 嵌套验证打分用的核，宽度是漂移 τ |
+| `const size_t i1 = argmax(smooth_vec(Kh, f1)), i2 = argmax(smooth_vec(Kh, f2));` | 分别用一折选点 |
+| `s1 += W[i1][j] * f2[j]; s2 += W[i2][j] * f1[j];` | 用另一折在选中点的邻域里打分 |
+| `if (score > best_score) { … }` | 严格大于：平局取先出现的带宽，和 Python 一致 |
+
+```{python}
+hs_ = (0.005, 0.01, 0.02, 0.04, 0.08, 0.16)
+inp = f"{R.G} 0.02 {len(hs_)} " + " ".join(map(str, hs_)) + "\n" + " ".join(f"{v:.17g}" for v in f1) + "\n" + " ".join(f"{v:.17g}" for v in f2) + "\n"
+print("$ ./robusthp  （图 1 的地形，两折分数）")
+print(cpprun.run(EXE, inp))
+i_n, h_n, _ = R.select_nested(f1, f2, hs_, 0.02)
+print(f"Python：raw {R.select_raw(f)}，平滑 {[R.select_smooth(f, h) for h in hs_]}，嵌套 h* = {h_n:g} → {i_n}")
+```
+
+## 9 考场上最简洁的写法
+
+```python
+import numpy as np
+def robust_pick(theta, score, tau):
+    """score：每个 θ 的验证分（可以是几折的平均）；tau：部署后 θ 会偏多少。"""
+    d = theta[:, None] - theta[None, :]
+    W = np.exp(-0.5 * (d / tau) ** 2); W /= W.sum(1, keepdims=True)
+    return theta[np.argmax(W @ score)]          # 期望表现 E[f(θ + δ)] 最大
+
+def nested_tau(theta, s1, s2, hs, tau):
+    """不知道用多宽时：一折选、另一折评，选带宽。"""
+    def pick(s, h):
+        W = np.exp(-0.5 * ((theta[:, None] - theta[None, :]) / h) ** 2); W /= W.sum(1, keepdims=True)
+        return np.argmax(W @ s)
+    Wt = np.exp(-0.5 * ((theta[:, None] - theta[None, :]) / tau) ** 2); Wt /= Wt.sum(1, keepdims=True)
+    return max(hs, key=lambda h: Wt[pick(s1, h)] @ s2 + Wt[pick(s2, h)] @ s1)
+```
+
+口头框架：“把稳健写成目标：$\theta$ 会漂移 $\tau$ 时的期望表现；规则是邻域平滑（或均值减 $\lambda$ 倍标准差、最坏值、代理模型上的稳健目标）；参数就是 $\tau$，测得出来就用，测不出来就嵌套验证；搜索中带宽随采样变密收缩但不低于 $\tau$，在候选附近加密、重复评估，领先超过两个标准误就停。”
+
+## 10 追问
+
+- **多个超参数怎么办？**邻域变成多维的：每个维度按自己的尺度（例如学习率用对数尺度）设带宽，用乘积核；格点太多时改用随机搜索或贝叶斯优化，在代理模型上做平滑。
+- **怎么知道尖峰是噪声还是真的窄峰？**对尖峰重复评估（换随机种子、换验证折、换时期）：噪声造成的尖峰会消失，真的窄峰会留下。即使是真的窄峰，如果部署时参数会漂移，仍然不该选它。
+- **均值减标准差的 $\lambda$ 怎么定？**把它看成置信下界：$\lambda = z$ 对应单侧 $z$ 倍标准误的保守估计，例如 $\lambda = 1$ 大约是 84% 的下界；也可以和带宽一样用嵌套验证选。
+- **为什么不直接用更多数据把噪声降下来？**可以，但成本高；而且即使噪声为零，窄峰在参数漂移下仍然不稳健——平滑处理的是两个问题，不只是噪声。
+- **这和正则化有什么关系？**都是用一点“最好情况下的表现”换稳定性。1 倍标准误规则选“更简单”的模型，本页选“更平坦”的区域，Lasso、岭回归选“系数更小”的解（第 59 题）。
+- **贝叶斯优化里怎么做？**采集函数改成稳健版本（例如对后验均值做 $\tau$ 平滑后的期望改进，或 StableOpt 的最坏情况上置信界），并给长度尺度加先验下限；最终推荐的点也按稳健目标选，而不是“观测到的最好点”。
+
+## 11 面试时一分钟
+
+::: {.oneliner}
+我会先把“稳健”写成一个明确的目标：上线以后实际生效的参数会偏离我选的值，比如数据分布变了、换了品种，记偏离是 δ、标准差是 τ，我真正要最大化的是 θ 加 δ 的期望表现，而不是 θ 本身的分数。这样选择规则就自然了：把每个 θ 的分数换成邻域的加权平均，权重按偏离的分布来定，再取最大；也可以用邻域均值减 λ 倍标准差，或者邻域里的最坏值，或者先拟合一个高斯过程把噪声平掉、再在后验均值上做同样的平滑。平滑还有一个好处：尖峰很多时候是评估噪声，几百个格点里取最大就是在挑噪声最大的，平滑把噪声平均掉了。我模拟过，直接取最大八成以上会选中尖峰，平滑后几乎不会。参数怎么调：带宽的含义就是 τ，模拟里最好的带宽确实跟着 τ 走；τ 可以从走步验证里各段时期最优参数的分散程度估出来。不知道的话就用嵌套验证，一折上用每个带宽选点，另一折在选中点的邻域里打分，选得分最高的带宽，它和最好的固定带宽差不多。搜索中可以自适应：带宽随候选附近采样变密而收缩，但不低于 τ；新点集中放在候选附近，定期对候选重复评估来估计噪声；候选的平滑分领先第二名超过两个标准误就停。用高斯过程时要给长度尺度设下限，否则边际似然会用很短的长度尺度去拟合尖峰。
+:::
+
+**English version:** “I'd first write 'robust' as an explicit objective: after deployment the effective parameter drifts from what I picked — data shift, different instruments — call it delta with standard deviation tau, and what I want to maximize is the expected performance at theta plus delta, not the score at theta. The selection rule follows: replace each score by a weighted average of its neighborhood, with weights from the drift distribution, then take the max; alternatives are the local mean minus lambda times the local standard deviation, the worst case in a neighborhood, or fitting a Gaussian process to average out noise and applying the same smoothing to its posterior mean. Smoothing also helps because spikes are often evaluation noise — taking the max over hundreds of grid points selects the luckiest noise. In my simulation the raw argmax picked the spike over 80% of the time; after smoothing almost never. To tune it: the bandwidth means tau, and in the simulation the best bandwidth indeed tracked tau; tau can be estimated from how dispersed the per-period optima are in walk-forward validation. If unknown, use nested validation — select with each bandwidth on one fold, score in the neighborhood on the other, keep the best bandwidth; it matched the best fixed bandwidth. To adapt during the search: shrink the bandwidth as sampling around the candidate gets denser, but not below tau; concentrate new points near the candidate and periodically re-evaluate it to estimate noise; stop when its smoothed score leads the runner-up by two standard errors. With a Gaussian process, put a lower bound on the length scale, otherwise maximum marginal likelihood picks a tiny length scale to fit the spike.”
+
+## 参考资料
+
+- S. Hochreiter, J. Schmidhuber (1997), *Flat Minima*, Neural Computation 9(1). <https://doi.org/10.1162/neco.1997.9.1.1>
+- P. Foret, A. Kleiner, H. Mobahi, B. Neyshabur (2021), *Sharpness-Aware Minimization for Efficiently Improving Generalization*, ICLR. <https://arxiv.org/abs/2010.01412>
+- I. Bogunovic, J. Scarlett, S. Jegelka, V. Cevher (2018), *Adversarially Robust Optimization with Gaussian Processes*, NeurIPS. <https://arxiv.org/abs/1810.10775>
+- T. Hastie, R. Tibshirani, J. Friedman, *The Elements of Statistical Learning*, 2nd ed., §7.10（交叉验证和 1 倍标准误规则）. <https://hastie.su.domains/ElemStatLearn/>
+- D. H. Bailey, J. M. Borwein, M. López de Prado, Q. J. Zhu (2014), *Pseudo-Mathematics and Financial Charlatanism: The Effects of Backtest Overfitting on Out-of-Sample Performance*, Notices of the AMS 61(5). <https://doi.org/10.1090/noti1105>
+- C. E. Rasmussen, C. K. I. Williams, *Gaussian Processes for Machine Learning*, MIT Press, 2006（边际似然和超参数）. <https://gaussianprocess.org/gpml/>
+- 相关的题：第 15 题（改参数后回测变好）、第 59 题（正则化）、第 88 题（赢家诅咒）、第 91 题（多重检验）、第 98 题（过拟合和时间序列回测）。

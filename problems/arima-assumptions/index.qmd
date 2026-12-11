@@ -1,0 +1,467 @@
+---
+title: "ARIMA 的假设：违反了会怎样、怎么检查、怎么修"
+subtitle: 'ARIMA$(p,d,q)$：$\phi(L)(1-L)^d y_t = c + \theta(L)\varepsilon_t$。假设是：差分 $d$ 次后平稳；AR 根在单位圆外（平稳）、MA 根在单位圆外（可逆）、两者没有公共根；扰动是均值 0、方差恒定、互不相关的白噪声（做似然和预测区间时再加独立同正态）；关系是线性的；参数在样本期内不变。没差分够，$t$ 统计量不服从正态（用正态临界值误拒 45%）；差分过头，产生不可逆的 MA 单位根、预测变差；波动聚集时点预测还行，但标准误偏小、预测区间在高波动期覆盖不足；结构突变让参数变成两段的平均，均值跳一次就能让平稳序列看起来像单位根。'
+categories: [Headlands, 第一轮]
+---
+
+```{python}
+#| include: false
+import sys
+import warnings
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+warnings.filterwarnings("ignore")
+import numpy as np
+import matplotlib.pyplot as plt
+from scipy import stats
+import plotstyle as ps
+import nb
+import cpprun
+import arima as A
+
+EXE = cpprun.compile_cpp("code/arima.cpp")
+```
+
+## 0 题目
+
+> **R1 list 11.** What are the assumptions of ARIMA? (What happens when they are violated?)
+
+中文：ARIMA 模型有哪些假设？违反了会怎样？
+
+**答案。** ARIMA$(p, d, q)$ 写成 $\phi(L)(1 - L)^d y_t = c + \theta(L)\varepsilon_t$，$L$ 是滞后算子（$Ly_t = y_{t-1}$），$\phi(L) = 1 - \phi_1L - \dots - \phi_pL^p$，$\theta(L) = 1 + \theta_1L + \dots + \theta_qL^q$。假设：
+
+1. **差分 $d$ 次后（弱）平稳**：均值、方差不随时间变，$\mathrm{cov}(y_t, y_{t-k})$ 只和 $k$ 有关。
+2. **AR 部分平稳、MA 部分可逆**：$\phi(z) = 0$ 和 $\theta(z) = 0$ 的根都在单位圆外；两者没有公共根（否则参数不可识别）。
+3. **扰动是白噪声**：$\mathbb E\varepsilon_t = 0$，方差恒定 $\sigma^2$，不同时刻不相关。用高斯似然估计、给出预测区间时，还假设 $\varepsilon_t$ 独立同分布正态。
+4. **线性**：条件均值是过去的 $y$ 和过去的 $\varepsilon$ 的线性组合。
+5. **参数不变**：$\phi, \theta, c, \sigma^2$ 在整个样本期内不变，阶数选对了。
+6. **实际操作上**：等间隔观测、没有缺失和异常值、季节性已经处理（或者用季节 ARIMA）。
+
+违反了会怎样、怎么查、怎么修（数字来自第 3 节的模拟）：
+
+| 违反 | 后果 | 怎么查 | 怎么修 |
+|---|---|---|---|
+| 没差分够（有单位根） | $\hat\phi$ 偏小于 1；$t$ 统计量不服从正态，用 −1.645 做临界值有 45% 会错误地拒绝“单位根”；两个随机游走之间的回归是伪回归（第 93 题） | 自相关衰减得极慢；ADF、KPSS 检验 | 差分；有协整关系时用误差修正模型 |
+| 差分过头 | 产生 $\theta = -1$ 的 MA 单位根（不可逆）；方差变大；一步预测的 MSE 从 1.05 变成 1.42 | 差分后一阶自相关接近 −0.5；估计的 $\theta$ 接近 −1 | 少差分一次 |
+| 残差有自相关 | 阶数不够，信息没用完，标准误错 | 残差的 Ljung–Box、自相关图 | 加阶数，用 AIC/BIC 选 |
+| 异方差（波动聚集） | 点预测还能用，但普通标准误偏小（名义 5% 的检验实际误拒 21%）；常数宽度的 95% 预测区间在高波动期只覆盖 89%、低波动期 99% | 残差平方的 Ljung–Box、ARCH-LM 检验 | 均值用 ARIMA、方差用 GARCH；稳健标准误 |
+| 厚尾 | 正态预测区间中间偏宽、尾部偏窄：名义 99% 只覆盖 98% | QQ 图、Jarque–Bera | $t$ 分布似然；自助法预测区间 |
+| 结构突变 | 全样本参数是两段的平均（真值 0.6 和 −0.2，估出 0.26），预测 MSE 1.38 对滚动窗口的 1.01；均值跳一次，ADF 几乎总是判成单位根 | 滚动估计、Chow 检验、CUSUM | 滚动或加权估计；加虚拟变量；分段建模 |
+| 接近单位根 | $\hat\phi$ 下偏约 $(1 + 3\phi)/n$：$\phi = 0.95$、$n = 100$ 时平均估成 0.91 | — | 偏差校正，更长样本 |
+| 非线性、季节性 | 线性模型抓不住；季节滞后处残差自相关 | BDS 检验；季节滞后的自相关 | 门限 AR、机器学习；季节 ARIMA 或先去季节 |
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：ARIMA 就是“用过去的自己和过去的意外来预测现在”的线性回归，它的所有假设都在说同一件事——游戏规则不随时间变，剩下的意外是无法预测的纯噪声
+
+**先想一个生活里的场景。** 你每天称体重。体重会围着一个水平上下波动：今天比平常重一点，明天多半还是偏重，但会慢慢回到平常的水平。这就是 AR(1)：$y_t = \mu + \phi(y_{t-1} - \mu) + \varepsilon_t$，$\phi$ 衡量“回到平常”有多慢。这个模型能用，前提是“平常的水平”和“回去的速度”这几个月都不变（平稳、参数不变），每天的意外（吃多了、出汗多了）之间没有规律（白噪声）。如果你在节食，体重有一个趋势，“平常的水平”本身在变，就要先看每天的变化量（差分），再对变化量建模——这就是 ARIMA 里的 I（integrated）。
+
+**用 AR(1) 手算预测。** $\phi = 0.5$，$\mu = 0$，$\sigma = 1$，今天 $y_t = 2$。
+
+- 明天的预测 $0.5\times2 = 1$，误差方差 $\sigma^2 = 1$；
+- 后天的预测 $0.5^2\times2 = 0.5$，误差方差 $1 + 0.5^2 = 1.25$；
+- $h$ 天后的预测 $0.5^h\times2 \to 0$，误差方差 $\to 1/(1 - 0.25) = 1.33$。
+
+预测越来越回到均值，误差的方差有上限——这是平稳。
+
+**随机游走对比。** $\phi = 1$：$y_{t+h}$ 的预测永远是 2，误差方差 $h\sigma^2$ 无限增长；没有“平常的水平”可以回去。如果你把一个随机游走当成平稳序列来估计，$\hat\phi$ 会略小于 1，你会以为它“会回去”，而它不会。
+
+**差分。** 价格 100、101、103、102、104 是非平稳的（像随机游走）；差分得到 1、2、−1、2，是收益，通常近似平稳。差分一次（$d = 1$）就是 ARIMA 的 I。但如果序列本来就平稳，再差分就过头了：白噪声 $\varepsilon_t$ 差分后变成 $\varepsilon_t - \varepsilon_{t-1}$，相邻两个共享一个 $\varepsilon$、符号相反，一阶自相关是 −0.5，而且方差翻倍。
+
+**为什么残差要是白噪声？** 模型的残差就是“没有预测到的意外”。如果残差之间还有相关，说明意外里还有可以预测的部分，模型没有用完信息。如果残差的大小有规律（大的后面跟着大的，像金融收益的波动聚集），均值可能预测得对，但“有多不确定”说错了：平静时期你给的区间太宽，动荡时期太窄——而动荡时期恰恰是最需要区间准确的时候。
+
+**这和题目有什么关系？** 面试官问假设，是想听你说出：每个假设违反了会坏在哪里（估计有偏？标准误错？预测区间错？），怎么用数据检查，怎么修。第 3 节逐个用模拟给出数字。
+
+**要小心的地方。**
+
+- 单位根检验的检验力很低：接近单位根的平稳序列（$\phi = 0.98$）在短样本里很难和随机游走分开，而均值跳一次会让平稳序列看起来像单位根。
+- 残差通过了 Ljung–Box 只说明“线性相关没了”，不说明“没有结构”：本页 GARCH 残差的 Ljung–Box $p$ 值 0.98，平方的 $p$ 值是 $10^{-127}$。
+- 高斯似然在扰动不是正态时仍然给出一致的估计（准极大似然），但标准误和预测区间要改。
+
+**记住这一句：** 平稳（差分对）、可逆、白噪声残差、线性、参数不变；没差分够看 ADF，差分过头看 −0.5 的自相关，残差看 Ljung–Box，波动看残差平方，突变看滚动估计。
+:::
+
+```{python}
+#| fig-cap: "左：同一串随机冲击驱动的两条路径。蓝色是 AR(1)（φ = 0.9），总被拉回 0；灰色是随机游走（φ = 1），走到哪里算哪里。右：从同一个起点 y = 2 出发的预测和 95% 预测区间。AR(1) 的预测回到均值，区间宽度有上限；随机游走的预测不动，区间按 √h 无限变宽。把随机游走误当成平稳序列，会严重低估远期的不确定性。"
+rng = np.random.default_rng(11)
+e = rng.standard_normal(400)
+ar = np.zeros(400); rw = np.cumsum(e)
+for t in range(1, 400):
+    ar[t] = 0.9 * ar[t - 1] + e[t]
+fig, axs = plt.subplots(1, 2, figsize=(9.0, 3.2), layout="constrained")
+ax = axs[0]
+ax.plot(rw, color=ps.MUTED, lw=1.1, label="随机游走")
+ax.plot(ar, color=ps.BLUE, lw=1.1, label="AR(1)，φ = 0.9")
+ax.axhline(0, color=ps.EDGE, lw=0.8); ax.set_xlabel("t"); ax.legend(frameon=False, fontsize=8)
+ax = axs[1]
+h = np.arange(0, 41)
+for ph, col, lab in ((0.9, ps.BLUE, "AR(1)，φ = 0.9"), (1.0, ps.MUTED, "随机游走")):
+    f = 2 * ph ** h
+    v = np.array([np.sum(ph ** (2 * np.arange(k))) for k in h])
+    ax.plot(h, f, color=col, lw=1.8, label=lab)
+    ax.fill_between(h, f - 1.96 * np.sqrt(v), f + 1.96 * np.sqrt(v), color=col, alpha=0.18)
+ax.set_xlabel("预测步数 h"); ax.set_ylabel("预测和 95% 区间"); ax.legend(frameon=False, fontsize=8, loc="lower left")
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 滞后算子和差分
+
+$Ly_t = y_{t-1}$，$L^ky_t = y_{t-k}$。差分 $\Delta y_t = (1 - L)y_t = y_t - y_{t-1}$，$d$ 次差分 $(1 - L)^dy_t$。价格差分一次得到收益。
+
+### 2.2 平稳和白噪声
+
+**弱平稳**：$\mathbb Ey_t = \mu$ 不变，$\mathrm{cov}(y_t, y_{t-k}) = \gamma_k$ 只依赖 $k$。**白噪声**：均值 0、方差 $\sigma^2$ 恒定、不同时刻不相关；“独立同分布”比白噪声更强（GARCH 扰动是白噪声但不独立：平方相关）。
+
+### 2.3 AR、MA、ARMA、ARIMA
+
+- AR$(p)$：$y_t = c + \phi_1y_{t-1} + \dots + \phi_py_{t-p} + \varepsilon_t$，用过去的自己。
+- MA$(q)$：$y_t = \mu + \varepsilon_t + \theta_1\varepsilon_{t-1} + \dots + \theta_q\varepsilon_{t-q}$，用过去的意外。
+- ARMA$(p, q)$：两者都有，$\phi(L)y_t = c + \theta(L)\varepsilon_t$。
+- ARIMA$(p, d, q)$：对 $(1 - L)^dy_t$ 建 ARMA$(p, q)$。
+
+参数：$p$（AR 阶数）、$d$（差分次数）、$q$（MA 阶数）、$c$（常数；$d = 1$ 时相当于漂移）、$\phi_i$、$\theta_j$、$\sigma^2$。statsmodels 的 `ARIMA(y, order=(p, d, q), seasonal_order=(P, D, Q, s), trend="c", enforce_stationarity=True, enforce_invertibility=True)`：`seasonal_order` 是季节部分（周期 $s$）；`trend` 选常数（“c”）、线性趋势（“t”）、两者（“ct”）或无（“n”）；后两个开关把估计限制在平稳、可逆的参数区域里。
+
+### 2.4 平稳性和可逆性的条件
+
+AR(1) 的解 $y_t = \sum_k\phi^k\varepsilon_{t-k}$ 收敛当且仅当 $|\phi| < 1$。一般地，$\phi(z) = 1 - \phi_1z - \dots - \phi_pz^p = 0$ 的根都在单位圆外，$y_t$ 才能写成过去扰动的收敛的加权和（平稳、因果）。MA 的可逆：$\theta(z) = 0$ 的根在单位圆外，才能把 $\varepsilon_t$ 写成过去 $y$ 的收敛的加权和——这是用数据算残差、做预测的前提。MA(1) 里 $\theta$ 和 $1/\theta$ 给出完全相同的自相关，可逆性条件 $|\theta| < 1$ 从两者中挑一个，让参数唯一。
+
+### 2.5 自相关（ACF）和偏自相关（PACF）
+
+$\hat\rho_k = \sum_t(y_t - \bar y)(y_{t-k} - \bar y)/\sum_t(y_t - \bar y)^2$。第 $k$ 阶偏自相关是“控制了 $1..k-1$ 阶以后，$y_t$ 和 $y_{t-k}$ 的相关”，等于用 $k$ 个滞后做回归时最后一个系数，可以用 Durbin–Levinson 递推从 ACF 算出：$\phi_{kk} = \frac{\rho_k - \sum_{j<k}\phi_{k-1,j}\rho_{k-j}}{1 - \sum_{j<k}\phi_{k-1,j}\rho_j}$，$\phi_{kj} = \phi_{k-1,j} - \phi_{kk}\phi_{k-1,k-j}$。识别规律：AR$(p)$ 的 PACF 在 $p$ 阶后截尾、ACF 拖尾；MA$(q)$ 的 ACF 在 $q$ 阶后截尾、PACF 拖尾；ARMA 两者都拖尾。
+
+### 2.6 Ljung–Box 检验
+
+$Q = n(n+2)\sum_{k=1}^{m}\frac{\hat\rho_k^2}{n-k}$，$H_0$：前 $m$ 阶自相关都是 0。在 $H_0$ 下近似 $\chi^2_{m}$；检验 ARMA$(p, q)$ 的残差时自由度用 $m - p - q$。对残差的平方做同样的检验，就是在检验波动聚集（McLeod–Li）。
+
+### 2.7 ADF 单位根检验
+
+回归 $\Delta y_t = c + \gamma y_{t-1} + \sum_{j=1}^{k}a_j\Delta y_{t-j} + e_t$，$H_0$：$\gamma = 0$（单位根），$H_1$：$\gamma < 0$（平稳）。$\gamma$ 的 $t$ 统计量在 $H_0$ 下**不服从** $t$ 分布或正态分布，而服从 Dickey–Fuller 分布：带常数时 5% 的临界值约 −2.86，而不是 −1.645。KPSS 检验反过来，原假设是平稳。
+
+### 2.8 AIC 和 BIC
+
+$\mathrm{AIC} = n\log\hat\sigma^2 + 2k$，$\mathrm{BIC} = n\log\hat\sigma^2 + k\log n$，$k$ 是参数个数。选最小的。BIC 对参数罚得更重（$\log n > 2$ 当 $n > 7$），在真模型在候选里时能以趋于 1 的概率选对（一致）；AIC 倾向于多选几阶，但以预测误差为目标时常常更好。
+
+### 2.9 GARCH(1,1)
+
+$\varepsilon_t = \sigma_tz_t$，$z_t$ 独立同分布、方差 1，$\sigma_t^2 = \omega + \alpha\varepsilon_{t-1}^2 + \beta\sigma_{t-1}^2$。参数：$\omega > 0$（基础水平），$\alpha \ge 0$（昨天的冲击推高今天的波动有多快），$\beta \ge 0$（波动的记忆），$\alpha + \beta < 1$ 时平稳，无条件方差 $\omega/(1 - \alpha - \beta)$；$\alpha + \beta$ 接近 1 表示波动的冲击衰减很慢。本页用 $\omega = 0.05$、$\alpha = 0.1$、$\beta = 0.85$，无条件方差 1。
+
+### 2.10 White 稳健标准误
+
+OLS 的系数方差 $(X^\top X)^{-1}X^\top\Omega X(X^\top X)^{-1}$。普通标准误假设 $\Omega = \sigma^2I$；White 用 $\mathrm{diag}(e_t^2)$ 代替 $\Omega$，在异方差下仍然一致（第 54 题）。
+
+## 3 一步一步
+
+**第一步：手算一个自相关。**序列 $y = (1, 3, 2, 4, 3, 5)$：均值 3，离差 $(-2, 0, -1, 1, 0, 2)$，平方和 10；一阶的交叉乘积 $0\cdot(-2) + (-1)\cdot0 + 1\cdot(-1) + 0\cdot1 + 2\cdot0 = -1$，$\hat\rho_1 = -0.1$。它有上升趋势，但一涨一跌，相邻两期的离差反而负相关。差分后 $(2, -1, 2, -1, 2)$：
+
+```{python}
+#| output: asis
+y6 = np.array([1, 3, 2, 4, 3, 5.]); d6 = np.diff(y6)
+nb.table(["序列", "数据", "一阶自相关", "二阶自相关"], [["y", y6.astype(int).tolist(), f"{A.acf(y6, 2)[1]:+.3f}", f"{A.acf(y6, 2)[2]:+.3f}"],
+                                              ["Δy", d6.astype(int).tolist(), f"{A.acf(d6, 2)[1]:+.3f}", f"{A.acf(d6, 2)[2]:+.3f}"]])
+```
+
+差分后正负交替，一阶自相关是 −0.8：差分把“一涨一跌”放大成了强烈的负相关。
+
+**第二步：用 ACF 和 PACF 识别模型。**每种模型模拟 2000 个点：
+
+```{python}
+#| output: asis
+I = A.identification()
+theory = {"AR(1)，φ = 0.7": "ACF 0.7ᵏ；PACF 一阶后为 0", "MA(1)，θ = 0.7": "ACF 一阶 θ/(1+θ²) = 0.47，之后 0",
+          "ARMA(1,1)，φ = 0.7，θ = −0.4": "ACF 一阶 0.36，之后每阶乘 0.7", "随机游走": "ACF 接近 1，衰减极慢"}
+rows = []
+for k, (v, a, p) in I.items():
+    rows.append([k, " ".join(f"{x:+.2f}" for x in a[1:5]), " ".join(f"{x:+.2f}" for x in p[1:5]), theory[k]])
+nb.table(["序列", "ACF（1–4 阶）", "PACF（1–4 阶）", "理论"], rows)
+```
+
+```{python}
+#| fig-cap: "四种序列的样本自相关（ACF，左列）和偏自相关（PACF，右列），灰色虚线是 ±1.96/√n。AR(1)：ACF 几何衰减，PACF 一阶后截尾。MA(1)：ACF 一阶后截尾，PACF 正负交替衰减。ARMA(1,1)：两者都拖尾。随机游走：ACF 几乎不衰减，PACF 只有一阶接近 1——差分的信号。"
+fig, axs = plt.subplots(4, 2, figsize=(8.4, 6.6), layout="constrained", sharex=True)
+for i, (k, (v, a, p)) in enumerate(I.items()):
+    for j, (vals, lab) in enumerate(((a, "ACF"), (p, "PACF"))):
+        ax = axs[i, j]
+        ax.bar(np.arange(1, 13), vals[1:], color=ps.BLUE if j == 0 else ps.AQUA, width=0.6)
+        ax.axhline(0, color=ps.EDGE, lw=0.8)
+        for s in (1, -1):
+            ax.axhline(s * 1.96 / np.sqrt(len(v)), color=ps.TEXT2, lw=0.7, ls="--")
+        ax.set_ylim(-0.45, 1.05)
+        if j == 0:
+            ax.set_ylabel(k.split("，")[0], fontsize=9)
+        if i == 0:
+            ax.set_title(lab, fontsize=10)
+axs[-1, 0].set_xlabel("滞后阶数"); axs[-1, 1].set_xlabel("滞后阶数")
+plt.show()
+```
+
+**第三步：没差分够——单位根上的回归。**5000 条长度 250 的随机游走，每条回归 $y_t = c + \phi y_{t-1} + e_t$，检验 $H_0: \phi = 1$：
+
+```{python}
+#| output: asis
+U = A.unit_root()
+nb.table(["量", "值"], [["φ̂ 的平均", f"{U['mean_phi']:.4f}（真值 1，偏小约 5.3/n = {5.3 / 250:.3f}）"],
+                       ["t 统计量的 5% 分位数", f"{U['q05']:.2f}（正态是 −1.645，Dickey–Fuller 表是 −2.87）"],
+                       ["用 −1.645 做临界值，拒绝“单位根”的比例", f"{U['rej_normal']:.1%}"],
+                       ["用 −2.87 做临界值，拒绝的比例", f"{U['rej_df']:.1%}"]])
+```
+
+```{python}
+#| fig-cap: "随机游走上 t = (φ̂ − 1)/SE 的分布（5000 次）和标准正态密度（橙线）。分布整体左移、左偏：普通的 t 检验会把大量真正的随机游走误判成平稳。这就是 Dickey–Fuller 分布，ADF 检验用它的临界值。"
+fig, ax = plt.subplots(figsize=(7.0, 2.9), layout="constrained")
+ax.hist(U["t"], bins=80, density=True, color=ps.BLUE, alpha=0.8, label="随机游走上的 t")
+xx = np.linspace(-5, 3, 300); ax.plot(xx, stats.norm.pdf(xx), color=ps.ORANGE, lw=1.8, label="N(0, 1)")
+for v, lab in ((-1.645, "−1.645"), (-2.87, "−2.87")):
+    ax.axvline(v, color=ps.TEXT2, ls="--", lw=0.9); ax.text(v - 0.05, 0.45, lab, ha="right", fontsize=8, color=ps.TEXT2)
+ax.set_xlabel("t"); ax.set_ylabel("密度"); ax.legend(frameon=False, fontsize=8)
+plt.show()
+```
+
+**第四步：接近单位根时的偏差。**$n = 100$，每个 $\phi$ 重复 4000 次：
+
+```{python}
+#| output: asis
+nb.table(["真实 φ", "φ̂ 的平均", "Kendall 近似 φ − (1+3φ)/n", "φ̂ 的标准差"], [[f"{a:.2f}", f"{b:.4f}", f"{c:.4f}", f"{d:.4f}"] for a, b, c, d in A.kendall_bias()])
+```
+
+越接近 1，偏差越大；$\phi = 0.99$ 时平均只估出 0.94，用它算“半衰期”会从 69 期变成 11 期。
+
+**第五步：差分过头。**平稳的 AR(1)（$\phi = 0.3$，3000 个点），硬差分一次：
+
+```{python}
+#| output: asis
+OD = A.over_difference()
+nb.table(["量", "原序列 y", "差分后 Δy"], [["一阶自相关", f"{OD['acf_y'][1]:+.3f}", f"{OD['acf_d'][1]:+.3f}（理论 −(1 − φ)/2 = −0.35）"],
+                                       ["二阶自相关", f"{OD['acf_y'][2]:+.3f}", f"{OD['acf_d'][2]:+.3f}"],
+                                       ["方差", f"{OD['var_y']:.3f}", f"{OD['var_d']:.3f}"],
+                                       ["对 Δy 拟合 ARMA(1,1)（φ 固定 0.3）时 θ 的估计", "—", f"{OD['theta_hat']:+.3f}（不可逆的边界是 −1）"],
+                                       ["一步预测的 MSE（后一半样本）", f"{OD['mse_level']:.3f}（对 y 用 AR(1)）", f"{OD['mse_diff']:.3f}（对 Δy 用 AR(1)，即 ARIMA(1,1,0)）"]])
+```
+
+**第六步：波动聚集（GARCH 扰动）。**$y_t = 0.2y_{t-1} + \varepsilon_t$，$\varepsilon_t$ 是 GARCH(1,1)，3000 个点，用 AR(1) 拟合：
+
+```{python}
+#| output: asis
+G = A.garch_experiment()
+nb.table(["检查", "统计量", "p 值", "结论"], [
+    ["残差的 Ljung–Box（10 阶）", f"{G['lb_res'][0]:.2f}", f"{G['lb_res'][1]:.3f}", "残差不相关：均值部分没问题"],
+    ["残差平方的 Ljung–Box（10 阶）", f"{G['lb_sq'][0]:.1f}", f"{G['lb_sq'][1]:.1e}", "平方高度相关：方差在变"],
+])
+print(f"\nφ̂ = {G['phi']:.3f}（真值 0.2）。用残差的样本标准差做常数宽度的 95% 预测区间，整体覆盖 {G['coverage']:.1%}；按真实条件波动分成三等份：低波动 {G['cov_terc'][0]:.1%}，中 {G['cov_terc'][1]:.1%}，高 {G['cov_terc'][2]:.1%}。\n")
+GS = A.garch_se()
+nb.table(["标准误", "名义 5% 的检验，实际拒绝真值 φ = 0.2 的比例（600 次，n = 1000，α = 0.2，β = 0.75）"], [[k, f"{v:.1%}"] for k, v in GS.items()])
+```
+
+```{python}
+#| fig-cap: "AR(1) 残差（灰）和两种 95% 区间：常数宽度（橙色虚线）和按真实条件波动 σₜ 算的（蓝色阴影）。平静时期常数区间太宽，动荡时期太窄，越线的点集中在动荡时期。只看整体覆盖率（约 95%）发现不了这个问题。"
+fig, ax = plt.subplots(figsize=(8.6, 3.0), layout="constrained")
+seg = slice(1000, 1800)
+tt = np.arange(3000)[seg]
+res = np.r_[np.nan, G["res"]][seg]; sg = G["sig"][seg]
+ax.fill_between(tt, -1.96 * sg, 1.96 * sg, color=ps.BLUE, alpha=0.25, label="±1.96 σₜ")
+ax.plot(tt, res, color=ps.MUTED, lw=0.7)
+s0 = G["res"].std(ddof=2)
+for s in (1, -1):
+    ax.axhline(s * 1.96 * s0, color=ps.ORANGE, ls="--", lw=1.1)
+out = np.abs(res) > 1.96 * s0
+ax.plot(tt[out], res[out], "o", color=ps.ORANGE, ms=2.5, label="超出常数区间")
+ax.set_xlabel("t"); ax.set_ylabel("残差"); ax.legend(frameon=False, fontsize=8, loc="upper left")
+plt.show()
+```
+
+**第七步：厚尾。**扰动是方差为 1 的 $t_3$ 分布，用正态分位数做区间：
+
+```{python}
+#| output: asis
+FT = A.fat_tails()
+nb.table(["名义覆盖率", "实际覆盖率"], [[f"{k:.1%}", f"{v:.2%}"] for k, v in FT.items()])
+```
+
+方差对了，形状不对：中间的区间偏宽（68% 的区间覆盖了 82%），尾部偏窄（99.9% 的只覆盖 98.9%，越线的频率是名义的 11 倍）。风险管理关心的恰恰是尾部。
+
+**第八步：结构突变。**
+
+```{python}
+#| output: asis
+BF = A.break_forecast()
+nb.table(["做法", "值"], [["全样本估计的 φ（前一半真值 0.6，后一半 −0.2）", f"{BF['phi_full']:.3f}"],
+                         ["一步预测 MSE：每次用全部历史估计", f"{BF['mse_exp']:.3f}"],
+                         ["一步预测 MSE：只用最近 300 个点", f"{BF['mse_roll']:.3f}"],
+                         ["一步预测 MSE：用真实参数", f"{BF['mse_true']:.3f}"]])
+LS = A.level_shift()
+print()
+nb.table(["平稳 AR(1)，φ = 0.5，n = 400", "ADF 不拒绝单位根的比例", "AR(1) 的 φ̂ 平均"], [[k, f"{a:.1%}", f"{b:.3f}"] for k, (a, b) in LS.items()])
+```
+
+均值在中间跳一次（5 个单位），AR(1) 的 $\hat\phi$ 就从 0.5 被推到 0.9 以上，ADF 几乎总是判定“有单位根”——其实序列在两段里都是平稳的（Perron 1989）。
+
+**第九步：选阶。**真模型 AR(2)（$\phi_1 = 0.5$，$\phi_2 = -0.3$），$n = 300$，在 AR(0)…AR(8) 里选，重复 300 次：
+
+```{python}
+#| output: asis
+ca, cb = A.ic_selection()
+nb.table(["选出的阶数"] + [str(k) for k in range(9)], [["AIC"] + ca.tolist(), ["BIC"] + cb.tolist()])
+```
+
+BIC 几乎总是选对；AIC 有约四分之一的时候多选（但从不少选），这正是两者罚款轻重的差别。
+
+**第十步：完整的诊断流程。**对第六步的序列用 statsmodels 拟合 ARIMA(1,0,1)，再逐条检查：
+
+```{python}
+from statsmodels.tsa.arima.model import ARIMA
+from statsmodels.tsa.stattools import adfuller
+from statsmodels.stats.diagnostic import acorr_ljungbox, het_arch
+y = G["y"]
+adf = adfuller(y, regression="c", autolag="AIC", result_object=False)
+print(f"1. ADF：统计量 {adf[0]:.2f}，p = {adf[1]:.1e} → 平稳，d = 0")
+fit = ARIMA(y, order=(1, 0, 1), trend="c").fit()
+print("2. 参数：", {k: round(float(v), 4) for k, v in zip(fit.param_names, fit.params)})
+r = fit.resid
+lb = acorr_ljungbox(r, lags=[10], model_df=2)
+print(f"3. 残差 Ljung–Box(10)：Q = {float(lb['lb_stat'].iloc[0]):.2f}，p = {float(lb['lb_pvalue'].iloc[0]):.3f} → 没有剩余的自相关")
+lm = het_arch(r, nlags=5)
+print(f"4. ARCH-LM(5)：LM = {lm[0]:.1f}，p = {lm[1]:.1e} → 有波动聚集，预测区间要用 GARCH")
+jb = stats.jarque_bera(r)
+print(f"5. Jarque–Bera：{jb.statistic:.1f}，p = {jb.pvalue:.1e}，峰度 {stats.kurtosis(r) + 3:.2f} → 厚尾")
+print(f"6. MA 系数 {fit.params[2]:+.3f}，AR 系数 {fit.params[1]:+.3f}：MA 项接近 0，ARMA(1,1) 退化成 AR(1)，按 BIC 选更简单的")
+```
+
+## 4 推导和证明
+
+**AR(1) 平稳的条件。**反复代入 $y_t = \phi y_{t-1} + \varepsilon_t = \sum_{k=0}^{K-1}\phi^k\varepsilon_{t-k} + \phi^Ky_{t-K}$。$|\phi| < 1$ 时 $\phi^Ky_{t-K} \to 0$，$y_t = \sum_k\phi^k\varepsilon_{t-k}$，方差 $\sigma^2/(1 - \phi^2)$ 有限且不随 $t$ 变，$\gamma_k = \phi^k\sigma^2/(1 - \phi^2)$，所以 $\rho_k = \phi^k$。$\phi = 1$ 时 $y_t = y_0 + \sum\varepsilon$，方差 $t\sigma^2$ 随时间增长，不平稳。$\blacksquare$
+
+**MA(1) 的自相关和可逆性。**$y_t = \varepsilon_t + \theta\varepsilon_{t-1}$：$\gamma_0 = (1 + \theta^2)\sigma^2$，$\gamma_1 = \theta\sigma^2$，$\gamma_k = 0$（$k \ge 2$），$\rho_1 = \theta/(1 + \theta^2)$。把 $\theta$ 换成 $1/\theta$，$\rho_1 = \frac{1/\theta}{1 + 1/\theta^2} = \frac{\theta}{\theta^2 + 1}$ 不变——两个参数无法从数据区分。可逆的那个（$|\theta| < 1$）能写成 $\varepsilon_t = \sum_k(-\theta)^ky_{t-k}$，用观测到的 $y$ 递推出残差。$\blacksquare$
+
+**差分过头为什么产生 $\theta = -1$。**$y_t$ 平稳时 $\Delta y_t = (1 - L)y_t$。若 $y_t = \varepsilon_t$（白噪声），$\Delta y_t = \varepsilon_t - \varepsilon_{t-1}$，这是 $\theta = -1$ 的 MA(1)：$\rho_1 = -1/2$，方差 $2\sigma^2$。$\theta(z) = 1 - z$ 的根正好在单位圆上，不可逆：残差递推 $\varepsilon_t = \Delta y_t + \varepsilon_{t-1}$ 永远不会忘记初值。一般的平稳 AR(1)：$\mathrm{Var}(\Delta y) = 2\gamma_0(1 - \phi)$，$\mathrm{cov}(\Delta y_t, \Delta y_{t-1}) = \gamma_0(2\phi - 1 - \phi^2) = -\gamma_0(1 - \phi)^2$，所以 $\rho_1(\Delta y) = -(1 - \phi)/2$，$\phi = 0.3$ 时 −0.35，和第 3 节一致。$\blacksquare$
+
+**为什么单位根下 $t$ 不服从正态。**$y_t = y_{t-1} + \varepsilon_t$，$\hat\phi - 1 = \frac{\sum y_{t-1}\varepsilon_t}{\sum y_{t-1}^2}$。平稳时分母约 $n\gamma_0$（大数定律），分子是 $\sqrt n$ 量级的鞅，中心极限定理给出正态。单位根时 $y_{t-1}$ 的方差随 $t$ 增长，分母是 $n^2$ 量级（$\sum y_{t-1}^2 \approx n^2\sigma^2\int_0^1W(r)^2dr$），分子是 $n$ 量级（$\approx \frac{n\sigma^2}2(W(1)^2 - 1)$），两者都是布朗运动 $W$ 的泛函，比值收敛到一个非正态分布：$n(\hat\phi - 1) \Rightarrow \frac{\frac12(W(1)^2 - 1)}{\int_0^1W^2}$。因为 $W(1)^2 - 1$ 有一半以上的概率为负，分布左偏。这就是 Dickey–Fuller 分布。$\hat\phi$ 收敛得更快（$1/n$ 而不是 $1/\sqrt n$，“超一致”），但 $t$ 统计量的分布不再是正态。$\blacksquare$
+
+**Kendall 偏差。**带常数的 AR(1) 最小二乘估计 $\mathbb E\hat\phi \approx \phi - \frac{1 + 3\phi}{n}$。来源：估计均值时用了同一个样本，$y_{t-1} - \bar y$ 和 $\varepsilon_t$ 之间有了相关（$\bar y$ 里包含了 $\varepsilon_t$），分子 $\sum(y_{t-1} - \bar y)\varepsilon_t$ 的期望变成负数。$\phi$ 越接近 1，均值越难估，偏差越大。
+
+**GARCH 下普通标准误为什么偏小。**AR(1) 的 $\hat\phi - \phi \approx \frac{\sum y_{t-1}\varepsilon_t}{\sum y_{t-1}^2}$，真实方差是 $\frac{\mathbb E[y_{t-1}^2\varepsilon_t^2]}{n(\mathbb Ey^2)^2}$，普通标准误用的是 $\frac{\mathbb E[\varepsilon^2]\mathbb E[y^2]}{n(\mathbb Ey^2)^2}$。GARCH 下 $\varepsilon_t^2$ 和 $y_{t-1}^2$ 正相关（大波动的时期两者都大），所以 $\mathbb E[y_{t-1}^2\varepsilon_t^2] > \mathbb E[y^2]\mathbb E[\varepsilon^2]$，普通标准误低估了真实方差。White 标准误直接用 $\sum y_{t-1}^2e_t^2$ 估计分子，所以是对的。$\blacksquare$
+
+**均值跳变为什么像单位根。**均值在中点从 0 跳到 $\delta$。对整个样本回归 AR(1) 时，$y_{t-1}$ 的样本方差包括了两段均值的差：$\mathrm{Var} \approx \gamma_0 + \delta^2/4$，协方差 $\approx \phi\gamma_0 + \delta^2/4$（两段之间的“慢变化”被当成了自相关），所以 $\hat\phi \approx \frac{\phi\gamma_0 + \delta^2/4}{\gamma_0 + \delta^2/4}$。$\phi = 0.5$，$\gamma_0 = 1/(1 - 0.25) = 1.33$，$\delta = 5$：$\hat\phi \approx \frac{0.67 + 6.25}{1.33 + 6.25} = 0.91$，和第 3 节的模拟一致。
+
+## 5 文献和博客里的说法
+
+- **Box–Jenkins 方法**：Box 和 Jenkins 的经典教材把建模分成三步——识别（看 ACF/PACF、决定差分次数）、估计、诊断检查（残差是否白噪声），不通过就回到第一步。本页第 3 节第十步就是这个流程。
+- **单位根检验**：Dickey 和 Fuller（1979）给出了单位根下最小二乘估计和 $t$ 统计量的极限分布和临界值；Said 和 Dickey（1984）加入滞后差分项，得到 ADF 检验。
+- **均值跳变和单位根**：Perron（1989）指出，有结构突变的趋势平稳序列，常规的单位根检验会偏向接受单位根；考虑突变后，很多宏观序列不再显示单位根。
+- **Ljung–Box**：Ljung 和 Box（1978）改进了 Box–Pierce 统计量的小样本表现；McLeod 和 Li（1983）把它用在残差平方上检验非线性和条件异方差。
+- **ARCH 和 GARCH**：Engle（1982）提出 ARCH，并给出了检验条件异方差的 LM 检验；Bollerslev（1986）推广成 GARCH，成为金融收益波动的标准模型。
+- **伪回归**：Granger 和 Newbold（1974）用模拟表明，两个独立的随机游走互相回归时 $t$ 检验大量误报显著（第 93 题有同样的模拟）。
+
+## 6 在高频交易和量化研究里的应用
+
+- **价格和收益**：中间价近似随机游走（$d = 1$），所以对收益建模。成交价有买卖价差的“反弹”，收益有显著的负一阶自相关（Roll 1984），像 $\theta < 0$ 的 MA(1)；这不是可以交易的均值回归，而是噪声。
+- **订单流**：成交方向（买或卖）的自相关衰减得非常慢（长记忆），ARMA 的指数衰减抓不住，常用分数差分（ARFIMA）或直接用很多滞后的线性回归。
+- **日内季节性**：成交量和波动率在一天里呈 U 形，违反“方差恒定”。先按一天中的时刻做标准化（除以那个时刻的平均波动），再建模。
+- **波动聚集**：收益的均值几乎不可预测，但波动很可预测；做市商报价的宽度、风控的头寸限额用 GARCH 或已实现波动的模型。ARIMA 的预测区间不能直接用。
+- **价差交易**：配对交易的价差要平稳（协整），先做单位根检验；样本内看起来平稳的价差，可能因为结构突变（公司事件）而失效，要用滚动窗口检验。
+- **回测**：ARIMA 的参数要用滚动窗口只用过去的数据估计；在全样本上选阶数、估参数再回测，会偷看未来（第 98 题）。
+
+## 7 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/arima.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `v += phi[i] * y[t - 1 - i]` | AR 部分：过去的自己 |
+| `v += theta[j] * e[t - 1 - j]` | MA 部分：过去的意外 |
+| `s2[t] = omega + alpha * e[t - 1] ** 2 + beta * s2[t - 1]` | GARCH(1,1)：今天的方差由昨天的冲击和昨天的方差决定 |
+| `return np.array([1.0] + [(x[k:] @ x[:-k]) / len(x) / g0 for k in range(1, nlags + 1)])` | 样本自相关：k 阶自协方差除以方差（分母都用 n） |
+| `a = (r[k] - phi @ r[1:k][::-1]) / (1 - phi @ r[1:k]) if k > 1 else r[1]` | Durbin–Levinson：第 k 阶偏自相关 |
+| `phi = np.r_[phi - a * phi[::-1], a]` | 更新 k 阶 AR 的全部系数 |
+| `Q = n * (n + 2) * np.sum(r ** 2 / (n - np.arange(1, lags + 1)))` | Ljung–Box 统计量 |
+| `return Q, stats.chi2.sf(Q, lags - dof)` | p 值：自由度减去拟合的参数个数 |
+| `V = XtX_inv @ (X.T * e ** 2) @ X @ XtX_inv * len(Y) / (len(Y) - k)` | White 稳健协方差（带小样本修正） |
+| `out.append((n * np.log(s2) + 2 * k, n * np.log(s2) + k * np.log(n)))` | AIC 和 BIC，在共同的样本上比较 |
+| `e[t] = y[t] - c - phi * y[t - 1] - theta * e[t - 1]` | ARMA(1,1) 的条件残差（条件平方和估计） |
+| `Y = np.cumsum(rng.standard_normal((reps, n)), axis=1)` | 一次生成 5000 条随机游走 |
+| `t = (phi - 1) / se` | 检验 φ = 1 的 t 统计量（Dickey–Fuller 统计量） |
+| `inside = np.abs(res) < 1.96 * s` | 常数宽度的 95% 区间是否覆盖 |
+| `z = rng.standard_t(df, n) / sqrt(df / (df - 2))` | 方差标准化成 1 的 t 分布 |
+| `z = y + s * (np.arange(n) >= n // 2)` | 在中点加一个均值跳变 |
+| `b2, _, _ = ar_ols(y[t - window:t], 1)` | 滚动窗口：只用最近 window 个点估计 |
+
+## 8 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/arima.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `for (size_t t = k; t < n; ++t) g += (y[t] - m) * (y[t - k] - m);` | k 阶自协方差（未除以 n） |
+| `for (size_t j = 0; j + 1 < k; ++j) { num -= phi[j] * r[k - 1 - j]; den -= phi[j] * r[j + 1]; }` | Durbin–Levinson 的分子和分母 |
+| `for (size_t j = 0; j + 1 < k; ++j) nxt[j] = phi[j] - a * phi[k - 2 - j];` | 更新前 k − 1 个系数 |
+| `Q *= n * (n + 2.0);` | Ljung–Box |
+| `const double ph = sxy / sxx, c = m1 - ph * m0;` | AR(1) 的 OLS 斜率和截距 |
+| `const double se = std::sqrt(sse / (n - 3) / sxx);` | 斜率的标准误：残差自由度 (n − 1) − 2 |
+
+在 ARMA(1,1)（$\phi = 0.7$，$\theta = -0.4$）的 500 个点上运行：
+
+```{python}
+rng = np.random.default_rng(0); y5 = A.arma(rng, 500, (0.7,), (-0.4,))
+print("$ ./arima < series")
+print(cpprun.run(EXE, "500 5\n" + " ".join(f"{v:.17g}" for v in y5)))
+b, se, _ = A.ar_ols(y5, 1)
+print(f"Python：ACF {np.round(A.acf(y5, 5)[1:], 6).tolist()}")
+print(f"        PACF {np.round(A.pacf(y5, 5)[1:], 6).tolist()}")
+print(f"        Ljung–Box {A.ljung_box(y5, 5)[0]:.6f}，AR(1) φ̂ = {b[1]:.6f}，SE = {se[1]:.6f}")
+```
+
+## 9 考场上最简洁的写法
+
+```python
+from statsmodels.tsa.stattools import adfuller
+from statsmodels.tsa.arima.model import ARIMA
+from statsmodels.stats.diagnostic import acorr_ljungbox, het_arch
+def check(y, order=(1, 0, 1)):
+    print("ADF p =", adfuller(y)[1])                        # > 0.05：可能要差分
+    fit = ARIMA(y, order=order).fit(); r = fit.resid
+    print(fit.aic, fit.bic)                                 # 比较不同阶数
+    print(acorr_ljungbox(r, lags=[10], model_df=sum(order[::2])))   # 残差还有自相关吗
+    print(acorr_ljungbox(r ** 2, lags=[10]))                # 波动聚集吗
+    print(het_arch(r)[1])                                   # ARCH-LM 的 p 值
+    return fit
+```
+
+口头框架：“五个假设——差分后平稳；AR 平稳、MA 可逆、没有公共根；残差是白噪声（区间还要正态）；线性；参数不变。逐个说违反的后果：没差分够，DF 分布、伪回归；差分过头，MA 单位根；残差相关，阶数不够；异方差，标准误和区间错、用 GARCH；厚尾，尾部区间太窄；突变，参数是平均、像单位根、用滚动窗口。检查：ADF/KPSS、Ljung–Box、残差平方、Jarque–Bera、滚动估计。”
+
+## 10 追问
+
+- **怎么决定 $d$？**看图（有没有趋势）、看 ACF（是否衰减极慢）、做 ADF（原假设单位根）和 KPSS（原假设平稳）：两者结论一致时比较有把握；差分后再检验一次，避免差分过头（差分后一阶自相关接近 −0.5 就是信号）。
+- **平稳和白噪声有什么区别？**白噪声是平稳的特例（所有滞后的自相关为 0）；平稳序列可以有很强的自相关（AR(1) $\phi = 0.9$）。ARIMA 要求的是**残差**是白噪声、**差分后的序列**是平稳的。
+- **为什么要可逆？**不可逆时，残差无法用过去的观测唯一地递推出来，似然的计算和预测都会出问题；而且 $\theta$ 和 $1/\theta$ 给出同样的自相关，需要一个约定让参数唯一。
+- **残差不是正态有关系吗？**点预测和参数的一致性不受影响（准极大似然），但标准误要用稳健的版本，预测区间要用经验分位数、$t$ 分布或自助法。
+- **ARIMA 能预测股票收益吗？**收益的自相关很弱，样本外几乎没有预测力；ARIMA 在金融里更常用来建模价差、成交量、已实现波动（它们有持续性），或者作为更复杂模型的基准。
+- **AIC 和 BIC 选出来不一样听谁的？**目标是预测，AIC（或者时间序列交叉验证）通常更好；目标是找出“真”的阶数、要一个简洁的模型，用 BIC。
+- **AR 和 MA 有公共根会怎样？**比如 $(1 - 0.5L)y_t = (1 - 0.5L)\varepsilon_t$，两边约掉以后就是白噪声，$\phi$ 和 $\theta$ 只要相等，取什么值都一样——似然在一条线上是平的，估计不稳定、标准误巨大。所以阶数宁小勿大。
+
+## 11 面试时一分钟
+
+::: {.oneliner}
+ARIMA(p, d, q) 是对差分 d 次以后的序列建 ARMA。它的假设是：第一，差分 d 次以后序列平稳，均值、方差不随时间变，自协方差只和滞后有关；第二，AR 部分平稳、MA 部分可逆，也就是特征多项式的根都在单位圆外，而且两者没有公共根，否则参数不可识别；第三，扰动是白噪声，均值零、方差恒定、互不相关，用高斯似然和给预测区间的时候还假设独立同分布正态；第四，关系是线性的；第五，参数在样本期内不变，阶数选对。违反的后果各不相同：没差分够，最小二乘的 t 统计量服从 Dickey–Fuller 分布而不是正态，用普通临界值会大量误判，两个随机游走还会出现伪回归，所以先做 ADF 或 KPSS；差分过头，会产生 θ 等于负一的 MA 单位根，差分后一阶自相关接近负零点五，预测变差；残差还有自相关，说明阶数不够，看 Ljung–Box，用 AIC 或 BIC 选阶；波动聚集，点预测还能用，但普通标准误偏小，常数宽度的预测区间在平静时太宽、动荡时太窄，要检查残差平方的自相关或 ARCH-LM，用 GARCH 建方差；厚尾，尾部区间太窄；结构突变，参数变成两段的平均，均值跳一次还会让平稳序列看起来像单位根，所以要做滚动估计。
+:::
+
+**English version:** “ARIMA(p, d, q) fits an ARMA model to the series differenced d times. The assumptions: first, after d differences the series is stationary — constant mean and variance, autocovariances depending only on the lag; second, the AR part is stationary and the MA part invertible — the roots of both polynomials lie outside the unit circle — with no common roots, otherwise the parameters aren't identified; third, the innovations are white noise — zero mean, constant variance, uncorrelated — and for Gaussian likelihood and prediction intervals, i.i.d. normal; fourth, linearity; fifth, parameters constant over the sample and the right orders. Violations bite differently. Under-differencing: the t-statistic follows the Dickey–Fuller distribution, not the normal, so usual critical values badly mislead, and regressions between random walks are spurious — test with ADF or KPSS. Over-differencing creates an MA unit root with theta equal to minus one, a lag-one autocorrelation near minus a half, and worse forecasts. Residual autocorrelation means the orders are too small — check Ljung–Box and choose by AIC or BIC. Volatility clustering leaves point forecasts usable but makes ordinary standard errors too small and constant-width intervals too wide in calm periods and too narrow in turbulent ones — check squared residuals or ARCH-LM and model the variance with GARCH. Fat tails make tail intervals too narrow. Structural breaks make the estimate an average of two regimes, and a single mean shift can make a stationary series look like a unit root, so I'd use rolling estimates.”
+
+## 参考资料
+
+- G. E. P. Box, G. M. Jenkins, G. C. Reinsel, G. M. Ljung, *Time Series Analysis: Forecasting and Control*, 5th ed., Wiley, 2015.
+- D. A. Dickey, W. A. Fuller (1979), *Distribution of the Estimators for Autoregressive Time Series with a Unit Root*, JASA 74(366). <https://doi.org/10.1080/01621459.1979.10482531>
+- P. Perron (1989), *The Great Crash, the Oil Price Shock, and the Unit Root Hypothesis*, Econometrica 57(6). <https://doi.org/10.2307/1913712>
+- G. M. Ljung, G. E. P. Box (1978), *On a measure of lack of fit in time series models*, Biometrika 65(2). <https://doi.org/10.1093/biomet/65.2.297>
+- R. F. Engle (1982), *Autoregressive Conditional Heteroscedasticity with Estimates of the Variance of United Kingdom Inflation*, Econometrica 50(4). <https://doi.org/10.2307/1912773>
+- T. Bollerslev (1986), *Generalized autoregressive conditional heteroskedasticity*, Journal of Econometrics 31(3). <https://doi.org/10.1016/0304-4076(86)90063-1>
+- C. W. J. Granger, P. Newbold (1974), *Spurious regressions in econometrics*, Journal of Econometrics 2(2). <https://doi.org/10.1016/0304-4076(74)90034-7>
+- R. Roll (1984), *A Simple Implicit Measure of the Effective Bid-Ask Spread in an Efficient Market*, Journal of Finance 39(4). <https://doi.org/10.1111/j.1540-6261.1984.tb03897.x>
+- R. J. Hyndman, G. Athanasopoulos, *Forecasting: Principles and Practice*, 3rd ed.（第 9 章 ARIMA）. <https://otexts.com/fpp3/arima.html>
+- statsmodels 文档：ARIMA、adfuller、acorr_ljungbox。<https://www.statsmodels.org/stable/tsa.html>
+- 相关的题：第 54 题（异方差和稳健标准误）、第 93 题（伪回归、滚动窗口）、第 98 题（时间序列回测）。
