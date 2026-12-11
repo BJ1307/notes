@@ -1002,12 +1002,14 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </tbody>
 </table>
 <p><strong>为什么 Python 要这样设计？</strong> <code>def</code> 是一条普通的语句，执行它就是“造一个函数对象”。默认值是这条语句里的一个表达式，自然在执行 <code>def</code> 的时候算一次，算出来的对象挂在函数对象上。这样做的好处是快（每次调用不用重新算默认值），也让“默认值”成为函数的一个看得见的属性（<code>f.__defaults__</code>）。代价就是：默认值如果是可变对象，它的状态会在调用之间保留。</p>
+<p><strong>怎么亲眼看到“同一个列表”？</strong> 每个函数对象都有一个属性 <code>__defaults__</code>，里面就放着 <code>def</code> 那一刻算好的默认值。定义完 <code>add_order(order, book=[])</code> 以后，<code>add_order.__defaults__</code> 是 <code>([],)</code>；调用一次以后变成 <code>(['A'],)</code>——函数还没被再次调用，默认值自己已经变了，因为第一次调用往它里面 <code>append</code> 了。再用 <code>id()</code> 看三次调用里 <code>book</code> 的地址，三次是同一个数。换成 <code>book=None</code>、进函数再 <code>book = []</code> 以后，每次都是新建的列表，<code>__defaults__</code> 一直是 <code>(None,)</code>（偶尔两次的地址相同，是因为上一个列表已经没人用、被回收了，新列表恰好用了同一块内存，它们并不同时存在）。这两个小实验在本页第 3 节都跑了一遍。同样的道理也解释了“默认值写 <code>time.time()</code>”的坑：时间戳在 <code>def</code> 那一刻就定死了，之后每次调用拿到的都是同一个旧时间。</p>
+<p><strong><code>+=</code> 和 <code>= ... +</code> 在这里也不一样。</strong> 函数里写 <code>book += [order]</code>，对列表来说是原地扩展，会改掉默认的那个列表；写 <code>book = book + [order]</code>，右边先造一个新列表，再把名字 <code>book</code> 指向它，默认的列表不受影响。两行代码看起来几乎一样，一个有这个坑、一个没有——这也说明问题的根源是“原地修改了一个被共享的对象”，而不是“用了列表”。</p>
 <p><strong>这和题目有什么关系？</strong> 面试官想听到三层：现象（列表越积越多）→ 原因（求值一次、同一个对象）→ 改法（<code>None</code> 哨兵）以及同类问题（时间戳、类属性）。</p>
 <p><strong>要小心的地方。</strong> <code>if not book: book = []</code> 不是好的改法：调用方故意传进来一个空列表、想让函数往里面填时，<code>not []</code> 为真，函数会悄悄换成一个新列表，调用方的列表还是空的。要写 <code>if book is None</code>。</p>
 <p><strong>记住这一句：</strong> 默认值在 <code>def</code> 时算一次；可变的默认值用 <code>None</code> 代替，进函数再新建。</p>
 </div>
 </div>
-<div id="202e916c" class="cell" data-execution_count="2">
+<div id="a0a7dbfe" class="cell" data-execution_count="2">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb2"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> _fig():</span>
@@ -1083,7 +1085,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <section id="一步一步" class="level2">
 <h2 class="anchored" data-anchor-id="一步一步">3 一步一步</h2>
 <p><strong>第一步：看 <code>def</code> 之后函数对象里存了什么。</strong></p>
-<div id="c93b5748" class="cell" data-execution_count="3">
+<div id="7970acfb" class="cell" data-execution_count="3">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb3"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a>importlib.<span class="bu">reload</span>(D)                                         <span class="co"># 重新执行一遍模块里的 def，拿到干净的默认值</span></span>
@@ -1094,7 +1096,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <div class="cell-output cell-output-stdout">
 <pre><code>add_order_bad.__defaults__  = ([],)
 add_order_good.__defaults__ = (None,)
-默认列表的 id： 140210152275776</code></pre>
+默认列表的 id： 139924842206016</code></pre>
 </div>
 </div>
 <p><strong>第二步：连续调用三次，每次记下返回的列表、它的 id、调用后的 <code>__defaults__</code>。</strong></p>
@@ -1116,19 +1118,19 @@ add_order_good.__defaults__ = (None,)
 <tr class="odd">
 <td style="text-align: left;">1</td>
 <td style="text-align: right;">[‘o1’]</td>
-<td style="text-align: right;">140210152275776</td>
+<td style="text-align: right;">139924842206016</td>
 <td style="text-align: right;">([‘o1’],)</td>
 </tr>
 <tr class="even">
 <td style="text-align: left;">2</td>
 <td style="text-align: right;">[‘o1’, ‘o2’]</td>
-<td style="text-align: right;">140210152275776</td>
+<td style="text-align: right;">139924842206016</td>
 <td style="text-align: right;">([‘o1’, ‘o2’],)</td>
 </tr>
 <tr class="odd">
 <td style="text-align: left;">3</td>
 <td style="text-align: right;">[‘o1’, ‘o2’, ‘o3’]</td>
-<td style="text-align: right;">140210152275776</td>
+<td style="text-align: right;">139924842206016</td>
 <td style="text-align: right;">([‘o1’, ‘o2’, ‘o3’],)</td>
 </tr>
 </tbody>
@@ -1153,26 +1155,26 @@ add_order_good.__defaults__ = (None,)
 <tr class="odd">
 <td style="text-align: left;">1</td>
 <td style="text-align: right;">[‘o1’]</td>
-<td style="text-align: right;">140209988007232</td>
+<td style="text-align: right;">139924842025792</td>
 <td style="text-align: right;">(None,)</td>
 </tr>
 <tr class="even">
 <td style="text-align: left;">2</td>
 <td style="text-align: right;">[‘o2’]</td>
-<td style="text-align: right;">140209989169216</td>
+<td style="text-align: right;">139924842962240</td>
 <td style="text-align: right;">(None,)</td>
 </tr>
 <tr class="odd">
 <td style="text-align: left;">3</td>
 <td style="text-align: right;">[‘o3’]</td>
-<td style="text-align: right;">140209988007232</td>
+<td style="text-align: right;">139924842025792</td>
 <td style="text-align: right;">(None,)</td>
 </tr>
 </tbody>
 </table>
 <p>每次返回的都是新列表，<code>__defaults__</code> 一直是 <code>(None,)</code>。如果某两次的 id 一样，那是因为前一个列表已经没人引用、被回收了，新列表恰好用了同一块内存——它们并不同时存在，不是同一个对象被改。</p>
 <p><strong>第四步：同一个机制的其他坑。</strong></p>
-<div id="78e6bb37" class="cell" data-execution_count="6">
+<div id="b59ef483" class="cell" data-execution_count="6">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb7"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a>a <span class="op">=</span> D.log_bad(<span class="st">"开仓"</span>)<span class="op">;</span> time.sleep(<span class="fl">0.02</span>)<span class="op">;</span> b <span class="op">=</span> D.log_bad(<span class="st">"平仓"</span>)</span>
@@ -1191,15 +1193,15 @@ add_order_good.__defaults__ = (None,)
 <span id="cb7-14"><a href="#cb7-14" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="st">"[[]] * 3 之后改第一个："</span>, grid, <span class="st">"（三个元素是同一个列表）"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
 <div class="cell-output cell-output-stdout">
-<pre><code>ts=time.time() 当默认值：两次的时间戳 1796957315.039953 1796957315.039953 相同吗？ True
-ts=None 再取时间：         两次的时间戳 1796957315.097 1796957315.117 相同吗？ False
+<pre><code>ts=time.time() 当默认值：两次的时间戳 1796959585.5013123 1796959585.5013123 相同吗？ True
+ts=None 再取时间：         两次的时间戳 1796959585.57 1796959585.591 相同吗？ False
 类属性 orders = []：做市策略发的单，套利策略也看得到： [('做市', '买 100')]
 改成实例属性后：套利策略看到的是 []
 [[]] * 3 之后改第一个： [['x'], ['x'], ['x']] （三个元素是同一个列表）</code></pre>
 </div>
 </div>
 <p><strong>第五步：故意利用它的例子——跨调用的缓存。</strong></p>
-<div id="a31dea8e" class="cell" data-execution_count="7">
+<div id="77e3cd50" class="cell" data-execution_count="7">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb9"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a>importlib.<span class="bu">reload</span>(D)</span>
@@ -1499,7 +1501,7 @@ ts=None 再取时间：         两次的时间戳 1796957315.097 1796957315.117
 </tr>
 </tbody>
 </table>
-<div id="1e813c89" class="cell" data-execution_count="10">
+<div id="9127ee5d" class="cell" data-execution_count="10">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb15"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="st">"$ ./defaults"</span>)</span>

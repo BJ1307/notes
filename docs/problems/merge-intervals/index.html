@@ -1007,12 +1007,14 @@ window.Quarto = {
 <li>扫完，输出 <span class="math inline">[15,18]</span>。</li>
 </ol>
 <p><strong>为什么延长时要取 max？</strong> 例如 <span class="math inline">[1,10]</span> 后面跟着 <span class="math inline">[2,3]</span>：<span class="math inline">[2,3]</span> 完全在里面，直接把结束改成 3 就错了。</p>
+<p><strong>“最多同时有几段”怎么数？再手算一个扫描线。</strong> 四笔持仓 <span class="math inline">[1,3], [2,6], [8,10], [2,4]</span>。把每段拆成两个事件：开始时人数 +1，结束时人数 −1，按时间排好：1 开始、2 开始、2 开始、3 结束、4 结束、6 结束、8 开始、10 结束。从左往右走，手里的计数依次是 1、2、3、2、1、0、1、0，最大的 3 出现在时刻 2。同一时刻既有开始又有结束时（闭区间，端点相接算重叠），要<strong>先处理开始</strong>，否则会少数一个。合并区间和扫描线是同一个想法的两种用法：都是先排序，再从左往右走一遍，只看“当前”的状态。</p>
+<p><strong>端点相接算不算重叠？</strong> 要看问题。<span class="math inline">[9{:}30, 10{:}00]</span> 和 <span class="math inline">[10{:}00, 10{:}30]</span> 两段持仓：问“覆盖了多长时间、中间有没有空档”时，应该合并成一段 <span class="math inline">[9{:}30, 10{:}30]</span>；问“同一时刻最多有几笔持仓”时，如果 10:00 那一刻第一笔已经平掉、第二笔才开，它们就不算同时存在，应该用半开区间 <span class="math inline">[\,)</span> 处理。代码里只差一个比较符号：合并时用 <code>s &lt;= 最后一段的结束</code>（闭区间）还是 <code>s &lt; 最后一段的结束</code>（半开区间）；扫描线里同一时刻是先处理开始还是先处理结束。</p>
 <p><strong>这和题目有什么关系？</strong> 金融数据里到处是时间区间：持仓期、交易时段、停牌时段、数据覆盖的时间段、挂单存活的时间。合并它们可以回答“我到底在市场里待了多久”“数据哪里有缺口”；同样的扫描还能回答“最多同时有几笔持仓”（第 5 节）。</p>
 <p><strong>要小心的地方。</strong> 先问清楚端点相接算不算重叠（LeetCode 算），以及区间是闭的还是半开的；排序一定要按开始时间。</p>
 <p><strong>记住这一句：</strong> 排序让重叠的区间挨在一起，扫描时只需要和“最后一段”比较。</p>
 </div>
 </div>
-<div id="4072fab6" class="cell" data-execution_count="2">
+<div id="e096f14e" class="cell" data-execution_count="2">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb1"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a>iv <span class="op">=</span> [x <span class="cf">for</span> x <span class="kw">in</span> M.random_intervals(<span class="dv">14</span>, <span class="dv">21</span>, span<span class="op">=</span><span class="dv">45</span>, max_len<span class="op">=</span><span class="dv">7</span>) <span class="cf">if</span> x[<span class="dv">1</span>] <span class="op">&gt;</span> x[<span class="dv">0</span>]]</span>
@@ -1072,21 +1074,209 @@ window.Quarto = {
 </section>
 <section id="一步一步程序的输出" class="level2">
 <h2 class="anchored" data-anchor-id="一步一步程序的输出">4 一步一步：程序的输出</h2>
-<div id="15c4b77b" class="cell" data-execution_count="3">
+<p><strong>第一步：题目的例子，扫描到每一段时的判断和“当前段”。</strong></p>
 <details class="code-fold">
 <summary>看代码</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb2"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> case <span class="kw">in</span> ([[<span class="dv">1</span>, <span class="dv">3</span>], [<span class="dv">2</span>, <span class="dv">6</span>], [<span class="dv">8</span>, <span class="dv">10</span>], [<span class="dv">15</span>, <span class="dv">18</span>]], [[<span class="dv">1</span>, <span class="dv">4</span>], [<span class="dv">4</span>, <span class="dv">5</span>]], [[<span class="dv">1</span>, <span class="dv">10</span>], [<span class="dv">2</span>, <span class="dv">3</span>], [<span class="dv">4</span>, <span class="dv">12</span>]], [[<span class="dv">5</span>, <span class="dv">6</span>], [<span class="dv">1</span>, <span class="dv">2</span>]]):</span>
-<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(<span class="ss">f"</span><span class="sc">{</span>case<span class="sc">}</span><span class="ss"> → </span><span class="sc">{</span>M<span class="sc">.</span>merge(case)<span class="sc">}</span><span class="ss">"</span>)</span>
-<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="st">"在 [0, 12] 里的空隙:"</span>, M.gaps([[<span class="dv">1</span>, <span class="dv">3</span>], [<span class="dv">2</span>, <span class="dv">6</span>], [<span class="dv">8</span>, <span class="dv">10</span>]], <span class="dv">0</span>, <span class="dv">12</span>))</span>
-<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="st">"最多同时重叠:"</span>, M.max_overlap([[<span class="dv">1</span>, <span class="dv">3</span>], [<span class="dv">2</span>, <span class="dv">6</span>], [<span class="dv">8</span>, <span class="dv">10</span>], [<span class="dv">2</span>, <span class="dv">4</span>]]), <span class="st">"（数量，时刻）"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb2"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> merge_trace(iv):</span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a>    out, rows <span class="op">=</span> [], []</span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> s_, e_ <span class="kw">in</span> <span class="bu">sorted</span>(iv):</span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> out <span class="kw">and</span> s_ <span class="op">&lt;=</span> out[<span class="op">-</span><span class="dv">1</span>][<span class="dv">1</span>]:</span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a>            note <span class="op">=</span> <span class="ss">f"开始 </span><span class="sc">{</span>s_<span class="sc">}</span><span class="ss"> ≤ 当前结束 </span><span class="sc">{</span>out[<span class="op">-</span><span class="dv">1</span>][<span class="dv">1</span>]<span class="sc">}</span><span class="ss">：重叠，结束改成 max(</span><span class="sc">{</span>out[<span class="op">-</span><span class="dv">1</span>][<span class="dv">1</span>]<span class="sc">}</span><span class="ss">, </span><span class="sc">{</span>e_<span class="sc">}</span><span class="ss">) = </span><span class="sc">{</span><span class="bu">max</span>(out[<span class="op">-</span><span class="dv">1</span>][<span class="dv">1</span>], e_)<span class="sc">}</span><span class="ss">"</span></span>
+<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a>            out[<span class="op">-</span><span class="dv">1</span>][<span class="dv">1</span>] <span class="op">=</span> <span class="bu">max</span>(out[<span class="op">-</span><span class="dv">1</span>][<span class="dv">1</span>], e_)</span>
+<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a>        <span class="cf">else</span>:</span>
+<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a>            note <span class="op">=</span> <span class="st">"第一段"</span> <span class="cf">if</span> <span class="kw">not</span> out <span class="cf">else</span> <span class="ss">f"开始 </span><span class="sc">{</span>s_<span class="sc">}</span><span class="ss"> &gt; 当前结束 </span><span class="sc">{</span>out[<span class="op">-</span><span class="dv">1</span>][<span class="dv">1</span>]<span class="sc">}</span><span class="ss">：不重叠，开新的一段"</span></span>
+<span id="cb2-9"><a href="#cb2-9" aria-hidden="true" tabindex="-1"></a>            out.append([s_, e_])</span>
+<span id="cb2-10"><a href="#cb2-10" aria-hidden="true" tabindex="-1"></a>        rows.append([<span class="ss">f"[</span><span class="sc">{</span>s_<span class="sc">}</span><span class="ss">, </span><span class="sc">{</span>e_<span class="sc">}</span><span class="ss">]"</span>, note, <span class="bu">str</span>(out)])</span>
+<span id="cb2-11"><a href="#cb2-11" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> rows</span>
+<span id="cb2-12"><a href="#cb2-12" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"排序后的区间"</span>, <span class="st">"判断"</span>, <span class="st">"已经合并好的段"</span>], merge_trace([[<span class="dv">8</span>, <span class="dv">10</span>], [<span class="dv">1</span>, <span class="dv">3</span>], [<span class="dv">15</span>, <span class="dv">18</span>], [<span class="dv">2</span>, <span class="dv">6</span>]]))</span>
+<span id="cb2-13"><a href="#cb2-13" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>()</span>
+<span id="cb2-14"><a href="#cb2-14" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"排序后的区间"</span>, <span class="st">"判断"</span>, <span class="st">"已经合并好的段"</span>], merge_trace([[<span class="dv">1</span>, <span class="dv">10</span>], [<span class="dv">2</span>, <span class="dv">3</span>], [<span class="dv">4</span>, <span class="dv">12</span>]]))</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">排序后的区间</th>
+<th style="text-align: right;">判断</th>
+<th style="text-align: right;">已经合并好的段</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">[1, 3]</td>
+<td style="text-align: right;">第一段</td>
+<td style="text-align: right;">[[1, 3]]</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">[2, 6]</td>
+<td style="text-align: right;">开始 2 ≤ 当前结束 3：重叠，结束改成 max(3, 6) = 6</td>
+<td style="text-align: right;">[[1, 6]]</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">[8, 10]</td>
+<td style="text-align: right;">开始 8 &gt; 当前结束 6：不重叠，开新的一段</td>
+<td style="text-align: right;">[[1, 6], [8, 10]]</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">[15, 18]</td>
+<td style="text-align: right;">开始 15 &gt; 当前结束 10：不重叠，开新的一段</td>
+<td style="text-align: right;">[[1, 6], [8, 10], [15, 18]]</td>
+</tr>
+</tbody>
+</table>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">排序后的区间</th>
+<th style="text-align: right;">判断</th>
+<th style="text-align: right;">已经合并好的段</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">[1, 10]</td>
+<td style="text-align: right;">第一段</td>
+<td style="text-align: right;">[[1, 10]]</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">[2, 3]</td>
+<td style="text-align: right;">开始 2 ≤ 当前结束 10：重叠，结束改成 max(10, 3) = 10</td>
+<td style="text-align: right;">[[1, 10]]</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">[4, 12]</td>
+<td style="text-align: right;">开始 4 ≤ 当前结束 10：重叠，结束改成 max(10, 12) = 12</td>
+<td style="text-align: right;">[[1, 12]]</td>
+</tr>
+</tbody>
+</table>
+<p>第二个例子里 <span class="math inline">[2,3]</span> 完全在 <span class="math inline">[1,10]</span> 里面，取 max 以后结束仍是 10；如果直接改成 3，后面的 <span class="math inline">[4,12]</span> 就会被错误地当成一段新的。</p>
+<p><strong>第二步：扫描线，每个事件之后的计数。</strong></p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb3"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a>iv <span class="op">=</span> [[<span class="dv">1</span>, <span class="dv">3</span>], [<span class="dv">2</span>, <span class="dv">6</span>], [<span class="dv">8</span>, <span class="dv">10</span>], [<span class="dv">2</span>, <span class="dv">4</span>]]</span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a>ev <span class="op">=</span> <span class="bu">sorted</span>([(a, <span class="op">-</span><span class="dv">1</span>) <span class="cf">for</span> a, _ <span class="kw">in</span> iv] <span class="op">+</span> [(b, <span class="dv">1</span>) <span class="cf">for</span> _, b <span class="kw">in</span> iv])</span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a>cur, rows <span class="op">=</span> <span class="dv">0</span>, []</span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> t, kind <span class="kw">in</span> ev:</span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a>    cur <span class="op">+=</span> <span class="dv">1</span> <span class="cf">if</span> kind <span class="op">==</span> <span class="op">-</span><span class="dv">1</span> <span class="cf">else</span> <span class="op">-</span><span class="dv">1</span></span>
+<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a>    rows.append([t, <span class="st">"开始 +1"</span> <span class="cf">if</span> kind <span class="op">==</span> <span class="op">-</span><span class="dv">1</span> <span class="cf">else</span> <span class="st">"结束 −1"</span>, cur])</span>
+<span id="cb3-7"><a href="#cb3-7" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"时刻"</span>, <span class="st">"事件"</span>, <span class="st">"同时有几段"</span>], rows)</span>
+<span id="cb3-8"><a href="#cb3-8" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"</span><span class="ch">\n</span><span class="ss">`max_overlap` 返回 </span><span class="sc">{</span>M<span class="sc">.</span>max_overlap(iv)<span class="sc">}</span><span class="ss">：(最多重叠数, 发生的时刻)。</span><span class="ch">\n</span><span class="ss">"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: left;">时刻</th>
+<th style="text-align: right;">事件</th>
+<th style="text-align: right;">同时有几段</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">1</td>
+<td style="text-align: right;">开始 +1</td>
+<td style="text-align: right;">1</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">2</td>
+<td style="text-align: right;">开始 +1</td>
+<td style="text-align: right;">2</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">2</td>
+<td style="text-align: right;">开始 +1</td>
+<td style="text-align: right;">3</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">3</td>
+<td style="text-align: right;">结束 −1</td>
+<td style="text-align: right;">2</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">4</td>
+<td style="text-align: right;">结束 −1</td>
+<td style="text-align: right;">1</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">6</td>
+<td style="text-align: right;">结束 −1</td>
+<td style="text-align: right;">0</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">8</td>
+<td style="text-align: right;">开始 +1</td>
+<td style="text-align: right;">1</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">10</td>
+<td style="text-align: right;">结束 −1</td>
+<td style="text-align: right;">0</td>
+</tr>
+</tbody>
+</table>
+<p><code>max_overlap</code> 返回 (3, 2)：(最多重叠数, 发生的时刻)。</p>
+<p><strong>第三步：几个例子和两个推广。</strong></p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb4"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a>rows <span class="op">=</span> [[<span class="bu">str</span>(c), <span class="bu">str</span>(M.merge(c)), <span class="bu">str</span>(M.merge_brute(c))] <span class="cf">for</span> c <span class="kw">in</span> ([[<span class="dv">1</span>, <span class="dv">3</span>], [<span class="dv">2</span>, <span class="dv">6</span>], [<span class="dv">8</span>, <span class="dv">10</span>], [<span class="dv">15</span>, <span class="dv">18</span>]], [[<span class="dv">1</span>, <span class="dv">4</span>], [<span class="dv">4</span>, <span class="dv">5</span>]], [[<span class="dv">1</span>, <span class="dv">10</span>], [<span class="dv">2</span>, <span class="dv">3</span>], [<span class="dv">4</span>, <span class="dv">12</span>]], [[<span class="dv">5</span>, <span class="dv">6</span>], [<span class="dv">1</span>, <span class="dv">2</span>]])]</span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"输入"</span>, <span class="st">"merge"</span>, <span class="st">"反复两两合并的对照"</span>], rows)</span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"</span><span class="ch">\n</span><span class="ss">在 [0, 12] 里没被 [[1, 3], [2, 6], [8, 10]] 覆盖的空隙：</span><span class="sc">{</span>M<span class="sc">.</span>gaps([[<span class="dv">1</span>, <span class="dv">3</span>], [<span class="dv">2</span>, <span class="dv">6</span>], [<span class="dv">8</span>, <span class="dv">10</span>]], <span class="dv">0</span>, <span class="dv">12</span>)<span class="sc">}</span><span class="ch">\n</span><span class="ss">"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">输入</th>
+<th style="text-align: right;">merge</th>
+<th style="text-align: right;">反复两两合并的对照</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">[[1, 3], [2, 6], [8, 10], [15, 18]]</td>
+<td style="text-align: right;">[[1, 6], [8, 10], [15, 18]]</td>
+<td style="text-align: right;">[[1, 6], [8, 10], [15, 18]]</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">[[1, 4], [4, 5]]</td>
+<td style="text-align: right;">[[1, 5]]</td>
+<td style="text-align: right;">[[1, 5]]</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">[[1, 10], [2, 3], [4, 12]]</td>
+<td style="text-align: right;">[[1, 12]]</td>
+<td style="text-align: right;">[[1, 12]]</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">[[5, 6], [1, 2]]</td>
+<td style="text-align: right;">[[1, 2], [5, 6]]</td>
+<td style="text-align: right;">[[1, 2], [5, 6]]</td>
+</tr>
+</tbody>
+</table>
+<p>在 [0, 12] 里没被 [[1, 3], [2, 6], [8, 10]] 覆盖的空隙：[[0, 1], [6, 8], [10, 12]]</p>
+<p><strong>第四步：随机对拍。</strong></p>
+<div id="d3f4149e" class="cell" data-execution_count="6">
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb5"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a>ok <span class="op">=</span> <span class="bu">all</span>(M.merge(iv) <span class="op">==</span> M.merge_brute(iv) <span class="cf">for</span> iv <span class="kw">in</span> (M.random_intervals(<span class="dv">12</span>, k) <span class="cf">for</span> k <span class="kw">in</span> <span class="bu">range</span>(<span class="dv">300</span>)))</span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"300 组随机区间（每组 12 段）：排序扫描和反复两两合并的结果一致：</span><span class="sc">{</span>ok<span class="sc">}</span><span class="ss">"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
 <div class="cell-output cell-output-stdout">
-<pre><code>[[1, 3], [2, 6], [8, 10], [15, 18]] → [[1, 6], [8, 10], [15, 18]]
-[[1, 4], [4, 5]] → [[1, 5]]
-[[1, 10], [2, 3], [4, 12]] → [[1, 12]]
-[[5, 6], [1, 2]] → [[1, 2], [5, 6]]
-在 [0, 12] 里的空隙: [[0, 1], [6, 8], [10, 12]]
-最多同时重叠: (3, 2) （数量，时刻）</code></pre>
+<pre><code>300 组随机区间（每组 12 段）：排序扫描和反复两两合并的结果一致：True</code></pre>
 </div>
 </div>
 </section>
@@ -1104,99 +1294,161 @@ window.Quarto = {
 <h2 class="anchored" data-anchor-id="python-代码逐行注释">6 Python 代码（逐行注释）</h2>
 <details class="code-fold">
 <summary>看代码</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb4"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a>nb.show_code(<span class="st">"code/merge.py"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb7"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a>nb.show_code(<span class="st">"code/merge.py"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
 <div class="code-with-filename">
 <div class="code-with-filename-file">
 <pre><strong>merge.py</strong></pre>
 </div>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb5" data-filename="merge.py"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="co">"""第 72 题：LeetCode 56 合并区间，以及两个量化里常用的推广。</span></span>
-<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a><span class="co">  merge          按开始时间排序，从左往右扫：和上一段重叠（开始 ≤ 上一段的结束）就延长，否则开一段新的</span></span>
-<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a><span class="co">  merge_brute    反复找任意两段重叠的合并，直到没有可合并的（对照用）</span></span>
-<span id="cb5-5"><a href="#cb5-5" aria-hidden="true" tabindex="-1"></a><span class="co">  gaps           合并后，在 [lo, hi] 里没被覆盖的空隙（例如数据缺失的时间段）</span></span>
-<span id="cb5-6"><a href="#cb5-6" aria-hidden="true" tabindex="-1"></a><span class="co">  max_overlap    扫描线：同一时刻最多有几段重叠（例如最多同时有几笔持仓 / 挂单）</span></span>
-<span id="cb5-7"><a href="#cb5-7" aria-hidden="true" tabindex="-1"></a><span class="co">区间都是闭区间 [s, e]，和 LeetCode 一样：[1, 4] 和 [4, 5] 算重叠。</span></span>
-<span id="cb5-8"><a href="#cb5-8" aria-hidden="true" tabindex="-1"></a><span class="co">"""</span></span>
-<span id="cb5-9"><a href="#cb5-9" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb5-10"><a href="#cb5-10" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb5-11"><a href="#cb5-11" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> merge(iv):</span>
-<span id="cb5-12"><a href="#cb5-12" aria-hidden="true" tabindex="-1"></a>    out <span class="op">=</span> []</span>
-<span id="cb5-13"><a href="#cb5-13" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> s, e <span class="kw">in</span> <span class="bu">sorted</span>(iv):                   <span class="co"># 按开始时间排序（开始相同按结束）</span></span>
-<span id="cb5-14"><a href="#cb5-14" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> out <span class="kw">and</span> s <span class="op">&lt;=</span> out[<span class="op">-</span><span class="dv">1</span>][<span class="dv">1</span>]:           <span class="co"># 和最后一段重叠或相接</span></span>
-<span id="cb5-15"><a href="#cb5-15" aria-hidden="true" tabindex="-1"></a>            out[<span class="op">-</span><span class="dv">1</span>][<span class="dv">1</span>] <span class="op">=</span> <span class="bu">max</span>(out[<span class="op">-</span><span class="dv">1</span>][<span class="dv">1</span>], e)   <span class="co"># 延长（注意要取 max：可能被完全包含）</span></span>
-<span id="cb5-16"><a href="#cb5-16" aria-hidden="true" tabindex="-1"></a>        <span class="cf">else</span>:</span>
-<span id="cb5-17"><a href="#cb5-17" aria-hidden="true" tabindex="-1"></a>            out.append([s, e])</span>
-<span id="cb5-18"><a href="#cb5-18" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> out</span>
-<span id="cb5-19"><a href="#cb5-19" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb5-20"><a href="#cb5-20" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb5-21"><a href="#cb5-21" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> merge_brute(iv):</span>
-<span id="cb5-22"><a href="#cb5-22" aria-hidden="true" tabindex="-1"></a>    cur <span class="op">=</span> [<span class="bu">list</span>(x) <span class="cf">for</span> x <span class="kw">in</span> iv]</span>
-<span id="cb5-23"><a href="#cb5-23" aria-hidden="true" tabindex="-1"></a>    changed <span class="op">=</span> <span class="va">True</span></span>
-<span id="cb5-24"><a href="#cb5-24" aria-hidden="true" tabindex="-1"></a>    <span class="cf">while</span> changed:</span>
-<span id="cb5-25"><a href="#cb5-25" aria-hidden="true" tabindex="-1"></a>        changed <span class="op">=</span> <span class="va">False</span></span>
-<span id="cb5-26"><a href="#cb5-26" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> i <span class="kw">in</span> <span class="bu">range</span>(<span class="bu">len</span>(cur)):</span>
-<span id="cb5-27"><a href="#cb5-27" aria-hidden="true" tabindex="-1"></a>            <span class="cf">for</span> j <span class="kw">in</span> <span class="bu">range</span>(i <span class="op">+</span> <span class="dv">1</span>, <span class="bu">len</span>(cur)):</span>
-<span id="cb5-28"><a href="#cb5-28" aria-hidden="true" tabindex="-1"></a>                a, b <span class="op">=</span> cur[i], cur[j]</span>
-<span id="cb5-29"><a href="#cb5-29" aria-hidden="true" tabindex="-1"></a>                <span class="cf">if</span> a[<span class="dv">0</span>] <span class="op">&lt;=</span> b[<span class="dv">1</span>] <span class="kw">and</span> b[<span class="dv">0</span>] <span class="op">&lt;=</span> a[<span class="dv">1</span>]:          <span class="co"># 两段有公共点</span></span>
-<span id="cb5-30"><a href="#cb5-30" aria-hidden="true" tabindex="-1"></a>                    cur[i] <span class="op">=</span> [<span class="bu">min</span>(a[<span class="dv">0</span>], b[<span class="dv">0</span>]), <span class="bu">max</span>(a[<span class="dv">1</span>], b[<span class="dv">1</span>])]</span>
-<span id="cb5-31"><a href="#cb5-31" aria-hidden="true" tabindex="-1"></a>                    cur.pop(j)</span>
-<span id="cb5-32"><a href="#cb5-32" aria-hidden="true" tabindex="-1"></a>                    changed <span class="op">=</span> <span class="va">True</span></span>
-<span id="cb5-33"><a href="#cb5-33" aria-hidden="true" tabindex="-1"></a>                    <span class="cf">break</span></span>
-<span id="cb5-34"><a href="#cb5-34" aria-hidden="true" tabindex="-1"></a>            <span class="cf">if</span> changed:</span>
-<span id="cb5-35"><a href="#cb5-35" aria-hidden="true" tabindex="-1"></a>                <span class="cf">break</span></span>
-<span id="cb5-36"><a href="#cb5-36" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="bu">sorted</span>(cur)</span>
-<span id="cb5-37"><a href="#cb5-37" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb5-38"><a href="#cb5-38" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb5-39"><a href="#cb5-39" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> gaps(iv, lo, hi):</span>
-<span id="cb5-40"><a href="#cb5-40" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""[lo, hi] 里没被任何区间覆盖的部分（开区间的端点按闭区间处理）。"""</span></span>
-<span id="cb5-41"><a href="#cb5-41" aria-hidden="true" tabindex="-1"></a>    out, cur <span class="op">=</span> [], lo</span>
-<span id="cb5-42"><a href="#cb5-42" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> s, e <span class="kw">in</span> merge(iv):</span>
-<span id="cb5-43"><a href="#cb5-43" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> e <span class="op">&lt;</span> lo <span class="kw">or</span> s <span class="op">&gt;</span> hi:</span>
-<span id="cb5-44"><a href="#cb5-44" aria-hidden="true" tabindex="-1"></a>            <span class="cf">continue</span></span>
-<span id="cb5-45"><a href="#cb5-45" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> s <span class="op">&gt;</span> cur:</span>
-<span id="cb5-46"><a href="#cb5-46" aria-hidden="true" tabindex="-1"></a>            out.append([cur, s])</span>
-<span id="cb5-47"><a href="#cb5-47" aria-hidden="true" tabindex="-1"></a>        cur <span class="op">=</span> <span class="bu">max</span>(cur, e)</span>
-<span id="cb5-48"><a href="#cb5-48" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> cur <span class="op">&lt;</span> hi:</span>
-<span id="cb5-49"><a href="#cb5-49" aria-hidden="true" tabindex="-1"></a>        out.append([cur, hi])</span>
-<span id="cb5-50"><a href="#cb5-50" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> out</span>
-<span id="cb5-51"><a href="#cb5-51" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb5-52"><a href="#cb5-52" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb5-53"><a href="#cb5-53" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> max_overlap(iv):</span>
-<span id="cb5-54"><a href="#cb5-54" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""扫描线：开始 +1，结束 −1；同一时刻先处理开始（闭区间相接也算重叠）。返回 (最多重叠数, 发生的时刻)。"""</span></span>
-<span id="cb5-55"><a href="#cb5-55" aria-hidden="true" tabindex="-1"></a>    ev <span class="op">=</span> <span class="bu">sorted</span>([(s, <span class="op">-</span><span class="dv">1</span>) <span class="cf">for</span> s, _ <span class="kw">in</span> iv] <span class="op">+</span> [(e, <span class="dv">1</span>) <span class="cf">for</span> _, e <span class="kw">in</span> iv])   <span class="co"># −1 排在 +1 前面：同一时刻先开始</span></span>
-<span id="cb5-56"><a href="#cb5-56" aria-hidden="true" tabindex="-1"></a>    best, at, cur <span class="op">=</span> <span class="dv">0</span>, <span class="va">None</span>, <span class="dv">0</span></span>
-<span id="cb5-57"><a href="#cb5-57" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> t, kind <span class="kw">in</span> ev:</span>
-<span id="cb5-58"><a href="#cb5-58" aria-hidden="true" tabindex="-1"></a>        cur <span class="op">+=</span> <span class="dv">1</span> <span class="cf">if</span> kind <span class="op">==</span> <span class="op">-</span><span class="dv">1</span> <span class="cf">else</span> <span class="op">-</span><span class="dv">1</span></span>
-<span id="cb5-59"><a href="#cb5-59" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> cur <span class="op">&gt;</span> best:</span>
-<span id="cb5-60"><a href="#cb5-60" aria-hidden="true" tabindex="-1"></a>            best, at <span class="op">=</span> cur, t</span>
-<span id="cb5-61"><a href="#cb5-61" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> best, at</span>
-<span id="cb5-62"><a href="#cb5-62" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb5-63"><a href="#cb5-63" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb5-64"><a href="#cb5-64" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> random_intervals(n, seed, span<span class="op">=</span><span class="dv">40</span>, max_len<span class="op">=</span><span class="dv">8</span>):</span>
-<span id="cb5-65"><a href="#cb5-65" aria-hidden="true" tabindex="-1"></a>    <span class="im">import</span> random</span>
-<span id="cb5-66"><a href="#cb5-66" aria-hidden="true" tabindex="-1"></a>    r <span class="op">=</span> random.Random(seed)</span>
-<span id="cb5-67"><a href="#cb5-67" aria-hidden="true" tabindex="-1"></a>    out <span class="op">=</span> []</span>
-<span id="cb5-68"><a href="#cb5-68" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> _ <span class="kw">in</span> <span class="bu">range</span>(n):</span>
-<span id="cb5-69"><a href="#cb5-69" aria-hidden="true" tabindex="-1"></a>        s <span class="op">=</span> r.randint(<span class="dv">0</span>, span)</span>
-<span id="cb5-70"><a href="#cb5-70" aria-hidden="true" tabindex="-1"></a>        out.append([s, s <span class="op">+</span> r.randint(<span class="dv">0</span>, max_len)])</span>
-<span id="cb5-71"><a href="#cb5-71" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> out</span>
-<span id="cb5-72"><a href="#cb5-72" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb5-73"><a href="#cb5-73" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb5-74"><a href="#cb5-74" aria-hidden="true" tabindex="-1"></a><span class="cf">if</span> <span class="va">__name__</span> <span class="op">==</span> <span class="st">"__main__"</span>:</span>
-<span id="cb5-75"><a href="#cb5-75" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(merge([[<span class="dv">1</span>, <span class="dv">3</span>], [<span class="dv">2</span>, <span class="dv">6</span>], [<span class="dv">8</span>, <span class="dv">10</span>], [<span class="dv">15</span>, <span class="dv">18</span>]]))   <span class="co"># [[1, 6], [8, 10], [15, 18]]</span></span>
-<span id="cb5-76"><a href="#cb5-76" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(merge([[<span class="dv">1</span>, <span class="dv">4</span>], [<span class="dv">4</span>, <span class="dv">5</span>]]))                      <span class="co"># [[1, 5]]</span></span>
-<span id="cb5-77"><a href="#cb5-77" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(gaps([[<span class="dv">1</span>, <span class="dv">3</span>], [<span class="dv">2</span>, <span class="dv">6</span>], [<span class="dv">8</span>, <span class="dv">10</span>]], <span class="dv">0</span>, <span class="dv">12</span>))       <span class="co"># [[0, 1], [6, 8], [10, 12]]</span></span>
-<span id="cb5-78"><a href="#cb5-78" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(max_overlap([[<span class="dv">1</span>, <span class="dv">3</span>], [<span class="dv">2</span>, <span class="dv">6</span>], [<span class="dv">8</span>, <span class="dv">10</span>], [<span class="dv">2</span>, <span class="dv">4</span>]]))  <span class="co"># (3, 2)</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb8" data-filename="merge.py"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="co">"""第 72 题：LeetCode 56 合并区间，以及两个量化里常用的推广。</span></span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a><span class="co">  merge          按开始时间排序，从左往右扫：和上一段重叠（开始 ≤ 上一段的结束）就延长，否则开一段新的</span></span>
+<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a><span class="co">  merge_brute    反复找任意两段重叠的合并，直到没有可合并的（对照用）</span></span>
+<span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a><span class="co">  gaps           合并后，在 [lo, hi] 里没被覆盖的空隙（例如数据缺失的时间段）</span></span>
+<span id="cb8-6"><a href="#cb8-6" aria-hidden="true" tabindex="-1"></a><span class="co">  max_overlap    扫描线：同一时刻最多有几段重叠（例如最多同时有几笔持仓 / 挂单）</span></span>
+<span id="cb8-7"><a href="#cb8-7" aria-hidden="true" tabindex="-1"></a><span class="co">区间都是闭区间 [s, e]，和 LeetCode 一样：[1, 4] 和 [4, 5] 算重叠。</span></span>
+<span id="cb8-8"><a href="#cb8-8" aria-hidden="true" tabindex="-1"></a><span class="co">"""</span></span>
+<span id="cb8-9"><a href="#cb8-9" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-10"><a href="#cb8-10" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-11"><a href="#cb8-11" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> merge(iv):</span>
+<span id="cb8-12"><a href="#cb8-12" aria-hidden="true" tabindex="-1"></a>    out <span class="op">=</span> []</span>
+<span id="cb8-13"><a href="#cb8-13" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> s, e <span class="kw">in</span> <span class="bu">sorted</span>(iv):                   <span class="co"># 按开始时间排序（开始相同按结束）</span></span>
+<span id="cb8-14"><a href="#cb8-14" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> out <span class="kw">and</span> s <span class="op">&lt;=</span> out[<span class="op">-</span><span class="dv">1</span>][<span class="dv">1</span>]:           <span class="co"># 和最后一段重叠或相接</span></span>
+<span id="cb8-15"><a href="#cb8-15" aria-hidden="true" tabindex="-1"></a>            out[<span class="op">-</span><span class="dv">1</span>][<span class="dv">1</span>] <span class="op">=</span> <span class="bu">max</span>(out[<span class="op">-</span><span class="dv">1</span>][<span class="dv">1</span>], e)   <span class="co"># 延长（注意要取 max：可能被完全包含）</span></span>
+<span id="cb8-16"><a href="#cb8-16" aria-hidden="true" tabindex="-1"></a>        <span class="cf">else</span>:</span>
+<span id="cb8-17"><a href="#cb8-17" aria-hidden="true" tabindex="-1"></a>            out.append([s, e])</span>
+<span id="cb8-18"><a href="#cb8-18" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> out</span>
+<span id="cb8-19"><a href="#cb8-19" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-20"><a href="#cb8-20" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-21"><a href="#cb8-21" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> merge_brute(iv):</span>
+<span id="cb8-22"><a href="#cb8-22" aria-hidden="true" tabindex="-1"></a>    cur <span class="op">=</span> [<span class="bu">list</span>(x) <span class="cf">for</span> x <span class="kw">in</span> iv]</span>
+<span id="cb8-23"><a href="#cb8-23" aria-hidden="true" tabindex="-1"></a>    changed <span class="op">=</span> <span class="va">True</span></span>
+<span id="cb8-24"><a href="#cb8-24" aria-hidden="true" tabindex="-1"></a>    <span class="cf">while</span> changed:</span>
+<span id="cb8-25"><a href="#cb8-25" aria-hidden="true" tabindex="-1"></a>        changed <span class="op">=</span> <span class="va">False</span></span>
+<span id="cb8-26"><a href="#cb8-26" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> i <span class="kw">in</span> <span class="bu">range</span>(<span class="bu">len</span>(cur)):</span>
+<span id="cb8-27"><a href="#cb8-27" aria-hidden="true" tabindex="-1"></a>            <span class="cf">for</span> j <span class="kw">in</span> <span class="bu">range</span>(i <span class="op">+</span> <span class="dv">1</span>, <span class="bu">len</span>(cur)):</span>
+<span id="cb8-28"><a href="#cb8-28" aria-hidden="true" tabindex="-1"></a>                a, b <span class="op">=</span> cur[i], cur[j]</span>
+<span id="cb8-29"><a href="#cb8-29" aria-hidden="true" tabindex="-1"></a>                <span class="cf">if</span> a[<span class="dv">0</span>] <span class="op">&lt;=</span> b[<span class="dv">1</span>] <span class="kw">and</span> b[<span class="dv">0</span>] <span class="op">&lt;=</span> a[<span class="dv">1</span>]:          <span class="co"># 两段有公共点</span></span>
+<span id="cb8-30"><a href="#cb8-30" aria-hidden="true" tabindex="-1"></a>                    cur[i] <span class="op">=</span> [<span class="bu">min</span>(a[<span class="dv">0</span>], b[<span class="dv">0</span>]), <span class="bu">max</span>(a[<span class="dv">1</span>], b[<span class="dv">1</span>])]</span>
+<span id="cb8-31"><a href="#cb8-31" aria-hidden="true" tabindex="-1"></a>                    cur.pop(j)</span>
+<span id="cb8-32"><a href="#cb8-32" aria-hidden="true" tabindex="-1"></a>                    changed <span class="op">=</span> <span class="va">True</span></span>
+<span id="cb8-33"><a href="#cb8-33" aria-hidden="true" tabindex="-1"></a>                    <span class="cf">break</span></span>
+<span id="cb8-34"><a href="#cb8-34" aria-hidden="true" tabindex="-1"></a>            <span class="cf">if</span> changed:</span>
+<span id="cb8-35"><a href="#cb8-35" aria-hidden="true" tabindex="-1"></a>                <span class="cf">break</span></span>
+<span id="cb8-36"><a href="#cb8-36" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="bu">sorted</span>(cur)</span>
+<span id="cb8-37"><a href="#cb8-37" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-38"><a href="#cb8-38" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-39"><a href="#cb8-39" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> gaps(iv, lo, hi):</span>
+<span id="cb8-40"><a href="#cb8-40" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""[lo, hi] 里没被任何区间覆盖的部分（开区间的端点按闭区间处理）。"""</span></span>
+<span id="cb8-41"><a href="#cb8-41" aria-hidden="true" tabindex="-1"></a>    out, cur <span class="op">=</span> [], lo</span>
+<span id="cb8-42"><a href="#cb8-42" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> s, e <span class="kw">in</span> merge(iv):</span>
+<span id="cb8-43"><a href="#cb8-43" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> e <span class="op">&lt;</span> lo <span class="kw">or</span> s <span class="op">&gt;</span> hi:</span>
+<span id="cb8-44"><a href="#cb8-44" aria-hidden="true" tabindex="-1"></a>            <span class="cf">continue</span></span>
+<span id="cb8-45"><a href="#cb8-45" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> s <span class="op">&gt;</span> cur:</span>
+<span id="cb8-46"><a href="#cb8-46" aria-hidden="true" tabindex="-1"></a>            out.append([cur, s])</span>
+<span id="cb8-47"><a href="#cb8-47" aria-hidden="true" tabindex="-1"></a>        cur <span class="op">=</span> <span class="bu">max</span>(cur, e)</span>
+<span id="cb8-48"><a href="#cb8-48" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> cur <span class="op">&lt;</span> hi:</span>
+<span id="cb8-49"><a href="#cb8-49" aria-hidden="true" tabindex="-1"></a>        out.append([cur, hi])</span>
+<span id="cb8-50"><a href="#cb8-50" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> out</span>
+<span id="cb8-51"><a href="#cb8-51" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-52"><a href="#cb8-52" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-53"><a href="#cb8-53" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> max_overlap(iv):</span>
+<span id="cb8-54"><a href="#cb8-54" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""扫描线：开始 +1，结束 −1；同一时刻先处理开始（闭区间相接也算重叠）。返回 (最多重叠数, 发生的时刻)。"""</span></span>
+<span id="cb8-55"><a href="#cb8-55" aria-hidden="true" tabindex="-1"></a>    ev <span class="op">=</span> <span class="bu">sorted</span>([(s, <span class="op">-</span><span class="dv">1</span>) <span class="cf">for</span> s, _ <span class="kw">in</span> iv] <span class="op">+</span> [(e, <span class="dv">1</span>) <span class="cf">for</span> _, e <span class="kw">in</span> iv])   <span class="co"># −1 排在 +1 前面：同一时刻先开始</span></span>
+<span id="cb8-56"><a href="#cb8-56" aria-hidden="true" tabindex="-1"></a>    best, at, cur <span class="op">=</span> <span class="dv">0</span>, <span class="va">None</span>, <span class="dv">0</span></span>
+<span id="cb8-57"><a href="#cb8-57" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> t, kind <span class="kw">in</span> ev:</span>
+<span id="cb8-58"><a href="#cb8-58" aria-hidden="true" tabindex="-1"></a>        cur <span class="op">+=</span> <span class="dv">1</span> <span class="cf">if</span> kind <span class="op">==</span> <span class="op">-</span><span class="dv">1</span> <span class="cf">else</span> <span class="op">-</span><span class="dv">1</span></span>
+<span id="cb8-59"><a href="#cb8-59" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> cur <span class="op">&gt;</span> best:</span>
+<span id="cb8-60"><a href="#cb8-60" aria-hidden="true" tabindex="-1"></a>            best, at <span class="op">=</span> cur, t</span>
+<span id="cb8-61"><a href="#cb8-61" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> best, at</span>
+<span id="cb8-62"><a href="#cb8-62" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-63"><a href="#cb8-63" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-64"><a href="#cb8-64" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> random_intervals(n, seed, span<span class="op">=</span><span class="dv">40</span>, max_len<span class="op">=</span><span class="dv">8</span>):</span>
+<span id="cb8-65"><a href="#cb8-65" aria-hidden="true" tabindex="-1"></a>    <span class="im">import</span> random</span>
+<span id="cb8-66"><a href="#cb8-66" aria-hidden="true" tabindex="-1"></a>    r <span class="op">=</span> random.Random(seed)</span>
+<span id="cb8-67"><a href="#cb8-67" aria-hidden="true" tabindex="-1"></a>    out <span class="op">=</span> []</span>
+<span id="cb8-68"><a href="#cb8-68" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> _ <span class="kw">in</span> <span class="bu">range</span>(n):</span>
+<span id="cb8-69"><a href="#cb8-69" aria-hidden="true" tabindex="-1"></a>        s <span class="op">=</span> r.randint(<span class="dv">0</span>, span)</span>
+<span id="cb8-70"><a href="#cb8-70" aria-hidden="true" tabindex="-1"></a>        out.append([s, s <span class="op">+</span> r.randint(<span class="dv">0</span>, max_len)])</span>
+<span id="cb8-71"><a href="#cb8-71" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> out</span>
+<span id="cb8-72"><a href="#cb8-72" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-73"><a href="#cb8-73" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-74"><a href="#cb8-74" aria-hidden="true" tabindex="-1"></a><span class="cf">if</span> <span class="va">__name__</span> <span class="op">==</span> <span class="st">"__main__"</span>:</span>
+<span id="cb8-75"><a href="#cb8-75" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(merge([[<span class="dv">1</span>, <span class="dv">3</span>], [<span class="dv">2</span>, <span class="dv">6</span>], [<span class="dv">8</span>, <span class="dv">10</span>], [<span class="dv">15</span>, <span class="dv">18</span>]]))   <span class="co"># [[1, 6], [8, 10], [15, 18]]</span></span>
+<span id="cb8-76"><a href="#cb8-76" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(merge([[<span class="dv">1</span>, <span class="dv">4</span>], [<span class="dv">4</span>, <span class="dv">5</span>]]))                      <span class="co"># [[1, 5]]</span></span>
+<span id="cb8-77"><a href="#cb8-77" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(gaps([[<span class="dv">1</span>, <span class="dv">3</span>], [<span class="dv">2</span>, <span class="dv">6</span>], [<span class="dv">8</span>, <span class="dv">10</span>]], <span class="dv">0</span>, <span class="dv">12</span>))       <span class="co"># [[0, 1], [6, 8], [10, 12]]</span></span>
+<span id="cb8-78"><a href="#cb8-78" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(max_overlap([[<span class="dv">1</span>, <span class="dv">3</span>], [<span class="dv">2</span>, <span class="dv">6</span>], [<span class="dv">8</span>, <span class="dv">10</span>], [<span class="dv">2</span>, <span class="dv">4</span>]]))  <span class="co"># (3, 2)</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
-<div id="c564609a" class="cell" data-execution_count="5">
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>代码</th>
+<th>意思</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>for s, e in sorted(iv):</code></td>
+<td>按开始时间排序；开始相同时按结束排（Python 对列表排序时逐个元素比较）</td>
+</tr>
+<tr class="even">
+<td><code>if out and s &lt;= out[-1][1]:</code></td>
+<td>已经有段、而且这一段的开始不晚于最后一段的结束：重叠或相接</td>
+</tr>
+<tr class="odd">
+<td><code>out[-1][1] = max(out[-1][1], e)</code></td>
+<td>延长最后一段；取 max，因为这一段可能被完全包含</td>
+</tr>
+<tr class="even">
+<td><code>else: out.append([s, e])</code></td>
+<td>不重叠：开一段新的</td>
+</tr>
+<tr class="odd">
+<td><code>if a[0] &lt;= b[1] and b[0] &lt;= a[1]:</code></td>
+<td>对照版本：两个闭区间有公共点的条件——各自的开始都不晚于对方的结束</td>
+</tr>
+<tr class="even">
+<td><code>cur[i] = [min(a[0], b[0]), max(a[1], b[1])]; cur.pop(j)</code></td>
+<td>合并成一段，删掉另一段，然后从头再找（O(n³)，只用于对拍）</td>
+</tr>
+<tr class="odd">
+<td><code>if e &lt; lo or s &gt; hi: continue</code></td>
+<td>求空隙：完全在 [lo, hi] 外面的段跳过</td>
+</tr>
+<tr class="even">
+<td><code>if s &gt; cur: out.append([cur, s])</code></td>
+<td>这一段的开始在已覆盖到的位置右边，中间就是一个空隙</td>
+</tr>
+<tr class="odd">
+<td><code>cur = max(cur, e)</code></td>
+<td>已覆盖到的最右位置</td>
+</tr>
+<tr class="even">
+<td><code>ev = sorted([(s, -1) for s, _ in iv] + [(e, 1) for _, e in iv])</code></td>
+<td>扫描线的事件：开始记 −1、结束记 +1，排序后同一时刻的开始（−1）排在结束（+1）前面</td>
+</tr>
+<tr class="odd">
+<td><code>cur += 1 if kind == -1 else -1</code></td>
+<td>开始时计数加一，结束时减一</td>
+</tr>
+<tr class="even">
+<td><code>if cur &gt; best: best, at = cur, t</code></td>
+<td>记下最大值和它发生的时刻</td>
+</tr>
+</tbody>
+</table>
+<div id="38c37652" class="cell" data-execution_count="8">
 <details class="code-fold">
 <summary>看代码</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb6"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a>bad <span class="op">=</span> <span class="dv">0</span></span>
-<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> seed <span class="kw">in</span> <span class="bu">range</span>(<span class="dv">500</span>):</span>
-<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a>    q <span class="op">=</span> M.random_intervals(seed <span class="op">%</span> <span class="dv">15</span>, seed)</span>
-<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a>    bad <span class="op">+=</span> M.merge(q) <span class="op">!=</span> M.merge_brute(q)</span>
-<span id="cb6-5"><a href="#cb6-5" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="st">"500 组随机区间，和反复两两合并的暴力做法不一致的次数:"</span>, bad)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb9"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a>bad <span class="op">=</span> <span class="dv">0</span></span>
+<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> seed <span class="kw">in</span> <span class="bu">range</span>(<span class="dv">500</span>):</span>
+<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a>    q <span class="op">=</span> M.random_intervals(seed <span class="op">%</span> <span class="dv">15</span>, seed)</span>
+<span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a>    bad <span class="op">+=</span> M.merge(q) <span class="op">!=</span> M.merge_brute(q)</span>
+<span id="cb9-5"><a href="#cb9-5" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="st">"500 组随机区间，和反复两两合并的暴力做法不一致的次数:"</span>, bad)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
 <div class="cell-output cell-output-stdout">
 <pre><code>500 组随机区间，和反复两两合并的暴力做法不一致的次数: 0</code></pre>
@@ -1207,64 +1459,110 @@ window.Quarto = {
 <h2 class="anchored" data-anchor-id="c-代码逐行注释">7 C++ 代码（逐行注释）</h2>
 <details class="code-fold">
 <summary>看代码</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb8"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a>nb.show_code(<span class="st">"code/merge.cpp"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb11"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a>nb.show_code(<span class="st">"code/merge.cpp"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
 <div class="code-with-filename">
 <div class="code-with-filename-file">
 <pre><strong>merge.cpp</strong></pre>
 </div>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb9" data-filename="merge.cpp"><pre class="sourceCode cpp code-with-copy"><code class="sourceCode cpp"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="co">// 第 72 题：LeetCode 56 合并区间 + 扫描线求最多重叠数（C++17）。</span></span>
-<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a><span class="co">// 用法（stdin）：每组一行 "n s1 e1 s2 e2 ..."，输出合并后的区间和最多重叠数。</span></span>
-<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;algorithm&gt;</span></span>
-<span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;cstdio&gt;</span></span>
-<span id="cb9-5"><a href="#cb9-5" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;iostream&gt;</span></span>
-<span id="cb9-6"><a href="#cb9-6" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;utility&gt;</span></span>
-<span id="cb9-7"><a href="#cb9-7" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;vector&gt;</span></span>
-<span id="cb9-8"><a href="#cb9-8" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb9-9"><a href="#cb9-9" aria-hidden="true" tabindex="-1"></a><span class="kw">using</span> Interval <span class="op">=</span> <span class="bu">std::</span>pair<span class="op">&lt;</span><span class="dt">long</span> <span class="dt">long</span><span class="op">,</span> <span class="dt">long</span> <span class="dt">long</span><span class="op">&gt;;</span>   <span class="co">// 闭区间 [first, second]</span></span>
-<span id="cb9-10"><a href="#cb9-10" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb9-11"><a href="#cb9-11" aria-hidden="true" tabindex="-1"></a><span class="bu">std::</span>vector<span class="op">&lt;</span>Interval<span class="op">&gt;</span> merge<span class="op">(</span><span class="bu">std::</span>vector<span class="op">&lt;</span>Interval<span class="op">&gt;</span> iv<span class="op">)</span> <span class="op">{</span></span>
-<span id="cb9-12"><a href="#cb9-12" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>sort<span class="op">(</span>iv<span class="op">.</span>begin<span class="op">(),</span> iv<span class="op">.</span>end<span class="op">());</span>                 <span class="co">// 按开始排序，开始相同按结束</span></span>
-<span id="cb9-13"><a href="#cb9-13" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>vector<span class="op">&lt;</span>Interval<span class="op">&gt;</span> out<span class="op">;</span></span>
-<span id="cb9-14"><a href="#cb9-14" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="at">const</span> <span class="kw">auto</span><span class="op">&amp;</span> <span class="op">[</span>s<span class="op">,</span> e<span class="op">]</span> <span class="op">:</span> iv<span class="op">)</span> <span class="op">{</span></span>
-<span id="cb9-15"><a href="#cb9-15" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(!</span>out<span class="op">.</span>empty<span class="op">()</span> <span class="op">&amp;&amp;</span> s <span class="op">&lt;=</span> out<span class="op">.</span>back<span class="op">().</span>second<span class="op">)</span>  <span class="co">// 重叠或相接：延长最后一段</span></span>
-<span id="cb9-16"><a href="#cb9-16" aria-hidden="true" tabindex="-1"></a>            out<span class="op">.</span>back<span class="op">().</span>second <span class="op">=</span> <span class="bu">std::</span>max<span class="op">(</span>out<span class="op">.</span>back<span class="op">().</span>second<span class="op">,</span> e<span class="op">);</span></span>
-<span id="cb9-17"><a href="#cb9-17" aria-hidden="true" tabindex="-1"></a>        <span class="cf">else</span></span>
-<span id="cb9-18"><a href="#cb9-18" aria-hidden="true" tabindex="-1"></a>            out<span class="op">.</span>push_back<span class="op">({</span>s<span class="op">,</span> e<span class="op">});</span>                   <span class="co">// 否则开一段新的</span></span>
-<span id="cb9-19"><a href="#cb9-19" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
-<span id="cb9-20"><a href="#cb9-20" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> out<span class="op">;</span></span>
-<span id="cb9-21"><a href="#cb9-21" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
-<span id="cb9-22"><a href="#cb9-22" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb9-23"><a href="#cb9-23" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> max_overlap<span class="op">(</span><span class="at">const</span> <span class="bu">std::</span>vector<span class="op">&lt;</span>Interval<span class="op">&gt;&amp;</span> iv<span class="op">)</span> <span class="op">{</span></span>
-<span id="cb9-24"><a href="#cb9-24" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="bu">std::</span>pair<span class="op">&lt;</span><span class="dt">long</span> <span class="dt">long</span><span class="op">,</span> <span class="dt">int</span><span class="op">&gt;&gt;</span> ev<span class="op">;</span>       <span class="co">// (时刻, −1 = 开始 / +1 = 结束)</span></span>
-<span id="cb9-25"><a href="#cb9-25" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="at">const</span> <span class="kw">auto</span><span class="op">&amp;</span> <span class="op">[</span>s<span class="op">,</span> e<span class="op">]</span> <span class="op">:</span> iv<span class="op">)</span> <span class="op">{</span> ev<span class="op">.</span>push_back<span class="op">({</span>s<span class="op">,</span> <span class="op">-</span><span class="dv">1</span><span class="op">});</span> ev<span class="op">.</span>push_back<span class="op">({</span>e<span class="op">,</span> <span class="dv">1</span><span class="op">});</span> <span class="op">}</span></span>
-<span id="cb9-26"><a href="#cb9-26" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>sort<span class="op">(</span>ev<span class="op">.</span>begin<span class="op">(),</span> ev<span class="op">.</span>end<span class="op">());</span>                 <span class="co">// 同一时刻 −1 在前：先开始后结束</span></span>
-<span id="cb9-27"><a href="#cb9-27" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int</span> cur <span class="op">=</span> <span class="dv">0</span><span class="op">,</span> best <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
-<span id="cb9-28"><a href="#cb9-28" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="at">const</span> <span class="kw">auto</span><span class="op">&amp;</span> <span class="op">[</span>t<span class="op">,</span> k<span class="op">]</span> <span class="op">:</span> ev<span class="op">)</span> <span class="op">{</span></span>
-<span id="cb9-29"><a href="#cb9-29" aria-hidden="true" tabindex="-1"></a>        cur <span class="op">+=</span> <span class="op">(</span>k <span class="op">==</span> <span class="op">-</span><span class="dv">1</span><span class="op">)</span> <span class="op">?</span> <span class="dv">1</span> <span class="op">:</span> <span class="op">-</span><span class="dv">1</span><span class="op">;</span></span>
-<span id="cb9-30"><a href="#cb9-30" aria-hidden="true" tabindex="-1"></a>        best <span class="op">=</span> <span class="bu">std::</span>max<span class="op">(</span>best<span class="op">,</span> cur<span class="op">);</span></span>
-<span id="cb9-31"><a href="#cb9-31" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
-<span id="cb9-32"><a href="#cb9-32" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> best<span class="op">;</span></span>
-<span id="cb9-33"><a href="#cb9-33" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
-<span id="cb9-34"><a href="#cb9-34" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb9-35"><a href="#cb9-35" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> main<span class="op">()</span> <span class="op">{</span></span>
-<span id="cb9-36"><a href="#cb9-36" aria-hidden="true" tabindex="-1"></a>    <span class="dt">size_t</span> n<span class="op">;</span></span>
-<span id="cb9-37"><a href="#cb9-37" aria-hidden="true" tabindex="-1"></a>    <span class="cf">while</span> <span class="op">(</span><span class="bu">std::</span>cin <span class="op">&gt;&gt;</span> n<span class="op">)</span> <span class="op">{</span></span>
-<span id="cb9-38"><a href="#cb9-38" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>vector<span class="op">&lt;</span>Interval<span class="op">&gt;</span> iv<span class="op">(</span>n<span class="op">);</span></span>
-<span id="cb9-39"><a href="#cb9-39" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="kw">auto</span><span class="op">&amp;</span> <span class="op">[</span>s<span class="op">,</span> e<span class="op">]</span> <span class="op">:</span> iv<span class="op">)</span> <span class="bu">std::</span>cin <span class="op">&gt;&gt;</span> s <span class="op">&gt;&gt;</span> e<span class="op">;</span></span>
-<span id="cb9-40"><a href="#cb9-40" aria-hidden="true" tabindex="-1"></a>        <span class="at">const</span> <span class="kw">auto</span> m <span class="op">=</span> merge<span class="op">(</span>iv<span class="op">);</span></span>
-<span id="cb9-41"><a href="#cb9-41" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>printf<span class="op">(</span><span class="st">"merged"</span><span class="op">);</span></span>
-<span id="cb9-42"><a href="#cb9-42" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="at">const</span> <span class="kw">auto</span><span class="op">&amp;</span> <span class="op">[</span>s<span class="op">,</span> e<span class="op">]</span> <span class="op">:</span> m<span class="op">)</span> <span class="bu">std::</span>printf<span class="op">(</span><span class="st">" [</span><span class="sc">%lld</span><span class="st">,</span><span class="sc">%lld</span><span class="st">]"</span><span class="op">,</span> s<span class="op">,</span> e<span class="op">);</span></span>
-<span id="cb9-43"><a href="#cb9-43" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>printf<span class="op">(</span><span class="st">" overlap </span><span class="sc">%d\n</span><span class="st">"</span><span class="op">,</span> max_overlap<span class="op">(</span>iv<span class="op">));</span></span>
-<span id="cb9-44"><a href="#cb9-44" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
-<span id="cb9-45"><a href="#cb9-45" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="dv">0</span><span class="op">;</span></span>
-<span id="cb9-46"><a href="#cb9-46" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb12" data-filename="merge.cpp"><pre class="sourceCode cpp code-with-copy"><code class="sourceCode cpp"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a><span class="co">// 第 72 题：LeetCode 56 合并区间 + 扫描线求最多重叠数（C++17）。</span></span>
+<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a><span class="co">// 用法（stdin）：每组一行 "n s1 e1 s2 e2 ..."，输出合并后的区间和最多重叠数。</span></span>
+<span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;algorithm&gt;</span></span>
+<span id="cb12-4"><a href="#cb12-4" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;cstdio&gt;</span></span>
+<span id="cb12-5"><a href="#cb12-5" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;iostream&gt;</span></span>
+<span id="cb12-6"><a href="#cb12-6" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;utility&gt;</span></span>
+<span id="cb12-7"><a href="#cb12-7" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;vector&gt;</span></span>
+<span id="cb12-8"><a href="#cb12-8" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb12-9"><a href="#cb12-9" aria-hidden="true" tabindex="-1"></a><span class="kw">using</span> Interval <span class="op">=</span> <span class="bu">std::</span>pair<span class="op">&lt;</span><span class="dt">long</span> <span class="dt">long</span><span class="op">,</span> <span class="dt">long</span> <span class="dt">long</span><span class="op">&gt;;</span>   <span class="co">// 闭区间 [first, second]</span></span>
+<span id="cb12-10"><a href="#cb12-10" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb12-11"><a href="#cb12-11" aria-hidden="true" tabindex="-1"></a><span class="bu">std::</span>vector<span class="op">&lt;</span>Interval<span class="op">&gt;</span> merge<span class="op">(</span><span class="bu">std::</span>vector<span class="op">&lt;</span>Interval<span class="op">&gt;</span> iv<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb12-12"><a href="#cb12-12" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>sort<span class="op">(</span>iv<span class="op">.</span>begin<span class="op">(),</span> iv<span class="op">.</span>end<span class="op">());</span>                 <span class="co">// 按开始排序，开始相同按结束</span></span>
+<span id="cb12-13"><a href="#cb12-13" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>vector<span class="op">&lt;</span>Interval<span class="op">&gt;</span> out<span class="op">;</span></span>
+<span id="cb12-14"><a href="#cb12-14" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="at">const</span> <span class="kw">auto</span><span class="op">&amp;</span> <span class="op">[</span>s<span class="op">,</span> e<span class="op">]</span> <span class="op">:</span> iv<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb12-15"><a href="#cb12-15" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(!</span>out<span class="op">.</span>empty<span class="op">()</span> <span class="op">&amp;&amp;</span> s <span class="op">&lt;=</span> out<span class="op">.</span>back<span class="op">().</span>second<span class="op">)</span>  <span class="co">// 重叠或相接：延长最后一段</span></span>
+<span id="cb12-16"><a href="#cb12-16" aria-hidden="true" tabindex="-1"></a>            out<span class="op">.</span>back<span class="op">().</span>second <span class="op">=</span> <span class="bu">std::</span>max<span class="op">(</span>out<span class="op">.</span>back<span class="op">().</span>second<span class="op">,</span> e<span class="op">);</span></span>
+<span id="cb12-17"><a href="#cb12-17" aria-hidden="true" tabindex="-1"></a>        <span class="cf">else</span></span>
+<span id="cb12-18"><a href="#cb12-18" aria-hidden="true" tabindex="-1"></a>            out<span class="op">.</span>push_back<span class="op">({</span>s<span class="op">,</span> e<span class="op">});</span>                   <span class="co">// 否则开一段新的</span></span>
+<span id="cb12-19"><a href="#cb12-19" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb12-20"><a href="#cb12-20" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> out<span class="op">;</span></span>
+<span id="cb12-21"><a href="#cb12-21" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb12-22"><a href="#cb12-22" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb12-23"><a href="#cb12-23" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> max_overlap<span class="op">(</span><span class="at">const</span> <span class="bu">std::</span>vector<span class="op">&lt;</span>Interval<span class="op">&gt;&amp;</span> iv<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb12-24"><a href="#cb12-24" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="bu">std::</span>pair<span class="op">&lt;</span><span class="dt">long</span> <span class="dt">long</span><span class="op">,</span> <span class="dt">int</span><span class="op">&gt;&gt;</span> ev<span class="op">;</span>       <span class="co">// (时刻, −1 = 开始 / +1 = 结束)</span></span>
+<span id="cb12-25"><a href="#cb12-25" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="at">const</span> <span class="kw">auto</span><span class="op">&amp;</span> <span class="op">[</span>s<span class="op">,</span> e<span class="op">]</span> <span class="op">:</span> iv<span class="op">)</span> <span class="op">{</span> ev<span class="op">.</span>push_back<span class="op">({</span>s<span class="op">,</span> <span class="op">-</span><span class="dv">1</span><span class="op">});</span> ev<span class="op">.</span>push_back<span class="op">({</span>e<span class="op">,</span> <span class="dv">1</span><span class="op">});</span> <span class="op">}</span></span>
+<span id="cb12-26"><a href="#cb12-26" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>sort<span class="op">(</span>ev<span class="op">.</span>begin<span class="op">(),</span> ev<span class="op">.</span>end<span class="op">());</span>                 <span class="co">// 同一时刻 −1 在前：先开始后结束</span></span>
+<span id="cb12-27"><a href="#cb12-27" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int</span> cur <span class="op">=</span> <span class="dv">0</span><span class="op">,</span> best <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb12-28"><a href="#cb12-28" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="at">const</span> <span class="kw">auto</span><span class="op">&amp;</span> <span class="op">[</span>t<span class="op">,</span> k<span class="op">]</span> <span class="op">:</span> ev<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb12-29"><a href="#cb12-29" aria-hidden="true" tabindex="-1"></a>        cur <span class="op">+=</span> <span class="op">(</span>k <span class="op">==</span> <span class="op">-</span><span class="dv">1</span><span class="op">)</span> <span class="op">?</span> <span class="dv">1</span> <span class="op">:</span> <span class="op">-</span><span class="dv">1</span><span class="op">;</span></span>
+<span id="cb12-30"><a href="#cb12-30" aria-hidden="true" tabindex="-1"></a>        best <span class="op">=</span> <span class="bu">std::</span>max<span class="op">(</span>best<span class="op">,</span> cur<span class="op">);</span></span>
+<span id="cb12-31"><a href="#cb12-31" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb12-32"><a href="#cb12-32" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> best<span class="op">;</span></span>
+<span id="cb12-33"><a href="#cb12-33" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb12-34"><a href="#cb12-34" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb12-35"><a href="#cb12-35" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> main<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb12-36"><a href="#cb12-36" aria-hidden="true" tabindex="-1"></a>    <span class="dt">size_t</span> n<span class="op">;</span></span>
+<span id="cb12-37"><a href="#cb12-37" aria-hidden="true" tabindex="-1"></a>    <span class="cf">while</span> <span class="op">(</span><span class="bu">std::</span>cin <span class="op">&gt;&gt;</span> n<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb12-38"><a href="#cb12-38" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>vector<span class="op">&lt;</span>Interval<span class="op">&gt;</span> iv<span class="op">(</span>n<span class="op">);</span></span>
+<span id="cb12-39"><a href="#cb12-39" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="kw">auto</span><span class="op">&amp;</span> <span class="op">[</span>s<span class="op">,</span> e<span class="op">]</span> <span class="op">:</span> iv<span class="op">)</span> <span class="bu">std::</span>cin <span class="op">&gt;&gt;</span> s <span class="op">&gt;&gt;</span> e<span class="op">;</span></span>
+<span id="cb12-40"><a href="#cb12-40" aria-hidden="true" tabindex="-1"></a>        <span class="at">const</span> <span class="kw">auto</span> m <span class="op">=</span> merge<span class="op">(</span>iv<span class="op">);</span></span>
+<span id="cb12-41"><a href="#cb12-41" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>printf<span class="op">(</span><span class="st">"merged"</span><span class="op">);</span></span>
+<span id="cb12-42"><a href="#cb12-42" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="at">const</span> <span class="kw">auto</span><span class="op">&amp;</span> <span class="op">[</span>s<span class="op">,</span> e<span class="op">]</span> <span class="op">:</span> m<span class="op">)</span> <span class="bu">std::</span>printf<span class="op">(</span><span class="st">" [</span><span class="sc">%lld</span><span class="st">,</span><span class="sc">%lld</span><span class="st">]"</span><span class="op">,</span> s<span class="op">,</span> e<span class="op">);</span></span>
+<span id="cb12-43"><a href="#cb12-43" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>printf<span class="op">(</span><span class="st">" overlap </span><span class="sc">%d\n</span><span class="st">"</span><span class="op">,</span> max_overlap<span class="op">(</span>iv<span class="op">));</span></span>
+<span id="cb12-44"><a href="#cb12-44" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb12-45"><a href="#cb12-45" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb12-46"><a href="#cb12-46" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
-<div id="25a0bb96" class="cell" data-execution_count="7">
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>代码</th>
+<th>意思</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>using Interval = std::pair&lt;long long, long long&gt;;</code></td>
+<td>一个闭区间就是一对数；<code>pair</code> 自带按字典序比较，排序时先比开始再比结束</td>
+</tr>
+<tr class="even">
+<td><code>std::vector&lt;Interval&gt; merge(std::vector&lt;Interval&gt; iv)</code></td>
+<td>按值传参：函数里排序的是一份副本，不改调用者的数据</td>
+</tr>
+<tr class="odd">
+<td><code>for (const auto&amp; [s, e] : iv)</code></td>
+<td>结构化绑定：把 <code>pair</code> 的两个成员直接取成 <code>s</code> 和 <code>e</code></td>
+</tr>
+<tr class="even">
+<td><code>if (!out.empty() &amp;&amp; s &lt;= out.back().second)</code></td>
+<td>和最后一段重叠或相接</td>
+</tr>
+<tr class="odd">
+<td><code>out.back().second = std::max(out.back().second, e);</code></td>
+<td>延长</td>
+</tr>
+<tr class="even">
+<td><code>ev.push_back({s, -1}); ev.push_back({e, 1});</code></td>
+<td>扫描线事件</td>
+</tr>
+<tr class="odd">
+<td><code>std::sort(ev.begin(), ev.end());</code></td>
+<td>按 (时刻, 类型) 排序：同一时刻 −1（开始）在 +1（结束）前面</td>
+</tr>
+<tr class="even">
+<td><code>cur += (k == -1) ? 1 : -1; best = std::max(best, cur);</code></td>
+<td>更新当前重叠数和最大值</td>
+</tr>
+</tbody>
+</table>
+<div id="b3549ffd" class="cell" data-execution_count="10">
 <details class="code-fold">
 <summary>看代码</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb10"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="st">"$ printf '4 1 3 2 6 8 10 15 18</span><span class="ch">\\</span><span class="st">n2 1 4 4 5</span><span class="ch">\\</span><span class="st">n3 1 10 2 3 4 12</span><span class="ch">\\</span><span class="st">n' | ./merge"</span>)</span>
-<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(cpprun.run(EXE, <span class="st">"4 1 3 2 6 8 10 15 18</span><span class="ch">\n</span><span class="st">2 1 4 4 5</span><span class="ch">\n</span><span class="st">3 1 10 2 3 4 12</span><span class="ch">\n</span><span class="st">"</span>))</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb13"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="st">"$ printf '4 1 3 2 6 8 10 15 18</span><span class="ch">\\</span><span class="st">n2 1 4 4 5</span><span class="ch">\\</span><span class="st">n3 1 10 2 3 4 12</span><span class="ch">\\</span><span class="st">n' | ./merge"</span>)</span>
+<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(cpprun.run(EXE, <span class="st">"4 1 3 2 6 8 10 15 18</span><span class="ch">\n</span><span class="st">2 1 4 4 5</span><span class="ch">\n</span><span class="st">3 1 10 2 3 4 12</span><span class="ch">\n</span><span class="st">"</span>))</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
 <div class="cell-output cell-output-stdout">
 <pre><code>$ printf '4 1 3 2 6 8 10 15 18\n2 1 4 4 5\n3 1 10 2 3 4 12\n' | ./merge
@@ -1277,23 +1575,23 @@ merged [1,12] overlap 2
 </section>
 <section id="考场上最简洁的写法" class="level2">
 <h2 class="anchored" data-anchor-id="考场上最简洁的写法">8 考场上最简洁的写法</h2>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb12"><pre class="sourceCode cpp code-with-copy"><code class="sourceCode cpp"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a>vector<span class="op">&lt;</span>vector<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;&gt;</span> merge<span class="op">(</span>vector<span class="op">&lt;</span>vector<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;&gt;&amp;</span> iv<span class="op">)</span> <span class="op">{</span></span>
-<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a>    sort<span class="op">(</span>iv<span class="op">.</span>begin<span class="op">(),</span> iv<span class="op">.</span>end<span class="op">());</span></span>
-<span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a>    vector<span class="op">&lt;</span>vector<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;&gt;</span> out<span class="op">;</span></span>
-<span id="cb12-4"><a href="#cb12-4" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="kw">auto</span><span class="op">&amp;</span> x <span class="op">:</span> iv<span class="op">)</span> <span class="op">{</span></span>
-<span id="cb12-5"><a href="#cb12-5" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(!</span>out<span class="op">.</span>empty<span class="op">()</span> <span class="op">&amp;&amp;</span> x<span class="op">[</span><span class="dv">0</span><span class="op">]</span> <span class="op">&lt;=</span> out<span class="op">.</span>back<span class="op">()[</span><span class="dv">1</span><span class="op">])</span> out<span class="op">.</span>back<span class="op">()[</span><span class="dv">1</span><span class="op">]</span> <span class="op">=</span> max<span class="op">(</span>out<span class="op">.</span>back<span class="op">()[</span><span class="dv">1</span><span class="op">],</span> x<span class="op">[</span><span class="dv">1</span><span class="op">]);</span></span>
-<span id="cb12-6"><a href="#cb12-6" aria-hidden="true" tabindex="-1"></a>        <span class="cf">else</span> out<span class="op">.</span>push_back<span class="op">(</span>x<span class="op">);</span></span>
-<span id="cb12-7"><a href="#cb12-7" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
-<span id="cb12-8"><a href="#cb12-8" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> out<span class="op">;</span></span>
-<span id="cb12-9"><a href="#cb12-9" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb13"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> merge(iv):</span>
-<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a>    out <span class="op">=</span> []</span>
-<span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> s, e <span class="kw">in</span> <span class="bu">sorted</span>(iv):</span>
-<span id="cb13-4"><a href="#cb13-4" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> out <span class="kw">and</span> s <span class="op">&lt;=</span> out[<span class="op">-</span><span class="dv">1</span>][<span class="dv">1</span>]:</span>
-<span id="cb13-5"><a href="#cb13-5" aria-hidden="true" tabindex="-1"></a>            out[<span class="op">-</span><span class="dv">1</span>][<span class="dv">1</span>] <span class="op">=</span> <span class="bu">max</span>(out[<span class="op">-</span><span class="dv">1</span>][<span class="dv">1</span>], e)</span>
-<span id="cb13-6"><a href="#cb13-6" aria-hidden="true" tabindex="-1"></a>        <span class="cf">else</span>:</span>
-<span id="cb13-7"><a href="#cb13-7" aria-hidden="true" tabindex="-1"></a>            out.append([s, e])</span>
-<span id="cb13-8"><a href="#cb13-8" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> out</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb15"><pre class="sourceCode cpp code-with-copy"><code class="sourceCode cpp"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a>vector<span class="op">&lt;</span>vector<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;&gt;</span> merge<span class="op">(</span>vector<span class="op">&lt;</span>vector<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;&gt;&amp;</span> iv<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb15-2"><a href="#cb15-2" aria-hidden="true" tabindex="-1"></a>    sort<span class="op">(</span>iv<span class="op">.</span>begin<span class="op">(),</span> iv<span class="op">.</span>end<span class="op">());</span></span>
+<span id="cb15-3"><a href="#cb15-3" aria-hidden="true" tabindex="-1"></a>    vector<span class="op">&lt;</span>vector<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;&gt;</span> out<span class="op">;</span></span>
+<span id="cb15-4"><a href="#cb15-4" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="kw">auto</span><span class="op">&amp;</span> x <span class="op">:</span> iv<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb15-5"><a href="#cb15-5" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(!</span>out<span class="op">.</span>empty<span class="op">()</span> <span class="op">&amp;&amp;</span> x<span class="op">[</span><span class="dv">0</span><span class="op">]</span> <span class="op">&lt;=</span> out<span class="op">.</span>back<span class="op">()[</span><span class="dv">1</span><span class="op">])</span> out<span class="op">.</span>back<span class="op">()[</span><span class="dv">1</span><span class="op">]</span> <span class="op">=</span> max<span class="op">(</span>out<span class="op">.</span>back<span class="op">()[</span><span class="dv">1</span><span class="op">],</span> x<span class="op">[</span><span class="dv">1</span><span class="op">]);</span></span>
+<span id="cb15-6"><a href="#cb15-6" aria-hidden="true" tabindex="-1"></a>        <span class="cf">else</span> out<span class="op">.</span>push_back<span class="op">(</span>x<span class="op">);</span></span>
+<span id="cb15-7"><a href="#cb15-7" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb15-8"><a href="#cb15-8" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> out<span class="op">;</span></span>
+<span id="cb15-9"><a href="#cb15-9" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb16"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb16-1"><a href="#cb16-1" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> merge(iv):</span>
+<span id="cb16-2"><a href="#cb16-2" aria-hidden="true" tabindex="-1"></a>    out <span class="op">=</span> []</span>
+<span id="cb16-3"><a href="#cb16-3" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> s, e <span class="kw">in</span> <span class="bu">sorted</span>(iv):</span>
+<span id="cb16-4"><a href="#cb16-4" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> out <span class="kw">and</span> s <span class="op">&lt;=</span> out[<span class="op">-</span><span class="dv">1</span>][<span class="dv">1</span>]:</span>
+<span id="cb16-5"><a href="#cb16-5" aria-hidden="true" tabindex="-1"></a>            out[<span class="op">-</span><span class="dv">1</span>][<span class="dv">1</span>] <span class="op">=</span> <span class="bu">max</span>(out[<span class="op">-</span><span class="dv">1</span>][<span class="dv">1</span>], e)</span>
+<span id="cb16-6"><a href="#cb16-6" aria-hidden="true" tabindex="-1"></a>        <span class="cf">else</span>:</span>
+<span id="cb16-7"><a href="#cb16-7" aria-hidden="true" tabindex="-1"></a>            out.append([s, e])</span>
+<span id="cb16-8"><a href="#cb16-8" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> out</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </section>
 <section id="追问" class="level2">
 <h2 class="anchored" data-anchor-id="追问">9 追问</h2>

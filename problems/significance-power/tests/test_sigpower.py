@@ -5,7 +5,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "code"))
 sys.path.insert(0, str(HERE.parents[2] / "shared"))
 import cpprun  # noqa: E402
-import power as P  # noqa: E402
+import sigpower as P  # noqa: E402
 
 
 def test_size_and_power():
@@ -29,7 +29,7 @@ def test_winners_curse_and_formulas():
 
 
 def test_cpp_matches():
-    exe = cpprun.compile_cpp(str(HERE.parent / "code" / "power.cpp"))
+    exe = cpprun.compile_cpp(str(HERE.parent / "code" / "sigpower.cpp"))
     out = cpprun.run(exe, "100 0.1 2000 1\n1000 0.05 2000 1\n").strip().split("\n")
     for line, (n, rho) in zip(out, [(100, 0.1), (1000, 0.05)]):
         parts = line.split()

@@ -56,6 +56,12 @@ EXE = cpprun.compile_cpp("code/tls.cpp")
 
 **为什么 OLS 会被压平？** 观测到的 $x = x^* + u$。OLS 斜率 $= \dfrac{\operatorname{cov}(x, y)}{\operatorname{var}(x)} = \dfrac{\beta\operatorname{var}(x^*)}{\operatorname{var}(x^*) + \operatorname{var}(u)} = \lambda\beta$：分子只含真实的变化，分母却多了噪声的方差。
 
+**把“压平”算成具体的数。** 真实关系 $y = 2x^*$，真实的 $x^*$ 方差是 1。如果秤的读数误差方差是 0.25（标准差 0.5），信度 $\lambda = 1/(1 + 0.25) = 0.8$，OLS 斜率平均只有 $0.8 \times 2 = 1.6$；误差方差到 1 时，$\lambda = 0.5$，斜率只剩 1。不管样本多大，这个偏差都不会消失——它不是“估得不准”，而是在估另一个量：“用带噪声的 $x$ 预测 $y$ 的最佳斜率”。所以如果你真的只是想用今天能看到的、带噪声的 $x$ 去预测 $y$，1.6 反而是对的；如果你想知道“$x^*$ 每变 1，$y$ 变多少”这个结构关系，就要把 $x$ 的误差考虑进去。
+
+**面经里有人答“PCA”，对不对？** 对了一半。垂直距离平方和最小的那条直线，方向就是数据的第一主成分：把点云投影到一条直线上，投影的方差最大（主成分的定义）等价于点到直线的垂直距离平方和最小（勾股定理：每个点到中心的距离² = 投影² + 垂直距离²，总和固定）。上面四个点的例子里，协方差矩阵 $\begin{pmatrix}1.25 & 1.375\\ 1.375 & 1.6875\end{pmatrix}$ 最大特征值的特征向量方向，斜率正好是 1.172。但 PCA 只回答了“怎么算”，没有回答“什么时候该用”：两个变量都有误差、而且误差大小差不多（或者地位对称）的时候。
+
+**中间的情况：Deming 回归的 δ 怎么定？** $\delta$ = $y$ 的误差方差 ÷ $x$ 的误差方差。如果知道秤的读数误差方差是 0.49、运费的误差方差是 0.25，$\delta = 0.25/0.49 \approx 0.51$。两个极端：$\delta \to \infty$（$x$ 完全没有误差）就退回 OLS；$\delta \to 0$（$y$ 完全没有误差）就是反过来把 $x$ 对 $y$ 回归；$\delta = 1$ 是垂直距离。实践里 $\delta$ 常常从重复测量估计出来，例如同一个量在两个交易所的报价各自的噪声。
+
 **这和题目有什么关系？** 面试官想听的就是：OLS 的竖直距离不是随便选的，它对应“误差只在 $y$ 上、目标是预测 $y$”；当这个前提不成立（$x$ 有误差、两个变量对称）时才换距离。
 
 **要小心的地方。** 垂直距离没有单位不变性：把 $y$ 从美元换成美分，直线就变了。只有当两边误差的大小相当（或者知道比例）时才合理。
@@ -146,6 +152,30 @@ print(f"s_xx = {sxx}, s_yy = {syy}, s_xy = {sxy}\n")
 nb.table(["直线", "斜率", "竖直残差平方和", "水平残差平方和", "垂直距离平方和"], rows)
 ```
 
+**每个点到 TLS 直线（斜率 1.172）的三种距离：**
+
+```{python}
+#| output: asis
+btls = T.tls(xx, yy)
+cx, cy = xx.mean(), yy.mean()
+rows = []
+for xi, yi in pts:
+    rv = (yi - cy) - btls * (xi - cx)
+    rows.append([f"({xi:g}, {yi:g})", f"{cy + btls * (xi - cx):.3f}", f"{rv:+.3f}", f"{-rv / btls:+.3f}", f"{abs(rv) / np.sqrt(1 + btls ** 2):.3f}"])
+nb.table(["点", "直线在这个 x 处的高度", "竖直残差", "水平残差", "垂直距离 = 竖直残差的绝对值 / √(1 + b²)"], rows)
+print(f"\n直线经过中心 ({cx}, {cy})。垂直距离平方和 = {T.perp_ss(xx, yy, btls):.4f}。\n")
+```
+
+**协方差矩阵和它的特征向量（PCA）：**
+
+```{python}
+#| output: asis
+Cm = np.array([[sxx, sxy], [sxy, syy]])
+w, v = np.linalg.eigh(Cm)
+nb.table(["特征值", "特征向量 (v1, v2)", "斜率 v2/v1"], [[f"{w[i]:.4f}", f"({v[0, i]:+.4f}, {v[1, i]:+.4f})", f"{v[1, i] / v[0, i]:.4f}"] for i in (1, 0)])
+print(f"\n最大特征值的方向就是 TLS 直线；最小特征值 {w[0]:.4f} 等于平均每个点的垂直距离平方（{T.perp_ss(xx, yy, btls) / 4:.4f}）。\n")
+```
+
 每条线在自己的那一列里最小：OLS 的竖直残差平方和最小，反向回归的水平残差平方和最小，TLS 的垂直距离平方和最小。
 
 ## 4 证明
@@ -202,12 +232,39 @@ nb.table(["估法", "B 对 A 的斜率 k", "每份 A 卖出的 B", "对冲后组
 nb.show_code("code/tls.py")
 ```
 
+| 代码 | 意思 |
+|---|---|
+| `dx, dy = x - x.mean(), y - y.mean()` | 中心化：三种直线都经过样本中心，所以只需要中心化后的二阶矩 |
+| `return dx @ dx / len(x), dy @ dy / len(x), dx @ dy / len(x)` | s_xx、s_yy、s_xy（除以 n） |
+| `return sxy / sxx` | OLS 斜率：竖直距离平方和最小 |
+| `return syy / sxy` | 反向回归：x 对 y 的斜率是 s_xy/s_yy，换算成 y 对 x 就是倒数 |
+| `d = syy - delta * sxx` | Deming 公式里的 s_yy − δ·s_xx |
+| `return (d + np.sqrt(d * d + 4 * delta * sxy * sxy)) / (2 * sxy)` | Deming 斜率：一元二次方程的正根；δ = 1 就是 TLS |
+| `w, v = np.linalg.eigh(np.array([[sxx, sxy], [sxy, syy]]))` | 对称矩阵的特征分解：`eigh` 按特征值从小到大返回 |
+| `d = v[:, np.argmax(w)]` | 最大特征值对应的特征向量：第一主成分的方向 |
+| `return d[1] / d[0]` | 方向 (v1, v2) 的斜率 |
+| `return float(r @ r / (1 + b * b))` | 垂直距离² = 竖直残差² / (1 + b²) |
+| `return xs + sd_x_err * z[n:2 * n], slope * xs + sd_y_err * z[2 * n:], xs` | 测量误差模型：观测到的 x 和 y 都在真实值上加了噪声 |
+| `delta = (sd_y_err / s) ** 2` | Deming 需要的误差方差之比 |
+| `res[name] = (b, float(np.mean((yt - a - b * xt) ** 2)))` | 在新样本上，用带噪声的 x 预测 y 的均方误差 |
+| `r = a - h * b; return float(np.var(r))` | 对冲：持有 1 份 A、卖出 h 份 B 后组合的方差 |
+
 ## 8 C++ 代码（逐行注释）
 
 ```{python}
 #| output: asis
 nb.show_code("code/tls.cpp")
 ```
+
+| 代码 | 意思 |
+|---|---|
+| `struct Moments { double sxx, syy, sxy; };` | 四种斜率都只需要这三个数 |
+| `mx /= n; my /= n;` | 第一遍：均值 |
+| `const double dx = x[i] - mx, dy = y[i] - my;` | 第二遍：中心化后累加，比“平方和减均值平方”数值更稳定 |
+| `const double d = m.syy - delta * m.sxx;` | Deming 公式 |
+| `m.sxy / m.sxx` / `m.syy / m.sxy` / `deming(m, 1.0)` | OLS、反向回归、TLS |
+| `x[i] = z[i] + sdx * z[n + i];` | 观测到的 x = 真实的 x* + 测量误差 |
+| `y[i] = slope * z[i] + sdy * z[2 * n + i];` | y = slope·x* + 误差 |
 
 ```{python}
 for cmd in ["fit 4 1 0 0 1 1 2 3 3 3", "sim 5000 2.0 0.7 0.5 1"]:

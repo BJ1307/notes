@@ -59,6 +59,10 @@ $$P(\text{成交}) = \frac{1}{1 + e^{-(0.5 - 1.5x)}} .$$
 
 无论 $x$ 多极端，结果都在 0 和 1 之间。如果硬用直线 $P = 0.6 - 0.3x$，$x = -2$ 时就是 1.2——不是一个概率。
 
+**再手算一个离群点怎么被“降权”。** Huber 回归给每个点一个权重：残差（除以尺度以后）的绝对值不超过 $c = 1.345$ 时权重是 1，和普通最小二乘一样；超过时权重是 $c$ 除以残差的绝对值。四个点的标准化残差是 0.5、1、3、10：前两个权重 1；第三个 $1.345/3 \approx 0.45$；第四个 $1.345/10 \approx 0.13$。普通最小二乘里，残差 10 的点对损失的贡献是 $10^2 = 100$，是残差 1 的点的 100 倍，直线会被它拽过去；Huber 里它的贡献只随残差线性增长，大约是 13 倍。然后用新权重重新做一次加权最小二乘，残差变了再算权重，反复几轮就收敛——这就是 IRLS（迭代重加权最小二乘）。逻辑回归、泊松回归的牛顿法，本质上也是每一轮做一次“权重会变的最小二乘”。
+
+**计数数据也手算一下。** 一分钟成交笔数的期望 $\mu = e^{1 + 0.8x}$，$x$ 是标准化的波动率。$x = 0$ 时 $\mu = e^1 \approx 2.7$ 笔；$x = 1$ 时 $e^{1.8} \approx 6.0$ 笔；$x = -2$ 时 $e^{-0.6} \approx 0.55$ 笔。$x$ 每增加 1，期望笔数乘以 $e^{0.8} \approx 2.2$ 倍——效果是“乘”上去的，而且永远是正数。用直线去拟合，波动率很低时会预测出负的笔数；而且计数数据的方差随均值变大（泊松分布方差 = 均值），直线回归“方差处处相同”的假设也不成立。
+
 **为什么不能都用直线 + 修补？** 每种模型其实都对应一个关于“数据怎么产生”的假设。线性回归假设 $y$ = 直线 + 对称、方差相同的噪声。0/1 的数据、计数数据、厚尾的数据、方差随 $x$ 变的数据都不满足这个假设：估计出来的系数可能还凑合，但预测和误差条都会错。
 
 **这和题目有什么关系？** 面试官想看你是否能“按问题挑模型”，并且对每个模型说出它解决了线性回归的哪个毛病、代价是什么（例如树模型能抓非线性但容易过拟合、不好解释）。
@@ -215,6 +219,59 @@ $y\sim\text{Poisson}(\mu)$，$\log\mu = x^\top\beta$，$e^{\beta_j}$ 是 $x_j$ �
 - **神经网络**：大量数据、复杂交互时有优势；金融数据信噪比低，需要强正则和仔细的验证。
 - **卡尔曼滤波**：系数本身随时间随机游走（例如时变 beta），每来一个观测更新一次估计。
 
+### 3.7 一步一步：迭代每一轮的样子
+
+**逻辑回归的牛顿法。**数据是第 1 节的挂单成交（真实系数 0.5、−1.5），5000 个样本。先看数据的前 5 行，再看每一轮的系数和对数似然：
+
+```{python}
+#| output: asis
+Xf, yf = G.data_fill(5000, 1)
+nb.table(["截距列", "x（前面排队的量）", "成交了吗 y"], [[f"{a:g}", f"{b:+.3f}", f"{c:g}"] for (a, b), c in zip(Xf[:5], yf[:5])])
+print()
+b = np.zeros(2)
+rows = []
+for it in range(8):
+    p = G.sigmoid(Xf @ b)
+    ll = float(np.sum(yf * np.log(p) + (1 - yf) * np.log(1 - p)))
+    W = p * (1 - p)
+    step = np.linalg.solve(Xf.T @ (Xf * W[:, None]), Xf.T @ (yf - p))
+    rows.append([it, f"{b[0]:+.5f}", f"{b[1]:+.5f}", f"{ll:.3f}", f"{np.max(np.abs(step)):.2e}"])
+    b = b + step
+nb.table(["轮", "β₀", "β₁", "对数似然", "这一步走了多远"], rows)
+```
+
+从 $\beta = 0$（所有概率都是 0.5）出发，四五轮以后步长就小到 $10^{-10}$ 以下：牛顿法在最优点附近每轮把误差平方一次。
+
+**Huber 回归的 IRLS。**厚尾数据加 2% 的离群点（真实系数 1、2），每一轮的系数、尺度和被降权的点数：
+
+```{python}
+#| output: asis
+Xh, yh = G.data_heavy(2000, 3)
+b = np.linalg.lstsq(Xh, yh, rcond=None)[0]
+rows = [["OLS（出发点）", f"{b[0]:.4f}", f"{b[1]:.4f}", "", ""]]
+for it in range(1, 9):
+    r = yh - Xh @ b
+    sc = np.median(np.abs(r - np.median(r))) / 0.6744897501960817
+    w = np.minimum(1.0, 1.345 / np.maximum(np.abs(r / sc), 1e-12))
+    b = np.linalg.solve(Xh.T @ (Xh * w[:, None]), Xh.T @ (w * yh))
+    rows.append([it, f"{b[0]:.4f}", f"{b[1]:.4f}", f"{sc:.3f}", f"{int(np.sum(w < 1))}（最小权重 {w.min():.3f}）"])
+nb.table(["轮", "截距", "斜率", "尺度 s（MAD）", "权重 < 1 的点数"], rows)
+print(f"\n收敛后：{G.huber(Xh, yh).round(4)}。OLS 的截距被 40 个 +30 的离群点拉高了约 0.5（平均来说是 40 × 30 / 2000 = 0.6）。\n")
+```
+
+**分位数回归：三个分位数，斜率不同。**
+
+```{python}
+#| output: asis
+Xq, yq = G.data_hetero(5000, 4)
+rows = []
+for tau in (0.1, 0.5, 0.9):
+    bq = G.quantile(Xq, yq, tau)
+    below = float(np.mean(yq < Xq @ bq))
+    rows.append([tau, f"{bq[0]:.3f}", f"{bq[1]:.3f}", f"{below:.3f}"])
+nb.table(["τ", "截距", "斜率", "落在线下方的比例（应约等于 τ）"], rows)
+```
+
 ## 4 非线性关系：几种模型比一比
 
 数据：$y = \sin(2x_1)\,x_2 + 0.3x_1^2 + 0.3\varepsilon$（有非线性也有交互），训练 2000 个、测试 5000 个。噪声方差是 0.09，任何模型的测试误差都不可能低于它：
@@ -247,6 +304,29 @@ nb.table(["模型", "训练集均方误差", "测试集均方误差"], [[k, f"{a
 nb.show_code("code/glm.py")
 ```
 
+| 代码 | 意思 |
+|---|---|
+| `return 1.0 / (1.0 + np.exp(-z))` | sigmoid：把任意实数压到 (0, 1) |
+| `p = sigmoid(X @ b)` | 当前系数下每个样本成交的概率 |
+| `W = p * (1 - p)` | 每个样本的权重：伯努利分布的方差 |
+| `step = np.linalg.solve(X.T @ (X * W[:, None]), X.T @ (y - p))` | 牛顿步：解 (XᵀWX)·step = Xᵀ(y − p)；`X * W[:, None]` 是把每一行乘上它的权重 |
+| `if np.max(np.abs(step)) < 1e-12: break` | 步长足够小就停 |
+| `b[0] = np.log(max(y.mean(), 1e-9))` | 泊松回归从“只有截距”的解出发：截距 = log(均值) |
+| `mu = np.exp(X @ b)` | 当前系数下的期望计数；对数连接保证它是正数 |
+| `X.T @ (X * mu[:, None])` | 泊松的海森矩阵：权重是 μ（泊松分布的方差） |
+| `s = np.median(np.abs(r - np.median(r))) / 0.6744897501960817` | 残差的尺度：中位数绝对偏差（MAD）除以 0.6745，正态时等于标准差，但不受离群点影响 |
+| `w = np.minimum(1.0, c / np.maximum(u, 1e-12))` | Huber 权重：小残差 1，大残差 c 除以残差的绝对值 |
+| `nb = np.linalg.solve(X.T @ (X * w[:, None]), X.T @ (w * y))` | 加权最小二乘：解 (XᵀWX)β = XᵀWy |
+| `w = np.where(r >= 0, tau, 1 - tau) / np.maximum(np.abs(r), eps)` | 分位数回归的 IRLS 权重：正残差乘 τ、负残差乘 1−τ，再除以残差的绝对值（把绝对值写成“平方 ÷ 绝对值”） |
+| `np.where(r >= 0, tau * r, (tau - 1) * r)` | 打勾损失 ρ_τ |
+| `y = (uniforms(seed + 1, n) < sigmoid(0.5 - 1.5 * x)).astype(float)` | 生成 0/1：均匀数小于真实概率就记 1 |
+| `p *= lam[i] / k` | 生成泊松数：P(Y = k) = P(Y = k − 1)·λ/k，逐个累加直到超过均匀数 |
+| `t = z[:, 0] / np.sqrt((z[:, 1:] ** 2).sum(axis=1) / df)` | t 分布：正态数除以“卡方 / 自由度”的平方根 |
+| `y[:k] += 30.0` | 前 2% 的点加一个大的正向冲击，当作离群点 |
+| `y = 1 + x + (0.3 + 0.7 * x) * normals(seed + 1, n)` | 异方差：噪声的标准差随 x 变大 |
+| `RandomForestRegressor(n_estimators=200, min_samples_leaf=5, ...)` | 随机森林：200 棵树，叶子至少 5 个样本 |
+| `GradientBoostingRegressor(n_estimators=300, learning_rate=0.05, max_depth=3, subsample=0.8, ...)` | 梯度提升：300 棵深度 3 的树，每棵步长 0.05，每棵只用 80% 的样本 |
+
 ```{python}
 import statsmodels.api as sm
 X, y = G.data_fill(5000, 1); print("逻辑回归  从零实现:", G.logistic(X, y).round(6), " statsmodels:", sm.Logit(y, X).fit(disp=0).params.round(6))
@@ -261,6 +341,21 @@ X, y = G.data_hetero(5000, 4); print("90% 分位数 从零实现:", G.quantile(X
 #| output: asis
 nb.show_code("code/glm.cpp")
 ```
+
+| 代码 | 意思 |
+|---|---|
+| `Vec solve(std::vector<Vec> A, Vec c)` | 解线性方程组：高斯消元，按值传参所以可以就地修改 |
+| `if (std::fabs(A[i][k]) > std::fabs(A[piv][k])) piv = i;` | 部分主元：选这一列绝对值最大的行做主元，数值更稳定 |
+| `A[i][j] -= f * A[k][j]; c[i] -= f * c[k];` | 消元：把主元下面的元素变成 0 |
+| `for (size_t i = p; i-- > 0;)` | 回代：从最后一行往上解 |
+| `Vec wls(const Vec& x, const Vec& t, const Vec& w)` | 一元加权最小二乘：累加 2×2 的 XᵀWX 和 XᵀWt，再解方程 |
+| `const double p = 1.0 / (1.0 + std::exp(-(b[0] + b[1] * x[i])));` | 逻辑回归：当前概率 |
+| `g[a] += r[a] * (y[i] - p);` | 梯度 Xᵀ(y − p) |
+| `H[a][c] += w * r[a] * r[c];` | XᵀWX |
+| `const double mu = std::exp(b[0] + b[1] * x[i]);` | 泊松：期望计数 |
+| `return n % 2 ? v[n / 2] : 0.5 * (v[n / 2 - 1] + v[n / 2]);` | 中位数：偶数个时取中间两个的平均，和 numpy 一样 |
+| `w[i] = std::min(1.0, c / std::max(std::fabs(r[i] / s), 1e-12));` | Huber 权重 |
+| `w[i] = (r >= 0 ? tau : 1 - tau) / std::max(std::fabs(r), 1e-6);` | 分位数回归的 IRLS 权重 |
 
 ```{python}
 for cmd in ["logistic 5000 1", "poisson 5000 2", "huber 2000 3", "ols_heavy 2000 3", "quantile 5000 4 0.1", "quantile 5000 4 0.9"]:

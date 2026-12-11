@@ -1009,12 +1009,13 @@ window.Quarto = {
 <li>这时来了一笔 9 手的卖单，打掉买一的 9 手，买一只剩 1 手。挂单失衡变成 <span class="math inline">\dfrac{99.00\times1 + 98.75\times5}{6} = 98.7917</span>；成交冲击 <span class="math inline">= -0.25\times\dfrac{9}{15} = -0.15</span>（价差 0.25 乘以成交量占平均挂单量 15 手的比例）。理论价 <span class="math inline">= 98.7917 - 0.15 = 98.6417</span>，<strong>低于买一 98.75</strong>——把剩下的 1 手按 98.75 卖给它，理论上每股赚 <span class="math inline">98.75 - 98.6417 = 0.108</span>。</li>
 </ul>
 <p><strong>为什么挂单失衡是这个公式？</strong> 把“买一队列先被打光（价格下跌）还是卖一队列先被打光（价格上涨）”看成赌徒破产问题：如果每次事件让一边减少一手、另一边增加一手（总数不变），卖一先被打光的概率恰好是 <span class="math inline">\dfrac{Q_b}{Q_b+Q_a}</span>（第 4 节证明）。于是“下一次价格变化之后的期望价格”就是 <span class="math inline">买一 + 价差\times\dfrac{Q_b}{Q_b+Q_a}</span>，正是上面的公式。</p>
+<p><strong>队伍的“变化”又怎么算？手算一次订单流失衡（OFI）。</strong> 挂单失衡看的是某一刻两队各有多少人，OFI 看的是从上一刻到这一刻<strong>队伍怎么变了</strong>。价格没动时：买一从 10 手变成 13 手（来了 3 手买单），卖一从 5 手变成 4 手（被吃掉或撤了 1 手），OFI <span class="math inline">= (13 - 10) - (4 - 5) = +4</span>：买的力量增加了 3、卖的力量减少了 1，都推价格向上。价格动了时规则要改：如果买一价上移了一档，旧的买一量已经不在最优价上，新的买一量整个算作“新来的买方力量”，OFI 的买方部分就是新的买一量。Cont、Kukanov 和 Stoikov 发现，一段时间内中间价的变化和这段时间 OFI 之和几乎是线性关系——比只看成交量的解释力强得多，因为挂单和撤单也在传递信息。</p>
 <p><strong>这和题目有什么关系？</strong> 题目问的就是这些：从订单数据里能看出什么“下一刻价格会往哪走”的线索，以及怎么用它们交易。右图是本页模拟器里实际测到的“下一次价格变化向上的比例”，几乎就落在对角线上。</p>
 <p><strong>要小心的地方。</strong> 这些信号<strong>大家都看得到</strong>，有效时间极短：成交冲击只在同一个数据包里有效；在本页的模拟里，同样的信号晚 5 个事件才成交，平均利润就由正变负。所以微观结构信号和低延迟是绑在一起的。</p>
 <p><strong>记住这一句：</strong> 信号是“理论价”；挂单量看谁先排完，成交看方向的持续，相关品种看传导——然后比快。</p>
 </div>
 </div>
-<div id="c60ad755" class="cell" data-execution_count="2">
+<div id="fefcbb47" class="cell" data-execution_count="2">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb1"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a>fig, axs <span class="op">=</span> plt.subplots(<span class="dv">1</span>, <span class="dv">2</span>, figsize<span class="op">=</span>(<span class="fl">8.6</span>, <span class="fl">3.4</span>), layout<span class="op">=</span><span class="st">"constrained"</span>)</span>
@@ -1203,6 +1204,113 @@ window.Quarto = {
 </tr>
 </tbody>
 </table>
+<p><strong>每个事件之后，三个信号的值。</strong>同样是前 8 个事件；<code>e_t</code> 是这一个事件的订单流失衡，OFI 是最近 20 个 <code>e_t</code> 之和（开头不满 20 个时就是已有的和）：</p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb3"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a>F8 <span class="op">=</span> M.features(SIM)</span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a>E8 <span class="op">=</span> M.ofi_events(SIM)</span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a>rows <span class="op">=</span> []</span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> t <span class="kw">in</span> <span class="bu">range</span>(<span class="dv">8</span>):</span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a>    rows.append([t, <span class="ss">f"</span><span class="sc">{</span>SIM[<span class="st">'qb'</span>][t]<span class="sc">}</span><span class="ss">/</span><span class="sc">{</span>SIM[<span class="st">'qa'</span>][t]<span class="sc">}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>F8[<span class="st">'imbalance'</span>][t]<span class="sc">:+.3f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span><span class="bu">int</span>(SIM[<span class="st">'sign'</span>][t] <span class="op">*</span> SIM[<span class="st">'size'</span>][t])<span class="sc">:+d}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>F8[<span class="st">'flow'</span>][t]<span class="sc">:+.3f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>E8[t]<span class="sc">:+.0f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>F8[<span class="st">'ofi'</span>][t]<span class="sc">:+.0f}</span><span class="ss">"</span>])</span>
+<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"事件"</span>, <span class="st">"Qb/Qa"</span>, <span class="st">"挂单失衡"</span>, <span class="st">"带方向的成交量"</span>, <span class="st">"成交流 z"</span>, <span class="st">"e_t"</span>, <span class="st">"OFI（20 个事件）"</span>], rows)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 14%">
+<col style="width: 14%">
+<col style="width: 14%">
+<col style="width: 14%">
+<col style="width: 14%">
+<col style="width: 14%">
+<col style="width: 14%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">事件</th>
+<th style="text-align: right;">Qb/Qa</th>
+<th style="text-align: right;">挂单失衡</th>
+<th style="text-align: right;">带方向的成交量</th>
+<th style="text-align: right;">成交流 z</th>
+<th style="text-align: right;">e_t</th>
+<th style="text-align: right;">OFI（20 个事件）</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">0</td>
+<td style="text-align: right;">7/5</td>
+<td style="text-align: right;">+0.083</td>
+<td style="text-align: right;">+0</td>
+<td style="text-align: right;">+0.000</td>
+<td style="text-align: right;">+0</td>
+<td style="text-align: right;">+0</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">1</td>
+<td style="text-align: right;">5/5</td>
+<td style="text-align: right;">+0.000</td>
+<td style="text-align: right;">+0</td>
+<td style="text-align: right;">+0.000</td>
+<td style="text-align: right;">-2</td>
+<td style="text-align: right;">-2</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">2</td>
+<td style="text-align: right;">2/5</td>
+<td style="text-align: right;">-0.214</td>
+<td style="text-align: right;">-3</td>
+<td style="text-align: right;">-3.000</td>
+<td style="text-align: right;">-3</td>
+<td style="text-align: right;">-5</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">3</td>
+<td style="text-align: right;">2/4</td>
+<td style="text-align: right;">-0.167</td>
+<td style="text-align: right;">+0</td>
+<td style="text-align: right;">-2.700</td>
+<td style="text-align: right;">+1</td>
+<td style="text-align: right;">-4</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">4</td>
+<td style="text-align: right;">2/1</td>
+<td style="text-align: right;">+0.167</td>
+<td style="text-align: right;">+3</td>
+<td style="text-align: right;">+0.570</td>
+<td style="text-align: right;">+3</td>
+<td style="text-align: right;">-1</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">5</td>
+<td style="text-align: right;">5/5</td>
+<td style="text-align: right;">+0.000</td>
+<td style="text-align: right;">+2</td>
+<td style="text-align: right;">+2.513</td>
+<td style="text-align: right;">+6</td>
+<td style="text-align: right;">+5</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">6</td>
+<td style="text-align: right;">5/6</td>
+<td style="text-align: right;">-0.045</td>
+<td style="text-align: right;">+0</td>
+<td style="text-align: right;">+2.262</td>
+<td style="text-align: right;">-1</td>
+<td style="text-align: right;">+4</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">7</td>
+<td style="text-align: right;">6/6</td>
+<td style="text-align: right;">+0.000</td>
+<td style="text-align: right;">+0</td>
+<td style="text-align: right;">+2.036</td>
+<td style="text-align: right;">+1</td>
+<td style="text-align: right;">+5</td>
+</tr>
+</tbody>
+</table>
+<p>成交流 <span class="math inline">z</span> 每一步先乘 0.9 再加上这一笔带方向的成交量；没有成交时只衰减。</p>
 <p><strong>三个信号</strong>（每个事件之后算）：</p>
 <ul>
 <li>挂单失衡 <span class="math inline">\;Q_b/(Q_b+Q_a) - 1/2</span>；</li>
@@ -1212,9 +1320,9 @@ window.Quarto = {
 <p><strong>目标</strong>：20 个事件之后中间价的变化（tick）。前 10 万个事件用来拟合线性回归，后 10 万个检验：</p>
 <details class="code-fold">
 <summary>看代码</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb3"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a>lab <span class="op">=</span> {<span class="st">"imbalance"</span>: <span class="st">"挂单失衡"</span>, <span class="st">"flow"</span>: <span class="st">"成交流"</span>, <span class="st">"ofi"</span>: <span class="st">"订单流失衡 OFI"</span>, <span class="st">"combined"</span>: <span class="st">"三个合起来"</span>}</span>
-<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"信号"</span>, <span class="st">"样本外相关系数"</span>, <span class="st">"样本外 R²"</span>], [[lab[k], <span class="ss">f"</span><span class="sc">{</span>v[<span class="dv">0</span>]<span class="sc">:.3f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>v[<span class="dv">1</span>]<span class="sc">:.3f}</span><span class="ss">"</span>] <span class="cf">for</span> k, v <span class="kw">in</span> RES.items()])</span>
-<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"</span><span class="ch">\n</span><span class="ss">交易方向的自相关（间隔 1–5 笔）：</span><span class="sc">{</span>np<span class="sc">.</span><span class="bu">round</span>(M.sign_autocorr(SIM, <span class="dv">5</span>), <span class="dv">3</span>)<span class="sc">.</span>tolist()<span class="sc">}</span><span class="ss">；Kyle λ ≈ </span><span class="sc">{</span>M<span class="sc">.</span>kyle_lambda(SIM)<span class="sc">:.3f}</span><span class="ss"> tick / 手。</span><span class="ch">\n</span><span class="ss">"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb4"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a>lab <span class="op">=</span> {<span class="st">"imbalance"</span>: <span class="st">"挂单失衡"</span>, <span class="st">"flow"</span>: <span class="st">"成交流"</span>, <span class="st">"ofi"</span>: <span class="st">"订单流失衡 OFI"</span>, <span class="st">"combined"</span>: <span class="st">"三个合起来"</span>}</span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"信号"</span>, <span class="st">"样本外相关系数"</span>, <span class="st">"样本外 R²"</span>], [[lab[k], <span class="ss">f"</span><span class="sc">{</span>v[<span class="dv">0</span>]<span class="sc">:.3f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>v[<span class="dv">1</span>]<span class="sc">:.3f}</span><span class="ss">"</span>] <span class="cf">for</span> k, v <span class="kw">in</span> RES.items()])</span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"</span><span class="ch">\n</span><span class="ss">交易方向的自相关（间隔 1–5 笔）：</span><span class="sc">{</span>np<span class="sc">.</span><span class="bu">round</span>(M.sign_autocorr(SIM, <span class="dv">5</span>), <span class="dv">3</span>)<span class="sc">.</span>tolist()<span class="sc">}</span><span class="ss">；Kyle λ ≈ </span><span class="sc">{</span>M<span class="sc">.</span>kyle_lambda(SIM)<span class="sc">:.3f}</span><span class="ss"> tick / 手。</span><span class="ch">\n</span><span class="ss">"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
 <table class="caption-top table">
 <thead>
@@ -1314,26 +1422,26 @@ window.Quarto = {
 </tr>
 </tbody>
 </table>
-<div id="f0fe0b89" class="cell" data-execution_count="5">
+<div id="3219242b" class="cell" data-execution_count="6">
 <details class="code-fold">
 <summary>看代码</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb4"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a>fig, axs <span class="op">=</span> plt.subplots(<span class="dv">1</span>, <span class="dv">2</span>, figsize<span class="op">=</span>(<span class="fl">8.6</span>, <span class="fl">3.1</span>), layout<span class="op">=</span><span class="st">"constrained"</span>)</span>
-<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a>ax <span class="op">=</span> axs[<span class="dv">0</span>]</span>
-<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a>ac <span class="op">=</span> M.sign_autocorr(SIM, <span class="dv">15</span>)</span>
-<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a>ax.bar(np.arange(<span class="dv">1</span>, <span class="dv">16</span>), ac, color<span class="op">=</span>ps.BLUE, width<span class="op">=</span><span class="fl">0.7</span>)</span>
-<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a>ax.plot(np.arange(<span class="dv">1</span>, <span class="dv">16</span>), <span class="fl">0.7</span> <span class="op">**</span> np.arange(<span class="dv">1</span>, <span class="dv">16</span>), color<span class="op">=</span>ps.ORANGE, lw<span class="op">=</span><span class="fl">1.6</span>, label<span class="op">=</span><span class="st">"0.7^k"</span>)</span>
-<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a>ax.set_xticks([<span class="dv">1</span>, <span class="dv">5</span>, <span class="dv">10</span>, <span class="dv">15</span>])<span class="op">;</span> ax.set_xlabel(<span class="st">"间隔（笔）"</span>)<span class="op">;</span> ax.set_ylabel(<span class="st">"自相关"</span>)<span class="op">;</span> ax.legend(frameon<span class="op">=</span><span class="va">False</span>, fontsize<span class="op">=</span><span class="dv">8</span>)</span>
-<span id="cb4-7"><a href="#cb4-7" aria-hidden="true" tabindex="-1"></a>ax <span class="op">=</span> axs[<span class="dv">1</span>]</span>
-<span id="cb4-8"><a href="#cb4-8" aria-hidden="true" tabindex="-1"></a>lat <span class="op">=</span> M.latency_pnl(SIM, PRED, IDX, <span class="dv">20</span>, <span class="fl">0.5</span>, [<span class="dv">0</span>, <span class="dv">1</span>, <span class="dv">2</span>, <span class="dv">3</span>, <span class="dv">5</span>, <span class="dv">8</span>, <span class="dv">10</span>, <span class="dv">15</span>])</span>
-<span id="cb4-9"><a href="#cb4-9" aria-hidden="true" tabindex="-1"></a>ax.plot([d <span class="cf">for</span> d, _ <span class="kw">in</span> lat], [v <span class="cf">for</span> _, v <span class="kw">in</span> lat], marker<span class="op">=</span><span class="st">"o"</span>, color<span class="op">=</span>ps.BLUE, lw<span class="op">=</span><span class="fl">1.8</span>, ms<span class="op">=</span><span class="dv">6</span>, markeredgecolor<span class="op">=</span>ps.BG)</span>
-<span id="cb4-10"><a href="#cb4-10" aria-hidden="true" tabindex="-1"></a>ax.axhline(<span class="dv">0</span>, color<span class="op">=</span>ps.MUTED, lw<span class="op">=</span><span class="dv">1</span>)</span>
-<span id="cb4-11"><a href="#cb4-11" aria-hidden="true" tabindex="-1"></a>ax.set_xticks([<span class="dv">0</span>, <span class="dv">1</span>, <span class="dv">2</span>, <span class="dv">3</span>, <span class="dv">5</span>, <span class="dv">8</span>, <span class="dv">10</span>, <span class="dv">15</span>])<span class="op">;</span> ax.set_xlabel(<span class="st">"晚多少个事件才成交"</span>)<span class="op">;</span> ax.set_ylabel(<span class="st">"每笔平均盈亏（tick）"</span>)</span>
-<span id="cb4-12"><a href="#cb4-12" aria-hidden="true" tabindex="-1"></a>plt.show()</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb5"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a>fig, axs <span class="op">=</span> plt.subplots(<span class="dv">1</span>, <span class="dv">2</span>, figsize<span class="op">=</span>(<span class="fl">8.6</span>, <span class="fl">3.1</span>), layout<span class="op">=</span><span class="st">"constrained"</span>)</span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a>ax <span class="op">=</span> axs[<span class="dv">0</span>]</span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a>ac <span class="op">=</span> M.sign_autocorr(SIM, <span class="dv">15</span>)</span>
+<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a>ax.bar(np.arange(<span class="dv">1</span>, <span class="dv">16</span>), ac, color<span class="op">=</span>ps.BLUE, width<span class="op">=</span><span class="fl">0.7</span>)</span>
+<span id="cb5-5"><a href="#cb5-5" aria-hidden="true" tabindex="-1"></a>ax.plot(np.arange(<span class="dv">1</span>, <span class="dv">16</span>), <span class="fl">0.7</span> <span class="op">**</span> np.arange(<span class="dv">1</span>, <span class="dv">16</span>), color<span class="op">=</span>ps.ORANGE, lw<span class="op">=</span><span class="fl">1.6</span>, label<span class="op">=</span><span class="st">"0.7^k"</span>)</span>
+<span id="cb5-6"><a href="#cb5-6" aria-hidden="true" tabindex="-1"></a>ax.set_xticks([<span class="dv">1</span>, <span class="dv">5</span>, <span class="dv">10</span>, <span class="dv">15</span>])<span class="op">;</span> ax.set_xlabel(<span class="st">"间隔（笔）"</span>)<span class="op">;</span> ax.set_ylabel(<span class="st">"自相关"</span>)<span class="op">;</span> ax.legend(frameon<span class="op">=</span><span class="va">False</span>, fontsize<span class="op">=</span><span class="dv">8</span>)</span>
+<span id="cb5-7"><a href="#cb5-7" aria-hidden="true" tabindex="-1"></a>ax <span class="op">=</span> axs[<span class="dv">1</span>]</span>
+<span id="cb5-8"><a href="#cb5-8" aria-hidden="true" tabindex="-1"></a>lat <span class="op">=</span> M.latency_pnl(SIM, PRED, IDX, <span class="dv">20</span>, <span class="fl">0.5</span>, [<span class="dv">0</span>, <span class="dv">1</span>, <span class="dv">2</span>, <span class="dv">3</span>, <span class="dv">5</span>, <span class="dv">8</span>, <span class="dv">10</span>, <span class="dv">15</span>])</span>
+<span id="cb5-9"><a href="#cb5-9" aria-hidden="true" tabindex="-1"></a>ax.plot([d <span class="cf">for</span> d, _ <span class="kw">in</span> lat], [v <span class="cf">for</span> _, v <span class="kw">in</span> lat], marker<span class="op">=</span><span class="st">"o"</span>, color<span class="op">=</span>ps.BLUE, lw<span class="op">=</span><span class="fl">1.8</span>, ms<span class="op">=</span><span class="dv">6</span>, markeredgecolor<span class="op">=</span>ps.BG)</span>
+<span id="cb5-10"><a href="#cb5-10" aria-hidden="true" tabindex="-1"></a>ax.axhline(<span class="dv">0</span>, color<span class="op">=</span>ps.MUTED, lw<span class="op">=</span><span class="dv">1</span>)</span>
+<span id="cb5-11"><a href="#cb5-11" aria-hidden="true" tabindex="-1"></a>ax.set_xticks([<span class="dv">0</span>, <span class="dv">1</span>, <span class="dv">2</span>, <span class="dv">3</span>, <span class="dv">5</span>, <span class="dv">8</span>, <span class="dv">10</span>, <span class="dv">15</span>])<span class="op">;</span> ax.set_xlabel(<span class="st">"晚多少个事件才成交"</span>)<span class="op">;</span> ax.set_ylabel(<span class="st">"每笔平均盈亏（tick）"</span>)</span>
+<span id="cb5-12"><a href="#cb5-12" aria-hidden="true" tabindex="-1"></a>plt.show()</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
 <div class="cell-output cell-output-display">
 <div class="quarto-figure quarto-figure-center">
 <figure class="figure">
-<p><img src="index_files/figure-html/cell-6-output-1.png" width="958" height="353" class="figure-img"></p>
+<p><img src="index_files/figure-html/cell-7-output-1.png" width="958" height="353" class="figure-img"></p>
 <figcaption>左：模拟中市价单方向的自相关，按 0.7^k 衰减（真实市场衰减得更慢，近似幂律）。右：用三个信号的组合，预测涨幅超过 0.5 个 tick 时主动买（低于 −0.5 时主动卖），20 个事件后按中间价平仓，扣掉半个价差之后每笔的平均盈亏，横轴是晚多少个事件才成交。同样的信号，晚 5 个事件就开始亏钱。</figcaption>
 </figure>
 </div>
@@ -1341,8 +1449,8 @@ window.Quarto = {
 </div>
 <details class="code-fold">
 <summary>看代码</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb5"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"阈值 θ（tick）"</span>, <span class="st">"交易笔数"</span>, <span class="st">"每笔平均盈亏（tick，已扣半个价差）"</span>],</span>
-<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a>         [[<span class="ss">f"</span><span class="sc">{</span>th<span class="sc">}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>n<span class="sc">:,}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>v<span class="sc">:.3f}</span><span class="ss">"</span>] <span class="cf">for</span> th, n, v <span class="kw">in</span> M.taker_pnl(PRED, YTE, [<span class="fl">0.0</span>, <span class="fl">0.25</span>, <span class="fl">0.5</span>, <span class="fl">1.0</span>])])</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb6"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"阈值 θ（tick）"</span>, <span class="st">"交易笔数"</span>, <span class="st">"每笔平均盈亏（tick，已扣半个价差）"</span>],</span>
+<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a>         [[<span class="ss">f"</span><span class="sc">{</span>th<span class="sc">}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>n<span class="sc">:,}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>v<span class="sc">:.3f}</span><span class="ss">"</span>] <span class="cf">for</span> th, n, v <span class="kw">in</span> M.taker_pnl(PRED, YTE, [<span class="fl">0.0</span>, <span class="fl">0.25</span>, <span class="fl">0.5</span>, <span class="fl">1.0</span>])])</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
 <table class="caption-top table">
 <thead>
@@ -1391,367 +1499,527 @@ window.Quarto = {
 <h2 class="anchored" data-anchor-id="python-代码逐行注释">7 Python 代码（逐行注释）</h2>
 <details class="code-fold">
 <summary>看代码</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb6"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a>nb.show_code(<span class="st">"code/micro.py"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb7"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a>nb.show_code(<span class="st">"code/micro.py"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
 <div class="code-with-filename">
 <div class="code-with-filename-file">
 <pre><strong>micro.py</strong></pre>
 </div>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb7" data-filename="micro.py"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="co">"""第 76 题：微观结构交易信号；只有一个资产的逐笔订单数据时，能做出哪些影响交易的东西。</span></span>
-<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a><span class="co">模拟器（一个最小的"排队模型"，思路来自 Cont 和 de Larrard）：</span></span>
-<span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a><span class="co">  价格以 tick 为单位；买一价 b，卖一价 b + 1（买卖价差固定 1 个 tick）；只跟踪买一、卖一两个队列的数量 Qb、Qa。</span></span>
-<span id="cb7-5"><a href="#cb7-5" aria-hidden="true" tabindex="-1"></a><span class="co">  每个事件用 6 个均匀随机数 u0..u5：</span></span>
-<span id="cb7-6"><a href="#cb7-6" aria-hidden="true" tabindex="-1"></a><span class="co">    u0 &lt; 0.40   限价单：u1 &lt; 0.5 加到买一，否则加到卖一；数量 1 + ⌊3·u3⌋</span></span>
-<span id="cb7-7"><a href="#cb7-7" aria-hidden="true" tabindex="-1"></a><span class="co">    u0 &lt; 0.75   撤单：u1 &lt; 0.5 撤买一，否则撤卖一；数量 1 + ⌊3·u3⌋（最多撤光）</span></span>
-<span id="cb7-8"><a href="#cb7-8" aria-hidden="true" tabindex="-1"></a><span class="co">    否则        市价单：以概率 RHO（u1 &lt; RHO）和上一笔市价单同方向，否则 u2 决定方向；数量 1 + ⌊5·u3⌋</span></span>
-<span id="cb7-9"><a href="#cb7-9" aria-hidden="true" tabindex="-1"></a><span class="co">  某一侧被吃光或撤光 → 价格往那一侧移动 1 个 tick，两个队列重新抽：1 + ⌊8·u4⌋、1 + ⌊8·u5⌋。</span></span>
-<span id="cb7-10"><a href="#cb7-10" aria-hidden="true" tabindex="-1"></a><span class="co">  市价单的方向有持续性（大单被拆成很多小单陆续下），这是"交易方向自相关"的来源。</span></span>
-<span id="cb7-11"><a href="#cb7-11" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb7-12"><a href="#cb7-12" aria-hidden="true" tabindex="-1"></a><span class="co">信号（每个事件之后计算）：</span></span>
-<span id="cb7-13"><a href="#cb7-13" aria-hidden="true" tabindex="-1"></a><span class="co">  imbalance   Qb / (Qb + Qa) − 1/2；微观价格（book pressure）= 买一 + 价差 × Qb/(Qb+Qa)</span></span>
-<span id="cb7-14"><a href="#cb7-14" aria-hidden="true" tabindex="-1"></a><span class="co">  flow        交易方向的指数加权和 z_t = 0.9 z_{t−1} + 方向_t × 数量_t（没交易时方向为 0）</span></span>
-<span id="cb7-15"><a href="#cb7-15" aria-hidden="true" tabindex="-1"></a><span class="co">  ofi         最近 K 个事件的订单流失衡（Cont、Kukanov、Stoikov 2014）之和</span></span>
-<span id="cb7-16"><a href="#cb7-16" aria-hidden="true" tabindex="-1"></a><span class="co">目标：H 个事件之后中间价的变化（单位 tick）。</span></span>
-<span id="cb7-17"><a href="#cb7-17" aria-hidden="true" tabindex="-1"></a><span class="co">随机数用 splitmix64，C++ 版本逐个事件相同。</span></span>
-<span id="cb7-18"><a href="#cb7-18" aria-hidden="true" tabindex="-1"></a><span class="co">"""</span></span>
-<span id="cb7-19"><a href="#cb7-19" aria-hidden="true" tabindex="-1"></a><span class="im">import</span> numpy <span class="im">as</span> np</span>
-<span id="cb7-20"><a href="#cb7-20" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb7-21"><a href="#cb7-21" aria-hidden="true" tabindex="-1"></a>GOLDEN <span class="op">=</span> np.uint64(<span class="bn">0x9E3779B97F4A7C15</span>)</span>
-<span id="cb7-22"><a href="#cb7-22" aria-hidden="true" tabindex="-1"></a>C1 <span class="op">=</span> np.uint64(<span class="bn">0xBF58476D1CE4E5B9</span>)</span>
-<span id="cb7-23"><a href="#cb7-23" aria-hidden="true" tabindex="-1"></a>C2 <span class="op">=</span> np.uint64(<span class="bn">0x94D049BB133111EB</span>)</span>
-<span id="cb7-24"><a href="#cb7-24" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb7-25"><a href="#cb7-25" aria-hidden="true" tabindex="-1"></a>P_LIMIT, P_CANCEL <span class="op">=</span> <span class="fl">0.40</span>, <span class="fl">0.75</span>          <span class="co"># u0 的两个分界点</span></span>
-<span id="cb7-26"><a href="#cb7-26" aria-hidden="true" tabindex="-1"></a>RHO <span class="op">=</span> <span class="fl">0.7</span>                               <span class="co"># 市价单方向的持续概率</span></span>
-<span id="cb7-27"><a href="#cb7-27" aria-hidden="true" tabindex="-1"></a>REFILL <span class="op">=</span> <span class="dv">8</span>                              <span class="co"># 队列被打光后重新抽的上限</span></span>
-<span id="cb7-28"><a href="#cb7-28" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb7-29"><a href="#cb7-29" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb7-30"><a href="#cb7-30" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> uniforms01(seed, n):</span>
-<span id="cb7-31"><a href="#cb7-31" aria-hidden="true" tabindex="-1"></a>    <span class="cf">with</span> np.errstate(over<span class="op">=</span><span class="st">"ignore"</span>):</span>
-<span id="cb7-32"><a href="#cb7-32" aria-hidden="true" tabindex="-1"></a>        z <span class="op">=</span> np.uint64(seed) <span class="op">+</span> np.arange(<span class="dv">1</span>, n <span class="op">+</span> <span class="dv">1</span>, dtype<span class="op">=</span>np.uint64) <span class="op">*</span> GOLDEN</span>
-<span id="cb7-33"><a href="#cb7-33" aria-hidden="true" tabindex="-1"></a>        z <span class="op">=</span> (z <span class="op">^</span> (z <span class="op">&gt;&gt;</span> np.uint64(<span class="dv">30</span>))) <span class="op">*</span> C1</span>
-<span id="cb7-34"><a href="#cb7-34" aria-hidden="true" tabindex="-1"></a>        z <span class="op">=</span> (z <span class="op">^</span> (z <span class="op">&gt;&gt;</span> np.uint64(<span class="dv">27</span>))) <span class="op">*</span> C2</span>
-<span id="cb7-35"><a href="#cb7-35" aria-hidden="true" tabindex="-1"></a>        z <span class="op">=</span> z <span class="op">^</span> (z <span class="op">&gt;&gt;</span> np.uint64(<span class="dv">31</span>))</span>
-<span id="cb7-36"><a href="#cb7-36" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> (z <span class="op">&gt;&gt;</span> np.uint64(<span class="dv">11</span>)).astype(np.float64) <span class="op">*</span> <span class="fl">2.0</span> <span class="op">**</span> <span class="op">-</span><span class="dv">53</span></span>
-<span id="cb7-37"><a href="#cb7-37" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb7-38"><a href="#cb7-38" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb7-39"><a href="#cb7-39" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> simulate(n, seed):</span>
-<span id="cb7-40"><a href="#cb7-40" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""返回 dict：bid（买一价，tick）、qb、qa（事件之后的队列）、sign（市价单方向，没有为 0）、size（市价单数量）。"""</span></span>
-<span id="cb7-41"><a href="#cb7-41" aria-hidden="true" tabindex="-1"></a>    u <span class="op">=</span> uniforms01(seed, <span class="dv">6</span> <span class="op">*</span> n).tolist()</span>
-<span id="cb7-42"><a href="#cb7-42" aria-hidden="true" tabindex="-1"></a>    bid <span class="op">=</span> np.empty(n, dtype<span class="op">=</span>np.int64)</span>
-<span id="cb7-43"><a href="#cb7-43" aria-hidden="true" tabindex="-1"></a>    qb_a <span class="op">=</span> np.empty(n, dtype<span class="op">=</span>np.int64)</span>
-<span id="cb7-44"><a href="#cb7-44" aria-hidden="true" tabindex="-1"></a>    qa_a <span class="op">=</span> np.empty(n, dtype<span class="op">=</span>np.int64)</span>
-<span id="cb7-45"><a href="#cb7-45" aria-hidden="true" tabindex="-1"></a>    sign_a <span class="op">=</span> np.zeros(n, dtype<span class="op">=</span>np.int64)</span>
-<span id="cb7-46"><a href="#cb7-46" aria-hidden="true" tabindex="-1"></a>    size_a <span class="op">=</span> np.zeros(n, dtype<span class="op">=</span>np.int64)</span>
-<span id="cb7-47"><a href="#cb7-47" aria-hidden="true" tabindex="-1"></a>    b, qb, qa, last <span class="op">=</span> <span class="dv">0</span>, <span class="dv">5</span>, <span class="dv">5</span>, <span class="dv">1</span></span>
-<span id="cb7-48"><a href="#cb7-48" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> t <span class="kw">in</span> <span class="bu">range</span>(n):</span>
-<span id="cb7-49"><a href="#cb7-49" aria-hidden="true" tabindex="-1"></a>        u0, u1, u2, u3, u4, u5 <span class="op">=</span> u[<span class="dv">6</span> <span class="op">*</span> t:<span class="dv">6</span> <span class="op">*</span> t <span class="op">+</span> <span class="dv">6</span>]</span>
-<span id="cb7-50"><a href="#cb7-50" aria-hidden="true" tabindex="-1"></a>        move <span class="op">=</span> <span class="dv">0</span>                                   <span class="co"># +1：卖一被打光，价格上移；−1：买一被打光，价格下移</span></span>
-<span id="cb7-51"><a href="#cb7-51" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> u0 <span class="op">&lt;</span> P_LIMIT:</span>
-<span id="cb7-52"><a href="#cb7-52" aria-hidden="true" tabindex="-1"></a>            k <span class="op">=</span> <span class="dv">1</span> <span class="op">+</span> <span class="bu">int</span>(<span class="dv">3</span> <span class="op">*</span> u3)</span>
-<span id="cb7-53"><a href="#cb7-53" aria-hidden="true" tabindex="-1"></a>            <span class="cf">if</span> u1 <span class="op">&lt;</span> <span class="fl">0.5</span>:</span>
-<span id="cb7-54"><a href="#cb7-54" aria-hidden="true" tabindex="-1"></a>                qb <span class="op">+=</span> k</span>
-<span id="cb7-55"><a href="#cb7-55" aria-hidden="true" tabindex="-1"></a>            <span class="cf">else</span>:</span>
-<span id="cb7-56"><a href="#cb7-56" aria-hidden="true" tabindex="-1"></a>                qa <span class="op">+=</span> k</span>
-<span id="cb7-57"><a href="#cb7-57" aria-hidden="true" tabindex="-1"></a>        <span class="cf">elif</span> u0 <span class="op">&lt;</span> P_CANCEL:</span>
-<span id="cb7-58"><a href="#cb7-58" aria-hidden="true" tabindex="-1"></a>            k <span class="op">=</span> <span class="dv">1</span> <span class="op">+</span> <span class="bu">int</span>(<span class="dv">3</span> <span class="op">*</span> u3)</span>
-<span id="cb7-59"><a href="#cb7-59" aria-hidden="true" tabindex="-1"></a>            <span class="cf">if</span> u1 <span class="op">&lt;</span> <span class="fl">0.5</span>:</span>
-<span id="cb7-60"><a href="#cb7-60" aria-hidden="true" tabindex="-1"></a>                qb <span class="op">-=</span> <span class="bu">min</span>(k, qb)</span>
-<span id="cb7-61"><a href="#cb7-61" aria-hidden="true" tabindex="-1"></a>                move <span class="op">=</span> <span class="op">-</span><span class="dv">1</span> <span class="cf">if</span> qb <span class="op">==</span> <span class="dv">0</span> <span class="cf">else</span> <span class="dv">0</span></span>
-<span id="cb7-62"><a href="#cb7-62" aria-hidden="true" tabindex="-1"></a>            <span class="cf">else</span>:</span>
-<span id="cb7-63"><a href="#cb7-63" aria-hidden="true" tabindex="-1"></a>                qa <span class="op">-=</span> <span class="bu">min</span>(k, qa)</span>
-<span id="cb7-64"><a href="#cb7-64" aria-hidden="true" tabindex="-1"></a>                move <span class="op">=</span> <span class="dv">1</span> <span class="cf">if</span> qa <span class="op">==</span> <span class="dv">0</span> <span class="cf">else</span> <span class="dv">0</span></span>
-<span id="cb7-65"><a href="#cb7-65" aria-hidden="true" tabindex="-1"></a>        <span class="cf">else</span>:</span>
-<span id="cb7-66"><a href="#cb7-66" aria-hidden="true" tabindex="-1"></a>            s <span class="op">=</span> last <span class="cf">if</span> u1 <span class="op">&lt;</span> RHO <span class="cf">else</span> (<span class="dv">1</span> <span class="cf">if</span> u2 <span class="op">&lt;</span> <span class="fl">0.5</span> <span class="cf">else</span> <span class="op">-</span><span class="dv">1</span>)</span>
-<span id="cb7-67"><a href="#cb7-67" aria-hidden="true" tabindex="-1"></a>            last <span class="op">=</span> s</span>
-<span id="cb7-68"><a href="#cb7-68" aria-hidden="true" tabindex="-1"></a>            k <span class="op">=</span> <span class="dv">1</span> <span class="op">+</span> <span class="bu">int</span>(<span class="dv">5</span> <span class="op">*</span> u3)</span>
-<span id="cb7-69"><a href="#cb7-69" aria-hidden="true" tabindex="-1"></a>            sign_a[t], size_a[t] <span class="op">=</span> s, k</span>
-<span id="cb7-70"><a href="#cb7-70" aria-hidden="true" tabindex="-1"></a>            <span class="cf">if</span> s <span class="op">&gt;</span> <span class="dv">0</span>:</span>
-<span id="cb7-71"><a href="#cb7-71" aria-hidden="true" tabindex="-1"></a>                qa <span class="op">-=</span> <span class="bu">min</span>(k, qa)</span>
-<span id="cb7-72"><a href="#cb7-72" aria-hidden="true" tabindex="-1"></a>                move <span class="op">=</span> <span class="dv">1</span> <span class="cf">if</span> qa <span class="op">==</span> <span class="dv">0</span> <span class="cf">else</span> <span class="dv">0</span></span>
-<span id="cb7-73"><a href="#cb7-73" aria-hidden="true" tabindex="-1"></a>            <span class="cf">else</span>:</span>
-<span id="cb7-74"><a href="#cb7-74" aria-hidden="true" tabindex="-1"></a>                qb <span class="op">-=</span> <span class="bu">min</span>(k, qb)</span>
-<span id="cb7-75"><a href="#cb7-75" aria-hidden="true" tabindex="-1"></a>                move <span class="op">=</span> <span class="op">-</span><span class="dv">1</span> <span class="cf">if</span> qb <span class="op">==</span> <span class="dv">0</span> <span class="cf">else</span> <span class="dv">0</span></span>
-<span id="cb7-76"><a href="#cb7-76" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> move:</span>
-<span id="cb7-77"><a href="#cb7-77" aria-hidden="true" tabindex="-1"></a>            b <span class="op">+=</span> move</span>
-<span id="cb7-78"><a href="#cb7-78" aria-hidden="true" tabindex="-1"></a>            qb, qa <span class="op">=</span> <span class="dv">1</span> <span class="op">+</span> <span class="bu">int</span>(REFILL <span class="op">*</span> u4), <span class="dv">1</span> <span class="op">+</span> <span class="bu">int</span>(REFILL <span class="op">*</span> u5)</span>
-<span id="cb7-79"><a href="#cb7-79" aria-hidden="true" tabindex="-1"></a>        bid[t], qb_a[t], qa_a[t] <span class="op">=</span> b, qb, qa</span>
-<span id="cb7-80"><a href="#cb7-80" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> {<span class="st">"bid"</span>: bid, <span class="st">"qb"</span>: qb_a, <span class="st">"qa"</span>: qa_a, <span class="st">"sign"</span>: sign_a, <span class="st">"size"</span>: size_a}</span>
-<span id="cb7-81"><a href="#cb7-81" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb7-82"><a href="#cb7-82" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb7-83"><a href="#cb7-83" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> ofi_events(sim):</span>
-<span id="cb7-84"><a href="#cb7-84" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""每个事件的订单流失衡 e_t（Cont 等 2014）：买一价不降时加上新的买一量，不升时减去旧的买一量；卖一反过来。</span></span>
-<span id="cb7-85"><a href="#cb7-85" aria-hidden="true" tabindex="-1"></a><span class="co">    价差固定，所以卖一价 = 买一价 + 1。"""</span></span>
-<span id="cb7-86"><a href="#cb7-86" aria-hidden="true" tabindex="-1"></a>    b, qb, qa <span class="op">=</span> sim[<span class="st">"bid"</span>], sim[<span class="st">"qb"</span>], sim[<span class="st">"qa"</span>]</span>
-<span id="cb7-87"><a href="#cb7-87" aria-hidden="true" tabindex="-1"></a>    pb, pqb, pqa <span class="op">=</span> np.r_[b[<span class="dv">0</span>], b[:<span class="op">-</span><span class="dv">1</span>]], np.r_[qb[<span class="dv">0</span>], qb[:<span class="op">-</span><span class="dv">1</span>]], np.r_[qa[<span class="dv">0</span>], qa[:<span class="op">-</span><span class="dv">1</span>]]</span>
-<span id="cb7-88"><a href="#cb7-88" aria-hidden="true" tabindex="-1"></a>    e <span class="op">=</span> (b <span class="op">&gt;=</span> pb) <span class="op">*</span> qb <span class="op">-</span> (b <span class="op">&lt;=</span> pb) <span class="op">*</span> pqb <span class="op">-</span> (b <span class="op">&lt;=</span> pb) <span class="op">*</span> qa <span class="op">+</span> (b <span class="op">&gt;=</span> pb) <span class="op">*</span> pqa</span>
-<span id="cb7-89"><a href="#cb7-89" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> e.astype(<span class="bu">float</span>)</span>
-<span id="cb7-90"><a href="#cb7-90" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb7-91"><a href="#cb7-91" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb7-92"><a href="#cb7-92" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> features(sim, k_ofi<span class="op">=</span><span class="dv">20</span>, decay<span class="op">=</span><span class="fl">0.9</span>):</span>
-<span id="cb7-93"><a href="#cb7-93" aria-hidden="true" tabindex="-1"></a>    qb, qa <span class="op">=</span> sim[<span class="st">"qb"</span>].astype(<span class="bu">float</span>), sim[<span class="st">"qa"</span>].astype(<span class="bu">float</span>)</span>
-<span id="cb7-94"><a href="#cb7-94" aria-hidden="true" tabindex="-1"></a>    imb <span class="op">=</span> qb <span class="op">/</span> (qb <span class="op">+</span> qa) <span class="op">-</span> <span class="fl">0.5</span></span>
-<span id="cb7-95"><a href="#cb7-95" aria-hidden="true" tabindex="-1"></a>    flow <span class="op">=</span> np.empty(<span class="bu">len</span>(qb))</span>
-<span id="cb7-96"><a href="#cb7-96" aria-hidden="true" tabindex="-1"></a>    z <span class="op">=</span> <span class="fl">0.0</span></span>
-<span id="cb7-97"><a href="#cb7-97" aria-hidden="true" tabindex="-1"></a>    signed <span class="op">=</span> (sim[<span class="st">"sign"</span>] <span class="op">*</span> sim[<span class="st">"size"</span>]).astype(<span class="bu">float</span>).tolist()</span>
-<span id="cb7-98"><a href="#cb7-98" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> t, v <span class="kw">in</span> <span class="bu">enumerate</span>(signed):</span>
-<span id="cb7-99"><a href="#cb7-99" aria-hidden="true" tabindex="-1"></a>        z <span class="op">=</span> decay <span class="op">*</span> z <span class="op">+</span> v</span>
-<span id="cb7-100"><a href="#cb7-100" aria-hidden="true" tabindex="-1"></a>        flow[t] <span class="op">=</span> z</span>
-<span id="cb7-101"><a href="#cb7-101" aria-hidden="true" tabindex="-1"></a>    e <span class="op">=</span> ofi_events(sim)</span>
-<span id="cb7-102"><a href="#cb7-102" aria-hidden="true" tabindex="-1"></a>    c <span class="op">=</span> np.cumsum(e)</span>
-<span id="cb7-103"><a href="#cb7-103" aria-hidden="true" tabindex="-1"></a>    ofi <span class="op">=</span> c <span class="op">-</span> np.r_[np.zeros(k_ofi), c[:<span class="op">-</span>k_ofi]]</span>
-<span id="cb7-104"><a href="#cb7-104" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> {<span class="st">"imbalance"</span>: imb, <span class="st">"flow"</span>: flow, <span class="st">"ofi"</span>: ofi}</span>
-<span id="cb7-105"><a href="#cb7-105" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb7-106"><a href="#cb7-106" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb7-107"><a href="#cb7-107" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> future_move(sim, h):</span>
-<span id="cb7-108"><a href="#cb7-108" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""H 个事件之后中间价的变化（tick）；最后 H 个事件没有目标，返回 nan。"""</span></span>
-<span id="cb7-109"><a href="#cb7-109" aria-hidden="true" tabindex="-1"></a>    b <span class="op">=</span> sim[<span class="st">"bid"</span>].astype(<span class="bu">float</span>)</span>
-<span id="cb7-110"><a href="#cb7-110" aria-hidden="true" tabindex="-1"></a>    y <span class="op">=</span> np.full(<span class="bu">len</span>(b), np.nan)</span>
-<span id="cb7-111"><a href="#cb7-111" aria-hidden="true" tabindex="-1"></a>    y[:<span class="op">-</span>h] <span class="op">=</span> b[h:] <span class="op">-</span> b[:<span class="op">-</span>h]</span>
-<span id="cb7-112"><a href="#cb7-112" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> y</span>
-<span id="cb7-113"><a href="#cb7-113" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb7-114"><a href="#cb7-114" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb7-115"><a href="#cb7-115" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> next_move_up(sim):</span>
-<span id="cb7-116"><a href="#cb7-116" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""每个事件之后，下一次价格变化是向上（1）还是向下（0）；之后再没有变化的为 −1。"""</span></span>
-<span id="cb7-117"><a href="#cb7-117" aria-hidden="true" tabindex="-1"></a>    b <span class="op">=</span> sim[<span class="st">"bid"</span>]</span>
-<span id="cb7-118"><a href="#cb7-118" aria-hidden="true" tabindex="-1"></a>    out <span class="op">=</span> np.full(<span class="bu">len</span>(b), <span class="op">-</span><span class="dv">1</span>)</span>
-<span id="cb7-119"><a href="#cb7-119" aria-hidden="true" tabindex="-1"></a>    nxt <span class="op">=</span> <span class="op">-</span><span class="dv">1</span></span>
-<span id="cb7-120"><a href="#cb7-120" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> t <span class="kw">in</span> <span class="bu">range</span>(<span class="bu">len</span>(b) <span class="op">-</span> <span class="dv">1</span>, <span class="op">-</span><span class="dv">1</span>, <span class="op">-</span><span class="dv">1</span>):</span>
-<span id="cb7-121"><a href="#cb7-121" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> t <span class="op">+</span> <span class="dv">1</span> <span class="op">&lt;</span> <span class="bu">len</span>(b) <span class="kw">and</span> b[t <span class="op">+</span> <span class="dv">1</span>] <span class="op">!=</span> b[t]:</span>
-<span id="cb7-122"><a href="#cb7-122" aria-hidden="true" tabindex="-1"></a>            nxt <span class="op">=</span> <span class="dv">1</span> <span class="cf">if</span> b[t <span class="op">+</span> <span class="dv">1</span>] <span class="op">&gt;</span> b[t] <span class="cf">else</span> <span class="dv">0</span></span>
-<span id="cb7-123"><a href="#cb7-123" aria-hidden="true" tabindex="-1"></a>        out[t] <span class="op">=</span> nxt</span>
-<span id="cb7-124"><a href="#cb7-124" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> out</span>
-<span id="cb7-125"><a href="#cb7-125" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb7-126"><a href="#cb7-126" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb7-127"><a href="#cb7-127" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> up_prob_by_imbalance(sim, nbins<span class="op">=</span><span class="dv">10</span>):</span>
-<span id="cb7-128"><a href="#cb7-128" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""按 Qb/(Qb+Qa) 分桶，下一次价格变化向上的比例。"""</span></span>
-<span id="cb7-129"><a href="#cb7-129" aria-hidden="true" tabindex="-1"></a>    r <span class="op">=</span> sim[<span class="st">"qb"</span>] <span class="op">/</span> (sim[<span class="st">"qb"</span>] <span class="op">+</span> sim[<span class="st">"qa"</span>])</span>
-<span id="cb7-130"><a href="#cb7-130" aria-hidden="true" tabindex="-1"></a>    up <span class="op">=</span> next_move_up(sim)</span>
-<span id="cb7-131"><a href="#cb7-131" aria-hidden="true" tabindex="-1"></a>    ok <span class="op">=</span> up <span class="op">&gt;=</span> <span class="dv">0</span></span>
-<span id="cb7-132"><a href="#cb7-132" aria-hidden="true" tabindex="-1"></a>    edges <span class="op">=</span> np.linspace(<span class="dv">0</span>, <span class="dv">1</span>, nbins <span class="op">+</span> <span class="dv">1</span>)</span>
-<span id="cb7-133"><a href="#cb7-133" aria-hidden="true" tabindex="-1"></a>    idx <span class="op">=</span> np.clip(np.digitize(r[ok], edges) <span class="op">-</span> <span class="dv">1</span>, <span class="dv">0</span>, nbins <span class="op">-</span> <span class="dv">1</span>)</span>
-<span id="cb7-134"><a href="#cb7-134" aria-hidden="true" tabindex="-1"></a>    centers, probs, counts <span class="op">=</span> [], [], []</span>
-<span id="cb7-135"><a href="#cb7-135" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> i <span class="kw">in</span> <span class="bu">range</span>(nbins):</span>
-<span id="cb7-136"><a href="#cb7-136" aria-hidden="true" tabindex="-1"></a>        m <span class="op">=</span> idx <span class="op">==</span> i</span>
-<span id="cb7-137"><a href="#cb7-137" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> m.<span class="bu">sum</span>() <span class="op">&gt;</span> <span class="dv">200</span>:</span>
-<span id="cb7-138"><a href="#cb7-138" aria-hidden="true" tabindex="-1"></a>            centers.append(r[ok][m].mean())</span>
-<span id="cb7-139"><a href="#cb7-139" aria-hidden="true" tabindex="-1"></a>            probs.append(up[ok][m].mean())</span>
-<span id="cb7-140"><a href="#cb7-140" aria-hidden="true" tabindex="-1"></a>            counts.append(<span class="bu">int</span>(m.<span class="bu">sum</span>()))</span>
-<span id="cb7-141"><a href="#cb7-141" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> np.array(centers), np.array(probs), np.array(counts)</span>
-<span id="cb7-142"><a href="#cb7-142" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb7-143"><a href="#cb7-143" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb7-144"><a href="#cb7-144" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> sign_autocorr(sim, max_lag<span class="op">=</span><span class="dv">20</span>):</span>
-<span id="cb7-145"><a href="#cb7-145" aria-hidden="true" tabindex="-1"></a>    s <span class="op">=</span> sim[<span class="st">"sign"</span>][sim[<span class="st">"sign"</span>] <span class="op">!=</span> <span class="dv">0</span>].astype(<span class="bu">float</span>)</span>
-<span id="cb7-146"><a href="#cb7-146" aria-hidden="true" tabindex="-1"></a>    s <span class="op">=</span> s <span class="op">-</span> s.mean()</span>
-<span id="cb7-147"><a href="#cb7-147" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> np.array([s[:<span class="op">-</span>k] <span class="op">@</span> s[k:] <span class="op">/</span> (s <span class="op">@</span> s) <span class="cf">for</span> k <span class="kw">in</span> <span class="bu">range</span>(<span class="dv">1</span>, max_lag <span class="op">+</span> <span class="dv">1</span>)])</span>
-<span id="cb7-148"><a href="#cb7-148" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb7-149"><a href="#cb7-149" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb7-150"><a href="#cb7-150" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> evaluate(sim, h<span class="op">=</span><span class="dv">20</span>):</span>
-<span id="cb7-151"><a href="#cb7-151" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""前一半训练、后一半检验：每个信号单独和三个合在一起，预测 H 个事件之后的中间价变化。"""</span></span>
-<span id="cb7-152"><a href="#cb7-152" aria-hidden="true" tabindex="-1"></a>    f <span class="op">=</span> features(sim)</span>
-<span id="cb7-153"><a href="#cb7-153" aria-hidden="true" tabindex="-1"></a>    y <span class="op">=</span> future_move(sim, h)</span>
-<span id="cb7-154"><a href="#cb7-154" aria-hidden="true" tabindex="-1"></a>    n <span class="op">=</span> <span class="bu">len</span>(y)</span>
-<span id="cb7-155"><a href="#cb7-155" aria-hidden="true" tabindex="-1"></a>    X <span class="op">=</span> np.column_stack([f[<span class="st">"imbalance"</span>], f[<span class="st">"flow"</span>], f[<span class="st">"ofi"</span>]])</span>
-<span id="cb7-156"><a href="#cb7-156" aria-hidden="true" tabindex="-1"></a>    ok <span class="op">=</span> <span class="op">~</span>np.isnan(y)</span>
-<span id="cb7-157"><a href="#cb7-157" aria-hidden="true" tabindex="-1"></a>    tr <span class="op">=</span> ok <span class="op">&amp;</span> (np.arange(n) <span class="op">&lt;</span> n <span class="op">//</span> <span class="dv">2</span>)</span>
-<span id="cb7-158"><a href="#cb7-158" aria-hidden="true" tabindex="-1"></a>    te <span class="op">=</span> ok <span class="op">&amp;</span> (np.arange(n) <span class="op">&gt;=</span> n <span class="op">//</span> <span class="dv">2</span>)</span>
-<span id="cb7-159"><a href="#cb7-159" aria-hidden="true" tabindex="-1"></a>    res <span class="op">=</span> {}</span>
-<span id="cb7-160"><a href="#cb7-160" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> j, name <span class="kw">in</span> <span class="bu">enumerate</span>([<span class="st">"imbalance"</span>, <span class="st">"flow"</span>, <span class="st">"ofi"</span>]):</span>
-<span id="cb7-161"><a href="#cb7-161" aria-hidden="true" tabindex="-1"></a>        A <span class="op">=</span> np.column_stack([np.ones(tr.<span class="bu">sum</span>()), X[tr, j]])</span>
-<span id="cb7-162"><a href="#cb7-162" aria-hidden="true" tabindex="-1"></a>        beta <span class="op">=</span> np.linalg.lstsq(A, y[tr], rcond<span class="op">=</span><span class="va">None</span>)[<span class="dv">0</span>]</span>
-<span id="cb7-163"><a href="#cb7-163" aria-hidden="true" tabindex="-1"></a>        pred <span class="op">=</span> beta[<span class="dv">0</span>] <span class="op">+</span> beta[<span class="dv">1</span>] <span class="op">*</span> X[te, j]</span>
-<span id="cb7-164"><a href="#cb7-164" aria-hidden="true" tabindex="-1"></a>        res[name] <span class="op">=</span> (<span class="bu">float</span>(np.corrcoef(pred, y[te])[<span class="dv">0</span>, <span class="dv">1</span>]), r2_oos(y[te], pred))</span>
-<span id="cb7-165"><a href="#cb7-165" aria-hidden="true" tabindex="-1"></a>    A <span class="op">=</span> np.column_stack([np.ones(tr.<span class="bu">sum</span>()), X[tr]])</span>
-<span id="cb7-166"><a href="#cb7-166" aria-hidden="true" tabindex="-1"></a>    beta <span class="op">=</span> np.linalg.lstsq(A, y[tr], rcond<span class="op">=</span><span class="va">None</span>)[<span class="dv">0</span>]</span>
-<span id="cb7-167"><a href="#cb7-167" aria-hidden="true" tabindex="-1"></a>    pred <span class="op">=</span> beta[<span class="dv">0</span>] <span class="op">+</span> X[te] <span class="op">@</span> beta[<span class="dv">1</span>:]</span>
-<span id="cb7-168"><a href="#cb7-168" aria-hidden="true" tabindex="-1"></a>    res[<span class="st">"combined"</span>] <span class="op">=</span> (<span class="bu">float</span>(np.corrcoef(pred, y[te])[<span class="dv">0</span>, <span class="dv">1</span>]), r2_oos(y[te], pred))</span>
-<span id="cb7-169"><a href="#cb7-169" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> res, beta, pred, y[te], np.flatnonzero(te)</span>
-<span id="cb7-170"><a href="#cb7-170" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb7-171"><a href="#cb7-171" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb7-172"><a href="#cb7-172" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> r2_oos(y, pred):</span>
-<span id="cb7-173"><a href="#cb7-173" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="bu">float</span>(<span class="dv">1</span> <span class="op">-</span> np.<span class="bu">sum</span>((y <span class="op">-</span> pred) <span class="op">**</span> <span class="dv">2</span>) <span class="op">/</span> np.<span class="bu">sum</span>((y <span class="op">-</span> y.mean()) <span class="op">**</span> <span class="dv">2</span>))</span>
-<span id="cb7-174"><a href="#cb7-174" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb7-175"><a href="#cb7-175" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb7-176"><a href="#cb7-176" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> taker_pnl(pred, y, thresholds, half_spread<span class="op">=</span><span class="fl">0.5</span>):</span>
-<span id="cb7-177"><a href="#cb7-177" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""预测的涨幅 &gt; θ 就在卖一买入，&lt; −θ 就在买一卖出，H 个事件后按中间价平仓。每笔平均盈亏（tick）和笔数。"""</span></span>
-<span id="cb7-178"><a href="#cb7-178" aria-hidden="true" tabindex="-1"></a>    out <span class="op">=</span> []</span>
-<span id="cb7-179"><a href="#cb7-179" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> th <span class="kw">in</span> thresholds:</span>
-<span id="cb7-180"><a href="#cb7-180" aria-hidden="true" tabindex="-1"></a>        buy, sell <span class="op">=</span> pred <span class="op">&gt;</span> th, pred <span class="op">&lt;</span> <span class="op">-</span>th</span>
-<span id="cb7-181"><a href="#cb7-181" aria-hidden="true" tabindex="-1"></a>        pnl <span class="op">=</span> np.r_[y[buy] <span class="op">-</span> half_spread, <span class="op">-</span>y[sell] <span class="op">-</span> half_spread]</span>
-<span id="cb7-182"><a href="#cb7-182" aria-hidden="true" tabindex="-1"></a>        out.append((th, <span class="bu">int</span>(buy.<span class="bu">sum</span>() <span class="op">+</span> sell.<span class="bu">sum</span>()), <span class="bu">float</span>(pnl.mean()) <span class="cf">if</span> <span class="bu">len</span>(pnl) <span class="cf">else</span> <span class="bu">float</span>(<span class="st">"nan"</span>)))</span>
-<span id="cb7-183"><a href="#cb7-183" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> out</span>
-<span id="cb7-184"><a href="#cb7-184" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb7-185"><a href="#cb7-185" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb7-186"><a href="#cb7-186" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> latency_pnl(sim, pred, idx, h, th, delays, half_spread<span class="op">=</span><span class="fl">0.5</span>):</span>
-<span id="cb7-187"><a href="#cb7-187" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""同样的信号，但晚 d 个事件才成交：在 t+d 时刻的卖一（买一）进场，t+H 时刻按中间价平仓。"""</span></span>
-<span id="cb7-188"><a href="#cb7-188" aria-hidden="true" tabindex="-1"></a>    b <span class="op">=</span> sim[<span class="st">"bid"</span>].astype(<span class="bu">float</span>)</span>
-<span id="cb7-189"><a href="#cb7-189" aria-hidden="true" tabindex="-1"></a>    out <span class="op">=</span> []</span>
-<span id="cb7-190"><a href="#cb7-190" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> d <span class="kw">in</span> delays:</span>
-<span id="cb7-191"><a href="#cb7-191" aria-hidden="true" tabindex="-1"></a>        keep <span class="op">=</span> idx <span class="op">+</span> d <span class="op">&lt;</span> idx <span class="op">+</span> h</span>
-<span id="cb7-192"><a href="#cb7-192" aria-hidden="true" tabindex="-1"></a>        buy, sell <span class="op">=</span> (pred <span class="op">&gt;</span> th) <span class="op">&amp;</span> keep, (pred <span class="op">&lt;</span> <span class="op">-</span>th) <span class="op">&amp;</span> keep</span>
-<span id="cb7-193"><a href="#cb7-193" aria-hidden="true" tabindex="-1"></a>        pnl <span class="op">=</span> np.r_[b[idx[buy] <span class="op">+</span> h] <span class="op">-</span> b[idx[buy] <span class="op">+</span> d] <span class="op">-</span> half_spread, b[idx[sell] <span class="op">+</span> d] <span class="op">-</span> b[idx[sell] <span class="op">+</span> h] <span class="op">-</span> half_spread]</span>
-<span id="cb7-194"><a href="#cb7-194" aria-hidden="true" tabindex="-1"></a>        out.append((d, <span class="bu">float</span>(pnl.mean())))</span>
-<span id="cb7-195"><a href="#cb7-195" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> out</span>
-<span id="cb7-196"><a href="#cb7-196" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb7-197"><a href="#cb7-197" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb7-198"><a href="#cb7-198" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> kyle_lambda(sim, window<span class="op">=</span><span class="dv">100</span>):</span>
-<span id="cb7-199"><a href="#cb7-199" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""每 window 个事件一段：中间价变化对带方向的成交量回归的斜率（每成交 1 单位推动多少 tick）。"""</span></span>
-<span id="cb7-200"><a href="#cb7-200" aria-hidden="true" tabindex="-1"></a>    n <span class="op">=</span> <span class="bu">len</span>(sim[<span class="st">"bid"</span>]) <span class="op">//</span> window <span class="op">*</span> window</span>
-<span id="cb7-201"><a href="#cb7-201" aria-hidden="true" tabindex="-1"></a>    dp <span class="op">=</span> sim[<span class="st">"bid"</span>][window <span class="op">-</span> <span class="dv">1</span>:n:window].astype(<span class="bu">float</span>) <span class="op">-</span> np.r_[<span class="dv">0</span>, sim[<span class="st">"bid"</span>][window <span class="op">-</span> <span class="dv">1</span>:n <span class="op">-</span> window:window]]</span>
-<span id="cb7-202"><a href="#cb7-202" aria-hidden="true" tabindex="-1"></a>    v <span class="op">=</span> (sim[<span class="st">"sign"</span>][:n] <span class="op">*</span> sim[<span class="st">"size"</span>][:n]).reshape(<span class="op">-</span><span class="dv">1</span>, window).<span class="bu">sum</span>(<span class="dv">1</span>).astype(<span class="bu">float</span>)</span>
-<span id="cb7-203"><a href="#cb7-203" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="bu">float</span>(np.cov(dp, v)[<span class="dv">0</span>, <span class="dv">1</span>] <span class="op">/</span> np.var(v, ddof<span class="op">=</span><span class="dv">1</span>))</span>
-<span id="cb7-204"><a href="#cb7-204" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb7-205"><a href="#cb7-205" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb7-206"><a href="#cb7-206" aria-hidden="true" tabindex="-1"></a><span class="co"># 博客里的三个例子（价格单位：美元）</span></span>
-<span id="cb7-207"><a href="#cb7-207" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> book_pressure(bid, bid_sz, ask, ask_sz):</span>
-<span id="cb7-208"><a href="#cb7-208" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> (ask <span class="op">*</span> bid_sz <span class="op">+</span> bid <span class="op">*</span> ask_sz) <span class="op">/</span> (bid_sz <span class="op">+</span> ask_sz)</span>
-<span id="cb7-209"><a href="#cb7-209" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb7-210"><a href="#cb7-210" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb7-211"><a href="#cb7-211" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> trade_impulse(side, qty, avg_size, spread):</span>
-<span id="cb7-212"><a href="#cb7-212" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> side <span class="op">*</span> spread <span class="op">*</span> qty <span class="op">/</span> avg_size</span>
-<span id="cb7-213"><a href="#cb7-213" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb7-214"><a href="#cb7-214" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb7-215"><a href="#cb7-215" aria-hidden="true" tabindex="-1"></a><span class="cf">if</span> <span class="va">__name__</span> <span class="op">==</span> <span class="st">"__main__"</span>:</span>
-<span id="cb7-216"><a href="#cb7-216" aria-hidden="true" tabindex="-1"></a>    sim <span class="op">=</span> simulate(<span class="dv">200_000</span>, <span class="dv">7</span>)</span>
-<span id="cb7-217"><a href="#cb7-217" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(<span class="st">"价格移动次数:"</span>, <span class="bu">int</span>(np.<span class="bu">sum</span>(np.diff(sim[<span class="st">"bid"</span>]) <span class="op">!=</span> <span class="dv">0</span>)), <span class="st">" 最后买一:"</span>, sim[<span class="st">"bid"</span>][<span class="op">-</span><span class="dv">1</span>])</span>
-<span id="cb7-218"><a href="#cb7-218" aria-hidden="true" tabindex="-1"></a>    c, p, k <span class="op">=</span> up_prob_by_imbalance(sim)</span>
-<span id="cb7-219"><a href="#cb7-219" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(<span class="st">"P(下一步向上 | 失衡):"</span>, np.<span class="bu">round</span>(np.c_[c, p], <span class="dv">3</span>).tolist())</span>
-<span id="cb7-220"><a href="#cb7-220" aria-hidden="true" tabindex="-1"></a>    res, beta, pred, y, idx <span class="op">=</span> evaluate(sim)</span>
-<span id="cb7-221"><a href="#cb7-221" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(res)</span>
-<span id="cb7-222"><a href="#cb7-222" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(taker_pnl(pred, y, [<span class="fl">0.0</span>, <span class="fl">0.25</span>, <span class="fl">0.5</span>, <span class="fl">1.0</span>]))</span>
-<span id="cb7-223"><a href="#cb7-223" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(latency_pnl(sim, pred, idx, <span class="dv">20</span>, <span class="fl">0.5</span>, [<span class="dv">0</span>, <span class="dv">1</span>, <span class="dv">2</span>, <span class="dv">5</span>, <span class="dv">10</span>]))</span>
-<span id="cb7-224"><a href="#cb7-224" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(<span class="st">"交易方向自相关:"</span>, sign_autocorr(sim, <span class="dv">5</span>).<span class="bu">round</span>(<span class="dv">3</span>), <span class="st">" Kyle λ:"</span>, kyle_lambda(sim))</span>
-<span id="cb7-225"><a href="#cb7-225" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(book_pressure(<span class="fl">98.75</span>, <span class="dv">10</span>, <span class="fl">99.00</span>, <span class="dv">5</span>), book_pressure(<span class="fl">98.75</span>, <span class="dv">1</span>, <span class="fl">99.00</span>, <span class="dv">5</span>) <span class="op">+</span> trade_impulse(<span class="op">-</span><span class="dv">1</span>, <span class="dv">9</span>, <span class="dv">15</span>, <span class="fl">0.25</span>))</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb8" data-filename="micro.py"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="co">"""第 76 题：微观结构交易信号；只有一个资产的逐笔订单数据时，能做出哪些影响交易的东西。</span></span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a><span class="co">模拟器（一个最小的"排队模型"，思路来自 Cont 和 de Larrard）：</span></span>
+<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a><span class="co">  价格以 tick 为单位；买一价 b，卖一价 b + 1（买卖价差固定 1 个 tick）；只跟踪买一、卖一两个队列的数量 Qb、Qa。</span></span>
+<span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a><span class="co">  每个事件用 6 个均匀随机数 u0..u5：</span></span>
+<span id="cb8-6"><a href="#cb8-6" aria-hidden="true" tabindex="-1"></a><span class="co">    u0 &lt; 0.40   限价单：u1 &lt; 0.5 加到买一，否则加到卖一；数量 1 + ⌊3·u3⌋</span></span>
+<span id="cb8-7"><a href="#cb8-7" aria-hidden="true" tabindex="-1"></a><span class="co">    u0 &lt; 0.75   撤单：u1 &lt; 0.5 撤买一，否则撤卖一；数量 1 + ⌊3·u3⌋（最多撤光）</span></span>
+<span id="cb8-8"><a href="#cb8-8" aria-hidden="true" tabindex="-1"></a><span class="co">    否则        市价单：以概率 RHO（u1 &lt; RHO）和上一笔市价单同方向，否则 u2 决定方向；数量 1 + ⌊5·u3⌋</span></span>
+<span id="cb8-9"><a href="#cb8-9" aria-hidden="true" tabindex="-1"></a><span class="co">  某一侧被吃光或撤光 → 价格往那一侧移动 1 个 tick，两个队列重新抽：1 + ⌊8·u4⌋、1 + ⌊8·u5⌋。</span></span>
+<span id="cb8-10"><a href="#cb8-10" aria-hidden="true" tabindex="-1"></a><span class="co">  市价单的方向有持续性（大单被拆成很多小单陆续下），这是"交易方向自相关"的来源。</span></span>
+<span id="cb8-11"><a href="#cb8-11" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-12"><a href="#cb8-12" aria-hidden="true" tabindex="-1"></a><span class="co">信号（每个事件之后计算）：</span></span>
+<span id="cb8-13"><a href="#cb8-13" aria-hidden="true" tabindex="-1"></a><span class="co">  imbalance   Qb / (Qb + Qa) − 1/2；微观价格（book pressure）= 买一 + 价差 × Qb/(Qb+Qa)</span></span>
+<span id="cb8-14"><a href="#cb8-14" aria-hidden="true" tabindex="-1"></a><span class="co">  flow        交易方向的指数加权和 z_t = 0.9 z_{t−1} + 方向_t × 数量_t（没交易时方向为 0）</span></span>
+<span id="cb8-15"><a href="#cb8-15" aria-hidden="true" tabindex="-1"></a><span class="co">  ofi         最近 K 个事件的订单流失衡（Cont、Kukanov、Stoikov 2014）之和</span></span>
+<span id="cb8-16"><a href="#cb8-16" aria-hidden="true" tabindex="-1"></a><span class="co">目标：H 个事件之后中间价的变化（单位 tick）。</span></span>
+<span id="cb8-17"><a href="#cb8-17" aria-hidden="true" tabindex="-1"></a><span class="co">随机数用 splitmix64，C++ 版本逐个事件相同。</span></span>
+<span id="cb8-18"><a href="#cb8-18" aria-hidden="true" tabindex="-1"></a><span class="co">"""</span></span>
+<span id="cb8-19"><a href="#cb8-19" aria-hidden="true" tabindex="-1"></a><span class="im">import</span> numpy <span class="im">as</span> np</span>
+<span id="cb8-20"><a href="#cb8-20" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-21"><a href="#cb8-21" aria-hidden="true" tabindex="-1"></a>GOLDEN <span class="op">=</span> np.uint64(<span class="bn">0x9E3779B97F4A7C15</span>)</span>
+<span id="cb8-22"><a href="#cb8-22" aria-hidden="true" tabindex="-1"></a>C1 <span class="op">=</span> np.uint64(<span class="bn">0xBF58476D1CE4E5B9</span>)</span>
+<span id="cb8-23"><a href="#cb8-23" aria-hidden="true" tabindex="-1"></a>C2 <span class="op">=</span> np.uint64(<span class="bn">0x94D049BB133111EB</span>)</span>
+<span id="cb8-24"><a href="#cb8-24" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-25"><a href="#cb8-25" aria-hidden="true" tabindex="-1"></a>P_LIMIT, P_CANCEL <span class="op">=</span> <span class="fl">0.40</span>, <span class="fl">0.75</span>          <span class="co"># u0 的两个分界点</span></span>
+<span id="cb8-26"><a href="#cb8-26" aria-hidden="true" tabindex="-1"></a>RHO <span class="op">=</span> <span class="fl">0.7</span>                               <span class="co"># 市价单方向的持续概率</span></span>
+<span id="cb8-27"><a href="#cb8-27" aria-hidden="true" tabindex="-1"></a>REFILL <span class="op">=</span> <span class="dv">8</span>                              <span class="co"># 队列被打光后重新抽的上限</span></span>
+<span id="cb8-28"><a href="#cb8-28" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-29"><a href="#cb8-29" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-30"><a href="#cb8-30" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> uniforms01(seed, n):</span>
+<span id="cb8-31"><a href="#cb8-31" aria-hidden="true" tabindex="-1"></a>    <span class="cf">with</span> np.errstate(over<span class="op">=</span><span class="st">"ignore"</span>):</span>
+<span id="cb8-32"><a href="#cb8-32" aria-hidden="true" tabindex="-1"></a>        z <span class="op">=</span> np.uint64(seed) <span class="op">+</span> np.arange(<span class="dv">1</span>, n <span class="op">+</span> <span class="dv">1</span>, dtype<span class="op">=</span>np.uint64) <span class="op">*</span> GOLDEN</span>
+<span id="cb8-33"><a href="#cb8-33" aria-hidden="true" tabindex="-1"></a>        z <span class="op">=</span> (z <span class="op">^</span> (z <span class="op">&gt;&gt;</span> np.uint64(<span class="dv">30</span>))) <span class="op">*</span> C1</span>
+<span id="cb8-34"><a href="#cb8-34" aria-hidden="true" tabindex="-1"></a>        z <span class="op">=</span> (z <span class="op">^</span> (z <span class="op">&gt;&gt;</span> np.uint64(<span class="dv">27</span>))) <span class="op">*</span> C2</span>
+<span id="cb8-35"><a href="#cb8-35" aria-hidden="true" tabindex="-1"></a>        z <span class="op">=</span> z <span class="op">^</span> (z <span class="op">&gt;&gt;</span> np.uint64(<span class="dv">31</span>))</span>
+<span id="cb8-36"><a href="#cb8-36" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> (z <span class="op">&gt;&gt;</span> np.uint64(<span class="dv">11</span>)).astype(np.float64) <span class="op">*</span> <span class="fl">2.0</span> <span class="op">**</span> <span class="op">-</span><span class="dv">53</span></span>
+<span id="cb8-37"><a href="#cb8-37" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-38"><a href="#cb8-38" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-39"><a href="#cb8-39" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> simulate(n, seed):</span>
+<span id="cb8-40"><a href="#cb8-40" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""返回 dict：bid（买一价，tick）、qb、qa（事件之后的队列）、sign（市价单方向，没有为 0）、size（市价单数量）。"""</span></span>
+<span id="cb8-41"><a href="#cb8-41" aria-hidden="true" tabindex="-1"></a>    u <span class="op">=</span> uniforms01(seed, <span class="dv">6</span> <span class="op">*</span> n).tolist()</span>
+<span id="cb8-42"><a href="#cb8-42" aria-hidden="true" tabindex="-1"></a>    bid <span class="op">=</span> np.empty(n, dtype<span class="op">=</span>np.int64)</span>
+<span id="cb8-43"><a href="#cb8-43" aria-hidden="true" tabindex="-1"></a>    qb_a <span class="op">=</span> np.empty(n, dtype<span class="op">=</span>np.int64)</span>
+<span id="cb8-44"><a href="#cb8-44" aria-hidden="true" tabindex="-1"></a>    qa_a <span class="op">=</span> np.empty(n, dtype<span class="op">=</span>np.int64)</span>
+<span id="cb8-45"><a href="#cb8-45" aria-hidden="true" tabindex="-1"></a>    sign_a <span class="op">=</span> np.zeros(n, dtype<span class="op">=</span>np.int64)</span>
+<span id="cb8-46"><a href="#cb8-46" aria-hidden="true" tabindex="-1"></a>    size_a <span class="op">=</span> np.zeros(n, dtype<span class="op">=</span>np.int64)</span>
+<span id="cb8-47"><a href="#cb8-47" aria-hidden="true" tabindex="-1"></a>    b, qb, qa, last <span class="op">=</span> <span class="dv">0</span>, <span class="dv">5</span>, <span class="dv">5</span>, <span class="dv">1</span></span>
+<span id="cb8-48"><a href="#cb8-48" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> t <span class="kw">in</span> <span class="bu">range</span>(n):</span>
+<span id="cb8-49"><a href="#cb8-49" aria-hidden="true" tabindex="-1"></a>        u0, u1, u2, u3, u4, u5 <span class="op">=</span> u[<span class="dv">6</span> <span class="op">*</span> t:<span class="dv">6</span> <span class="op">*</span> t <span class="op">+</span> <span class="dv">6</span>]</span>
+<span id="cb8-50"><a href="#cb8-50" aria-hidden="true" tabindex="-1"></a>        move <span class="op">=</span> <span class="dv">0</span>                                   <span class="co"># +1：卖一被打光，价格上移；−1：买一被打光，价格下移</span></span>
+<span id="cb8-51"><a href="#cb8-51" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> u0 <span class="op">&lt;</span> P_LIMIT:</span>
+<span id="cb8-52"><a href="#cb8-52" aria-hidden="true" tabindex="-1"></a>            k <span class="op">=</span> <span class="dv">1</span> <span class="op">+</span> <span class="bu">int</span>(<span class="dv">3</span> <span class="op">*</span> u3)</span>
+<span id="cb8-53"><a href="#cb8-53" aria-hidden="true" tabindex="-1"></a>            <span class="cf">if</span> u1 <span class="op">&lt;</span> <span class="fl">0.5</span>:</span>
+<span id="cb8-54"><a href="#cb8-54" aria-hidden="true" tabindex="-1"></a>                qb <span class="op">+=</span> k</span>
+<span id="cb8-55"><a href="#cb8-55" aria-hidden="true" tabindex="-1"></a>            <span class="cf">else</span>:</span>
+<span id="cb8-56"><a href="#cb8-56" aria-hidden="true" tabindex="-1"></a>                qa <span class="op">+=</span> k</span>
+<span id="cb8-57"><a href="#cb8-57" aria-hidden="true" tabindex="-1"></a>        <span class="cf">elif</span> u0 <span class="op">&lt;</span> P_CANCEL:</span>
+<span id="cb8-58"><a href="#cb8-58" aria-hidden="true" tabindex="-1"></a>            k <span class="op">=</span> <span class="dv">1</span> <span class="op">+</span> <span class="bu">int</span>(<span class="dv">3</span> <span class="op">*</span> u3)</span>
+<span id="cb8-59"><a href="#cb8-59" aria-hidden="true" tabindex="-1"></a>            <span class="cf">if</span> u1 <span class="op">&lt;</span> <span class="fl">0.5</span>:</span>
+<span id="cb8-60"><a href="#cb8-60" aria-hidden="true" tabindex="-1"></a>                qb <span class="op">-=</span> <span class="bu">min</span>(k, qb)</span>
+<span id="cb8-61"><a href="#cb8-61" aria-hidden="true" tabindex="-1"></a>                move <span class="op">=</span> <span class="op">-</span><span class="dv">1</span> <span class="cf">if</span> qb <span class="op">==</span> <span class="dv">0</span> <span class="cf">else</span> <span class="dv">0</span></span>
+<span id="cb8-62"><a href="#cb8-62" aria-hidden="true" tabindex="-1"></a>            <span class="cf">else</span>:</span>
+<span id="cb8-63"><a href="#cb8-63" aria-hidden="true" tabindex="-1"></a>                qa <span class="op">-=</span> <span class="bu">min</span>(k, qa)</span>
+<span id="cb8-64"><a href="#cb8-64" aria-hidden="true" tabindex="-1"></a>                move <span class="op">=</span> <span class="dv">1</span> <span class="cf">if</span> qa <span class="op">==</span> <span class="dv">0</span> <span class="cf">else</span> <span class="dv">0</span></span>
+<span id="cb8-65"><a href="#cb8-65" aria-hidden="true" tabindex="-1"></a>        <span class="cf">else</span>:</span>
+<span id="cb8-66"><a href="#cb8-66" aria-hidden="true" tabindex="-1"></a>            s <span class="op">=</span> last <span class="cf">if</span> u1 <span class="op">&lt;</span> RHO <span class="cf">else</span> (<span class="dv">1</span> <span class="cf">if</span> u2 <span class="op">&lt;</span> <span class="fl">0.5</span> <span class="cf">else</span> <span class="op">-</span><span class="dv">1</span>)</span>
+<span id="cb8-67"><a href="#cb8-67" aria-hidden="true" tabindex="-1"></a>            last <span class="op">=</span> s</span>
+<span id="cb8-68"><a href="#cb8-68" aria-hidden="true" tabindex="-1"></a>            k <span class="op">=</span> <span class="dv">1</span> <span class="op">+</span> <span class="bu">int</span>(<span class="dv">5</span> <span class="op">*</span> u3)</span>
+<span id="cb8-69"><a href="#cb8-69" aria-hidden="true" tabindex="-1"></a>            sign_a[t], size_a[t] <span class="op">=</span> s, k</span>
+<span id="cb8-70"><a href="#cb8-70" aria-hidden="true" tabindex="-1"></a>            <span class="cf">if</span> s <span class="op">&gt;</span> <span class="dv">0</span>:</span>
+<span id="cb8-71"><a href="#cb8-71" aria-hidden="true" tabindex="-1"></a>                qa <span class="op">-=</span> <span class="bu">min</span>(k, qa)</span>
+<span id="cb8-72"><a href="#cb8-72" aria-hidden="true" tabindex="-1"></a>                move <span class="op">=</span> <span class="dv">1</span> <span class="cf">if</span> qa <span class="op">==</span> <span class="dv">0</span> <span class="cf">else</span> <span class="dv">0</span></span>
+<span id="cb8-73"><a href="#cb8-73" aria-hidden="true" tabindex="-1"></a>            <span class="cf">else</span>:</span>
+<span id="cb8-74"><a href="#cb8-74" aria-hidden="true" tabindex="-1"></a>                qb <span class="op">-=</span> <span class="bu">min</span>(k, qb)</span>
+<span id="cb8-75"><a href="#cb8-75" aria-hidden="true" tabindex="-1"></a>                move <span class="op">=</span> <span class="op">-</span><span class="dv">1</span> <span class="cf">if</span> qb <span class="op">==</span> <span class="dv">0</span> <span class="cf">else</span> <span class="dv">0</span></span>
+<span id="cb8-76"><a href="#cb8-76" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> move:</span>
+<span id="cb8-77"><a href="#cb8-77" aria-hidden="true" tabindex="-1"></a>            b <span class="op">+=</span> move</span>
+<span id="cb8-78"><a href="#cb8-78" aria-hidden="true" tabindex="-1"></a>            qb, qa <span class="op">=</span> <span class="dv">1</span> <span class="op">+</span> <span class="bu">int</span>(REFILL <span class="op">*</span> u4), <span class="dv">1</span> <span class="op">+</span> <span class="bu">int</span>(REFILL <span class="op">*</span> u5)</span>
+<span id="cb8-79"><a href="#cb8-79" aria-hidden="true" tabindex="-1"></a>        bid[t], qb_a[t], qa_a[t] <span class="op">=</span> b, qb, qa</span>
+<span id="cb8-80"><a href="#cb8-80" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> {<span class="st">"bid"</span>: bid, <span class="st">"qb"</span>: qb_a, <span class="st">"qa"</span>: qa_a, <span class="st">"sign"</span>: sign_a, <span class="st">"size"</span>: size_a}</span>
+<span id="cb8-81"><a href="#cb8-81" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-82"><a href="#cb8-82" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-83"><a href="#cb8-83" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> ofi_events(sim):</span>
+<span id="cb8-84"><a href="#cb8-84" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""每个事件的订单流失衡 e_t（Cont 等 2014）：买一价不降时加上新的买一量，不升时减去旧的买一量；卖一反过来。</span></span>
+<span id="cb8-85"><a href="#cb8-85" aria-hidden="true" tabindex="-1"></a><span class="co">    价差固定，所以卖一价 = 买一价 + 1。"""</span></span>
+<span id="cb8-86"><a href="#cb8-86" aria-hidden="true" tabindex="-1"></a>    b, qb, qa <span class="op">=</span> sim[<span class="st">"bid"</span>], sim[<span class="st">"qb"</span>], sim[<span class="st">"qa"</span>]</span>
+<span id="cb8-87"><a href="#cb8-87" aria-hidden="true" tabindex="-1"></a>    pb, pqb, pqa <span class="op">=</span> np.r_[b[<span class="dv">0</span>], b[:<span class="op">-</span><span class="dv">1</span>]], np.r_[qb[<span class="dv">0</span>], qb[:<span class="op">-</span><span class="dv">1</span>]], np.r_[qa[<span class="dv">0</span>], qa[:<span class="op">-</span><span class="dv">1</span>]]</span>
+<span id="cb8-88"><a href="#cb8-88" aria-hidden="true" tabindex="-1"></a>    e <span class="op">=</span> (b <span class="op">&gt;=</span> pb) <span class="op">*</span> qb <span class="op">-</span> (b <span class="op">&lt;=</span> pb) <span class="op">*</span> pqb <span class="op">-</span> (b <span class="op">&lt;=</span> pb) <span class="op">*</span> qa <span class="op">+</span> (b <span class="op">&gt;=</span> pb) <span class="op">*</span> pqa</span>
+<span id="cb8-89"><a href="#cb8-89" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> e.astype(<span class="bu">float</span>)</span>
+<span id="cb8-90"><a href="#cb8-90" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-91"><a href="#cb8-91" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-92"><a href="#cb8-92" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> features(sim, k_ofi<span class="op">=</span><span class="dv">20</span>, decay<span class="op">=</span><span class="fl">0.9</span>):</span>
+<span id="cb8-93"><a href="#cb8-93" aria-hidden="true" tabindex="-1"></a>    qb, qa <span class="op">=</span> sim[<span class="st">"qb"</span>].astype(<span class="bu">float</span>), sim[<span class="st">"qa"</span>].astype(<span class="bu">float</span>)</span>
+<span id="cb8-94"><a href="#cb8-94" aria-hidden="true" tabindex="-1"></a>    imb <span class="op">=</span> qb <span class="op">/</span> (qb <span class="op">+</span> qa) <span class="op">-</span> <span class="fl">0.5</span></span>
+<span id="cb8-95"><a href="#cb8-95" aria-hidden="true" tabindex="-1"></a>    flow <span class="op">=</span> np.empty(<span class="bu">len</span>(qb))</span>
+<span id="cb8-96"><a href="#cb8-96" aria-hidden="true" tabindex="-1"></a>    z <span class="op">=</span> <span class="fl">0.0</span></span>
+<span id="cb8-97"><a href="#cb8-97" aria-hidden="true" tabindex="-1"></a>    signed <span class="op">=</span> (sim[<span class="st">"sign"</span>] <span class="op">*</span> sim[<span class="st">"size"</span>]).astype(<span class="bu">float</span>).tolist()</span>
+<span id="cb8-98"><a href="#cb8-98" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> t, v <span class="kw">in</span> <span class="bu">enumerate</span>(signed):</span>
+<span id="cb8-99"><a href="#cb8-99" aria-hidden="true" tabindex="-1"></a>        z <span class="op">=</span> decay <span class="op">*</span> z <span class="op">+</span> v</span>
+<span id="cb8-100"><a href="#cb8-100" aria-hidden="true" tabindex="-1"></a>        flow[t] <span class="op">=</span> z</span>
+<span id="cb8-101"><a href="#cb8-101" aria-hidden="true" tabindex="-1"></a>    e <span class="op">=</span> ofi_events(sim)</span>
+<span id="cb8-102"><a href="#cb8-102" aria-hidden="true" tabindex="-1"></a>    c <span class="op">=</span> np.cumsum(e)</span>
+<span id="cb8-103"><a href="#cb8-103" aria-hidden="true" tabindex="-1"></a>    ofi <span class="op">=</span> c <span class="op">-</span> np.r_[np.zeros(k_ofi), c[:<span class="op">-</span>k_ofi]]</span>
+<span id="cb8-104"><a href="#cb8-104" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> {<span class="st">"imbalance"</span>: imb, <span class="st">"flow"</span>: flow, <span class="st">"ofi"</span>: ofi}</span>
+<span id="cb8-105"><a href="#cb8-105" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-106"><a href="#cb8-106" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-107"><a href="#cb8-107" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> future_move(sim, h):</span>
+<span id="cb8-108"><a href="#cb8-108" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""H 个事件之后中间价的变化（tick）；最后 H 个事件没有目标，返回 nan。"""</span></span>
+<span id="cb8-109"><a href="#cb8-109" aria-hidden="true" tabindex="-1"></a>    b <span class="op">=</span> sim[<span class="st">"bid"</span>].astype(<span class="bu">float</span>)</span>
+<span id="cb8-110"><a href="#cb8-110" aria-hidden="true" tabindex="-1"></a>    y <span class="op">=</span> np.full(<span class="bu">len</span>(b), np.nan)</span>
+<span id="cb8-111"><a href="#cb8-111" aria-hidden="true" tabindex="-1"></a>    y[:<span class="op">-</span>h] <span class="op">=</span> b[h:] <span class="op">-</span> b[:<span class="op">-</span>h]</span>
+<span id="cb8-112"><a href="#cb8-112" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> y</span>
+<span id="cb8-113"><a href="#cb8-113" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-114"><a href="#cb8-114" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-115"><a href="#cb8-115" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> next_move_up(sim):</span>
+<span id="cb8-116"><a href="#cb8-116" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""每个事件之后，下一次价格变化是向上（1）还是向下（0）；之后再没有变化的为 −1。"""</span></span>
+<span id="cb8-117"><a href="#cb8-117" aria-hidden="true" tabindex="-1"></a>    b <span class="op">=</span> sim[<span class="st">"bid"</span>]</span>
+<span id="cb8-118"><a href="#cb8-118" aria-hidden="true" tabindex="-1"></a>    out <span class="op">=</span> np.full(<span class="bu">len</span>(b), <span class="op">-</span><span class="dv">1</span>)</span>
+<span id="cb8-119"><a href="#cb8-119" aria-hidden="true" tabindex="-1"></a>    nxt <span class="op">=</span> <span class="op">-</span><span class="dv">1</span></span>
+<span id="cb8-120"><a href="#cb8-120" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> t <span class="kw">in</span> <span class="bu">range</span>(<span class="bu">len</span>(b) <span class="op">-</span> <span class="dv">1</span>, <span class="op">-</span><span class="dv">1</span>, <span class="op">-</span><span class="dv">1</span>):</span>
+<span id="cb8-121"><a href="#cb8-121" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> t <span class="op">+</span> <span class="dv">1</span> <span class="op">&lt;</span> <span class="bu">len</span>(b) <span class="kw">and</span> b[t <span class="op">+</span> <span class="dv">1</span>] <span class="op">!=</span> b[t]:</span>
+<span id="cb8-122"><a href="#cb8-122" aria-hidden="true" tabindex="-1"></a>            nxt <span class="op">=</span> <span class="dv">1</span> <span class="cf">if</span> b[t <span class="op">+</span> <span class="dv">1</span>] <span class="op">&gt;</span> b[t] <span class="cf">else</span> <span class="dv">0</span></span>
+<span id="cb8-123"><a href="#cb8-123" aria-hidden="true" tabindex="-1"></a>        out[t] <span class="op">=</span> nxt</span>
+<span id="cb8-124"><a href="#cb8-124" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> out</span>
+<span id="cb8-125"><a href="#cb8-125" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-126"><a href="#cb8-126" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-127"><a href="#cb8-127" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> up_prob_by_imbalance(sim, nbins<span class="op">=</span><span class="dv">10</span>):</span>
+<span id="cb8-128"><a href="#cb8-128" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""按 Qb/(Qb+Qa) 分桶，下一次价格变化向上的比例。"""</span></span>
+<span id="cb8-129"><a href="#cb8-129" aria-hidden="true" tabindex="-1"></a>    r <span class="op">=</span> sim[<span class="st">"qb"</span>] <span class="op">/</span> (sim[<span class="st">"qb"</span>] <span class="op">+</span> sim[<span class="st">"qa"</span>])</span>
+<span id="cb8-130"><a href="#cb8-130" aria-hidden="true" tabindex="-1"></a>    up <span class="op">=</span> next_move_up(sim)</span>
+<span id="cb8-131"><a href="#cb8-131" aria-hidden="true" tabindex="-1"></a>    ok <span class="op">=</span> up <span class="op">&gt;=</span> <span class="dv">0</span></span>
+<span id="cb8-132"><a href="#cb8-132" aria-hidden="true" tabindex="-1"></a>    edges <span class="op">=</span> np.linspace(<span class="dv">0</span>, <span class="dv">1</span>, nbins <span class="op">+</span> <span class="dv">1</span>)</span>
+<span id="cb8-133"><a href="#cb8-133" aria-hidden="true" tabindex="-1"></a>    idx <span class="op">=</span> np.clip(np.digitize(r[ok], edges) <span class="op">-</span> <span class="dv">1</span>, <span class="dv">0</span>, nbins <span class="op">-</span> <span class="dv">1</span>)</span>
+<span id="cb8-134"><a href="#cb8-134" aria-hidden="true" tabindex="-1"></a>    centers, probs, counts <span class="op">=</span> [], [], []</span>
+<span id="cb8-135"><a href="#cb8-135" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> i <span class="kw">in</span> <span class="bu">range</span>(nbins):</span>
+<span id="cb8-136"><a href="#cb8-136" aria-hidden="true" tabindex="-1"></a>        m <span class="op">=</span> idx <span class="op">==</span> i</span>
+<span id="cb8-137"><a href="#cb8-137" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> m.<span class="bu">sum</span>() <span class="op">&gt;</span> <span class="dv">200</span>:</span>
+<span id="cb8-138"><a href="#cb8-138" aria-hidden="true" tabindex="-1"></a>            centers.append(r[ok][m].mean())</span>
+<span id="cb8-139"><a href="#cb8-139" aria-hidden="true" tabindex="-1"></a>            probs.append(up[ok][m].mean())</span>
+<span id="cb8-140"><a href="#cb8-140" aria-hidden="true" tabindex="-1"></a>            counts.append(<span class="bu">int</span>(m.<span class="bu">sum</span>()))</span>
+<span id="cb8-141"><a href="#cb8-141" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> np.array(centers), np.array(probs), np.array(counts)</span>
+<span id="cb8-142"><a href="#cb8-142" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-143"><a href="#cb8-143" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-144"><a href="#cb8-144" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> sign_autocorr(sim, max_lag<span class="op">=</span><span class="dv">20</span>):</span>
+<span id="cb8-145"><a href="#cb8-145" aria-hidden="true" tabindex="-1"></a>    s <span class="op">=</span> sim[<span class="st">"sign"</span>][sim[<span class="st">"sign"</span>] <span class="op">!=</span> <span class="dv">0</span>].astype(<span class="bu">float</span>)</span>
+<span id="cb8-146"><a href="#cb8-146" aria-hidden="true" tabindex="-1"></a>    s <span class="op">=</span> s <span class="op">-</span> s.mean()</span>
+<span id="cb8-147"><a href="#cb8-147" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> np.array([s[:<span class="op">-</span>k] <span class="op">@</span> s[k:] <span class="op">/</span> (s <span class="op">@</span> s) <span class="cf">for</span> k <span class="kw">in</span> <span class="bu">range</span>(<span class="dv">1</span>, max_lag <span class="op">+</span> <span class="dv">1</span>)])</span>
+<span id="cb8-148"><a href="#cb8-148" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-149"><a href="#cb8-149" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-150"><a href="#cb8-150" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> evaluate(sim, h<span class="op">=</span><span class="dv">20</span>):</span>
+<span id="cb8-151"><a href="#cb8-151" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""前一半训练、后一半检验：每个信号单独和三个合在一起，预测 H 个事件之后的中间价变化。"""</span></span>
+<span id="cb8-152"><a href="#cb8-152" aria-hidden="true" tabindex="-1"></a>    f <span class="op">=</span> features(sim)</span>
+<span id="cb8-153"><a href="#cb8-153" aria-hidden="true" tabindex="-1"></a>    y <span class="op">=</span> future_move(sim, h)</span>
+<span id="cb8-154"><a href="#cb8-154" aria-hidden="true" tabindex="-1"></a>    n <span class="op">=</span> <span class="bu">len</span>(y)</span>
+<span id="cb8-155"><a href="#cb8-155" aria-hidden="true" tabindex="-1"></a>    X <span class="op">=</span> np.column_stack([f[<span class="st">"imbalance"</span>], f[<span class="st">"flow"</span>], f[<span class="st">"ofi"</span>]])</span>
+<span id="cb8-156"><a href="#cb8-156" aria-hidden="true" tabindex="-1"></a>    ok <span class="op">=</span> <span class="op">~</span>np.isnan(y)</span>
+<span id="cb8-157"><a href="#cb8-157" aria-hidden="true" tabindex="-1"></a>    tr <span class="op">=</span> ok <span class="op">&amp;</span> (np.arange(n) <span class="op">&lt;</span> n <span class="op">//</span> <span class="dv">2</span>)</span>
+<span id="cb8-158"><a href="#cb8-158" aria-hidden="true" tabindex="-1"></a>    te <span class="op">=</span> ok <span class="op">&amp;</span> (np.arange(n) <span class="op">&gt;=</span> n <span class="op">//</span> <span class="dv">2</span>)</span>
+<span id="cb8-159"><a href="#cb8-159" aria-hidden="true" tabindex="-1"></a>    res <span class="op">=</span> {}</span>
+<span id="cb8-160"><a href="#cb8-160" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> j, name <span class="kw">in</span> <span class="bu">enumerate</span>([<span class="st">"imbalance"</span>, <span class="st">"flow"</span>, <span class="st">"ofi"</span>]):</span>
+<span id="cb8-161"><a href="#cb8-161" aria-hidden="true" tabindex="-1"></a>        A <span class="op">=</span> np.column_stack([np.ones(tr.<span class="bu">sum</span>()), X[tr, j]])</span>
+<span id="cb8-162"><a href="#cb8-162" aria-hidden="true" tabindex="-1"></a>        beta <span class="op">=</span> np.linalg.lstsq(A, y[tr], rcond<span class="op">=</span><span class="va">None</span>)[<span class="dv">0</span>]</span>
+<span id="cb8-163"><a href="#cb8-163" aria-hidden="true" tabindex="-1"></a>        pred <span class="op">=</span> beta[<span class="dv">0</span>] <span class="op">+</span> beta[<span class="dv">1</span>] <span class="op">*</span> X[te, j]</span>
+<span id="cb8-164"><a href="#cb8-164" aria-hidden="true" tabindex="-1"></a>        res[name] <span class="op">=</span> (<span class="bu">float</span>(np.corrcoef(pred, y[te])[<span class="dv">0</span>, <span class="dv">1</span>]), r2_oos(y[te], pred))</span>
+<span id="cb8-165"><a href="#cb8-165" aria-hidden="true" tabindex="-1"></a>    A <span class="op">=</span> np.column_stack([np.ones(tr.<span class="bu">sum</span>()), X[tr]])</span>
+<span id="cb8-166"><a href="#cb8-166" aria-hidden="true" tabindex="-1"></a>    beta <span class="op">=</span> np.linalg.lstsq(A, y[tr], rcond<span class="op">=</span><span class="va">None</span>)[<span class="dv">0</span>]</span>
+<span id="cb8-167"><a href="#cb8-167" aria-hidden="true" tabindex="-1"></a>    pred <span class="op">=</span> beta[<span class="dv">0</span>] <span class="op">+</span> X[te] <span class="op">@</span> beta[<span class="dv">1</span>:]</span>
+<span id="cb8-168"><a href="#cb8-168" aria-hidden="true" tabindex="-1"></a>    res[<span class="st">"combined"</span>] <span class="op">=</span> (<span class="bu">float</span>(np.corrcoef(pred, y[te])[<span class="dv">0</span>, <span class="dv">1</span>]), r2_oos(y[te], pred))</span>
+<span id="cb8-169"><a href="#cb8-169" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> res, beta, pred, y[te], np.flatnonzero(te)</span>
+<span id="cb8-170"><a href="#cb8-170" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-171"><a href="#cb8-171" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-172"><a href="#cb8-172" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> r2_oos(y, pred):</span>
+<span id="cb8-173"><a href="#cb8-173" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="bu">float</span>(<span class="dv">1</span> <span class="op">-</span> np.<span class="bu">sum</span>((y <span class="op">-</span> pred) <span class="op">**</span> <span class="dv">2</span>) <span class="op">/</span> np.<span class="bu">sum</span>((y <span class="op">-</span> y.mean()) <span class="op">**</span> <span class="dv">2</span>))</span>
+<span id="cb8-174"><a href="#cb8-174" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-175"><a href="#cb8-175" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-176"><a href="#cb8-176" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> taker_pnl(pred, y, thresholds, half_spread<span class="op">=</span><span class="fl">0.5</span>):</span>
+<span id="cb8-177"><a href="#cb8-177" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""预测的涨幅 &gt; θ 就在卖一买入，&lt; −θ 就在买一卖出，H 个事件后按中间价平仓。每笔平均盈亏（tick）和笔数。"""</span></span>
+<span id="cb8-178"><a href="#cb8-178" aria-hidden="true" tabindex="-1"></a>    out <span class="op">=</span> []</span>
+<span id="cb8-179"><a href="#cb8-179" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> th <span class="kw">in</span> thresholds:</span>
+<span id="cb8-180"><a href="#cb8-180" aria-hidden="true" tabindex="-1"></a>        buy, sell <span class="op">=</span> pred <span class="op">&gt;</span> th, pred <span class="op">&lt;</span> <span class="op">-</span>th</span>
+<span id="cb8-181"><a href="#cb8-181" aria-hidden="true" tabindex="-1"></a>        pnl <span class="op">=</span> np.r_[y[buy] <span class="op">-</span> half_spread, <span class="op">-</span>y[sell] <span class="op">-</span> half_spread]</span>
+<span id="cb8-182"><a href="#cb8-182" aria-hidden="true" tabindex="-1"></a>        out.append((th, <span class="bu">int</span>(buy.<span class="bu">sum</span>() <span class="op">+</span> sell.<span class="bu">sum</span>()), <span class="bu">float</span>(pnl.mean()) <span class="cf">if</span> <span class="bu">len</span>(pnl) <span class="cf">else</span> <span class="bu">float</span>(<span class="st">"nan"</span>)))</span>
+<span id="cb8-183"><a href="#cb8-183" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> out</span>
+<span id="cb8-184"><a href="#cb8-184" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-185"><a href="#cb8-185" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-186"><a href="#cb8-186" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> latency_pnl(sim, pred, idx, h, th, delays, half_spread<span class="op">=</span><span class="fl">0.5</span>):</span>
+<span id="cb8-187"><a href="#cb8-187" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""同样的信号，但晚 d 个事件才成交：在 t+d 时刻的卖一（买一）进场，t+H 时刻按中间价平仓。"""</span></span>
+<span id="cb8-188"><a href="#cb8-188" aria-hidden="true" tabindex="-1"></a>    b <span class="op">=</span> sim[<span class="st">"bid"</span>].astype(<span class="bu">float</span>)</span>
+<span id="cb8-189"><a href="#cb8-189" aria-hidden="true" tabindex="-1"></a>    out <span class="op">=</span> []</span>
+<span id="cb8-190"><a href="#cb8-190" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> d <span class="kw">in</span> delays:</span>
+<span id="cb8-191"><a href="#cb8-191" aria-hidden="true" tabindex="-1"></a>        keep <span class="op">=</span> idx <span class="op">+</span> d <span class="op">&lt;</span> idx <span class="op">+</span> h</span>
+<span id="cb8-192"><a href="#cb8-192" aria-hidden="true" tabindex="-1"></a>        buy, sell <span class="op">=</span> (pred <span class="op">&gt;</span> th) <span class="op">&amp;</span> keep, (pred <span class="op">&lt;</span> <span class="op">-</span>th) <span class="op">&amp;</span> keep</span>
+<span id="cb8-193"><a href="#cb8-193" aria-hidden="true" tabindex="-1"></a>        pnl <span class="op">=</span> np.r_[b[idx[buy] <span class="op">+</span> h] <span class="op">-</span> b[idx[buy] <span class="op">+</span> d] <span class="op">-</span> half_spread, b[idx[sell] <span class="op">+</span> d] <span class="op">-</span> b[idx[sell] <span class="op">+</span> h] <span class="op">-</span> half_spread]</span>
+<span id="cb8-194"><a href="#cb8-194" aria-hidden="true" tabindex="-1"></a>        out.append((d, <span class="bu">float</span>(pnl.mean())))</span>
+<span id="cb8-195"><a href="#cb8-195" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> out</span>
+<span id="cb8-196"><a href="#cb8-196" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-197"><a href="#cb8-197" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-198"><a href="#cb8-198" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> kyle_lambda(sim, window<span class="op">=</span><span class="dv">100</span>):</span>
+<span id="cb8-199"><a href="#cb8-199" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""每 window 个事件一段：中间价变化对带方向的成交量回归的斜率（每成交 1 单位推动多少 tick）。"""</span></span>
+<span id="cb8-200"><a href="#cb8-200" aria-hidden="true" tabindex="-1"></a>    n <span class="op">=</span> <span class="bu">len</span>(sim[<span class="st">"bid"</span>]) <span class="op">//</span> window <span class="op">*</span> window</span>
+<span id="cb8-201"><a href="#cb8-201" aria-hidden="true" tabindex="-1"></a>    dp <span class="op">=</span> sim[<span class="st">"bid"</span>][window <span class="op">-</span> <span class="dv">1</span>:n:window].astype(<span class="bu">float</span>) <span class="op">-</span> np.r_[<span class="dv">0</span>, sim[<span class="st">"bid"</span>][window <span class="op">-</span> <span class="dv">1</span>:n <span class="op">-</span> window:window]]</span>
+<span id="cb8-202"><a href="#cb8-202" aria-hidden="true" tabindex="-1"></a>    v <span class="op">=</span> (sim[<span class="st">"sign"</span>][:n] <span class="op">*</span> sim[<span class="st">"size"</span>][:n]).reshape(<span class="op">-</span><span class="dv">1</span>, window).<span class="bu">sum</span>(<span class="dv">1</span>).astype(<span class="bu">float</span>)</span>
+<span id="cb8-203"><a href="#cb8-203" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="bu">float</span>(np.cov(dp, v)[<span class="dv">0</span>, <span class="dv">1</span>] <span class="op">/</span> np.var(v, ddof<span class="op">=</span><span class="dv">1</span>))</span>
+<span id="cb8-204"><a href="#cb8-204" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-205"><a href="#cb8-205" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-206"><a href="#cb8-206" aria-hidden="true" tabindex="-1"></a><span class="co"># 博客里的三个例子（价格单位：美元）</span></span>
+<span id="cb8-207"><a href="#cb8-207" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> book_pressure(bid, bid_sz, ask, ask_sz):</span>
+<span id="cb8-208"><a href="#cb8-208" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> (ask <span class="op">*</span> bid_sz <span class="op">+</span> bid <span class="op">*</span> ask_sz) <span class="op">/</span> (bid_sz <span class="op">+</span> ask_sz)</span>
+<span id="cb8-209"><a href="#cb8-209" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-210"><a href="#cb8-210" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-211"><a href="#cb8-211" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> trade_impulse(side, qty, avg_size, spread):</span>
+<span id="cb8-212"><a href="#cb8-212" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> side <span class="op">*</span> spread <span class="op">*</span> qty <span class="op">/</span> avg_size</span>
+<span id="cb8-213"><a href="#cb8-213" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-214"><a href="#cb8-214" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-215"><a href="#cb8-215" aria-hidden="true" tabindex="-1"></a><span class="cf">if</span> <span class="va">__name__</span> <span class="op">==</span> <span class="st">"__main__"</span>:</span>
+<span id="cb8-216"><a href="#cb8-216" aria-hidden="true" tabindex="-1"></a>    sim <span class="op">=</span> simulate(<span class="dv">200_000</span>, <span class="dv">7</span>)</span>
+<span id="cb8-217"><a href="#cb8-217" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(<span class="st">"价格移动次数:"</span>, <span class="bu">int</span>(np.<span class="bu">sum</span>(np.diff(sim[<span class="st">"bid"</span>]) <span class="op">!=</span> <span class="dv">0</span>)), <span class="st">" 最后买一:"</span>, sim[<span class="st">"bid"</span>][<span class="op">-</span><span class="dv">1</span>])</span>
+<span id="cb8-218"><a href="#cb8-218" aria-hidden="true" tabindex="-1"></a>    c, p, k <span class="op">=</span> up_prob_by_imbalance(sim)</span>
+<span id="cb8-219"><a href="#cb8-219" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(<span class="st">"P(下一步向上 | 失衡):"</span>, np.<span class="bu">round</span>(np.c_[c, p], <span class="dv">3</span>).tolist())</span>
+<span id="cb8-220"><a href="#cb8-220" aria-hidden="true" tabindex="-1"></a>    res, beta, pred, y, idx <span class="op">=</span> evaluate(sim)</span>
+<span id="cb8-221"><a href="#cb8-221" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(res)</span>
+<span id="cb8-222"><a href="#cb8-222" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(taker_pnl(pred, y, [<span class="fl">0.0</span>, <span class="fl">0.25</span>, <span class="fl">0.5</span>, <span class="fl">1.0</span>]))</span>
+<span id="cb8-223"><a href="#cb8-223" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(latency_pnl(sim, pred, idx, <span class="dv">20</span>, <span class="fl">0.5</span>, [<span class="dv">0</span>, <span class="dv">1</span>, <span class="dv">2</span>, <span class="dv">5</span>, <span class="dv">10</span>]))</span>
+<span id="cb8-224"><a href="#cb8-224" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(<span class="st">"交易方向自相关:"</span>, sign_autocorr(sim, <span class="dv">5</span>).<span class="bu">round</span>(<span class="dv">3</span>), <span class="st">" Kyle λ:"</span>, kyle_lambda(sim))</span>
+<span id="cb8-225"><a href="#cb8-225" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(book_pressure(<span class="fl">98.75</span>, <span class="dv">10</span>, <span class="fl">99.00</span>, <span class="dv">5</span>), book_pressure(<span class="fl">98.75</span>, <span class="dv">1</span>, <span class="fl">99.00</span>, <span class="dv">5</span>) <span class="op">+</span> trade_impulse(<span class="op">-</span><span class="dv">1</span>, <span class="dv">9</span>, <span class="dv">15</span>, <span class="fl">0.25</span>))</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>代码</th>
+<th>意思</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>P_LIMIT, P_CANCEL = 0.40, 0.75</code></td>
+<td>第一个均匀数 u0 的两个分界点：40% 限价单、35% 撤单、25% 市价单</td>
+</tr>
+<tr class="even">
+<td><code>RHO = 0.7</code></td>
+<td>市价单以 70% 的概率和上一笔同方向（大单被拆成小单陆续下）</td>
+</tr>
+<tr class="odd">
+<td><code>u = uniforms01(seed, 6 * n).tolist()</code></td>
+<td>每个事件固定用 6 个均匀数，转成 Python 列表让循环更快</td>
+</tr>
+<tr class="even">
+<td><code>k = 1 + int(3 * u3)</code></td>
+<td>限价单或撤单的数量：1、2、3 手等概率</td>
+</tr>
+<tr class="odd">
+<td><code>qb -= min(k, qb)</code></td>
+<td>撤单最多撤光，队列不会变成负数</td>
+</tr>
+<tr class="even">
+<td><code>move = -1 if qb == 0 else 0</code></td>
+<td>买一被撤光：价格下移一个 tick</td>
+</tr>
+<tr class="odd">
+<td><code>s = last if u1 &lt; RHO else (1 if u2 &lt; 0.5 else -1)</code></td>
+<td>市价单方向：大概率延续上一笔，否则随机</td>
+</tr>
+<tr class="even">
+<td><code>sign_a[t], size_a[t] = s, k</code></td>
+<td>记下这一笔成交的方向和数量</td>
+</tr>
+<tr class="odd">
+<td><code>qb, qa = 1 + int(REFILL * u4), 1 + int(REFILL * u5)</code></td>
+<td>价格移动后两个队列重新抽 1–8 手</td>
+</tr>
+<tr class="even">
+<td><code>pb, pqb, pqa = np.r_[b[0], b[:-1]], ...</code></td>
+<td>上一个事件的买一价和两个队列：整体错开一位</td>
+</tr>
+<tr class="odd">
+<td><code>e = (b &gt;= pb) * qb - (b &lt;= pb) * pqb - (b &lt;= pb) * qa + (b &gt;= pb) * pqa</code></td>
+<td>Cont 等人的 OFI 公式：价格不降时加新的买一量，不升时减旧的买一量；卖一对称（价差固定，所以卖一价的涨跌和买一价相同）</td>
+</tr>
+<tr class="even">
+<td><code>imb = qb / (qb + qa) - 0.5</code></td>
+<td>挂单失衡，减 0.5 让平衡时为 0</td>
+</tr>
+<tr class="odd">
+<td><code>z = decay * z + v</code></td>
+<td>成交流：指数加权，旧的成交每个事件衰减 10%</td>
+</tr>
+<tr class="even">
+<td><code>ofi = c - np.r_[np.zeros(k_ofi), c[:-k_ofi]]</code></td>
+<td>最近 K 个 e 之和 = 累计和减去 K 个事件之前的累计和</td>
+</tr>
+<tr class="odd">
+<td><code>y[:-h] = b[h:] - b[:-h]</code></td>
+<td>目标：H 个事件之后中间价的变化；最后 H 个没有目标，留 nan</td>
+</tr>
+<tr class="even">
+<td><code>tr = ok &amp; (np.arange(n) &lt; n // 2)</code></td>
+<td>前一半训练、后一半检验，按时间切，不打乱</td>
+</tr>
+<tr class="odd">
+<td><code>pnl = np.r_[y[buy] - half_spread, -y[sell] - half_spread]</code></td>
+<td>吃单的盈亏：买入赚后来的涨幅、卖出赚跌幅，都要先付半个价差</td>
+</tr>
+<tr class="even">
+<td><code>keep = idx + d &lt; idx + h</code></td>
+<td>延迟 d 个事件成交，延迟必须小于持有期</td>
+</tr>
+<tr class="odd">
+<td><code>return float(np.cov(dp, v)[0, 1] / np.var(v, ddof=1))</code></td>
+<td>Kyle λ：价格变化对带方向成交量的回归斜率</td>
+</tr>
+<tr class="even">
+<td><code>return (ask * bid_sz + bid * ask_sz) / (bid_sz + ask_sz)</code></td>
+<td>微观价格：用对面的量加权，买量大时靠近卖价</td>
+</tr>
+<tr class="odd">
+<td><code>return side * spread * qty / avg_size</code></td>
+<td>成交冲击：价差 × 成交量占平均挂单量的比例，带方向</td>
+</tr>
+</tbody>
+</table>
 </section>
 <section id="c-代码逐行注释" class="level2">
 <h2 class="anchored" data-anchor-id="c-代码逐行注释">8 C++ 代码（逐行注释）</h2>
 <p>线上系统里，每来一个事件就要 <span class="math inline">O(1)</span> 地更新信号：OFI 的滚动和用一个环形缓冲区，加新的、减去最老的。</p>
 <details class="code-fold">
 <summary>看代码</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb8"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a>nb.show_code(<span class="st">"code/micro.cpp"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb9"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a>nb.show_code(<span class="st">"code/micro.cpp"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
 <div class="code-with-filename">
 <div class="code-with-filename-file">
 <pre><strong>micro.cpp</strong></pre>
 </div>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb9" data-filename="micro.cpp"><pre class="sourceCode cpp code-with-copy"><code class="sourceCode cpp"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="co">// 第 76 题：微观结构信号的线上计算（C++17，只用标准库）。</span></span>
-<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a><span class="co">// 和 Python 版用同一个模拟器、同一串随机数；这里每来一个事件就 O(1) 地更新三个信号，正是交易系统里的写法。</span></span>
-<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a><span class="co">// 用法（stdin）：</span></span>
-<span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a><span class="co">//   sim N SEED        模拟 N 个事件，输出价格移动次数、最后的买一价、市价单笔数，以及最后一个事件之后的三个信号</span></span>
-<span id="cb9-5"><a href="#cb9-5" aria-hidden="true" tabindex="-1"></a><span class="co">//   example           博客里的手算例子：book pressure、trade impulse、合起来的理论价</span></span>
-<span id="cb9-6"><a href="#cb9-6" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;array&gt;</span></span>
-<span id="cb9-7"><a href="#cb9-7" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;cmath&gt;</span></span>
-<span id="cb9-8"><a href="#cb9-8" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;cstdint&gt;</span></span>
-<span id="cb9-9"><a href="#cb9-9" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;cstdio&gt;</span></span>
-<span id="cb9-10"><a href="#cb9-10" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;iostream&gt;</span></span>
-<span id="cb9-11"><a href="#cb9-11" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;string&gt;</span></span>
-<span id="cb9-12"><a href="#cb9-12" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;vector&gt;</span></span>
-<span id="cb9-13"><a href="#cb9-13" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb9-14"><a href="#cb9-14" aria-hidden="true" tabindex="-1"></a><span class="kw">struct</span> SplitMix <span class="op">{</span>                                   <span class="co">// 和 Python 的 uniforms01 相同的随机数序列</span></span>
-<span id="cb9-15"><a href="#cb9-15" aria-hidden="true" tabindex="-1"></a>    <span class="dt">uint64_t</span> s<span class="op">;</span></span>
-<span id="cb9-16"><a href="#cb9-16" aria-hidden="true" tabindex="-1"></a>    <span class="dt">double</span> next<span class="op">()</span> <span class="op">{</span></span>
-<span id="cb9-17"><a href="#cb9-17" aria-hidden="true" tabindex="-1"></a>        <span class="dt">uint64_t</span> z <span class="op">=</span> <span class="op">(</span>s <span class="op">+=</span> <span class="bn">0x9E3779B97F4A7C15</span><span class="bu">ULL</span><span class="op">);</span></span>
-<span id="cb9-18"><a href="#cb9-18" aria-hidden="true" tabindex="-1"></a>        z <span class="op">=</span> <span class="op">(</span>z <span class="op">^</span> <span class="op">(</span>z <span class="op">&gt;&gt;</span> <span class="dv">30</span><span class="op">))</span> <span class="op">*</span> <span class="bn">0xBF58476D1CE4E5B9</span><span class="bu">ULL</span><span class="op">;</span></span>
-<span id="cb9-19"><a href="#cb9-19" aria-hidden="true" tabindex="-1"></a>        z <span class="op">=</span> <span class="op">(</span>z <span class="op">^</span> <span class="op">(</span>z <span class="op">&gt;&gt;</span> <span class="dv">27</span><span class="op">))</span> <span class="op">*</span> <span class="bn">0x94D049BB133111EB</span><span class="bu">ULL</span><span class="op">;</span></span>
-<span id="cb9-20"><a href="#cb9-20" aria-hidden="true" tabindex="-1"></a>        z <span class="op">^=</span> z <span class="op">&gt;&gt;</span> <span class="dv">31</span><span class="op">;</span></span>
-<span id="cb9-21"><a href="#cb9-21" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> <span class="kw">static_cast</span><span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;(</span>z <span class="op">&gt;&gt;</span> <span class="dv">11</span><span class="op">)</span> <span class="op">*</span> <span class="bu">std::</span>ldexp<span class="op">(</span><span class="fl">1.0</span><span class="op">,</span> <span class="op">-</span><span class="dv">53</span><span class="op">);</span></span>
-<span id="cb9-22"><a href="#cb9-22" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
-<span id="cb9-23"><a href="#cb9-23" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span>
-<span id="cb9-24"><a href="#cb9-24" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb9-25"><a href="#cb9-25" aria-hidden="true" tabindex="-1"></a><span class="kw">struct</span> Book <span class="op">{</span>                                       <span class="co">// 只有买一、卖一两个队列；卖一价 = 买一价 + 1</span></span>
-<span id="cb9-26"><a href="#cb9-26" aria-hidden="true" tabindex="-1"></a>    <span class="dt">long</span> bid <span class="op">=</span> <span class="dv">0</span><span class="op">,</span> qb <span class="op">=</span> <span class="dv">5</span><span class="op">,</span> qa <span class="op">=</span> <span class="dv">5</span><span class="op">;</span></span>
-<span id="cb9-27"><a href="#cb9-27" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span>
-<span id="cb9-28"><a href="#cb9-28" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb9-29"><a href="#cb9-29" aria-hidden="true" tabindex="-1"></a><span class="co">// 每个事件之后 O(1) 更新的信号</span></span>
-<span id="cb9-30"><a href="#cb9-30" aria-hidden="true" tabindex="-1"></a><span class="kw">template</span> <span class="op">&lt;</span><span class="dt">int</span> K<span class="op">&gt;</span></span>
-<span id="cb9-31"><a href="#cb9-31" aria-hidden="true" tabindex="-1"></a><span class="kw">class</span> OnlineSignals <span class="op">{</span></span>
-<span id="cb9-32"><a href="#cb9-32" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span><span class="op">:</span></span>
-<span id="cb9-33"><a href="#cb9-33" aria-hidden="true" tabindex="-1"></a>    <span class="dt">void</span> update<span class="op">(</span><span class="at">const</span> Book<span class="op">&amp;</span> prev<span class="op">,</span> <span class="at">const</span> Book<span class="op">&amp;</span> now<span class="op">,</span> <span class="dt">int</span> sign<span class="op">,</span> <span class="dt">long</span> size<span class="op">)</span> <span class="op">{</span></span>
-<span id="cb9-34"><a href="#cb9-34" aria-hidden="true" tabindex="-1"></a>        <span class="va">imbalance_</span> <span class="op">=</span> <span class="kw">static_cast</span><span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;(</span>now<span class="op">.</span>qb<span class="op">)</span> <span class="op">/</span> <span class="kw">static_cast</span><span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;(</span>now<span class="op">.</span>qb <span class="op">+</span> now<span class="op">.</span>qa<span class="op">)</span> <span class="op">-</span> <span class="fl">0.5</span><span class="op">;</span></span>
-<span id="cb9-35"><a href="#cb9-35" aria-hidden="true" tabindex="-1"></a>        <span class="va">flow_</span> <span class="op">=</span> <span class="fl">0.9</span> <span class="op">*</span> <span class="va">flow_</span> <span class="op">+</span> <span class="kw">static_cast</span><span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;(</span>sign <span class="op">*</span> size<span class="op">);</span>          <span class="co">// 交易方向的指数加权</span></span>
-<span id="cb9-36"><a href="#cb9-36" aria-hidden="true" tabindex="-1"></a>        <span class="at">const</span> <span class="dt">bool</span> up <span class="op">=</span> now<span class="op">.</span>bid <span class="op">&gt;=</span> prev<span class="op">.</span>bid<span class="op">,</span> down <span class="op">=</span> now<span class="op">.</span>bid <span class="op">&lt;=</span> prev<span class="op">.</span>bid<span class="op">;</span></span>
-<span id="cb9-37"><a href="#cb9-37" aria-hidden="true" tabindex="-1"></a>        <span class="at">const</span> <span class="dt">double</span> e <span class="op">=</span> <span class="kw">static_cast</span><span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;((</span>up <span class="op">?</span> now<span class="op">.</span>qb <span class="op">:</span> <span class="dv">0</span><span class="op">)</span> <span class="op">-</span> <span class="op">(</span>down <span class="op">?</span> prev<span class="op">.</span>qb <span class="op">:</span> <span class="dv">0</span><span class="op">)</span></span>
-<span id="cb9-38"><a href="#cb9-38" aria-hidden="true" tabindex="-1"></a>                                             <span class="op">-</span> <span class="op">(</span>down <span class="op">?</span> now<span class="op">.</span>qa <span class="op">:</span> <span class="dv">0</span><span class="op">)</span> <span class="op">+</span> <span class="op">(</span>up <span class="op">?</span> prev<span class="op">.</span>qa <span class="op">:</span> <span class="dv">0</span><span class="op">));</span>   <span class="co">// 这个事件的订单流失衡</span></span>
-<span id="cb9-39"><a href="#cb9-39" aria-hidden="true" tabindex="-1"></a>        <span class="va">ofi_</span> <span class="op">+=</span> e <span class="op">-</span> <span class="va">ring_</span><span class="op">[</span><span class="va">pos_</span><span class="op">];</span>                    <span class="co">// 滚动窗口：加新的，减去 K 个事件之前的那个</span></span>
-<span id="cb9-40"><a href="#cb9-40" aria-hidden="true" tabindex="-1"></a>        <span class="va">ring_</span><span class="op">[</span><span class="va">pos_</span><span class="op">]</span> <span class="op">=</span> e<span class="op">;</span></span>
-<span id="cb9-41"><a href="#cb9-41" aria-hidden="true" tabindex="-1"></a>        <span class="va">pos_</span> <span class="op">=</span> <span class="op">(</span><span class="va">pos_</span> <span class="op">+</span> <span class="dv">1</span><span class="op">)</span> <span class="op">%</span> K<span class="op">;</span></span>
-<span id="cb9-42"><a href="#cb9-42" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
-<span id="cb9-43"><a href="#cb9-43" aria-hidden="true" tabindex="-1"></a>    <span class="dt">double</span> imbalance<span class="op">()</span> <span class="at">const</span> <span class="op">{</span> <span class="cf">return</span> <span class="va">imbalance_</span><span class="op">;</span> <span class="op">}</span></span>
-<span id="cb9-44"><a href="#cb9-44" aria-hidden="true" tabindex="-1"></a>    <span class="dt">double</span> flow<span class="op">()</span> <span class="at">const</span> <span class="op">{</span> <span class="cf">return</span> <span class="va">flow_</span><span class="op">;</span> <span class="op">}</span></span>
-<span id="cb9-45"><a href="#cb9-45" aria-hidden="true" tabindex="-1"></a>    <span class="dt">double</span> ofi<span class="op">()</span> <span class="at">const</span> <span class="op">{</span> <span class="cf">return</span> <span class="va">ofi_</span><span class="op">;</span> <span class="op">}</span></span>
-<span id="cb9-46"><a href="#cb9-46" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb9-47"><a href="#cb9-47" aria-hidden="true" tabindex="-1"></a><span class="kw">private</span><span class="op">:</span></span>
-<span id="cb9-48"><a href="#cb9-48" aria-hidden="true" tabindex="-1"></a>    <span class="dt">double</span> <span class="va">imbalance_</span> <span class="op">=</span> <span class="dv">0</span><span class="op">,</span> <span class="va">flow_</span> <span class="op">=</span> <span class="dv">0</span><span class="op">,</span> <span class="va">ofi_</span> <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
-<span id="cb9-49"><a href="#cb9-49" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>array<span class="op">&lt;</span><span class="dt">double</span><span class="op">,</span> K<span class="op">&gt;</span> <span class="va">ring_</span><span class="op">{};</span>                  <span class="co">// 最近 K 个 e，环形缓冲区</span></span>
-<span id="cb9-50"><a href="#cb9-50" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int</span> <span class="va">pos_</span> <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
-<span id="cb9-51"><a href="#cb9-51" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span>
-<span id="cb9-52"><a href="#cb9-52" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb9-53"><a href="#cb9-53" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> main<span class="op">()</span> <span class="op">{</span></span>
-<span id="cb9-54"><a href="#cb9-54" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>string mode<span class="op">;</span></span>
-<span id="cb9-55"><a href="#cb9-55" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>cin <span class="op">&gt;&gt;</span> mode<span class="op">;</span></span>
-<span id="cb9-56"><a href="#cb9-56" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>mode <span class="op">==</span> <span class="st">"example"</span><span class="op">)</span> <span class="op">{</span></span>
-<span id="cb9-57"><a href="#cb9-57" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> pressure <span class="op">=</span> <span class="op">[](</span><span class="dt">double</span> bid<span class="op">,</span> <span class="dt">double</span> bsz<span class="op">,</span> <span class="dt">double</span> ask<span class="op">,</span> <span class="dt">double</span> asz<span class="op">)</span> <span class="op">{</span> <span class="cf">return</span> <span class="op">(</span>ask <span class="op">*</span> bsz <span class="op">+</span> bid <span class="op">*</span> asz<span class="op">)</span> <span class="op">/</span> <span class="op">(</span>bsz <span class="op">+</span> asz<span class="op">);</span> <span class="op">};</span></span>
-<span id="cb9-58"><a href="#cb9-58" aria-hidden="true" tabindex="-1"></a>        <span class="at">const</span> <span class="dt">double</span> bp0 <span class="op">=</span> pressure<span class="op">(</span><span class="fl">98.75</span><span class="op">,</span> <span class="dv">10</span><span class="op">,</span> <span class="fl">99.00</span><span class="op">,</span> <span class="dv">5</span><span class="op">);</span>              <span class="co">// 买一 10 手、卖一 5 手</span></span>
-<span id="cb9-59"><a href="#cb9-59" aria-hidden="true" tabindex="-1"></a>        <span class="at">const</span> <span class="dt">double</span> bp1 <span class="op">=</span> pressure<span class="op">(</span><span class="fl">98.75</span><span class="op">,</span> <span class="dv">1</span><span class="op">,</span> <span class="fl">99.00</span><span class="op">,</span> <span class="dv">5</span><span class="op">);</span>               <span class="co">// 卖单吃掉 9 手之后，买一只剩 1 手</span></span>
-<span id="cb9-60"><a href="#cb9-60" aria-hidden="true" tabindex="-1"></a>        <span class="at">const</span> <span class="dt">double</span> impulse <span class="op">=</span> <span class="op">-</span><span class="fl">1.0</span> <span class="op">*</span> <span class="fl">0.25</span> <span class="op">*</span> <span class="fl">9.0</span> <span class="op">/</span> <span class="fl">15.0</span><span class="op">;</span>              <span class="co">// 卖 9 手，平均挂单量 15，价差 0.25</span></span>
-<span id="cb9-61"><a href="#cb9-61" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>printf<span class="op">(</span><span class="st">"pressure_before </span><span class="sc">%.5f</span><span class="st"> pressure_after </span><span class="sc">%.5f</span><span class="st"> impulse </span><span class="sc">%.5f</span><span class="st"> theo </span><span class="sc">%.5f</span><span class="st"> edge </span><span class="sc">%.5f\n</span><span class="st">"</span><span class="op">,</span></span>
-<span id="cb9-62"><a href="#cb9-62" aria-hidden="true" tabindex="-1"></a>                    bp0<span class="op">,</span> bp1<span class="op">,</span> impulse<span class="op">,</span> bp1 <span class="op">+</span> impulse<span class="op">,</span> <span class="fl">98.75</span> <span class="op">-</span> <span class="op">(</span>bp1 <span class="op">+</span> impulse<span class="op">));</span></span>
-<span id="cb9-63"><a href="#cb9-63" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> <span class="dv">0</span><span class="op">;</span></span>
-<span id="cb9-64"><a href="#cb9-64" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
-<span id="cb9-65"><a href="#cb9-65" aria-hidden="true" tabindex="-1"></a>    <span class="dt">long</span> n<span class="op">;</span></span>
-<span id="cb9-66"><a href="#cb9-66" aria-hidden="true" tabindex="-1"></a>    <span class="dt">uint64_t</span> seed<span class="op">;</span></span>
-<span id="cb9-67"><a href="#cb9-67" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>cin <span class="op">&gt;&gt;</span> n <span class="op">&gt;&gt;</span> seed<span class="op">;</span></span>
-<span id="cb9-68"><a href="#cb9-68" aria-hidden="true" tabindex="-1"></a>    SplitMix rng<span class="op">{</span>seed<span class="op">};</span></span>
-<span id="cb9-69"><a href="#cb9-69" aria-hidden="true" tabindex="-1"></a>    Book book<span class="op">;</span></span>
-<span id="cb9-70"><a href="#cb9-70" aria-hidden="true" tabindex="-1"></a>    OnlineSignals<span class="op">&lt;</span><span class="dv">20</span><span class="op">&gt;</span> sig<span class="op">;</span></span>
-<span id="cb9-71"><a href="#cb9-71" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int</span> last <span class="op">=</span> <span class="dv">1</span><span class="op">;</span></span>
-<span id="cb9-72"><a href="#cb9-72" aria-hidden="true" tabindex="-1"></a>    <span class="dt">long</span> moves <span class="op">=</span> <span class="dv">0</span><span class="op">,</span> trades <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
-<span id="cb9-73"><a href="#cb9-73" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">long</span> t <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> t <span class="op">&lt;</span> n<span class="op">;</span> <span class="op">++</span>t<span class="op">)</span> <span class="op">{</span></span>
-<span id="cb9-74"><a href="#cb9-74" aria-hidden="true" tabindex="-1"></a>        <span class="dt">double</span> u<span class="op">[</span><span class="dv">6</span><span class="op">];</span></span>
-<span id="cb9-75"><a href="#cb9-75" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="dt">double</span><span class="op">&amp;</span> v <span class="op">:</span> u<span class="op">)</span> v <span class="op">=</span> rng<span class="op">.</span>next<span class="op">();</span>          <span class="co">// 每个事件固定用 6 个随机数</span></span>
-<span id="cb9-76"><a href="#cb9-76" aria-hidden="true" tabindex="-1"></a>        <span class="at">const</span> Book prev <span class="op">=</span> book<span class="op">;</span></span>
-<span id="cb9-77"><a href="#cb9-77" aria-hidden="true" tabindex="-1"></a>        <span class="dt">int</span> move <span class="op">=</span> <span class="dv">0</span><span class="op">,</span> sign <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
-<span id="cb9-78"><a href="#cb9-78" aria-hidden="true" tabindex="-1"></a>        <span class="dt">long</span> size <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
-<span id="cb9-79"><a href="#cb9-79" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>u<span class="op">[</span><span class="dv">0</span><span class="op">]</span> <span class="op">&lt;</span> <span class="fl">0.40</span><span class="op">)</span> <span class="op">{</span>                           <span class="co">// 限价单</span></span>
-<span id="cb9-80"><a href="#cb9-80" aria-hidden="true" tabindex="-1"></a>            <span class="at">const</span> <span class="dt">long</span> k <span class="op">=</span> <span class="dv">1</span> <span class="op">+</span> <span class="kw">static_cast</span><span class="op">&lt;</span><span class="dt">long</span><span class="op">&gt;(</span><span class="dv">3</span> <span class="op">*</span> u<span class="op">[</span><span class="dv">3</span><span class="op">]);</span></span>
-<span id="cb9-81"><a href="#cb9-81" aria-hidden="true" tabindex="-1"></a>            <span class="op">(</span>u<span class="op">[</span><span class="dv">1</span><span class="op">]</span> <span class="op">&lt;</span> <span class="fl">0.5</span> <span class="op">?</span> book<span class="op">.</span>qb <span class="op">:</span> book<span class="op">.</span>qa<span class="op">)</span> <span class="op">+=</span> k<span class="op">;</span></span>
-<span id="cb9-82"><a href="#cb9-82" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span> <span class="cf">else</span> <span class="cf">if</span> <span class="op">(</span>u<span class="op">[</span><span class="dv">0</span><span class="op">]</span> <span class="op">&lt;</span> <span class="fl">0.75</span><span class="op">)</span> <span class="op">{</span>                    <span class="co">// 撤单</span></span>
-<span id="cb9-83"><a href="#cb9-83" aria-hidden="true" tabindex="-1"></a>            <span class="at">const</span> <span class="dt">long</span> k <span class="op">=</span> <span class="dv">1</span> <span class="op">+</span> <span class="kw">static_cast</span><span class="op">&lt;</span><span class="dt">long</span><span class="op">&gt;(</span><span class="dv">3</span> <span class="op">*</span> u<span class="op">[</span><span class="dv">3</span><span class="op">]);</span></span>
-<span id="cb9-84"><a href="#cb9-84" aria-hidden="true" tabindex="-1"></a>            <span class="dt">long</span><span class="op">&amp;</span> q <span class="op">=</span> <span class="op">(</span>u<span class="op">[</span><span class="dv">1</span><span class="op">]</span> <span class="op">&lt;</span> <span class="fl">0.5</span> <span class="op">?</span> book<span class="op">.</span>qb <span class="op">:</span> book<span class="op">.</span>qa<span class="op">);</span></span>
-<span id="cb9-85"><a href="#cb9-85" aria-hidden="true" tabindex="-1"></a>            q <span class="op">-=</span> <span class="bu">std::</span>min<span class="op">(</span>k<span class="op">,</span> q<span class="op">);</span></span>
-<span id="cb9-86"><a href="#cb9-86" aria-hidden="true" tabindex="-1"></a>            <span class="cf">if</span> <span class="op">(</span>q <span class="op">==</span> <span class="dv">0</span><span class="op">)</span> move <span class="op">=</span> <span class="op">(</span>u<span class="op">[</span><span class="dv">1</span><span class="op">]</span> <span class="op">&lt;</span> <span class="fl">0.5</span> <span class="op">?</span> <span class="op">-</span><span class="dv">1</span> <span class="op">:</span> <span class="dv">1</span><span class="op">);</span></span>
-<span id="cb9-87"><a href="#cb9-87" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span> <span class="cf">else</span> <span class="op">{</span>                                     <span class="co">// 市价单，方向有持续性</span></span>
-<span id="cb9-88"><a href="#cb9-88" aria-hidden="true" tabindex="-1"></a>            sign <span class="op">=</span> <span class="op">(</span>u<span class="op">[</span><span class="dv">1</span><span class="op">]</span> <span class="op">&lt;</span> <span class="fl">0.7</span><span class="op">)</span> <span class="op">?</span> last <span class="op">:</span> <span class="op">(</span>u<span class="op">[</span><span class="dv">2</span><span class="op">]</span> <span class="op">&lt;</span> <span class="fl">0.5</span> <span class="op">?</span> <span class="dv">1</span> <span class="op">:</span> <span class="op">-</span><span class="dv">1</span><span class="op">);</span></span>
-<span id="cb9-89"><a href="#cb9-89" aria-hidden="true" tabindex="-1"></a>            last <span class="op">=</span> sign<span class="op">;</span></span>
-<span id="cb9-90"><a href="#cb9-90" aria-hidden="true" tabindex="-1"></a>            size <span class="op">=</span> <span class="dv">1</span> <span class="op">+</span> <span class="kw">static_cast</span><span class="op">&lt;</span><span class="dt">long</span><span class="op">&gt;(</span><span class="dv">5</span> <span class="op">*</span> u<span class="op">[</span><span class="dv">3</span><span class="op">]);</span></span>
-<span id="cb9-91"><a href="#cb9-91" aria-hidden="true" tabindex="-1"></a>            <span class="op">++</span>trades<span class="op">;</span></span>
-<span id="cb9-92"><a href="#cb9-92" aria-hidden="true" tabindex="-1"></a>            <span class="dt">long</span><span class="op">&amp;</span> q <span class="op">=</span> <span class="op">(</span>sign <span class="op">&gt;</span> <span class="dv">0</span> <span class="op">?</span> book<span class="op">.</span>qa <span class="op">:</span> book<span class="op">.</span>qb<span class="op">);</span></span>
-<span id="cb9-93"><a href="#cb9-93" aria-hidden="true" tabindex="-1"></a>            q <span class="op">-=</span> <span class="bu">std::</span>min<span class="op">(</span>size<span class="op">,</span> q<span class="op">);</span></span>
-<span id="cb9-94"><a href="#cb9-94" aria-hidden="true" tabindex="-1"></a>            <span class="cf">if</span> <span class="op">(</span>q <span class="op">==</span> <span class="dv">0</span><span class="op">)</span> move <span class="op">=</span> sign<span class="op">;</span></span>
-<span id="cb9-95"><a href="#cb9-95" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
-<span id="cb9-96"><a href="#cb9-96" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>move <span class="op">!=</span> <span class="dv">0</span><span class="op">)</span> <span class="op">{</span>                             <span class="co">// 一侧被打光：价格移动一个 tick，两个队列重新抽</span></span>
-<span id="cb9-97"><a href="#cb9-97" aria-hidden="true" tabindex="-1"></a>            book<span class="op">.</span>bid <span class="op">+=</span> move<span class="op">;</span></span>
-<span id="cb9-98"><a href="#cb9-98" aria-hidden="true" tabindex="-1"></a>            book<span class="op">.</span>qb <span class="op">=</span> <span class="dv">1</span> <span class="op">+</span> <span class="kw">static_cast</span><span class="op">&lt;</span><span class="dt">long</span><span class="op">&gt;(</span><span class="dv">8</span> <span class="op">*</span> u<span class="op">[</span><span class="dv">4</span><span class="op">]);</span></span>
-<span id="cb9-99"><a href="#cb9-99" aria-hidden="true" tabindex="-1"></a>            book<span class="op">.</span>qa <span class="op">=</span> <span class="dv">1</span> <span class="op">+</span> <span class="kw">static_cast</span><span class="op">&lt;</span><span class="dt">long</span><span class="op">&gt;(</span><span class="dv">8</span> <span class="op">*</span> u<span class="op">[</span><span class="dv">5</span><span class="op">]);</span></span>
-<span id="cb9-100"><a href="#cb9-100" aria-hidden="true" tabindex="-1"></a>            <span class="op">++</span>moves<span class="op">;</span></span>
-<span id="cb9-101"><a href="#cb9-101" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
-<span id="cb9-102"><a href="#cb9-102" aria-hidden="true" tabindex="-1"></a>        sig<span class="op">.</span>update<span class="op">(</span>prev<span class="op">,</span> book<span class="op">,</span> sign<span class="op">,</span> size<span class="op">);</span></span>
-<span id="cb9-103"><a href="#cb9-103" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
-<span id="cb9-104"><a href="#cb9-104" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>printf<span class="op">(</span><span class="st">"moves </span><span class="sc">%ld</span><span class="st"> bid </span><span class="sc">%ld</span><span class="st"> trades </span><span class="sc">%ld</span><span class="st"> imbalance </span><span class="sc">%.10f</span><span class="st"> flow </span><span class="sc">%.10f</span><span class="st"> ofi </span><span class="sc">%.1f\n</span><span class="st">"</span><span class="op">,</span></span>
-<span id="cb9-105"><a href="#cb9-105" aria-hidden="true" tabindex="-1"></a>                moves<span class="op">,</span> book<span class="op">.</span>bid<span class="op">,</span> trades<span class="op">,</span> sig<span class="op">.</span>imbalance<span class="op">(),</span> sig<span class="op">.</span>flow<span class="op">(),</span> sig<span class="op">.</span>ofi<span class="op">());</span></span>
-<span id="cb9-106"><a href="#cb9-106" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="dv">0</span><span class="op">;</span></span>
-<span id="cb9-107"><a href="#cb9-107" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb10" data-filename="micro.cpp"><pre class="sourceCode cpp code-with-copy"><code class="sourceCode cpp"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="co">// 第 76 题：微观结构信号的线上计算（C++17，只用标准库）。</span></span>
+<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a><span class="co">// 和 Python 版用同一个模拟器、同一串随机数；这里每来一个事件就 O(1) 地更新三个信号，正是交易系统里的写法。</span></span>
+<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a><span class="co">// 用法（stdin）：</span></span>
+<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a><span class="co">//   sim N SEED        模拟 N 个事件，输出价格移动次数、最后的买一价、市价单笔数，以及最后一个事件之后的三个信号</span></span>
+<span id="cb10-5"><a href="#cb10-5" aria-hidden="true" tabindex="-1"></a><span class="co">//   example           博客里的手算例子：book pressure、trade impulse、合起来的理论价</span></span>
+<span id="cb10-6"><a href="#cb10-6" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;array&gt;</span></span>
+<span id="cb10-7"><a href="#cb10-7" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;cmath&gt;</span></span>
+<span id="cb10-8"><a href="#cb10-8" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;cstdint&gt;</span></span>
+<span id="cb10-9"><a href="#cb10-9" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;cstdio&gt;</span></span>
+<span id="cb10-10"><a href="#cb10-10" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;iostream&gt;</span></span>
+<span id="cb10-11"><a href="#cb10-11" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;string&gt;</span></span>
+<span id="cb10-12"><a href="#cb10-12" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;vector&gt;</span></span>
+<span id="cb10-13"><a href="#cb10-13" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-14"><a href="#cb10-14" aria-hidden="true" tabindex="-1"></a><span class="kw">struct</span> SplitMix <span class="op">{</span>                                   <span class="co">// 和 Python 的 uniforms01 相同的随机数序列</span></span>
+<span id="cb10-15"><a href="#cb10-15" aria-hidden="true" tabindex="-1"></a>    <span class="dt">uint64_t</span> s<span class="op">;</span></span>
+<span id="cb10-16"><a href="#cb10-16" aria-hidden="true" tabindex="-1"></a>    <span class="dt">double</span> next<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb10-17"><a href="#cb10-17" aria-hidden="true" tabindex="-1"></a>        <span class="dt">uint64_t</span> z <span class="op">=</span> <span class="op">(</span>s <span class="op">+=</span> <span class="bn">0x9E3779B97F4A7C15</span><span class="bu">ULL</span><span class="op">);</span></span>
+<span id="cb10-18"><a href="#cb10-18" aria-hidden="true" tabindex="-1"></a>        z <span class="op">=</span> <span class="op">(</span>z <span class="op">^</span> <span class="op">(</span>z <span class="op">&gt;&gt;</span> <span class="dv">30</span><span class="op">))</span> <span class="op">*</span> <span class="bn">0xBF58476D1CE4E5B9</span><span class="bu">ULL</span><span class="op">;</span></span>
+<span id="cb10-19"><a href="#cb10-19" aria-hidden="true" tabindex="-1"></a>        z <span class="op">=</span> <span class="op">(</span>z <span class="op">^</span> <span class="op">(</span>z <span class="op">&gt;&gt;</span> <span class="dv">27</span><span class="op">))</span> <span class="op">*</span> <span class="bn">0x94D049BB133111EB</span><span class="bu">ULL</span><span class="op">;</span></span>
+<span id="cb10-20"><a href="#cb10-20" aria-hidden="true" tabindex="-1"></a>        z <span class="op">^=</span> z <span class="op">&gt;&gt;</span> <span class="dv">31</span><span class="op">;</span></span>
+<span id="cb10-21"><a href="#cb10-21" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> <span class="kw">static_cast</span><span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;(</span>z <span class="op">&gt;&gt;</span> <span class="dv">11</span><span class="op">)</span> <span class="op">*</span> <span class="bu">std::</span>ldexp<span class="op">(</span><span class="fl">1.0</span><span class="op">,</span> <span class="op">-</span><span class="dv">53</span><span class="op">);</span></span>
+<span id="cb10-22"><a href="#cb10-22" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb10-23"><a href="#cb10-23" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span>
+<span id="cb10-24"><a href="#cb10-24" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-25"><a href="#cb10-25" aria-hidden="true" tabindex="-1"></a><span class="kw">struct</span> Book <span class="op">{</span>                                       <span class="co">// 只有买一、卖一两个队列；卖一价 = 买一价 + 1</span></span>
+<span id="cb10-26"><a href="#cb10-26" aria-hidden="true" tabindex="-1"></a>    <span class="dt">long</span> bid <span class="op">=</span> <span class="dv">0</span><span class="op">,</span> qb <span class="op">=</span> <span class="dv">5</span><span class="op">,</span> qa <span class="op">=</span> <span class="dv">5</span><span class="op">;</span></span>
+<span id="cb10-27"><a href="#cb10-27" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span>
+<span id="cb10-28"><a href="#cb10-28" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-29"><a href="#cb10-29" aria-hidden="true" tabindex="-1"></a><span class="co">// 每个事件之后 O(1) 更新的信号</span></span>
+<span id="cb10-30"><a href="#cb10-30" aria-hidden="true" tabindex="-1"></a><span class="kw">template</span> <span class="op">&lt;</span><span class="dt">int</span> K<span class="op">&gt;</span></span>
+<span id="cb10-31"><a href="#cb10-31" aria-hidden="true" tabindex="-1"></a><span class="kw">class</span> OnlineSignals <span class="op">{</span></span>
+<span id="cb10-32"><a href="#cb10-32" aria-hidden="true" tabindex="-1"></a><span class="kw">public</span><span class="op">:</span></span>
+<span id="cb10-33"><a href="#cb10-33" aria-hidden="true" tabindex="-1"></a>    <span class="dt">void</span> update<span class="op">(</span><span class="at">const</span> Book<span class="op">&amp;</span> prev<span class="op">,</span> <span class="at">const</span> Book<span class="op">&amp;</span> now<span class="op">,</span> <span class="dt">int</span> sign<span class="op">,</span> <span class="dt">long</span> size<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-34"><a href="#cb10-34" aria-hidden="true" tabindex="-1"></a>        <span class="va">imbalance_</span> <span class="op">=</span> <span class="kw">static_cast</span><span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;(</span>now<span class="op">.</span>qb<span class="op">)</span> <span class="op">/</span> <span class="kw">static_cast</span><span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;(</span>now<span class="op">.</span>qb <span class="op">+</span> now<span class="op">.</span>qa<span class="op">)</span> <span class="op">-</span> <span class="fl">0.5</span><span class="op">;</span></span>
+<span id="cb10-35"><a href="#cb10-35" aria-hidden="true" tabindex="-1"></a>        <span class="va">flow_</span> <span class="op">=</span> <span class="fl">0.9</span> <span class="op">*</span> <span class="va">flow_</span> <span class="op">+</span> <span class="kw">static_cast</span><span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;(</span>sign <span class="op">*</span> size<span class="op">);</span>          <span class="co">// 交易方向的指数加权</span></span>
+<span id="cb10-36"><a href="#cb10-36" aria-hidden="true" tabindex="-1"></a>        <span class="at">const</span> <span class="dt">bool</span> up <span class="op">=</span> now<span class="op">.</span>bid <span class="op">&gt;=</span> prev<span class="op">.</span>bid<span class="op">,</span> down <span class="op">=</span> now<span class="op">.</span>bid <span class="op">&lt;=</span> prev<span class="op">.</span>bid<span class="op">;</span></span>
+<span id="cb10-37"><a href="#cb10-37" aria-hidden="true" tabindex="-1"></a>        <span class="at">const</span> <span class="dt">double</span> e <span class="op">=</span> <span class="kw">static_cast</span><span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;((</span>up <span class="op">?</span> now<span class="op">.</span>qb <span class="op">:</span> <span class="dv">0</span><span class="op">)</span> <span class="op">-</span> <span class="op">(</span>down <span class="op">?</span> prev<span class="op">.</span>qb <span class="op">:</span> <span class="dv">0</span><span class="op">)</span></span>
+<span id="cb10-38"><a href="#cb10-38" aria-hidden="true" tabindex="-1"></a>                                             <span class="op">-</span> <span class="op">(</span>down <span class="op">?</span> now<span class="op">.</span>qa <span class="op">:</span> <span class="dv">0</span><span class="op">)</span> <span class="op">+</span> <span class="op">(</span>up <span class="op">?</span> prev<span class="op">.</span>qa <span class="op">:</span> <span class="dv">0</span><span class="op">));</span>   <span class="co">// 这个事件的订单流失衡</span></span>
+<span id="cb10-39"><a href="#cb10-39" aria-hidden="true" tabindex="-1"></a>        <span class="va">ofi_</span> <span class="op">+=</span> e <span class="op">-</span> <span class="va">ring_</span><span class="op">[</span><span class="va">pos_</span><span class="op">];</span>                    <span class="co">// 滚动窗口：加新的，减去 K 个事件之前的那个</span></span>
+<span id="cb10-40"><a href="#cb10-40" aria-hidden="true" tabindex="-1"></a>        <span class="va">ring_</span><span class="op">[</span><span class="va">pos_</span><span class="op">]</span> <span class="op">=</span> e<span class="op">;</span></span>
+<span id="cb10-41"><a href="#cb10-41" aria-hidden="true" tabindex="-1"></a>        <span class="va">pos_</span> <span class="op">=</span> <span class="op">(</span><span class="va">pos_</span> <span class="op">+</span> <span class="dv">1</span><span class="op">)</span> <span class="op">%</span> K<span class="op">;</span></span>
+<span id="cb10-42"><a href="#cb10-42" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb10-43"><a href="#cb10-43" aria-hidden="true" tabindex="-1"></a>    <span class="dt">double</span> imbalance<span class="op">()</span> <span class="at">const</span> <span class="op">{</span> <span class="cf">return</span> <span class="va">imbalance_</span><span class="op">;</span> <span class="op">}</span></span>
+<span id="cb10-44"><a href="#cb10-44" aria-hidden="true" tabindex="-1"></a>    <span class="dt">double</span> flow<span class="op">()</span> <span class="at">const</span> <span class="op">{</span> <span class="cf">return</span> <span class="va">flow_</span><span class="op">;</span> <span class="op">}</span></span>
+<span id="cb10-45"><a href="#cb10-45" aria-hidden="true" tabindex="-1"></a>    <span class="dt">double</span> ofi<span class="op">()</span> <span class="at">const</span> <span class="op">{</span> <span class="cf">return</span> <span class="va">ofi_</span><span class="op">;</span> <span class="op">}</span></span>
+<span id="cb10-46"><a href="#cb10-46" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-47"><a href="#cb10-47" aria-hidden="true" tabindex="-1"></a><span class="kw">private</span><span class="op">:</span></span>
+<span id="cb10-48"><a href="#cb10-48" aria-hidden="true" tabindex="-1"></a>    <span class="dt">double</span> <span class="va">imbalance_</span> <span class="op">=</span> <span class="dv">0</span><span class="op">,</span> <span class="va">flow_</span> <span class="op">=</span> <span class="dv">0</span><span class="op">,</span> <span class="va">ofi_</span> <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb10-49"><a href="#cb10-49" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>array<span class="op">&lt;</span><span class="dt">double</span><span class="op">,</span> K<span class="op">&gt;</span> <span class="va">ring_</span><span class="op">{};</span>                  <span class="co">// 最近 K 个 e，环形缓冲区</span></span>
+<span id="cb10-50"><a href="#cb10-50" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int</span> <span class="va">pos_</span> <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb10-51"><a href="#cb10-51" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span>
+<span id="cb10-52"><a href="#cb10-52" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-53"><a href="#cb10-53" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> main<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb10-54"><a href="#cb10-54" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>string mode<span class="op">;</span></span>
+<span id="cb10-55"><a href="#cb10-55" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>cin <span class="op">&gt;&gt;</span> mode<span class="op">;</span></span>
+<span id="cb10-56"><a href="#cb10-56" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>mode <span class="op">==</span> <span class="st">"example"</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-57"><a href="#cb10-57" aria-hidden="true" tabindex="-1"></a>        <span class="kw">auto</span> pressure <span class="op">=</span> <span class="op">[](</span><span class="dt">double</span> bid<span class="op">,</span> <span class="dt">double</span> bsz<span class="op">,</span> <span class="dt">double</span> ask<span class="op">,</span> <span class="dt">double</span> asz<span class="op">)</span> <span class="op">{</span> <span class="cf">return</span> <span class="op">(</span>ask <span class="op">*</span> bsz <span class="op">+</span> bid <span class="op">*</span> asz<span class="op">)</span> <span class="op">/</span> <span class="op">(</span>bsz <span class="op">+</span> asz<span class="op">);</span> <span class="op">};</span></span>
+<span id="cb10-58"><a href="#cb10-58" aria-hidden="true" tabindex="-1"></a>        <span class="at">const</span> <span class="dt">double</span> bp0 <span class="op">=</span> pressure<span class="op">(</span><span class="fl">98.75</span><span class="op">,</span> <span class="dv">10</span><span class="op">,</span> <span class="fl">99.00</span><span class="op">,</span> <span class="dv">5</span><span class="op">);</span>              <span class="co">// 买一 10 手、卖一 5 手</span></span>
+<span id="cb10-59"><a href="#cb10-59" aria-hidden="true" tabindex="-1"></a>        <span class="at">const</span> <span class="dt">double</span> bp1 <span class="op">=</span> pressure<span class="op">(</span><span class="fl">98.75</span><span class="op">,</span> <span class="dv">1</span><span class="op">,</span> <span class="fl">99.00</span><span class="op">,</span> <span class="dv">5</span><span class="op">);</span>               <span class="co">// 卖单吃掉 9 手之后，买一只剩 1 手</span></span>
+<span id="cb10-60"><a href="#cb10-60" aria-hidden="true" tabindex="-1"></a>        <span class="at">const</span> <span class="dt">double</span> impulse <span class="op">=</span> <span class="op">-</span><span class="fl">1.0</span> <span class="op">*</span> <span class="fl">0.25</span> <span class="op">*</span> <span class="fl">9.0</span> <span class="op">/</span> <span class="fl">15.0</span><span class="op">;</span>              <span class="co">// 卖 9 手，平均挂单量 15，价差 0.25</span></span>
+<span id="cb10-61"><a href="#cb10-61" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>printf<span class="op">(</span><span class="st">"pressure_before </span><span class="sc">%.5f</span><span class="st"> pressure_after </span><span class="sc">%.5f</span><span class="st"> impulse </span><span class="sc">%.5f</span><span class="st"> theo </span><span class="sc">%.5f</span><span class="st"> edge </span><span class="sc">%.5f\n</span><span class="st">"</span><span class="op">,</span></span>
+<span id="cb10-62"><a href="#cb10-62" aria-hidden="true" tabindex="-1"></a>                    bp0<span class="op">,</span> bp1<span class="op">,</span> impulse<span class="op">,</span> bp1 <span class="op">+</span> impulse<span class="op">,</span> <span class="fl">98.75</span> <span class="op">-</span> <span class="op">(</span>bp1 <span class="op">+</span> impulse<span class="op">));</span></span>
+<span id="cb10-63"><a href="#cb10-63" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb10-64"><a href="#cb10-64" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb10-65"><a href="#cb10-65" aria-hidden="true" tabindex="-1"></a>    <span class="dt">long</span> n<span class="op">;</span></span>
+<span id="cb10-66"><a href="#cb10-66" aria-hidden="true" tabindex="-1"></a>    <span class="dt">uint64_t</span> seed<span class="op">;</span></span>
+<span id="cb10-67"><a href="#cb10-67" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>cin <span class="op">&gt;&gt;</span> n <span class="op">&gt;&gt;</span> seed<span class="op">;</span></span>
+<span id="cb10-68"><a href="#cb10-68" aria-hidden="true" tabindex="-1"></a>    SplitMix rng<span class="op">{</span>seed<span class="op">};</span></span>
+<span id="cb10-69"><a href="#cb10-69" aria-hidden="true" tabindex="-1"></a>    Book book<span class="op">;</span></span>
+<span id="cb10-70"><a href="#cb10-70" aria-hidden="true" tabindex="-1"></a>    OnlineSignals<span class="op">&lt;</span><span class="dv">20</span><span class="op">&gt;</span> sig<span class="op">;</span></span>
+<span id="cb10-71"><a href="#cb10-71" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int</span> last <span class="op">=</span> <span class="dv">1</span><span class="op">;</span></span>
+<span id="cb10-72"><a href="#cb10-72" aria-hidden="true" tabindex="-1"></a>    <span class="dt">long</span> moves <span class="op">=</span> <span class="dv">0</span><span class="op">,</span> trades <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb10-73"><a href="#cb10-73" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">long</span> t <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> t <span class="op">&lt;</span> n<span class="op">;</span> <span class="op">++</span>t<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-74"><a href="#cb10-74" aria-hidden="true" tabindex="-1"></a>        <span class="dt">double</span> u<span class="op">[</span><span class="dv">6</span><span class="op">];</span></span>
+<span id="cb10-75"><a href="#cb10-75" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="dt">double</span><span class="op">&amp;</span> v <span class="op">:</span> u<span class="op">)</span> v <span class="op">=</span> rng<span class="op">.</span>next<span class="op">();</span>          <span class="co">// 每个事件固定用 6 个随机数</span></span>
+<span id="cb10-76"><a href="#cb10-76" aria-hidden="true" tabindex="-1"></a>        <span class="at">const</span> Book prev <span class="op">=</span> book<span class="op">;</span></span>
+<span id="cb10-77"><a href="#cb10-77" aria-hidden="true" tabindex="-1"></a>        <span class="dt">int</span> move <span class="op">=</span> <span class="dv">0</span><span class="op">,</span> sign <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb10-78"><a href="#cb10-78" aria-hidden="true" tabindex="-1"></a>        <span class="dt">long</span> size <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb10-79"><a href="#cb10-79" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>u<span class="op">[</span><span class="dv">0</span><span class="op">]</span> <span class="op">&lt;</span> <span class="fl">0.40</span><span class="op">)</span> <span class="op">{</span>                           <span class="co">// 限价单</span></span>
+<span id="cb10-80"><a href="#cb10-80" aria-hidden="true" tabindex="-1"></a>            <span class="at">const</span> <span class="dt">long</span> k <span class="op">=</span> <span class="dv">1</span> <span class="op">+</span> <span class="kw">static_cast</span><span class="op">&lt;</span><span class="dt">long</span><span class="op">&gt;(</span><span class="dv">3</span> <span class="op">*</span> u<span class="op">[</span><span class="dv">3</span><span class="op">]);</span></span>
+<span id="cb10-81"><a href="#cb10-81" aria-hidden="true" tabindex="-1"></a>            <span class="op">(</span>u<span class="op">[</span><span class="dv">1</span><span class="op">]</span> <span class="op">&lt;</span> <span class="fl">0.5</span> <span class="op">?</span> book<span class="op">.</span>qb <span class="op">:</span> book<span class="op">.</span>qa<span class="op">)</span> <span class="op">+=</span> k<span class="op">;</span></span>
+<span id="cb10-82"><a href="#cb10-82" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span> <span class="cf">else</span> <span class="cf">if</span> <span class="op">(</span>u<span class="op">[</span><span class="dv">0</span><span class="op">]</span> <span class="op">&lt;</span> <span class="fl">0.75</span><span class="op">)</span> <span class="op">{</span>                    <span class="co">// 撤单</span></span>
+<span id="cb10-83"><a href="#cb10-83" aria-hidden="true" tabindex="-1"></a>            <span class="at">const</span> <span class="dt">long</span> k <span class="op">=</span> <span class="dv">1</span> <span class="op">+</span> <span class="kw">static_cast</span><span class="op">&lt;</span><span class="dt">long</span><span class="op">&gt;(</span><span class="dv">3</span> <span class="op">*</span> u<span class="op">[</span><span class="dv">3</span><span class="op">]);</span></span>
+<span id="cb10-84"><a href="#cb10-84" aria-hidden="true" tabindex="-1"></a>            <span class="dt">long</span><span class="op">&amp;</span> q <span class="op">=</span> <span class="op">(</span>u<span class="op">[</span><span class="dv">1</span><span class="op">]</span> <span class="op">&lt;</span> <span class="fl">0.5</span> <span class="op">?</span> book<span class="op">.</span>qb <span class="op">:</span> book<span class="op">.</span>qa<span class="op">);</span></span>
+<span id="cb10-85"><a href="#cb10-85" aria-hidden="true" tabindex="-1"></a>            q <span class="op">-=</span> <span class="bu">std::</span>min<span class="op">(</span>k<span class="op">,</span> q<span class="op">);</span></span>
+<span id="cb10-86"><a href="#cb10-86" aria-hidden="true" tabindex="-1"></a>            <span class="cf">if</span> <span class="op">(</span>q <span class="op">==</span> <span class="dv">0</span><span class="op">)</span> move <span class="op">=</span> <span class="op">(</span>u<span class="op">[</span><span class="dv">1</span><span class="op">]</span> <span class="op">&lt;</span> <span class="fl">0.5</span> <span class="op">?</span> <span class="op">-</span><span class="dv">1</span> <span class="op">:</span> <span class="dv">1</span><span class="op">);</span></span>
+<span id="cb10-87"><a href="#cb10-87" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span> <span class="cf">else</span> <span class="op">{</span>                                     <span class="co">// 市价单，方向有持续性</span></span>
+<span id="cb10-88"><a href="#cb10-88" aria-hidden="true" tabindex="-1"></a>            sign <span class="op">=</span> <span class="op">(</span>u<span class="op">[</span><span class="dv">1</span><span class="op">]</span> <span class="op">&lt;</span> <span class="fl">0.7</span><span class="op">)</span> <span class="op">?</span> last <span class="op">:</span> <span class="op">(</span>u<span class="op">[</span><span class="dv">2</span><span class="op">]</span> <span class="op">&lt;</span> <span class="fl">0.5</span> <span class="op">?</span> <span class="dv">1</span> <span class="op">:</span> <span class="op">-</span><span class="dv">1</span><span class="op">);</span></span>
+<span id="cb10-89"><a href="#cb10-89" aria-hidden="true" tabindex="-1"></a>            last <span class="op">=</span> sign<span class="op">;</span></span>
+<span id="cb10-90"><a href="#cb10-90" aria-hidden="true" tabindex="-1"></a>            size <span class="op">=</span> <span class="dv">1</span> <span class="op">+</span> <span class="kw">static_cast</span><span class="op">&lt;</span><span class="dt">long</span><span class="op">&gt;(</span><span class="dv">5</span> <span class="op">*</span> u<span class="op">[</span><span class="dv">3</span><span class="op">]);</span></span>
+<span id="cb10-91"><a href="#cb10-91" aria-hidden="true" tabindex="-1"></a>            <span class="op">++</span>trades<span class="op">;</span></span>
+<span id="cb10-92"><a href="#cb10-92" aria-hidden="true" tabindex="-1"></a>            <span class="dt">long</span><span class="op">&amp;</span> q <span class="op">=</span> <span class="op">(</span>sign <span class="op">&gt;</span> <span class="dv">0</span> <span class="op">?</span> book<span class="op">.</span>qa <span class="op">:</span> book<span class="op">.</span>qb<span class="op">);</span></span>
+<span id="cb10-93"><a href="#cb10-93" aria-hidden="true" tabindex="-1"></a>            q <span class="op">-=</span> <span class="bu">std::</span>min<span class="op">(</span>size<span class="op">,</span> q<span class="op">);</span></span>
+<span id="cb10-94"><a href="#cb10-94" aria-hidden="true" tabindex="-1"></a>            <span class="cf">if</span> <span class="op">(</span>q <span class="op">==</span> <span class="dv">0</span><span class="op">)</span> move <span class="op">=</span> sign<span class="op">;</span></span>
+<span id="cb10-95"><a href="#cb10-95" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb10-96"><a href="#cb10-96" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="op">(</span>move <span class="op">!=</span> <span class="dv">0</span><span class="op">)</span> <span class="op">{</span>                             <span class="co">// 一侧被打光：价格移动一个 tick，两个队列重新抽</span></span>
+<span id="cb10-97"><a href="#cb10-97" aria-hidden="true" tabindex="-1"></a>            book<span class="op">.</span>bid <span class="op">+=</span> move<span class="op">;</span></span>
+<span id="cb10-98"><a href="#cb10-98" aria-hidden="true" tabindex="-1"></a>            book<span class="op">.</span>qb <span class="op">=</span> <span class="dv">1</span> <span class="op">+</span> <span class="kw">static_cast</span><span class="op">&lt;</span><span class="dt">long</span><span class="op">&gt;(</span><span class="dv">8</span> <span class="op">*</span> u<span class="op">[</span><span class="dv">4</span><span class="op">]);</span></span>
+<span id="cb10-99"><a href="#cb10-99" aria-hidden="true" tabindex="-1"></a>            book<span class="op">.</span>qa <span class="op">=</span> <span class="dv">1</span> <span class="op">+</span> <span class="kw">static_cast</span><span class="op">&lt;</span><span class="dt">long</span><span class="op">&gt;(</span><span class="dv">8</span> <span class="op">*</span> u<span class="op">[</span><span class="dv">5</span><span class="op">]);</span></span>
+<span id="cb10-100"><a href="#cb10-100" aria-hidden="true" tabindex="-1"></a>            <span class="op">++</span>moves<span class="op">;</span></span>
+<span id="cb10-101"><a href="#cb10-101" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb10-102"><a href="#cb10-102" aria-hidden="true" tabindex="-1"></a>        sig<span class="op">.</span>update<span class="op">(</span>prev<span class="op">,</span> book<span class="op">,</span> sign<span class="op">,</span> size<span class="op">);</span></span>
+<span id="cb10-103"><a href="#cb10-103" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb10-104"><a href="#cb10-104" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>printf<span class="op">(</span><span class="st">"moves </span><span class="sc">%ld</span><span class="st"> bid </span><span class="sc">%ld</span><span class="st"> trades </span><span class="sc">%ld</span><span class="st"> imbalance </span><span class="sc">%.10f</span><span class="st"> flow </span><span class="sc">%.10f</span><span class="st"> ofi </span><span class="sc">%.1f\n</span><span class="st">"</span><span class="op">,</span></span>
+<span id="cb10-105"><a href="#cb10-105" aria-hidden="true" tabindex="-1"></a>                moves<span class="op">,</span> book<span class="op">.</span>bid<span class="op">,</span> trades<span class="op">,</span> sig<span class="op">.</span>imbalance<span class="op">(),</span> sig<span class="op">.</span>flow<span class="op">(),</span> sig<span class="op">.</span>ofi<span class="op">());</span></span>
+<span id="cb10-106"><a href="#cb10-106" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb10-107"><a href="#cb10-107" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
-<div id="f64cf242" class="cell" data-execution_count="9">
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>代码</th>
+<th>意思</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>struct SplitMix { uint64_t s; double next() { ... } };</code></td>
+<td>和 Python 一样的随机数，一次吐一个</td>
+</tr>
+<tr class="even">
+<td><code>struct Book { long bid = 0, qb = 5, qa = 5; };</code></td>
+<td>订单簿只记买一价和两个队列</td>
+</tr>
+<tr class="odd">
+<td><code>template &lt;int K&gt; class OnlineSignals</code></td>
+<td>K 是 OFI 的窗口长度，编译期常量，环形缓冲区可以用定长的 <code>std::array</code></td>
+</tr>
+<tr class="even">
+<td><code>flow_ = 0.9 * flow_ + static_cast&lt;double&gt;(sign * size);</code></td>
+<td>成交流：O(1) 更新</td>
+</tr>
+<tr class="odd">
+<td><code>const double e = ...;</code></td>
+<td>这个事件的订单流失衡，和 Python 的公式一样</td>
+</tr>
+<tr class="even">
+<td><code>ofi_ += e - ring_[pos_];</code></td>
+<td>滚动窗口的和：加上新的 e，减去 K 个事件之前被覆盖掉的那个</td>
+</tr>
+<tr class="odd">
+<td><code>ring_[pos_] = e; pos_ = (pos_ + 1) % K;</code></td>
+<td>环形缓冲区：写入当前位置，位置循环前进</td>
+</tr>
+<tr class="even">
+<td><code>for (double&amp; v : u) v = rng.next();</code></td>
+<td>每个事件固定取 6 个随机数，保证和 Python 逐个事件相同</td>
+</tr>
+<tr class="odd">
+<td><code>(u[1] &lt; 0.5 ? book.qb : book.qa) += k;</code></td>
+<td>条件表达式返回引用：直接给选中的队列加量</td>
+</tr>
+<tr class="even">
+<td><code>long&amp; q = (sign &gt; 0 ? book.qa : book.qb);</code></td>
+<td>买单吃卖一、卖单吃买一</td>
+</tr>
+<tr class="odd">
+<td><code>if (q == 0) move = sign;</code></td>
+<td>被吃光：价格朝成交方向移动</td>
+</tr>
+<tr class="even">
+<td><code>sig.update(prev, book, sign, size);</code></td>
+<td>每个事件之后用前后两个订单簿更新信号</td>
+</tr>
+</tbody>
+</table>
+<div id="f29678d0" class="cell" data-execution_count="10">
 <details class="code-fold">
 <summary>看代码</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb10"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> cmd <span class="kw">in</span> [<span class="st">"example"</span>, <span class="st">"sim 200000 7"</span>]:</span>
-<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(<span class="ss">f"$ echo '</span><span class="sc">{</span>cmd<span class="sc">}</span><span class="ss">' | ./micro"</span>)</span>
-<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(cpprun.run(EXE, cmd <span class="op">+</span> <span class="st">"</span><span class="ch">\n</span><span class="st">"</span>))</span>
-<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a>f <span class="op">=</span> M.features(SIM)</span>
-<span id="cb10-5"><a href="#cb10-5" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"Python：价格移动 </span><span class="sc">{</span><span class="bu">int</span>(np.<span class="bu">sum</span>(np.diff(np.r_[<span class="dv">0</span>, SIM[<span class="st">'bid'</span>]]) <span class="op">!=</span> <span class="dv">0</span>))<span class="sc">}</span><span class="ss"> 次，最后买一 </span><span class="sc">{</span>SIM[<span class="st">'bid'</span>][<span class="op">-</span><span class="dv">1</span>]<span class="sc">}</span><span class="ss">，"</span></span>
-<span id="cb10-6"><a href="#cb10-6" aria-hidden="true" tabindex="-1"></a>      <span class="ss">f"最后的信号 imbalance </span><span class="sc">{</span>f[<span class="st">'imbalance'</span>][<span class="op">-</span><span class="dv">1</span>]<span class="sc">:.4f}</span><span class="ss"> flow </span><span class="sc">{</span>f[<span class="st">'flow'</span>][<span class="op">-</span><span class="dv">1</span>]<span class="sc">:.4f}</span><span class="ss"> ofi </span><span class="sc">{</span>f[<span class="st">'ofi'</span>][<span class="op">-</span><span class="dv">1</span>]<span class="sc">:.1f}</span><span class="ss">"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb11"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> cmd <span class="kw">in</span> [<span class="st">"example"</span>, <span class="st">"sim 200000 7"</span>]:</span>
+<span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(<span class="ss">f"$ echo '</span><span class="sc">{</span>cmd<span class="sc">}</span><span class="ss">' | ./micro"</span>)</span>
+<span id="cb11-3"><a href="#cb11-3" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(cpprun.run(EXE, cmd <span class="op">+</span> <span class="st">"</span><span class="ch">\n</span><span class="st">"</span>))</span>
+<span id="cb11-4"><a href="#cb11-4" aria-hidden="true" tabindex="-1"></a>f <span class="op">=</span> M.features(SIM)</span>
+<span id="cb11-5"><a href="#cb11-5" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"Python：价格移动 </span><span class="sc">{</span><span class="bu">int</span>(np.<span class="bu">sum</span>(np.diff(np.r_[<span class="dv">0</span>, SIM[<span class="st">'bid'</span>]]) <span class="op">!=</span> <span class="dv">0</span>))<span class="sc">}</span><span class="ss"> 次，最后买一 </span><span class="sc">{</span>SIM[<span class="st">'bid'</span>][<span class="op">-</span><span class="dv">1</span>]<span class="sc">}</span><span class="ss">，"</span></span>
+<span id="cb11-6"><a href="#cb11-6" aria-hidden="true" tabindex="-1"></a>      <span class="ss">f"最后的信号 imbalance </span><span class="sc">{</span>f[<span class="st">'imbalance'</span>][<span class="op">-</span><span class="dv">1</span>]<span class="sc">:.4f}</span><span class="ss"> flow </span><span class="sc">{</span>f[<span class="st">'flow'</span>][<span class="op">-</span><span class="dv">1</span>]<span class="sc">:.4f}</span><span class="ss"> ofi </span><span class="sc">{</span>f[<span class="st">'ofi'</span>][<span class="op">-</span><span class="dv">1</span>]<span class="sc">:.1f}</span><span class="ss">"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
 <div class="cell-output cell-output-stdout">
 <pre><code>$ echo 'example' | ./micro
@@ -1767,14 +2035,14 @@ Python：价格移动 30534 次，最后买一 -202，最后的信号 imbalance 
 </section>
 <section id="考场上最简洁的写法" class="level2">
 <h2 class="anchored" data-anchor-id="考场上最简洁的写法">9 考场上最简洁的写法</h2>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb12"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a>micro  <span class="op">=</span> (ask <span class="op">*</span> qb <span class="op">+</span> bid <span class="op">*</span> qa) <span class="op">/</span> (qb <span class="op">+</span> qa)                  <span class="co"># 挂单失衡的理论价</span></span>
-<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a>impact <span class="op">=</span> side <span class="op">*</span> spread <span class="op">*</span> trade_qty <span class="op">/</span> avg_qty                <span class="co"># 成交冲击（只在这一个包里有效）</span></span>
-<span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a>theo   <span class="op">=</span> micro <span class="op">+</span> impact                                     <span class="co"># 合起来的理论价</span></span>
-<span id="cb12-4"><a href="#cb12-4" aria-hidden="true" tabindex="-1"></a><span class="cf">if</span> theo <span class="op">&gt;</span> ask <span class="op">+</span> fee: buy()                                  <span class="co"># 越过卖一就买</span></span>
-<span id="cb12-5"><a href="#cb12-5" aria-hidden="true" tabindex="-1"></a><span class="cf">elif</span> theo <span class="op">&lt;</span> bid <span class="op">-</span> fee: sell()</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb13"><pre class="sourceCode cpp code-with-copy"><code class="sourceCode cpp"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="dt">double</span> micro <span class="op">=</span> <span class="op">(</span>ask <span class="op">*</span> qb <span class="op">+</span> bid <span class="op">*</span> qa<span class="op">)</span> <span class="op">/</span> <span class="dt">double</span><span class="op">(</span>qb <span class="op">+</span> qa<span class="op">);</span></span>
-<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a>flow <span class="op">=</span> <span class="fl">0.9</span> <span class="op">*</span> flow <span class="op">+</span> side <span class="op">*</span> qty<span class="op">;</span>                      <span class="co">// 成交流</span></span>
-<span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a>ofi <span class="op">+=</span> e <span class="op">-</span> ring<span class="op">[</span>pos<span class="op">];</span> ring<span class="op">[</span>pos<span class="op">]</span> <span class="op">=</span> e<span class="op">;</span> pos <span class="op">=</span> <span class="op">(</span>pos <span class="op">+</span> <span class="dv">1</span><span class="op">)</span> <span class="op">%</span> K<span class="op">;</span>   <span class="co">// 滚动 OFI</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb13"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a>micro  <span class="op">=</span> (ask <span class="op">*</span> qb <span class="op">+</span> bid <span class="op">*</span> qa) <span class="op">/</span> (qb <span class="op">+</span> qa)                  <span class="co"># 挂单失衡的理论价</span></span>
+<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a>impact <span class="op">=</span> side <span class="op">*</span> spread <span class="op">*</span> trade_qty <span class="op">/</span> avg_qty                <span class="co"># 成交冲击（只在这一个包里有效）</span></span>
+<span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a>theo   <span class="op">=</span> micro <span class="op">+</span> impact                                     <span class="co"># 合起来的理论价</span></span>
+<span id="cb13-4"><a href="#cb13-4" aria-hidden="true" tabindex="-1"></a><span class="cf">if</span> theo <span class="op">&gt;</span> ask <span class="op">+</span> fee: buy()                                  <span class="co"># 越过卖一就买</span></span>
+<span id="cb13-5"><a href="#cb13-5" aria-hidden="true" tabindex="-1"></a><span class="cf">elif</span> theo <span class="op">&lt;</span> bid <span class="op">-</span> fee: sell()</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb14"><pre class="sourceCode cpp code-with-copy"><code class="sourceCode cpp"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a><span class="dt">double</span> micro <span class="op">=</span> <span class="op">(</span>ask <span class="op">*</span> qb <span class="op">+</span> bid <span class="op">*</span> qa<span class="op">)</span> <span class="op">/</span> <span class="dt">double</span><span class="op">(</span>qb <span class="op">+</span> qa<span class="op">);</span></span>
+<span id="cb14-2"><a href="#cb14-2" aria-hidden="true" tabindex="-1"></a>flow <span class="op">=</span> <span class="fl">0.9</span> <span class="op">*</span> flow <span class="op">+</span> side <span class="op">*</span> qty<span class="op">;</span>                      <span class="co">// 成交流</span></span>
+<span id="cb14-3"><a href="#cb14-3" aria-hidden="true" tabindex="-1"></a>ofi <span class="op">+=</span> e <span class="op">-</span> ring<span class="op">[</span>pos<span class="op">];</span> ring<span class="op">[</span>pos<span class="op">]</span> <span class="op">=</span> e<span class="op">;</span> pos <span class="op">=</span> <span class="op">(</span>pos <span class="op">+</span> <span class="dv">1</span><span class="op">)</span> <span class="op">%</span> K<span class="op">;</span>   <span class="co">// 滚动 OFI</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </section>
 <section id="追问" class="level2">
 <h2 class="anchored" data-anchor-id="追问">10 追问</h2>

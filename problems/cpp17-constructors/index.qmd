@@ -83,6 +83,10 @@ Tracer p = make();           // make() 返回 Tracer{}：纯右值，C++17 保�
 
 **为什么 C++17 要“保证”省略？** C++11/14 里 `T x = T{};` 理论上是“构造临时 + 移动”，编译器**可以**省掉但不保证，所以要求类必须有可用的移动/拷贝构造。C++17 改了规则：纯右值不再是“临时对象”，而是“初始化某个对象的配方”，直接在目标位置执行，于是不可移动的类型（比如 `std::mutex`、`std::atomic`）也能被函数按值返回。
 
+**为什么移动构造要标 `noexcept`？手算一次 vector 扩容。** 一个 `std::vector` 容量是 2，里面已经有两个对象 #1、#2，现在要放第三个。容量不够，它会申请一块能放 4 个的新内存，把 #1、#2 挪过去，再放新的。“挪”有两种办法：拷贝（原件还在，出错了可以退回原样）或者移动（原件被掏空，挪到一半出错就回不去了）。标准要求 `push_back` 出错时 vector 必须保持原样（强异常安全），所以只有当移动构造**保证不抛异常**（`noexcept`）时，vector 才敢移动；否则它宁可拷贝。本页第 3 节的日志里可以看到：`Tracer` 的移动标了 `noexcept`，扩容时打印的是两行 `move`；`NoNoexcept` 没标，扩容时打印的是两行 `copy`——如果对象里有一个大数组，这就是白白多出来的深拷贝。
+
+**一个最容易错的地方：有名字的右值引用是左值。** `void f(Tracer&& t) { Tracer u = t; }` 里，参数 `t` 的类型是右值引用，但它有名字，所以表达式 `t` 是**左值**，`Tracer u = t;` 调用的是**拷贝**构造。想移动就要再写一次 `Tracer u = std::move(t);`。判断的规则只看表达式本身：有名字、能取地址的就是左值，和它声明成什么类型无关。
+
 **这和题目有什么关系？** 面试官指着一行问“这里调用了什么”，就是在问：这是新对象还是已有对象？源头是左值、右值还是纯右值？有没有 const？有没有 explicit、initializer_list？
 
 **要小心的地方。** `std::move` 不移动任何东西，它只是一个类型转换；`Tracer t();` 不是创建对象，而是声明了一个函数（“最令人烦恼的解析”）；返回局部变量不要写 `std::move`。
@@ -262,6 +266,17 @@ Python 部分负责解析 C++ 的日志，并演示 Python 自己的对象模型
 nb.show_code("code/ctorlog.py")
 ```
 
+| 代码 | 意思 |
+|---|---|
+| `if line.startswith("== "): scenes.append((line[3:], []))` | C++ 程序每个场景先打印一行 `== 名字`，以它为界切开 |
+| `scenes[-1][1].append(line.strip())` | 其余的行归到最近的场景下面 |
+| <code>re.match(r&quot;(default&#124;from int&#124;copy=&#124;move=&#124;copy&#124;move&#124;destroy)(?=&#92;s&#124;&#36;)&quot;, call)</code> | 取出调用的类型；`copy=` 要写在 `copy` 前面，否则会先匹配到短的那个；末尾的“先行断言”要求后面紧跟空白或行尾 |
+| `return "，".join(f"{k}×{counts[k]}" for k in order)` | 按第一次出现的顺序，压成“default×1，move×1”这样的摘要 |
+| `Order.created += 1` | Python 里只有真正创建新对象（`__init__` 或 `__copy__`）时计数才会加一 |
+| `b = a` | Python 的赋值只是让名字 `b` 指向同一个对象：不创建、不拷贝，相当于 C++ 的引用 |
+| `c = copy.copy(a)` | 浅拷贝：新对象，但里面的列表还是同一个 |
+| `d = copy.deepcopy(a)` | 深拷贝：里面的列表也复制一份 |
+
 ## 8 C++ 代码（逐行注释）
 
 **哪个构造函数**：
@@ -271,12 +286,50 @@ nb.show_code("code/ctorlog.py")
 nb.show_code("code/ctors.cpp")
 ```
 
+| 代码 | 意思 |
+|---|---|
+| `static inline int next_id = 0;` | C++17 的 inline 静态成员：在类里直接定义和初始化，不用在类外再写一遍 |
+| `Tracer() : id(++next_id) { std::printf("  default ..."); }` | 每个特殊成员函数都打印一行，并给新对象一个编号 |
+| `explicit Tracer(int v)` | `explicit`：只能写 `Tracer x{7}` 或 `Tracer x(7)`，不能写 `Tracer x = 7` |
+| `Tracer(const Tracer& o)` | 拷贝构造：参数是常量左值引用 |
+| `Tracer(Tracer&& o) noexcept` | 移动构造：参数是右值引用；标了 `noexcept`，vector 扩容时才会用它 |
+| `Tracer& operator=(const Tracer& o)` / `operator=(Tracer&& o)` | 拷贝赋值、移动赋值：对象已经存在时才会调用 |
+| `NoNoexcept(NoNoexcept&& o)` | 没有 `noexcept` 的移动构造：用来对比 vector 扩容的行为 |
+| `Tracer make_prvalue() { return Tracer{}; }` | 返回纯右值：C++17 保证直接在调用者的变量里构造 |
+| `Tracer t; return t;` | 返回具名局部变量：编译器通常做 NRVO 省掉，省不掉时会用移动 |
+| `return std::move(t);` | 画蛇添足：返回的不再是局部变量的名字，NRVO 不能做了，多一次移动；GCC 会警告，这里专门关掉警告来演示 |
+| `#define SCENE(name) std::printf("== %s\n", name);` | 每个场景先打印名字，方便 Python 切分 |
+| `const Tracer k; Tracer m = std::move(k);` | `std::move` 一个 const 对象得到 `const Tracer&&`，绑不到 `Tracer&&` 上，只能退回拷贝构造 |
+| `v.reserve(4);` | 先留好空间，前几个 `push_back` 不会扩容 |
+| `v.emplace_back(5);` | 把参数 5 转发给 `Tracer(int)`，直接在 vector 的内存里构造 |
+| `std::vector<int> v2{3, 1};` | 大括号优先匹配 `initializer_list` 构造：得到 {3, 1} 两个元素，不是 3 个 1 |
+
 **C++17 特性和解析测速**：
 
 ```{python}
 #| output: asis
 nb.show_code("code/cpp17.cpp")
 ```
+
+| 代码 | 意思 |
+|---|---|
+| `namespace venue::nyse { ... }` | C++17 的嵌套命名空间写法 |
+| `inline constexpr double tick = 0.01;` | inline 变量：放在头文件里被多个源文件包含，也只有一份定义 |
+| `return (xs + ... + 0);` | 折叠表达式：把参数包 `xs` 用 `+` 连起来，`0` 是空包时的初值 |
+| `if constexpr (std::is_integral_v<T>)` | 编译期分支：没选中的分支不会被实例化，所以 `std::string(x)` 对整数类型不会报错 |
+| `auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), v);` | `from_chars` 返回一个结构体（停在哪、错误码），用结构化绑定拆开 |
+| <code>if (ec != std::errc() &#124;&#124; ptr != s.data() + s.size()) return std::nullopt;</code> | 解析出错，或者没有用完整个字符串（例如 “99.5x”），都算失败 |
+| `using Msg = std::variant<Add, Cancel, Trade>;` | 一条消息是三种类型之一，`variant` 记着当前是哪一种 |
+| `template <class... Fs> struct overloaded : Fs... { using Fs::operator()...; };` | 把几个 lambda 合成一个有多个重载的函数对象 |
+| `template <class... Fs> overloaded(Fs...) -> overloaded<Fs...>;` | 推导指引：让 `overloaded{...}` 能自动推出模板参数 |
+| `std::visit(overloaded{...}, m);` | 根据 `m` 里实际是哪种类型，调用对应的 lambda |
+| `[[nodiscard]] int must_use()` | 调用者忽略返回值时编译器会警告 |
+| `if (auto it = pos.find("AAPL"); it != pos.end())` | if 语句里带初始化：`it` 的作用域只在这个 if 里 |
+| `pos.try_emplace("AAPL", 999)` | 键已经存在时什么都不做（也不会构造值）；`insert_or_assign` 则会覆盖 |
+| `std::string_view sym = sv.substr(0, sv.find(','));` | `string_view` 的子串只是“指针 + 长度”，不拷贝字符 |
+| `std::pair p{1, 2.5};` | 类模板参数推导（CTAD）：自动推出 `std::pair<int, double>` |
+| `std::istringstream in(s); in >> v;` | 最慢的解析：每次构造一个流对象，还要查 locale |
+| `std::from_chars(s.data(), s.data() + s.size(), v);` | 最快的解析：不分配内存、不看 locale、不抛异常 |
 
 ## 9 考场上最简洁的写法
 

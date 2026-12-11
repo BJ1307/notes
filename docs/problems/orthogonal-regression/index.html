@@ -1013,12 +1013,15 @@ window.Quarto = {
 <li>垂直距离：斜率 <span class="math inline">\dfrac{s_{yy} - s_{xx} + \sqrt{(s_{yy} - s_{xx})^2 + 4s_{xy}^2}}{2s_{xy}} = \dfrac{0.4375 + 2.7846}{2.75} = 1.172</span>，夹在两者之间。</li>
 </ul>
 <p><strong>为什么 OLS 会被压平？</strong> 观测到的 <span class="math inline">x = x^* + u</span>。OLS 斜率 <span class="math inline">= \dfrac{\operatorname{cov}(x, y)}{\operatorname{var}(x)} = \dfrac{\beta\operatorname{var}(x^*)}{\operatorname{var}(x^*) + \operatorname{var}(u)} = \lambda\beta</span>：分子只含真实的变化，分母却多了噪声的方差。</p>
+<p><strong>把“压平”算成具体的数。</strong> 真实关系 <span class="math inline">y = 2x^*</span>，真实的 <span class="math inline">x^*</span> 方差是 1。如果秤的读数误差方差是 0.25（标准差 0.5），信度 <span class="math inline">\lambda = 1/(1 + 0.25) = 0.8</span>，OLS 斜率平均只有 <span class="math inline">0.8 \times 2 = 1.6</span>；误差方差到 1 时，<span class="math inline">\lambda = 0.5</span>，斜率只剩 1。不管样本多大，这个偏差都不会消失——它不是“估得不准”，而是在估另一个量：“用带噪声的 <span class="math inline">x</span> 预测 <span class="math inline">y</span> 的最佳斜率”。所以如果你真的只是想用今天能看到的、带噪声的 <span class="math inline">x</span> 去预测 <span class="math inline">y</span>，1.6 反而是对的；如果你想知道“<span class="math inline">x^*</span> 每变 1，<span class="math inline">y</span> 变多少”这个结构关系，就要把 <span class="math inline">x</span> 的误差考虑进去。</p>
+<p><strong>面经里有人答“PCA”，对不对？</strong> 对了一半。垂直距离平方和最小的那条直线，方向就是数据的第一主成分：把点云投影到一条直线上，投影的方差最大（主成分的定义）等价于点到直线的垂直距离平方和最小（勾股定理：每个点到中心的距离² = 投影² + 垂直距离²，总和固定）。上面四个点的例子里，协方差矩阵 <span class="math inline">\begin{pmatrix}1.25 &amp; 1.375\\ 1.375 &amp; 1.6875\end{pmatrix}</span> 最大特征值的特征向量方向，斜率正好是 1.172。但 PCA 只回答了“怎么算”，没有回答“什么时候该用”：两个变量都有误差、而且误差大小差不多（或者地位对称）的时候。</p>
+<p><strong>中间的情况：Deming 回归的 δ 怎么定？</strong> <span class="math inline">\delta</span> = <span class="math inline">y</span> 的误差方差 ÷ <span class="math inline">x</span> 的误差方差。如果知道秤的读数误差方差是 0.49、运费的误差方差是 0.25，<span class="math inline">\delta = 0.25/0.49 \approx 0.51</span>。两个极端：<span class="math inline">\delta \to \infty</span>（<span class="math inline">x</span> 完全没有误差）就退回 OLS；<span class="math inline">\delta \to 0</span>（<span class="math inline">y</span> 完全没有误差）就是反过来把 <span class="math inline">x</span> 对 <span class="math inline">y</span> 回归；<span class="math inline">\delta = 1</span> 是垂直距离。实践里 <span class="math inline">\delta</span> 常常从重复测量估计出来，例如同一个量在两个交易所的报价各自的噪声。</p>
 <p><strong>这和题目有什么关系？</strong> 面试官想听的就是：OLS 的竖直距离不是随便选的，它对应“误差只在 <span class="math inline">y</span> 上、目标是预测 <span class="math inline">y</span>”；当这个前提不成立（<span class="math inline">x</span> 有误差、两个变量对称）时才换距离。</p>
 <p><strong>要小心的地方。</strong> 垂直距离没有单位不变性：把 <span class="math inline">y</span> 从美元换成美分，直线就变了。只有当两边误差的大小相当（或者知道比例）时才合理。</p>
 <p><strong>记住这一句：</strong> 竖直距离 = 误差在 <span class="math inline">y</span>；垂直距离 = 两边误差一样大；中间的情况用 Deming，按误差之比加权。</p>
 </div>
 </div>
-<div id="0935ec6e" class="cell" data-execution_count="2">
+<div id="d1d320f1" class="cell" data-execution_count="2">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb1"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a>x, y, _ <span class="op">=</span> T.errors_in_variables(<span class="dv">160</span>, <span class="fl">1.0</span>, <span class="fl">0.7</span>, <span class="fl">0.5</span>, <span class="dv">11</span>)</span>
@@ -1184,6 +1187,97 @@ window.Quarto = {
 </tr>
 </tbody>
 </table>
+<p><strong>每个点到 TLS 直线（斜率 1.172）的三种距离：</strong></p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb3"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a>btls <span class="op">=</span> T.tls(xx, yy)</span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a>cx, cy <span class="op">=</span> xx.mean(), yy.mean()</span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a>rows <span class="op">=</span> []</span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> xi, yi <span class="kw">in</span> pts:</span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a>    rv <span class="op">=</span> (yi <span class="op">-</span> cy) <span class="op">-</span> btls <span class="op">*</span> (xi <span class="op">-</span> cx)</span>
+<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a>    rows.append([<span class="ss">f"(</span><span class="sc">{</span>xi<span class="sc">:g}</span><span class="ss">, </span><span class="sc">{</span>yi<span class="sc">:g}</span><span class="ss">)"</span>, <span class="ss">f"</span><span class="sc">{</span>cy <span class="op">+</span> btls <span class="op">*</span> (xi <span class="op">-</span> cx)<span class="sc">:.3f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>rv<span class="sc">:+.3f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span><span class="op">-</span>rv <span class="op">/</span> btls<span class="sc">:+.3f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span><span class="bu">abs</span>(rv) <span class="op">/</span> np<span class="sc">.</span>sqrt(<span class="dv">1</span> <span class="op">+</span> btls <span class="op">**</span> <span class="dv">2</span>)<span class="sc">:.3f}</span><span class="ss">"</span>])</span>
+<span id="cb3-7"><a href="#cb3-7" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"点"</span>, <span class="st">"直线在这个 x 处的高度"</span>, <span class="st">"竖直残差"</span>, <span class="st">"水平残差"</span>, <span class="st">"垂直距离 = 竖直残差的绝对值 / √(1 + b²)"</span>], rows)</span>
+<span id="cb3-8"><a href="#cb3-8" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"</span><span class="ch">\n</span><span class="ss">直线经过中心 (</span><span class="sc">{</span>cx<span class="sc">}</span><span class="ss">, </span><span class="sc">{</span>cy<span class="sc">}</span><span class="ss">)。垂直距离平方和 = </span><span class="sc">{</span>T<span class="sc">.</span>perp_ss(xx, yy, btls)<span class="sc">:.4f}</span><span class="ss">。</span><span class="ch">\n</span><span class="ss">"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+<col style="width: 20%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">点</th>
+<th style="text-align: right;">直线在这个 x 处的高度</th>
+<th style="text-align: right;">竖直残差</th>
+<th style="text-align: right;">水平残差</th>
+<th style="text-align: right;">垂直距离 = 竖直残差的绝对值 / √(1 + b²)</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">(0, 0)</td>
+<td style="text-align: right;">-0.008</td>
+<td style="text-align: right;">+0.008</td>
+<td style="text-align: right;">-0.006</td>
+<td style="text-align: right;">0.005</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">(1, 1)</td>
+<td style="text-align: right;">1.164</td>
+<td style="text-align: right;">-0.164</td>
+<td style="text-align: right;">+0.140</td>
+<td style="text-align: right;">0.107</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">(2, 3)</td>
+<td style="text-align: right;">2.336</td>
+<td style="text-align: right;">+0.664</td>
+<td style="text-align: right;">-0.567</td>
+<td style="text-align: right;">0.431</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">(3, 3)</td>
+<td style="text-align: right;">3.508</td>
+<td style="text-align: right;">-0.508</td>
+<td style="text-align: right;">+0.433</td>
+<td style="text-align: right;">0.329</td>
+</tr>
+</tbody>
+</table>
+<p>直线经过中心 (1.5, 1.75)。垂直距离平方和 = 0.3058。</p>
+<p><strong>协方差矩阵和它的特征向量（PCA）：</strong></p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb4"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a>Cm <span class="op">=</span> np.array([[sxx, sxy], [sxy, syy]])</span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a>w, v <span class="op">=</span> np.linalg.eigh(Cm)</span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"特征值"</span>, <span class="st">"特征向量 (v1, v2)"</span>, <span class="st">"斜率 v2/v1"</span>], [[<span class="ss">f"</span><span class="sc">{</span>w[i]<span class="sc">:.4f}</span><span class="ss">"</span>, <span class="ss">f"(</span><span class="sc">{</span>v[<span class="dv">0</span>, i]<span class="sc">:+.4f}</span><span class="ss">, </span><span class="sc">{</span>v[<span class="dv">1</span>, i]<span class="sc">:+.4f}</span><span class="ss">)"</span>, <span class="ss">f"</span><span class="sc">{</span>v[<span class="dv">1</span>, i] <span class="op">/</span> v[<span class="dv">0</span>, i]<span class="sc">:.4f}</span><span class="ss">"</span>] <span class="cf">for</span> i <span class="kw">in</span> (<span class="dv">1</span>, <span class="dv">0</span>)])</span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"</span><span class="ch">\n</span><span class="ss">最大特征值的方向就是 TLS 直线；最小特征值 </span><span class="sc">{</span>w[<span class="dv">0</span>]<span class="sc">:.4f}</span><span class="ss"> 等于平均每个点的垂直距离平方（</span><span class="sc">{</span>T<span class="sc">.</span>perp_ss(xx, yy, btls) <span class="op">/</span> <span class="dv">4</span><span class="sc">:.4f}</span><span class="ss">）。</span><span class="ch">\n</span><span class="ss">"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: left;">特征值</th>
+<th style="text-align: right;">特征向量 (v1, v2)</th>
+<th style="text-align: right;">斜率 v2/v1</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">2.8610</td>
+<td style="text-align: right;">(+0.6492, +0.7606)</td>
+<td style="text-align: right;">1.1717</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">0.0765</td>
+<td style="text-align: right;">(-0.7606, +0.6492)</td>
+<td style="text-align: right;">-0.8535</td>
+</tr>
+</tbody>
+</table>
+<p>最大特征值的方向就是 TLS 直线；最小特征值 0.0765 等于平均每个点的垂直距离平方（0.0765）。</p>
 <p>每条线在自己的那一列里最小：OLS 的竖直残差平方和最小，反向回归的水平残差平方和最小，TLS 的垂直距离平方和最小。</p>
 </section>
 <section id="证明" class="level2">
@@ -1198,8 +1292,8 @@ window.Quarto = {
 <p><strong>预测：OLS 赢。</strong>在新样本上用带噪声的 <span class="math inline">x</span> 预测 <span class="math inline">y</span>：</p>
 <details class="code-fold">
 <summary>看代码</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb3"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a>res <span class="op">=</span> T.prediction_mse()</span>
-<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"方法"</span>, <span class="st">"斜率（真实 2）"</span>, <span class="st">"新样本上的预测均方误差"</span>], [[k, <span class="ss">f"</span><span class="sc">{</span>b<span class="sc">:.3f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>m<span class="sc">:.3f}</span><span class="ss">"</span>] <span class="cf">for</span> k, (b, m) <span class="kw">in</span> res.items()])</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb5"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a>res <span class="op">=</span> T.prediction_mse()</span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"方法"</span>, <span class="st">"斜率（真实 2）"</span>, <span class="st">"新样本上的预测均方误差"</span>], [[k, <span class="ss">f"</span><span class="sc">{</span>b<span class="sc">:.3f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>m<span class="sc">:.3f}</span><span class="ss">"</span>] <span class="cf">for</span> k, (b, m) <span class="kw">in</span> res.items()])</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
 <table class="caption-top table">
 <thead>
@@ -1230,12 +1324,12 @@ window.Quarto = {
 <p><strong>对冲比例：问题决定距离。</strong>两只股票的日收益都由同一个因子驱动（A 的暴露 1，B 的暴露 1.5），各有自己的噪声（标准差 0.8 和 1.2，误差方差之比 <span class="math inline">\delta = 2.25</span>）。“B 对 A 的斜率”有几种估法，各自用 <span class="math inline">1/k</span> 份 B 去对冲 1 份 A：</p>
 <details class="code-fold">
 <summary>看代码</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb4"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a>a, b <span class="op">=</span> T.hedge_example()</span>
-<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a>rows <span class="op">=</span> []</span>
-<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> name, k <span class="kw">in</span> [(<span class="st">"B 对 A 的 OLS"</span>, T.ols_slope(a, b)), (<span class="st">"A 对 B 的 OLS（取倒数）"</span>, T.reverse_slope(a, b)),</span>
-<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a>                (<span class="st">"垂直距离 TLS"</span>, T.tls(a, b)), (<span class="st">"Deming（δ = 2.25）"</span>, T.deming(a, b, <span class="fl">2.25</span>))]:</span>
-<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a>    rows.append([name, <span class="ss">f"</span><span class="sc">{</span>k<span class="sc">:.3f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span><span class="dv">1</span> <span class="op">/</span> k<span class="sc">:.3f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>T<span class="sc">.</span>hedged_var(a, b, <span class="dv">1</span> <span class="op">/</span> k)<span class="sc">:.3f}</span><span class="ss">"</span>])</span>
-<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"估法"</span>, <span class="st">"B 对 A 的斜率 k"</span>, <span class="st">"每份 A 卖出的 B"</span>, <span class="st">"对冲后组合的方差"</span>], rows)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb6"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a>a, b <span class="op">=</span> T.hedge_example()</span>
+<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a>rows <span class="op">=</span> []</span>
+<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> name, k <span class="kw">in</span> [(<span class="st">"B 对 A 的 OLS"</span>, T.ols_slope(a, b)), (<span class="st">"A 对 B 的 OLS（取倒数）"</span>, T.reverse_slope(a, b)),</span>
+<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a>                (<span class="st">"垂直距离 TLS"</span>, T.tls(a, b)), (<span class="st">"Deming（δ = 2.25）"</span>, T.deming(a, b, <span class="fl">2.25</span>))]:</span>
+<span id="cb6-5"><a href="#cb6-5" aria-hidden="true" tabindex="-1"></a>    rows.append([name, <span class="ss">f"</span><span class="sc">{</span>k<span class="sc">:.3f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span><span class="dv">1</span> <span class="op">/</span> k<span class="sc">:.3f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>T<span class="sc">.</span>hedged_var(a, b, <span class="dv">1</span> <span class="op">/</span> k)<span class="sc">:.3f}</span><span class="ss">"</span>])</span>
+<span id="cb6-6"><a href="#cb6-6" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"估法"</span>, <span class="st">"B 对 A 的斜率 k"</span>, <span class="st">"每份 A 卖出的 B"</span>, <span class="st">"对冲后组合的方差"</span>], rows)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
 <table class="caption-top table">
 <thead>
@@ -1294,238 +1388,350 @@ window.Quarto = {
 <h2 class="anchored" data-anchor-id="python-代码逐行注释">7 Python 代码（逐行注释）</h2>
 <details class="code-fold">
 <summary>看代码</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb5"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a>nb.show_code(<span class="st">"code/tls.py"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb7"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a>nb.show_code(<span class="st">"code/tls.py"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
 <div class="code-with-filename">
 <div class="code-with-filename-file">
 <pre><strong>tls.py</strong></pre>
 </div>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb6" data-filename="tls.py"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="co">"""第 77 题：OLS 的理论依据；什么时候把"竖直距离"换成"垂直距离"（正交回归 / 总体最小二乘 / Deming 回归）。</span></span>
-<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a><span class="co">  ols_slope(x, y)      竖直距离平方和最小：b = s_xy / s_xx</span></span>
-<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a><span class="co">  reverse_slope(x, y)  反过来把 x 对 y 回归，再换算成 y 对 x 的斜率：s_yy / s_xy</span></span>
-<span id="cb6-5"><a href="#cb6-5" aria-hidden="true" tabindex="-1"></a><span class="co">  tls(x, y)            垂直距离平方和最小：协方差矩阵最大特征值的特征向量方向（= 第一主成分）</span></span>
-<span id="cb6-6"><a href="#cb6-6" aria-hidden="true" tabindex="-1"></a><span class="co">  deming(x, y, delta)  x、y 都有测量误差，误差方差之比 delta = var(y 的误差) / var(x 的误差) 已知时的最大似然</span></span>
-<span id="cb6-7"><a href="#cb6-7" aria-hidden="true" tabindex="-1"></a><span class="co">                       b = [s_yy − δ s_xx + √((s_yy − δ s_xx)² + 4 δ s_xy²)] / (2 s_xy)；δ = 1 就是 tls</span></span>
-<span id="cb6-8"><a href="#cb6-8" aria-hidden="true" tabindex="-1"></a><span class="co">随机数用 splitmix64 + Box–Muller，和 C++ 版本相同。</span></span>
-<span id="cb6-9"><a href="#cb6-9" aria-hidden="true" tabindex="-1"></a><span class="co">"""</span></span>
-<span id="cb6-10"><a href="#cb6-10" aria-hidden="true" tabindex="-1"></a><span class="im">import</span> numpy <span class="im">as</span> np</span>
-<span id="cb6-11"><a href="#cb6-11" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-12"><a href="#cb6-12" aria-hidden="true" tabindex="-1"></a>GOLDEN <span class="op">=</span> np.uint64(<span class="bn">0x9E3779B97F4A7C15</span>)</span>
-<span id="cb6-13"><a href="#cb6-13" aria-hidden="true" tabindex="-1"></a>C1 <span class="op">=</span> np.uint64(<span class="bn">0xBF58476D1CE4E5B9</span>)</span>
-<span id="cb6-14"><a href="#cb6-14" aria-hidden="true" tabindex="-1"></a>C2 <span class="op">=</span> np.uint64(<span class="bn">0x94D049BB133111EB</span>)</span>
-<span id="cb6-15"><a href="#cb6-15" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-16"><a href="#cb6-16" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-17"><a href="#cb6-17" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> normals(seed, n):</span>
-<span id="cb6-18"><a href="#cb6-18" aria-hidden="true" tabindex="-1"></a>    <span class="cf">with</span> np.errstate(over<span class="op">=</span><span class="st">"ignore"</span>):</span>
-<span id="cb6-19"><a href="#cb6-19" aria-hidden="true" tabindex="-1"></a>        z <span class="op">=</span> np.uint64(seed) <span class="op">+</span> np.arange(<span class="dv">1</span>, <span class="dv">2</span> <span class="op">*</span> n <span class="op">+</span> <span class="dv">1</span>, dtype<span class="op">=</span>np.uint64) <span class="op">*</span> GOLDEN</span>
-<span id="cb6-20"><a href="#cb6-20" aria-hidden="true" tabindex="-1"></a>        z <span class="op">=</span> (z <span class="op">^</span> (z <span class="op">&gt;&gt;</span> np.uint64(<span class="dv">30</span>))) <span class="op">*</span> C1</span>
-<span id="cb6-21"><a href="#cb6-21" aria-hidden="true" tabindex="-1"></a>        z <span class="op">=</span> (z <span class="op">^</span> (z <span class="op">&gt;&gt;</span> np.uint64(<span class="dv">27</span>))) <span class="op">*</span> C2</span>
-<span id="cb6-22"><a href="#cb6-22" aria-hidden="true" tabindex="-1"></a>        z <span class="op">=</span> z <span class="op">^</span> (z <span class="op">&gt;&gt;</span> np.uint64(<span class="dv">31</span>))</span>
-<span id="cb6-23"><a href="#cb6-23" aria-hidden="true" tabindex="-1"></a>    u1 <span class="op">=</span> ((z[<span class="dv">0</span>::<span class="dv">2</span>] <span class="op">&gt;&gt;</span> np.uint64(<span class="dv">11</span>)).astype(np.float64) <span class="op">+</span> <span class="fl">1.0</span>) <span class="op">*</span> <span class="fl">2.0</span> <span class="op">**</span> <span class="op">-</span><span class="dv">53</span></span>
-<span id="cb6-24"><a href="#cb6-24" aria-hidden="true" tabindex="-1"></a>    u2 <span class="op">=</span> (z[<span class="dv">1</span>::<span class="dv">2</span>] <span class="op">&gt;&gt;</span> np.uint64(<span class="dv">11</span>)).astype(np.float64) <span class="op">*</span> <span class="fl">2.0</span> <span class="op">**</span> <span class="op">-</span><span class="dv">53</span></span>
-<span id="cb6-25"><a href="#cb6-25" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> np.sqrt(<span class="op">-</span><span class="fl">2.0</span> <span class="op">*</span> np.log(u1)) <span class="op">*</span> np.cos(<span class="fl">2.0</span> <span class="op">*</span> np.pi <span class="op">*</span> u2)</span>
-<span id="cb6-26"><a href="#cb6-26" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-27"><a href="#cb6-27" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-28"><a href="#cb6-28" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> moments(x, y):</span>
-<span id="cb6-29"><a href="#cb6-29" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""样本的二阶中心矩（除以 n）：s_xx、s_yy、s_xy。"""</span></span>
-<span id="cb6-30"><a href="#cb6-30" aria-hidden="true" tabindex="-1"></a>    x, y <span class="op">=</span> np.asarray(x, <span class="bu">float</span>), np.asarray(y, <span class="bu">float</span>)</span>
-<span id="cb6-31"><a href="#cb6-31" aria-hidden="true" tabindex="-1"></a>    dx, dy <span class="op">=</span> x <span class="op">-</span> x.mean(), y <span class="op">-</span> y.mean()</span>
-<span id="cb6-32"><a href="#cb6-32" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> dx <span class="op">@</span> dx <span class="op">/</span> <span class="bu">len</span>(x), dy <span class="op">@</span> dy <span class="op">/</span> <span class="bu">len</span>(x), dx <span class="op">@</span> dy <span class="op">/</span> <span class="bu">len</span>(x)</span>
-<span id="cb6-33"><a href="#cb6-33" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-34"><a href="#cb6-34" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-35"><a href="#cb6-35" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> ols_slope(x, y):</span>
-<span id="cb6-36"><a href="#cb6-36" aria-hidden="true" tabindex="-1"></a>    sxx, _, sxy <span class="op">=</span> moments(x, y)</span>
-<span id="cb6-37"><a href="#cb6-37" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> sxy <span class="op">/</span> sxx</span>
-<span id="cb6-38"><a href="#cb6-38" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-39"><a href="#cb6-39" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-40"><a href="#cb6-40" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> reverse_slope(x, y):</span>
-<span id="cb6-41"><a href="#cb6-41" aria-hidden="true" tabindex="-1"></a>    _, syy, sxy <span class="op">=</span> moments(x, y)</span>
-<span id="cb6-42"><a href="#cb6-42" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> syy <span class="op">/</span> sxy</span>
-<span id="cb6-43"><a href="#cb6-43" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-44"><a href="#cb6-44" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-45"><a href="#cb6-45" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> deming(x, y, delta<span class="op">=</span><span class="fl">1.0</span>):</span>
-<span id="cb6-46"><a href="#cb6-46" aria-hidden="true" tabindex="-1"></a>    sxx, syy, sxy <span class="op">=</span> moments(x, y)</span>
-<span id="cb6-47"><a href="#cb6-47" aria-hidden="true" tabindex="-1"></a>    d <span class="op">=</span> syy <span class="op">-</span> delta <span class="op">*</span> sxx</span>
-<span id="cb6-48"><a href="#cb6-48" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> (d <span class="op">+</span> np.sqrt(d <span class="op">*</span> d <span class="op">+</span> <span class="dv">4</span> <span class="op">*</span> delta <span class="op">*</span> sxy <span class="op">*</span> sxy)) <span class="op">/</span> (<span class="dv">2</span> <span class="op">*</span> sxy)</span>
-<span id="cb6-49"><a href="#cb6-49" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-50"><a href="#cb6-50" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-51"><a href="#cb6-51" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> tls(x, y):</span>
-<span id="cb6-52"><a href="#cb6-52" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""垂直距离：中心化后的协方差矩阵，最大特征值的特征向量 (v1, v2)，斜率 v2 / v1。"""</span></span>
-<span id="cb6-53"><a href="#cb6-53" aria-hidden="true" tabindex="-1"></a>    sxx, syy, sxy <span class="op">=</span> moments(x, y)</span>
-<span id="cb6-54"><a href="#cb6-54" aria-hidden="true" tabindex="-1"></a>    w, v <span class="op">=</span> np.linalg.eigh(np.array([[sxx, sxy], [sxy, syy]]))</span>
-<span id="cb6-55"><a href="#cb6-55" aria-hidden="true" tabindex="-1"></a>    d <span class="op">=</span> v[:, np.argmax(w)]</span>
-<span id="cb6-56"><a href="#cb6-56" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> d[<span class="dv">1</span>] <span class="op">/</span> d[<span class="dv">0</span>]</span>
-<span id="cb6-57"><a href="#cb6-57" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-58"><a href="#cb6-58" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-59"><a href="#cb6-59" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> intercept(x, y, b):</span>
-<span id="cb6-60"><a href="#cb6-60" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""三种直线都经过样本的中心 (x̄, ȳ)。"""</span></span>
-<span id="cb6-61"><a href="#cb6-61" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="bu">float</span>(np.mean(y) <span class="op">-</span> b <span class="op">*</span> np.mean(x))</span>
-<span id="cb6-62"><a href="#cb6-62" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-63"><a href="#cb6-63" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-64"><a href="#cb6-64" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> perp_ss(x, y, b):</span>
-<span id="cb6-65"><a href="#cb6-65" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""斜率为 b、过中心的直线，所有点到它的垂直距离平方和：竖直残差² / (1 + b²)。"""</span></span>
-<span id="cb6-66"><a href="#cb6-66" aria-hidden="true" tabindex="-1"></a>    r <span class="op">=</span> (y <span class="op">-</span> np.mean(y)) <span class="op">-</span> b <span class="op">*</span> (x <span class="op">-</span> np.mean(x))</span>
-<span id="cb6-67"><a href="#cb6-67" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="bu">float</span>(r <span class="op">@</span> r <span class="op">/</span> (<span class="dv">1</span> <span class="op">+</span> b <span class="op">*</span> b))</span>
-<span id="cb6-68"><a href="#cb6-68" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-69"><a href="#cb6-69" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-70"><a href="#cb6-70" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> errors_in_variables(n, slope, sd_x_err, sd_y_err, seed):</span>
-<span id="cb6-71"><a href="#cb6-71" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""真实的 x* ~ N(0, 1)，y* = slope · x*；观测到的 x = x* + 误差，y = y* + 误差。"""</span></span>
-<span id="cb6-72"><a href="#cb6-72" aria-hidden="true" tabindex="-1"></a>    z <span class="op">=</span> normals(seed, <span class="dv">3</span> <span class="op">*</span> n)</span>
-<span id="cb6-73"><a href="#cb6-73" aria-hidden="true" tabindex="-1"></a>    xs <span class="op">=</span> z[:n]</span>
-<span id="cb6-74"><a href="#cb6-74" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> xs <span class="op">+</span> sd_x_err <span class="op">*</span> z[n:<span class="dv">2</span> <span class="op">*</span> n], slope <span class="op">*</span> xs <span class="op">+</span> sd_y_err <span class="op">*</span> z[<span class="dv">2</span> <span class="op">*</span> n:], xs</span>
-<span id="cb6-75"><a href="#cb6-75" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-76"><a href="#cb6-76" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-77"><a href="#cb6-77" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> slope_vs_noise(noise_levels, n<span class="op">=</span><span class="dv">20000</span>, slope<span class="op">=</span><span class="fl">2.0</span>, sd_y_err<span class="op">=</span><span class="fl">0.5</span>, seed<span class="op">=</span><span class="dv">1</span>):</span>
-<span id="cb6-78"><a href="#cb6-78" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""x 的测量误差越来越大时，各种估计的斜率。"""</span></span>
-<span id="cb6-79"><a href="#cb6-79" aria-hidden="true" tabindex="-1"></a>    out <span class="op">=</span> []</span>
-<span id="cb6-80"><a href="#cb6-80" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> s <span class="kw">in</span> noise_levels:</span>
-<span id="cb6-81"><a href="#cb6-81" aria-hidden="true" tabindex="-1"></a>        x, y, _ <span class="op">=</span> errors_in_variables(n, slope, s, sd_y_err, seed)</span>
-<span id="cb6-82"><a href="#cb6-82" aria-hidden="true" tabindex="-1"></a>        delta <span class="op">=</span> (sd_y_err <span class="op">/</span> s) <span class="op">**</span> <span class="dv">2</span> <span class="cf">if</span> s <span class="op">&gt;</span> <span class="dv">0</span> <span class="cf">else</span> np.inf</span>
-<span id="cb6-83"><a href="#cb6-83" aria-hidden="true" tabindex="-1"></a>        out.append((s, ols_slope(x, y), reverse_slope(x, y), tls(x, y), deming(x, y, delta) <span class="cf">if</span> s <span class="op">&gt;</span> <span class="dv">0</span> <span class="cf">else</span> ols_slope(x, y)))</span>
-<span id="cb6-84"><a href="#cb6-84" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> out</span>
-<span id="cb6-85"><a href="#cb6-85" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-86"><a href="#cb6-86" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-87"><a href="#cb6-87" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> prediction_mse(n<span class="op">=</span><span class="dv">20000</span>, slope<span class="op">=</span><span class="fl">2.0</span>, sd_x<span class="op">=</span><span class="fl">0.7</span>, sd_y<span class="op">=</span><span class="fl">0.5</span>, seed<span class="op">=</span><span class="dv">3</span>):</span>
-<span id="cb6-88"><a href="#cb6-88" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""用带噪声的 x 预测 y：在新样本上 OLS 的均方误差最小（它就是为这个设计的），正确的 Deming 斜率反而更差。"""</span></span>
-<span id="cb6-89"><a href="#cb6-89" aria-hidden="true" tabindex="-1"></a>    x, y, _ <span class="op">=</span> errors_in_variables(n, slope, sd_x, sd_y, seed)</span>
-<span id="cb6-90"><a href="#cb6-90" aria-hidden="true" tabindex="-1"></a>    xt, yt, _ <span class="op">=</span> errors_in_variables(n, slope, sd_x, sd_y, seed <span class="op">+</span> <span class="dv">100</span>)</span>
-<span id="cb6-91"><a href="#cb6-91" aria-hidden="true" tabindex="-1"></a>    res <span class="op">=</span> {}</span>
-<span id="cb6-92"><a href="#cb6-92" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> name, b <span class="kw">in</span> [(<span class="st">"OLS"</span>, ols_slope(x, y)), (<span class="st">"Deming"</span>, deming(x, y, (sd_y <span class="op">/</span> sd_x) <span class="op">**</span> <span class="dv">2</span>)), (<span class="st">"TLS"</span>, tls(x, y))]:</span>
-<span id="cb6-93"><a href="#cb6-93" aria-hidden="true" tabindex="-1"></a>        a <span class="op">=</span> intercept(x, y, b)</span>
-<span id="cb6-94"><a href="#cb6-94" aria-hidden="true" tabindex="-1"></a>        res[name] <span class="op">=</span> (b, <span class="bu">float</span>(np.mean((yt <span class="op">-</span> a <span class="op">-</span> b <span class="op">*</span> xt) <span class="op">**</span> <span class="dv">2</span>)))</span>
-<span id="cb6-95"><a href="#cb6-95" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> res</span>
-<span id="cb6-96"><a href="#cb6-96" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-97"><a href="#cb6-97" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-98"><a href="#cb6-98" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> hedge_example(n<span class="op">=</span><span class="dv">5000</span>, beta<span class="op">=</span><span class="fl">1.5</span>, sd_a<span class="op">=</span><span class="fl">0.8</span>, sd_b<span class="op">=</span><span class="fl">1.2</span>, seed<span class="op">=</span><span class="dv">5</span>):</span>
-<span id="cb6-99"><a href="#cb6-99" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""两只股票的日收益：共同因子 f ~ N(0,1)；A = f + 特有部分（标准差 sd_a），B = beta · f + 特有部分（sd_b）。"""</span></span>
-<span id="cb6-100"><a href="#cb6-100" aria-hidden="true" tabindex="-1"></a>    z <span class="op">=</span> normals(seed, <span class="dv">3</span> <span class="op">*</span> n)</span>
-<span id="cb6-101"><a href="#cb6-101" aria-hidden="true" tabindex="-1"></a>    f <span class="op">=</span> z[:n]</span>
-<span id="cb6-102"><a href="#cb6-102" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> f <span class="op">+</span> sd_a <span class="op">*</span> z[n:<span class="dv">2</span> <span class="op">*</span> n], beta <span class="op">*</span> f <span class="op">+</span> sd_b <span class="op">*</span> z[<span class="dv">2</span> <span class="op">*</span> n:]</span>
-<span id="cb6-103"><a href="#cb6-103" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-104"><a href="#cb6-104" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-105"><a href="#cb6-105" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> hedged_var(a, b, h):</span>
-<span id="cb6-106"><a href="#cb6-106" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""持有 1 份 A、卖出 h 份 B 之后组合收益的方差。"""</span></span>
-<span id="cb6-107"><a href="#cb6-107" aria-hidden="true" tabindex="-1"></a>    r <span class="op">=</span> a <span class="op">-</span> h <span class="op">*</span> b</span>
-<span id="cb6-108"><a href="#cb6-108" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="bu">float</span>(np.var(r))</span>
-<span id="cb6-109"><a href="#cb6-109" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-110"><a href="#cb6-110" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-111"><a href="#cb6-111" aria-hidden="true" tabindex="-1"></a><span class="cf">if</span> <span class="va">__name__</span> <span class="op">==</span> <span class="st">"__main__"</span>:</span>
-<span id="cb6-112"><a href="#cb6-112" aria-hidden="true" tabindex="-1"></a>    x, y, _ <span class="op">=</span> errors_in_variables(<span class="dv">5000</span>, <span class="fl">2.0</span>, <span class="fl">0.7</span>, <span class="fl">0.5</span>, <span class="dv">1</span>)</span>
-<span id="cb6-113"><a href="#cb6-113" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(<span class="st">"OLS"</span>, ols_slope(x, y), <span class="st">"反向"</span>, reverse_slope(x, y), <span class="st">"TLS"</span>, tls(x, y), <span class="st">"Deming"</span>, deming(x, y, (<span class="fl">0.5</span> <span class="op">/</span> <span class="fl">0.7</span>) <span class="op">**</span> <span class="dv">2</span>))</span>
-<span id="cb6-114"><a href="#cb6-114" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(<span class="st">"理论的衰减：2 × 1/(1+0.49) ="</span>, <span class="dv">2</span> <span class="op">/</span> <span class="fl">1.49</span>)</span>
-<span id="cb6-115"><a href="#cb6-115" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(prediction_mse())</span>
-<span id="cb6-116"><a href="#cb6-116" aria-hidden="true" tabindex="-1"></a>    a, b <span class="op">=</span> hedge_example()</span>
-<span id="cb6-117"><a href="#cb6-117" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> name, k <span class="kw">in</span> [(<span class="st">"B 对 A 的 OLS"</span>, ols_slope(a, b)), (<span class="st">"A 对 B 的 OLS 取倒数"</span>, reverse_slope(a, b)), (<span class="st">"TLS"</span>, tls(a, b)), (<span class="st">"Deming δ=2.25"</span>, deming(a, b, <span class="fl">2.25</span>))]:</span>
-<span id="cb6-118"><a href="#cb6-118" aria-hidden="true" tabindex="-1"></a>        <span class="bu">print</span>(name, <span class="bu">round</span>(k, <span class="dv">4</span>), <span class="st">" 用 1/k 份 B 对冲 1 份 A 后的方差"</span>, <span class="bu">round</span>(hedged_var(a, b, <span class="dv">1</span> <span class="op">/</span> k), <span class="dv">4</span>))</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb8" data-filename="tls.py"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="co">"""第 77 题：OLS 的理论依据；什么时候把"竖直距离"换成"垂直距离"（正交回归 / 总体最小二乘 / Deming 回归）。</span></span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a><span class="co">  ols_slope(x, y)      竖直距离平方和最小：b = s_xy / s_xx</span></span>
+<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a><span class="co">  reverse_slope(x, y)  反过来把 x 对 y 回归，再换算成 y 对 x 的斜率：s_yy / s_xy</span></span>
+<span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a><span class="co">  tls(x, y)            垂直距离平方和最小：协方差矩阵最大特征值的特征向量方向（= 第一主成分）</span></span>
+<span id="cb8-6"><a href="#cb8-6" aria-hidden="true" tabindex="-1"></a><span class="co">  deming(x, y, delta)  x、y 都有测量误差，误差方差之比 delta = var(y 的误差) / var(x 的误差) 已知时的最大似然</span></span>
+<span id="cb8-7"><a href="#cb8-7" aria-hidden="true" tabindex="-1"></a><span class="co">                       b = [s_yy − δ s_xx + √((s_yy − δ s_xx)² + 4 δ s_xy²)] / (2 s_xy)；δ = 1 就是 tls</span></span>
+<span id="cb8-8"><a href="#cb8-8" aria-hidden="true" tabindex="-1"></a><span class="co">随机数用 splitmix64 + Box–Muller，和 C++ 版本相同。</span></span>
+<span id="cb8-9"><a href="#cb8-9" aria-hidden="true" tabindex="-1"></a><span class="co">"""</span></span>
+<span id="cb8-10"><a href="#cb8-10" aria-hidden="true" tabindex="-1"></a><span class="im">import</span> numpy <span class="im">as</span> np</span>
+<span id="cb8-11"><a href="#cb8-11" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-12"><a href="#cb8-12" aria-hidden="true" tabindex="-1"></a>GOLDEN <span class="op">=</span> np.uint64(<span class="bn">0x9E3779B97F4A7C15</span>)</span>
+<span id="cb8-13"><a href="#cb8-13" aria-hidden="true" tabindex="-1"></a>C1 <span class="op">=</span> np.uint64(<span class="bn">0xBF58476D1CE4E5B9</span>)</span>
+<span id="cb8-14"><a href="#cb8-14" aria-hidden="true" tabindex="-1"></a>C2 <span class="op">=</span> np.uint64(<span class="bn">0x94D049BB133111EB</span>)</span>
+<span id="cb8-15"><a href="#cb8-15" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-16"><a href="#cb8-16" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-17"><a href="#cb8-17" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> normals(seed, n):</span>
+<span id="cb8-18"><a href="#cb8-18" aria-hidden="true" tabindex="-1"></a>    <span class="cf">with</span> np.errstate(over<span class="op">=</span><span class="st">"ignore"</span>):</span>
+<span id="cb8-19"><a href="#cb8-19" aria-hidden="true" tabindex="-1"></a>        z <span class="op">=</span> np.uint64(seed) <span class="op">+</span> np.arange(<span class="dv">1</span>, <span class="dv">2</span> <span class="op">*</span> n <span class="op">+</span> <span class="dv">1</span>, dtype<span class="op">=</span>np.uint64) <span class="op">*</span> GOLDEN</span>
+<span id="cb8-20"><a href="#cb8-20" aria-hidden="true" tabindex="-1"></a>        z <span class="op">=</span> (z <span class="op">^</span> (z <span class="op">&gt;&gt;</span> np.uint64(<span class="dv">30</span>))) <span class="op">*</span> C1</span>
+<span id="cb8-21"><a href="#cb8-21" aria-hidden="true" tabindex="-1"></a>        z <span class="op">=</span> (z <span class="op">^</span> (z <span class="op">&gt;&gt;</span> np.uint64(<span class="dv">27</span>))) <span class="op">*</span> C2</span>
+<span id="cb8-22"><a href="#cb8-22" aria-hidden="true" tabindex="-1"></a>        z <span class="op">=</span> z <span class="op">^</span> (z <span class="op">&gt;&gt;</span> np.uint64(<span class="dv">31</span>))</span>
+<span id="cb8-23"><a href="#cb8-23" aria-hidden="true" tabindex="-1"></a>    u1 <span class="op">=</span> ((z[<span class="dv">0</span>::<span class="dv">2</span>] <span class="op">&gt;&gt;</span> np.uint64(<span class="dv">11</span>)).astype(np.float64) <span class="op">+</span> <span class="fl">1.0</span>) <span class="op">*</span> <span class="fl">2.0</span> <span class="op">**</span> <span class="op">-</span><span class="dv">53</span></span>
+<span id="cb8-24"><a href="#cb8-24" aria-hidden="true" tabindex="-1"></a>    u2 <span class="op">=</span> (z[<span class="dv">1</span>::<span class="dv">2</span>] <span class="op">&gt;&gt;</span> np.uint64(<span class="dv">11</span>)).astype(np.float64) <span class="op">*</span> <span class="fl">2.0</span> <span class="op">**</span> <span class="op">-</span><span class="dv">53</span></span>
+<span id="cb8-25"><a href="#cb8-25" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> np.sqrt(<span class="op">-</span><span class="fl">2.0</span> <span class="op">*</span> np.log(u1)) <span class="op">*</span> np.cos(<span class="fl">2.0</span> <span class="op">*</span> np.pi <span class="op">*</span> u2)</span>
+<span id="cb8-26"><a href="#cb8-26" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-27"><a href="#cb8-27" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-28"><a href="#cb8-28" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> moments(x, y):</span>
+<span id="cb8-29"><a href="#cb8-29" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""样本的二阶中心矩（除以 n）：s_xx、s_yy、s_xy。"""</span></span>
+<span id="cb8-30"><a href="#cb8-30" aria-hidden="true" tabindex="-1"></a>    x, y <span class="op">=</span> np.asarray(x, <span class="bu">float</span>), np.asarray(y, <span class="bu">float</span>)</span>
+<span id="cb8-31"><a href="#cb8-31" aria-hidden="true" tabindex="-1"></a>    dx, dy <span class="op">=</span> x <span class="op">-</span> x.mean(), y <span class="op">-</span> y.mean()</span>
+<span id="cb8-32"><a href="#cb8-32" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> dx <span class="op">@</span> dx <span class="op">/</span> <span class="bu">len</span>(x), dy <span class="op">@</span> dy <span class="op">/</span> <span class="bu">len</span>(x), dx <span class="op">@</span> dy <span class="op">/</span> <span class="bu">len</span>(x)</span>
+<span id="cb8-33"><a href="#cb8-33" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-34"><a href="#cb8-34" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-35"><a href="#cb8-35" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> ols_slope(x, y):</span>
+<span id="cb8-36"><a href="#cb8-36" aria-hidden="true" tabindex="-1"></a>    sxx, _, sxy <span class="op">=</span> moments(x, y)</span>
+<span id="cb8-37"><a href="#cb8-37" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> sxy <span class="op">/</span> sxx</span>
+<span id="cb8-38"><a href="#cb8-38" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-39"><a href="#cb8-39" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-40"><a href="#cb8-40" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> reverse_slope(x, y):</span>
+<span id="cb8-41"><a href="#cb8-41" aria-hidden="true" tabindex="-1"></a>    _, syy, sxy <span class="op">=</span> moments(x, y)</span>
+<span id="cb8-42"><a href="#cb8-42" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> syy <span class="op">/</span> sxy</span>
+<span id="cb8-43"><a href="#cb8-43" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-44"><a href="#cb8-44" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-45"><a href="#cb8-45" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> deming(x, y, delta<span class="op">=</span><span class="fl">1.0</span>):</span>
+<span id="cb8-46"><a href="#cb8-46" aria-hidden="true" tabindex="-1"></a>    sxx, syy, sxy <span class="op">=</span> moments(x, y)</span>
+<span id="cb8-47"><a href="#cb8-47" aria-hidden="true" tabindex="-1"></a>    d <span class="op">=</span> syy <span class="op">-</span> delta <span class="op">*</span> sxx</span>
+<span id="cb8-48"><a href="#cb8-48" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> (d <span class="op">+</span> np.sqrt(d <span class="op">*</span> d <span class="op">+</span> <span class="dv">4</span> <span class="op">*</span> delta <span class="op">*</span> sxy <span class="op">*</span> sxy)) <span class="op">/</span> (<span class="dv">2</span> <span class="op">*</span> sxy)</span>
+<span id="cb8-49"><a href="#cb8-49" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-50"><a href="#cb8-50" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-51"><a href="#cb8-51" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> tls(x, y):</span>
+<span id="cb8-52"><a href="#cb8-52" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""垂直距离：中心化后的协方差矩阵，最大特征值的特征向量 (v1, v2)，斜率 v2 / v1。"""</span></span>
+<span id="cb8-53"><a href="#cb8-53" aria-hidden="true" tabindex="-1"></a>    sxx, syy, sxy <span class="op">=</span> moments(x, y)</span>
+<span id="cb8-54"><a href="#cb8-54" aria-hidden="true" tabindex="-1"></a>    w, v <span class="op">=</span> np.linalg.eigh(np.array([[sxx, sxy], [sxy, syy]]))</span>
+<span id="cb8-55"><a href="#cb8-55" aria-hidden="true" tabindex="-1"></a>    d <span class="op">=</span> v[:, np.argmax(w)]</span>
+<span id="cb8-56"><a href="#cb8-56" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> d[<span class="dv">1</span>] <span class="op">/</span> d[<span class="dv">0</span>]</span>
+<span id="cb8-57"><a href="#cb8-57" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-58"><a href="#cb8-58" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-59"><a href="#cb8-59" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> intercept(x, y, b):</span>
+<span id="cb8-60"><a href="#cb8-60" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""三种直线都经过样本的中心 (x̄, ȳ)。"""</span></span>
+<span id="cb8-61"><a href="#cb8-61" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="bu">float</span>(np.mean(y) <span class="op">-</span> b <span class="op">*</span> np.mean(x))</span>
+<span id="cb8-62"><a href="#cb8-62" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-63"><a href="#cb8-63" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-64"><a href="#cb8-64" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> perp_ss(x, y, b):</span>
+<span id="cb8-65"><a href="#cb8-65" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""斜率为 b、过中心的直线，所有点到它的垂直距离平方和：竖直残差² / (1 + b²)。"""</span></span>
+<span id="cb8-66"><a href="#cb8-66" aria-hidden="true" tabindex="-1"></a>    r <span class="op">=</span> (y <span class="op">-</span> np.mean(y)) <span class="op">-</span> b <span class="op">*</span> (x <span class="op">-</span> np.mean(x))</span>
+<span id="cb8-67"><a href="#cb8-67" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="bu">float</span>(r <span class="op">@</span> r <span class="op">/</span> (<span class="dv">1</span> <span class="op">+</span> b <span class="op">*</span> b))</span>
+<span id="cb8-68"><a href="#cb8-68" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-69"><a href="#cb8-69" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-70"><a href="#cb8-70" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> errors_in_variables(n, slope, sd_x_err, sd_y_err, seed):</span>
+<span id="cb8-71"><a href="#cb8-71" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""真实的 x* ~ N(0, 1)，y* = slope · x*；观测到的 x = x* + 误差，y = y* + 误差。"""</span></span>
+<span id="cb8-72"><a href="#cb8-72" aria-hidden="true" tabindex="-1"></a>    z <span class="op">=</span> normals(seed, <span class="dv">3</span> <span class="op">*</span> n)</span>
+<span id="cb8-73"><a href="#cb8-73" aria-hidden="true" tabindex="-1"></a>    xs <span class="op">=</span> z[:n]</span>
+<span id="cb8-74"><a href="#cb8-74" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> xs <span class="op">+</span> sd_x_err <span class="op">*</span> z[n:<span class="dv">2</span> <span class="op">*</span> n], slope <span class="op">*</span> xs <span class="op">+</span> sd_y_err <span class="op">*</span> z[<span class="dv">2</span> <span class="op">*</span> n:], xs</span>
+<span id="cb8-75"><a href="#cb8-75" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-76"><a href="#cb8-76" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-77"><a href="#cb8-77" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> slope_vs_noise(noise_levels, n<span class="op">=</span><span class="dv">20000</span>, slope<span class="op">=</span><span class="fl">2.0</span>, sd_y_err<span class="op">=</span><span class="fl">0.5</span>, seed<span class="op">=</span><span class="dv">1</span>):</span>
+<span id="cb8-78"><a href="#cb8-78" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""x 的测量误差越来越大时，各种估计的斜率。"""</span></span>
+<span id="cb8-79"><a href="#cb8-79" aria-hidden="true" tabindex="-1"></a>    out <span class="op">=</span> []</span>
+<span id="cb8-80"><a href="#cb8-80" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> s <span class="kw">in</span> noise_levels:</span>
+<span id="cb8-81"><a href="#cb8-81" aria-hidden="true" tabindex="-1"></a>        x, y, _ <span class="op">=</span> errors_in_variables(n, slope, s, sd_y_err, seed)</span>
+<span id="cb8-82"><a href="#cb8-82" aria-hidden="true" tabindex="-1"></a>        delta <span class="op">=</span> (sd_y_err <span class="op">/</span> s) <span class="op">**</span> <span class="dv">2</span> <span class="cf">if</span> s <span class="op">&gt;</span> <span class="dv">0</span> <span class="cf">else</span> np.inf</span>
+<span id="cb8-83"><a href="#cb8-83" aria-hidden="true" tabindex="-1"></a>        out.append((s, ols_slope(x, y), reverse_slope(x, y), tls(x, y), deming(x, y, delta) <span class="cf">if</span> s <span class="op">&gt;</span> <span class="dv">0</span> <span class="cf">else</span> ols_slope(x, y)))</span>
+<span id="cb8-84"><a href="#cb8-84" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> out</span>
+<span id="cb8-85"><a href="#cb8-85" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-86"><a href="#cb8-86" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-87"><a href="#cb8-87" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> prediction_mse(n<span class="op">=</span><span class="dv">20000</span>, slope<span class="op">=</span><span class="fl">2.0</span>, sd_x<span class="op">=</span><span class="fl">0.7</span>, sd_y<span class="op">=</span><span class="fl">0.5</span>, seed<span class="op">=</span><span class="dv">3</span>):</span>
+<span id="cb8-88"><a href="#cb8-88" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""用带噪声的 x 预测 y：在新样本上 OLS 的均方误差最小（它就是为这个设计的），正确的 Deming 斜率反而更差。"""</span></span>
+<span id="cb8-89"><a href="#cb8-89" aria-hidden="true" tabindex="-1"></a>    x, y, _ <span class="op">=</span> errors_in_variables(n, slope, sd_x, sd_y, seed)</span>
+<span id="cb8-90"><a href="#cb8-90" aria-hidden="true" tabindex="-1"></a>    xt, yt, _ <span class="op">=</span> errors_in_variables(n, slope, sd_x, sd_y, seed <span class="op">+</span> <span class="dv">100</span>)</span>
+<span id="cb8-91"><a href="#cb8-91" aria-hidden="true" tabindex="-1"></a>    res <span class="op">=</span> {}</span>
+<span id="cb8-92"><a href="#cb8-92" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> name, b <span class="kw">in</span> [(<span class="st">"OLS"</span>, ols_slope(x, y)), (<span class="st">"Deming"</span>, deming(x, y, (sd_y <span class="op">/</span> sd_x) <span class="op">**</span> <span class="dv">2</span>)), (<span class="st">"TLS"</span>, tls(x, y))]:</span>
+<span id="cb8-93"><a href="#cb8-93" aria-hidden="true" tabindex="-1"></a>        a <span class="op">=</span> intercept(x, y, b)</span>
+<span id="cb8-94"><a href="#cb8-94" aria-hidden="true" tabindex="-1"></a>        res[name] <span class="op">=</span> (b, <span class="bu">float</span>(np.mean((yt <span class="op">-</span> a <span class="op">-</span> b <span class="op">*</span> xt) <span class="op">**</span> <span class="dv">2</span>)))</span>
+<span id="cb8-95"><a href="#cb8-95" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> res</span>
+<span id="cb8-96"><a href="#cb8-96" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-97"><a href="#cb8-97" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-98"><a href="#cb8-98" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> hedge_example(n<span class="op">=</span><span class="dv">5000</span>, beta<span class="op">=</span><span class="fl">1.5</span>, sd_a<span class="op">=</span><span class="fl">0.8</span>, sd_b<span class="op">=</span><span class="fl">1.2</span>, seed<span class="op">=</span><span class="dv">5</span>):</span>
+<span id="cb8-99"><a href="#cb8-99" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""两只股票的日收益：共同因子 f ~ N(0,1)；A = f + 特有部分（标准差 sd_a），B = beta · f + 特有部分（sd_b）。"""</span></span>
+<span id="cb8-100"><a href="#cb8-100" aria-hidden="true" tabindex="-1"></a>    z <span class="op">=</span> normals(seed, <span class="dv">3</span> <span class="op">*</span> n)</span>
+<span id="cb8-101"><a href="#cb8-101" aria-hidden="true" tabindex="-1"></a>    f <span class="op">=</span> z[:n]</span>
+<span id="cb8-102"><a href="#cb8-102" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> f <span class="op">+</span> sd_a <span class="op">*</span> z[n:<span class="dv">2</span> <span class="op">*</span> n], beta <span class="op">*</span> f <span class="op">+</span> sd_b <span class="op">*</span> z[<span class="dv">2</span> <span class="op">*</span> n:]</span>
+<span id="cb8-103"><a href="#cb8-103" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-104"><a href="#cb8-104" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-105"><a href="#cb8-105" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> hedged_var(a, b, h):</span>
+<span id="cb8-106"><a href="#cb8-106" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""持有 1 份 A、卖出 h 份 B 之后组合收益的方差。"""</span></span>
+<span id="cb8-107"><a href="#cb8-107" aria-hidden="true" tabindex="-1"></a>    r <span class="op">=</span> a <span class="op">-</span> h <span class="op">*</span> b</span>
+<span id="cb8-108"><a href="#cb8-108" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="bu">float</span>(np.var(r))</span>
+<span id="cb8-109"><a href="#cb8-109" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-110"><a href="#cb8-110" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb8-111"><a href="#cb8-111" aria-hidden="true" tabindex="-1"></a><span class="cf">if</span> <span class="va">__name__</span> <span class="op">==</span> <span class="st">"__main__"</span>:</span>
+<span id="cb8-112"><a href="#cb8-112" aria-hidden="true" tabindex="-1"></a>    x, y, _ <span class="op">=</span> errors_in_variables(<span class="dv">5000</span>, <span class="fl">2.0</span>, <span class="fl">0.7</span>, <span class="fl">0.5</span>, <span class="dv">1</span>)</span>
+<span id="cb8-113"><a href="#cb8-113" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(<span class="st">"OLS"</span>, ols_slope(x, y), <span class="st">"反向"</span>, reverse_slope(x, y), <span class="st">"TLS"</span>, tls(x, y), <span class="st">"Deming"</span>, deming(x, y, (<span class="fl">0.5</span> <span class="op">/</span> <span class="fl">0.7</span>) <span class="op">**</span> <span class="dv">2</span>))</span>
+<span id="cb8-114"><a href="#cb8-114" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(<span class="st">"理论的衰减：2 × 1/(1+0.49) ="</span>, <span class="dv">2</span> <span class="op">/</span> <span class="fl">1.49</span>)</span>
+<span id="cb8-115"><a href="#cb8-115" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(prediction_mse())</span>
+<span id="cb8-116"><a href="#cb8-116" aria-hidden="true" tabindex="-1"></a>    a, b <span class="op">=</span> hedge_example()</span>
+<span id="cb8-117"><a href="#cb8-117" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> name, k <span class="kw">in</span> [(<span class="st">"B 对 A 的 OLS"</span>, ols_slope(a, b)), (<span class="st">"A 对 B 的 OLS 取倒数"</span>, reverse_slope(a, b)), (<span class="st">"TLS"</span>, tls(a, b)), (<span class="st">"Deming δ=2.25"</span>, deming(a, b, <span class="fl">2.25</span>))]:</span>
+<span id="cb8-118"><a href="#cb8-118" aria-hidden="true" tabindex="-1"></a>        <span class="bu">print</span>(name, <span class="bu">round</span>(k, <span class="dv">4</span>), <span class="st">" 用 1/k 份 B 对冲 1 份 A 后的方差"</span>, <span class="bu">round</span>(hedged_var(a, b, <span class="dv">1</span> <span class="op">/</span> k), <span class="dv">4</span>))</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>代码</th>
+<th>意思</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>dx, dy = x - x.mean(), y - y.mean()</code></td>
+<td>中心化：三种直线都经过样本中心，所以只需要中心化后的二阶矩</td>
+</tr>
+<tr class="even">
+<td><code>return dx @ dx / len(x), dy @ dy / len(x), dx @ dy / len(x)</code></td>
+<td>s_xx、s_yy、s_xy（除以 n）</td>
+</tr>
+<tr class="odd">
+<td><code>return sxy / sxx</code></td>
+<td>OLS 斜率：竖直距离平方和最小</td>
+</tr>
+<tr class="even">
+<td><code>return syy / sxy</code></td>
+<td>反向回归：x 对 y 的斜率是 s_xy/s_yy，换算成 y 对 x 就是倒数</td>
+</tr>
+<tr class="odd">
+<td><code>d = syy - delta * sxx</code></td>
+<td>Deming 公式里的 s_yy − δ·s_xx</td>
+</tr>
+<tr class="even">
+<td><code>return (d + np.sqrt(d * d + 4 * delta * sxy * sxy)) / (2 * sxy)</code></td>
+<td>Deming 斜率：一元二次方程的正根；δ = 1 就是 TLS</td>
+</tr>
+<tr class="odd">
+<td><code>w, v = np.linalg.eigh(np.array([[sxx, sxy], [sxy, syy]]))</code></td>
+<td>对称矩阵的特征分解：<code>eigh</code> 按特征值从小到大返回</td>
+</tr>
+<tr class="even">
+<td><code>d = v[:, np.argmax(w)]</code></td>
+<td>最大特征值对应的特征向量：第一主成分的方向</td>
+</tr>
+<tr class="odd">
+<td><code>return d[1] / d[0]</code></td>
+<td>方向 (v1, v2) 的斜率</td>
+</tr>
+<tr class="even">
+<td><code>return float(r @ r / (1 + b * b))</code></td>
+<td>垂直距离² = 竖直残差² / (1 + b²)</td>
+</tr>
+<tr class="odd">
+<td><code>return xs + sd_x_err * z[n:2 * n], slope * xs + sd_y_err * z[2 * n:], xs</code></td>
+<td>测量误差模型：观测到的 x 和 y 都在真实值上加了噪声</td>
+</tr>
+<tr class="even">
+<td><code>delta = (sd_y_err / s) ** 2</code></td>
+<td>Deming 需要的误差方差之比</td>
+</tr>
+<tr class="odd">
+<td><code>res[name] = (b, float(np.mean((yt - a - b * xt) ** 2)))</code></td>
+<td>在新样本上，用带噪声的 x 预测 y 的均方误差</td>
+</tr>
+<tr class="even">
+<td><code>r = a - h * b; return float(np.var(r))</code></td>
+<td>对冲：持有 1 份 A、卖出 h 份 B 后组合的方差</td>
+</tr>
+</tbody>
+</table>
 </section>
 <section id="c-代码逐行注释" class="level2">
 <h2 class="anchored" data-anchor-id="c-代码逐行注释">8 C++ 代码（逐行注释）</h2>
 <details class="code-fold">
 <summary>看代码</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb7"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a>nb.show_code(<span class="st">"code/tls.cpp"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb9"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a>nb.show_code(<span class="st">"code/tls.cpp"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
 <div class="code-with-filename">
 <div class="code-with-filename-file">
 <pre><strong>tls.cpp</strong></pre>
 </div>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb8" data-filename="tls.cpp"><pre class="sourceCode cpp code-with-copy"><code class="sourceCode cpp"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="co">// 第 77 题：竖直距离（OLS）、反向回归、垂直距离（TLS）、Deming 回归的斜率（C++17，只用标准库）。</span></span>
-<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a><span class="co">// 都只需要三个二阶矩 s_xx、s_yy、s_xy，一遍扫描就够，O(n) 时间、O(1) 内存。</span></span>
-<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a><span class="co">// 用法（stdin）：</span></span>
-<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a><span class="co">//   fit N DELTA x1 y1 ... xN yN     对给定的数据算四个斜率</span></span>
-<span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a><span class="co">//   sim N SLOPE SDX SDY SEED        生成"x 有测量误差"的数据（和 Python 相同的随机数）再算</span></span>
-<span id="cb8-6"><a href="#cb8-6" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;cmath&gt;</span></span>
-<span id="cb8-7"><a href="#cb8-7" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;cstdint&gt;</span></span>
-<span id="cb8-8"><a href="#cb8-8" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;cstdio&gt;</span></span>
-<span id="cb8-9"><a href="#cb8-9" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;iostream&gt;</span></span>
-<span id="cb8-10"><a href="#cb8-10" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;string&gt;</span></span>
-<span id="cb8-11"><a href="#cb8-11" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;vector&gt;</span></span>
-<span id="cb8-12"><a href="#cb8-12" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb8-13"><a href="#cb8-13" aria-hidden="true" tabindex="-1"></a><span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;</span> normals<span class="op">(</span><span class="dt">uint64_t</span> seed<span class="op">,</span> <span class="dt">size_t</span> n<span class="op">)</span> <span class="op">{</span>     <span class="co">// splitmix64 + Box–Muller，和 Python 的 normals 相同</span></span>
-<span id="cb8-14"><a href="#cb8-14" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;</span> out<span class="op">(</span>n<span class="op">);</span></span>
-<span id="cb8-15"><a href="#cb8-15" aria-hidden="true" tabindex="-1"></a>    <span class="dt">uint64_t</span> s <span class="op">=</span> seed<span class="op">;</span></span>
-<span id="cb8-16"><a href="#cb8-16" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> next <span class="op">=</span> <span class="op">[&amp;</span>s<span class="op">]()</span> <span class="op">{</span></span>
-<span id="cb8-17"><a href="#cb8-17" aria-hidden="true" tabindex="-1"></a>        <span class="dt">uint64_t</span> z <span class="op">=</span> <span class="op">(</span>s <span class="op">+=</span> <span class="bn">0x9E3779B97F4A7C15</span><span class="bu">ULL</span><span class="op">);</span></span>
-<span id="cb8-18"><a href="#cb8-18" aria-hidden="true" tabindex="-1"></a>        z <span class="op">=</span> <span class="op">(</span>z <span class="op">^</span> <span class="op">(</span>z <span class="op">&gt;&gt;</span> <span class="dv">30</span><span class="op">))</span> <span class="op">*</span> <span class="bn">0xBF58476D1CE4E5B9</span><span class="bu">ULL</span><span class="op">;</span></span>
-<span id="cb8-19"><a href="#cb8-19" aria-hidden="true" tabindex="-1"></a>        z <span class="op">=</span> <span class="op">(</span>z <span class="op">^</span> <span class="op">(</span>z <span class="op">&gt;&gt;</span> <span class="dv">27</span><span class="op">))</span> <span class="op">*</span> <span class="bn">0x94D049BB133111EB</span><span class="bu">ULL</span><span class="op">;</span></span>
-<span id="cb8-20"><a href="#cb8-20" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> z <span class="op">^</span> <span class="op">(</span>z <span class="op">&gt;&gt;</span> <span class="dv">31</span><span class="op">);</span></span>
-<span id="cb8-21"><a href="#cb8-21" aria-hidden="true" tabindex="-1"></a>    <span class="op">};</span></span>
-<span id="cb8-22"><a href="#cb8-22" aria-hidden="true" tabindex="-1"></a>    <span class="at">const</span> <span class="dt">double</span> pi <span class="op">=</span> <span class="bu">std::</span>acos<span class="op">(-</span><span class="fl">1.0</span><span class="op">);</span></span>
-<span id="cb8-23"><a href="#cb8-23" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> n<span class="op">;</span> <span class="op">++</span>i<span class="op">)</span> <span class="op">{</span></span>
-<span id="cb8-24"><a href="#cb8-24" aria-hidden="true" tabindex="-1"></a>        <span class="at">const</span> <span class="dt">double</span> u1 <span class="op">=</span> <span class="op">(</span><span class="kw">static_cast</span><span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;(</span>next<span class="op">()</span> <span class="op">&gt;&gt;</span> <span class="dv">11</span><span class="op">)</span> <span class="op">+</span> <span class="fl">1.0</span><span class="op">)</span> <span class="op">*</span> <span class="bu">std::</span>ldexp<span class="op">(</span><span class="fl">1.0</span><span class="op">,</span> <span class="op">-</span><span class="dv">53</span><span class="op">);</span></span>
-<span id="cb8-25"><a href="#cb8-25" aria-hidden="true" tabindex="-1"></a>        <span class="at">const</span> <span class="dt">double</span> u2 <span class="op">=</span> <span class="kw">static_cast</span><span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;(</span>next<span class="op">()</span> <span class="op">&gt;&gt;</span> <span class="dv">11</span><span class="op">)</span> <span class="op">*</span> <span class="bu">std::</span>ldexp<span class="op">(</span><span class="fl">1.0</span><span class="op">,</span> <span class="op">-</span><span class="dv">53</span><span class="op">);</span></span>
-<span id="cb8-26"><a href="#cb8-26" aria-hidden="true" tabindex="-1"></a>        out<span class="op">[</span>i<span class="op">]</span> <span class="op">=</span> <span class="bu">std::</span>sqrt<span class="op">(-</span><span class="fl">2.0</span> <span class="op">*</span> <span class="bu">std::</span>log<span class="op">(</span>u1<span class="op">))</span> <span class="op">*</span> <span class="bu">std::</span>cos<span class="op">(</span><span class="fl">2.0</span> <span class="op">*</span> pi <span class="op">*</span> u2<span class="op">);</span></span>
-<span id="cb8-27"><a href="#cb8-27" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
-<span id="cb8-28"><a href="#cb8-28" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> out<span class="op">;</span></span>
-<span id="cb8-29"><a href="#cb8-29" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
-<span id="cb8-30"><a href="#cb8-30" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb8-31"><a href="#cb8-31" aria-hidden="true" tabindex="-1"></a><span class="kw">struct</span> Moments <span class="op">{</span></span>
-<span id="cb8-32"><a href="#cb8-32" aria-hidden="true" tabindex="-1"></a>    <span class="dt">double</span> sxx<span class="op">,</span> syy<span class="op">,</span> sxy<span class="op">;</span></span>
-<span id="cb8-33"><a href="#cb8-33" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span>
-<span id="cb8-34"><a href="#cb8-34" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb8-35"><a href="#cb8-35" aria-hidden="true" tabindex="-1"></a>Moments moments<span class="op">(</span><span class="at">const</span> <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;&amp;</span> x<span class="op">,</span> <span class="at">const</span> <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;&amp;</span> y<span class="op">)</span> <span class="op">{</span></span>
-<span id="cb8-36"><a href="#cb8-36" aria-hidden="true" tabindex="-1"></a>    <span class="at">const</span> <span class="dt">double</span> n <span class="op">=</span> <span class="kw">static_cast</span><span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;(</span>x<span class="op">.</span>size<span class="op">());</span></span>
-<span id="cb8-37"><a href="#cb8-37" aria-hidden="true" tabindex="-1"></a>    <span class="dt">double</span> mx <span class="op">=</span> <span class="dv">0</span><span class="op">,</span> my <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
-<span id="cb8-38"><a href="#cb8-38" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> x<span class="op">.</span>size<span class="op">();</span> <span class="op">++</span>i<span class="op">)</span> <span class="op">{</span> mx <span class="op">+=</span> x<span class="op">[</span>i<span class="op">];</span> my <span class="op">+=</span> y<span class="op">[</span>i<span class="op">];</span> <span class="op">}</span></span>
-<span id="cb8-39"><a href="#cb8-39" aria-hidden="true" tabindex="-1"></a>    mx <span class="op">/=</span> n<span class="op">;</span> my <span class="op">/=</span> n<span class="op">;</span></span>
-<span id="cb8-40"><a href="#cb8-40" aria-hidden="true" tabindex="-1"></a>    Moments m<span class="op">{</span><span class="dv">0</span><span class="op">,</span> <span class="dv">0</span><span class="op">,</span> <span class="dv">0</span><span class="op">};</span></span>
-<span id="cb8-41"><a href="#cb8-41" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> x<span class="op">.</span>size<span class="op">();</span> <span class="op">++</span>i<span class="op">)</span> <span class="op">{</span>                 <span class="co">// 先求均值再求中心矩，数值更稳</span></span>
-<span id="cb8-42"><a href="#cb8-42" aria-hidden="true" tabindex="-1"></a>        <span class="at">const</span> <span class="dt">double</span> dx <span class="op">=</span> x<span class="op">[</span>i<span class="op">]</span> <span class="op">-</span> mx<span class="op">,</span> dy <span class="op">=</span> y<span class="op">[</span>i<span class="op">]</span> <span class="op">-</span> my<span class="op">;</span></span>
-<span id="cb8-43"><a href="#cb8-43" aria-hidden="true" tabindex="-1"></a>        m<span class="op">.</span>sxx <span class="op">+=</span> dx <span class="op">*</span> dx<span class="op">;</span> m<span class="op">.</span>syy <span class="op">+=</span> dy <span class="op">*</span> dy<span class="op">;</span> m<span class="op">.</span>sxy <span class="op">+=</span> dx <span class="op">*</span> dy<span class="op">;</span></span>
-<span id="cb8-44"><a href="#cb8-44" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
-<span id="cb8-45"><a href="#cb8-45" aria-hidden="true" tabindex="-1"></a>    m<span class="op">.</span>sxx <span class="op">/=</span> n<span class="op">;</span> m<span class="op">.</span>syy <span class="op">/=</span> n<span class="op">;</span> m<span class="op">.</span>sxy <span class="op">/=</span> n<span class="op">;</span></span>
-<span id="cb8-46"><a href="#cb8-46" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> m<span class="op">;</span></span>
-<span id="cb8-47"><a href="#cb8-47" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
-<span id="cb8-48"><a href="#cb8-48" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb8-49"><a href="#cb8-49" aria-hidden="true" tabindex="-1"></a><span class="dt">double</span> deming<span class="op">(</span><span class="at">const</span> Moments<span class="op">&amp;</span> m<span class="op">,</span> <span class="dt">double</span> delta<span class="op">)</span> <span class="op">{</span>             <span class="co">// delta = 1 时就是 TLS</span></span>
-<span id="cb8-50"><a href="#cb8-50" aria-hidden="true" tabindex="-1"></a>    <span class="at">const</span> <span class="dt">double</span> d <span class="op">=</span> m<span class="op">.</span>syy <span class="op">-</span> delta <span class="op">*</span> m<span class="op">.</span>sxx<span class="op">;</span></span>
-<span id="cb8-51"><a href="#cb8-51" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="op">(</span>d <span class="op">+</span> <span class="bu">std::</span>sqrt<span class="op">(</span>d <span class="op">*</span> d <span class="op">+</span> <span class="fl">4.0</span> <span class="op">*</span> delta <span class="op">*</span> m<span class="op">.</span>sxy <span class="op">*</span> m<span class="op">.</span>sxy<span class="op">))</span> <span class="op">/</span> <span class="op">(</span><span class="fl">2.0</span> <span class="op">*</span> m<span class="op">.</span>sxy<span class="op">);</span></span>
-<span id="cb8-52"><a href="#cb8-52" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
-<span id="cb8-53"><a href="#cb8-53" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb8-54"><a href="#cb8-54" aria-hidden="true" tabindex="-1"></a><span class="dt">void</span> report<span class="op">(</span><span class="at">const</span> <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;&amp;</span> x<span class="op">,</span> <span class="at">const</span> <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;&amp;</span> y<span class="op">,</span> <span class="dt">double</span> delta<span class="op">)</span> <span class="op">{</span></span>
-<span id="cb8-55"><a href="#cb8-55" aria-hidden="true" tabindex="-1"></a>    <span class="at">const</span> Moments m <span class="op">=</span> moments<span class="op">(</span>x<span class="op">,</span> y<span class="op">);</span></span>
-<span id="cb8-56"><a href="#cb8-56" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>printf<span class="op">(</span><span class="st">"ols </span><span class="sc">%.10f</span><span class="st"> reverse </span><span class="sc">%.10f</span><span class="st"> tls </span><span class="sc">%.10f</span><span class="st"> deming </span><span class="sc">%.10f\n</span><span class="st">"</span><span class="op">,</span></span>
-<span id="cb8-57"><a href="#cb8-57" aria-hidden="true" tabindex="-1"></a>                m<span class="op">.</span>sxy <span class="op">/</span> m<span class="op">.</span>sxx<span class="op">,</span>                              <span class="co">// 竖直距离</span></span>
-<span id="cb8-58"><a href="#cb8-58" aria-hidden="true" tabindex="-1"></a>                m<span class="op">.</span>syy <span class="op">/</span> m<span class="op">.</span>sxy<span class="op">,</span>                              <span class="co">// x 对 y 回归，再换算</span></span>
-<span id="cb8-59"><a href="#cb8-59" aria-hidden="true" tabindex="-1"></a>                deming<span class="op">(</span>m<span class="op">,</span> <span class="fl">1.0</span><span class="op">),</span>                             <span class="co">// 垂直距离</span></span>
-<span id="cb8-60"><a href="#cb8-60" aria-hidden="true" tabindex="-1"></a>                deming<span class="op">(</span>m<span class="op">,</span> delta<span class="op">));</span>                          <span class="co">// 误差方差之比已知</span></span>
-<span id="cb8-61"><a href="#cb8-61" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
-<span id="cb8-62"><a href="#cb8-62" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb8-63"><a href="#cb8-63" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> main<span class="op">()</span> <span class="op">{</span></span>
-<span id="cb8-64"><a href="#cb8-64" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>string mode<span class="op">;</span></span>
-<span id="cb8-65"><a href="#cb8-65" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>cin <span class="op">&gt;&gt;</span> mode<span class="op">;</span></span>
-<span id="cb8-66"><a href="#cb8-66" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>mode <span class="op">==</span> <span class="st">"fit"</span><span class="op">)</span> <span class="op">{</span></span>
-<span id="cb8-67"><a href="#cb8-67" aria-hidden="true" tabindex="-1"></a>        <span class="dt">size_t</span> n<span class="op">;</span></span>
-<span id="cb8-68"><a href="#cb8-68" aria-hidden="true" tabindex="-1"></a>        <span class="dt">double</span> delta<span class="op">;</span></span>
-<span id="cb8-69"><a href="#cb8-69" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>cin <span class="op">&gt;&gt;</span> n <span class="op">&gt;&gt;</span> delta<span class="op">;</span></span>
-<span id="cb8-70"><a href="#cb8-70" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;</span> x<span class="op">(</span>n<span class="op">),</span> y<span class="op">(</span>n<span class="op">);</span></span>
-<span id="cb8-71"><a href="#cb8-71" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> n<span class="op">;</span> <span class="op">++</span>i<span class="op">)</span> <span class="bu">std::</span>cin <span class="op">&gt;&gt;</span> x<span class="op">[</span>i<span class="op">]</span> <span class="op">&gt;&gt;</span> y<span class="op">[</span>i<span class="op">];</span></span>
-<span id="cb8-72"><a href="#cb8-72" aria-hidden="true" tabindex="-1"></a>        report<span class="op">(</span>x<span class="op">,</span> y<span class="op">,</span> delta<span class="op">);</span></span>
-<span id="cb8-73"><a href="#cb8-73" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span> <span class="cf">else</span> <span class="cf">if</span> <span class="op">(</span>mode <span class="op">==</span> <span class="st">"sim"</span><span class="op">)</span> <span class="op">{</span></span>
-<span id="cb8-74"><a href="#cb8-74" aria-hidden="true" tabindex="-1"></a>        <span class="dt">size_t</span> n<span class="op">;</span></span>
-<span id="cb8-75"><a href="#cb8-75" aria-hidden="true" tabindex="-1"></a>        <span class="dt">double</span> slope<span class="op">,</span> sdx<span class="op">,</span> sdy<span class="op">;</span></span>
-<span id="cb8-76"><a href="#cb8-76" aria-hidden="true" tabindex="-1"></a>        <span class="dt">uint64_t</span> seed<span class="op">;</span></span>
-<span id="cb8-77"><a href="#cb8-77" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>cin <span class="op">&gt;&gt;</span> n <span class="op">&gt;&gt;</span> slope <span class="op">&gt;&gt;</span> sdx <span class="op">&gt;&gt;</span> sdy <span class="op">&gt;&gt;</span> seed<span class="op">;</span></span>
-<span id="cb8-78"><a href="#cb8-78" aria-hidden="true" tabindex="-1"></a>        <span class="at">const</span> <span class="kw">auto</span> z <span class="op">=</span> normals<span class="op">(</span>seed<span class="op">,</span> <span class="dv">3</span> <span class="op">*</span> n<span class="op">);</span></span>
-<span id="cb8-79"><a href="#cb8-79" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;</span> x<span class="op">(</span>n<span class="op">),</span> y<span class="op">(</span>n<span class="op">);</span></span>
-<span id="cb8-80"><a href="#cb8-80" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> n<span class="op">;</span> <span class="op">++</span>i<span class="op">)</span> <span class="op">{</span></span>
-<span id="cb8-81"><a href="#cb8-81" aria-hidden="true" tabindex="-1"></a>            x<span class="op">[</span>i<span class="op">]</span> <span class="op">=</span> z<span class="op">[</span>i<span class="op">]</span> <span class="op">+</span> sdx <span class="op">*</span> z<span class="op">[</span>n <span class="op">+</span> i<span class="op">];</span>                    <span class="co">// 观测到的 x = 真实的 x* + 测量误差</span></span>
-<span id="cb8-82"><a href="#cb8-82" aria-hidden="true" tabindex="-1"></a>            y<span class="op">[</span>i<span class="op">]</span> <span class="op">=</span> slope <span class="op">*</span> z<span class="op">[</span>i<span class="op">]</span> <span class="op">+</span> sdy <span class="op">*</span> z<span class="op">[</span><span class="dv">2</span> <span class="op">*</span> n <span class="op">+</span> i<span class="op">];</span>        <span class="co">// y = slope · x* + 误差</span></span>
-<span id="cb8-83"><a href="#cb8-83" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
-<span id="cb8-84"><a href="#cb8-84" aria-hidden="true" tabindex="-1"></a>        report<span class="op">(</span>x<span class="op">,</span> y<span class="op">,</span> <span class="op">(</span>sdy <span class="op">/</span> sdx<span class="op">)</span> <span class="op">*</span> <span class="op">(</span>sdy <span class="op">/</span> sdx<span class="op">));</span></span>
-<span id="cb8-85"><a href="#cb8-85" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
-<span id="cb8-86"><a href="#cb8-86" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="dv">0</span><span class="op">;</span></span>
-<span id="cb8-87"><a href="#cb8-87" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb10" data-filename="tls.cpp"><pre class="sourceCode cpp code-with-copy"><code class="sourceCode cpp"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="co">// 第 77 题：竖直距离（OLS）、反向回归、垂直距离（TLS）、Deming 回归的斜率（C++17，只用标准库）。</span></span>
+<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a><span class="co">// 都只需要三个二阶矩 s_xx、s_yy、s_xy，一遍扫描就够，O(n) 时间、O(1) 内存。</span></span>
+<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a><span class="co">// 用法（stdin）：</span></span>
+<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a><span class="co">//   fit N DELTA x1 y1 ... xN yN     对给定的数据算四个斜率</span></span>
+<span id="cb10-5"><a href="#cb10-5" aria-hidden="true" tabindex="-1"></a><span class="co">//   sim N SLOPE SDX SDY SEED        生成"x 有测量误差"的数据（和 Python 相同的随机数）再算</span></span>
+<span id="cb10-6"><a href="#cb10-6" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;cmath&gt;</span></span>
+<span id="cb10-7"><a href="#cb10-7" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;cstdint&gt;</span></span>
+<span id="cb10-8"><a href="#cb10-8" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;cstdio&gt;</span></span>
+<span id="cb10-9"><a href="#cb10-9" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;iostream&gt;</span></span>
+<span id="cb10-10"><a href="#cb10-10" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;string&gt;</span></span>
+<span id="cb10-11"><a href="#cb10-11" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;vector&gt;</span></span>
+<span id="cb10-12"><a href="#cb10-12" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-13"><a href="#cb10-13" aria-hidden="true" tabindex="-1"></a><span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;</span> normals<span class="op">(</span><span class="dt">uint64_t</span> seed<span class="op">,</span> <span class="dt">size_t</span> n<span class="op">)</span> <span class="op">{</span>     <span class="co">// splitmix64 + Box–Muller，和 Python 的 normals 相同</span></span>
+<span id="cb10-14"><a href="#cb10-14" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;</span> out<span class="op">(</span>n<span class="op">);</span></span>
+<span id="cb10-15"><a href="#cb10-15" aria-hidden="true" tabindex="-1"></a>    <span class="dt">uint64_t</span> s <span class="op">=</span> seed<span class="op">;</span></span>
+<span id="cb10-16"><a href="#cb10-16" aria-hidden="true" tabindex="-1"></a>    <span class="kw">auto</span> next <span class="op">=</span> <span class="op">[&amp;</span>s<span class="op">]()</span> <span class="op">{</span></span>
+<span id="cb10-17"><a href="#cb10-17" aria-hidden="true" tabindex="-1"></a>        <span class="dt">uint64_t</span> z <span class="op">=</span> <span class="op">(</span>s <span class="op">+=</span> <span class="bn">0x9E3779B97F4A7C15</span><span class="bu">ULL</span><span class="op">);</span></span>
+<span id="cb10-18"><a href="#cb10-18" aria-hidden="true" tabindex="-1"></a>        z <span class="op">=</span> <span class="op">(</span>z <span class="op">^</span> <span class="op">(</span>z <span class="op">&gt;&gt;</span> <span class="dv">30</span><span class="op">))</span> <span class="op">*</span> <span class="bn">0xBF58476D1CE4E5B9</span><span class="bu">ULL</span><span class="op">;</span></span>
+<span id="cb10-19"><a href="#cb10-19" aria-hidden="true" tabindex="-1"></a>        z <span class="op">=</span> <span class="op">(</span>z <span class="op">^</span> <span class="op">(</span>z <span class="op">&gt;&gt;</span> <span class="dv">27</span><span class="op">))</span> <span class="op">*</span> <span class="bn">0x94D049BB133111EB</span><span class="bu">ULL</span><span class="op">;</span></span>
+<span id="cb10-20"><a href="#cb10-20" aria-hidden="true" tabindex="-1"></a>        <span class="cf">return</span> z <span class="op">^</span> <span class="op">(</span>z <span class="op">&gt;&gt;</span> <span class="dv">31</span><span class="op">);</span></span>
+<span id="cb10-21"><a href="#cb10-21" aria-hidden="true" tabindex="-1"></a>    <span class="op">};</span></span>
+<span id="cb10-22"><a href="#cb10-22" aria-hidden="true" tabindex="-1"></a>    <span class="at">const</span> <span class="dt">double</span> pi <span class="op">=</span> <span class="bu">std::</span>acos<span class="op">(-</span><span class="fl">1.0</span><span class="op">);</span></span>
+<span id="cb10-23"><a href="#cb10-23" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> n<span class="op">;</span> <span class="op">++</span>i<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-24"><a href="#cb10-24" aria-hidden="true" tabindex="-1"></a>        <span class="at">const</span> <span class="dt">double</span> u1 <span class="op">=</span> <span class="op">(</span><span class="kw">static_cast</span><span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;(</span>next<span class="op">()</span> <span class="op">&gt;&gt;</span> <span class="dv">11</span><span class="op">)</span> <span class="op">+</span> <span class="fl">1.0</span><span class="op">)</span> <span class="op">*</span> <span class="bu">std::</span>ldexp<span class="op">(</span><span class="fl">1.0</span><span class="op">,</span> <span class="op">-</span><span class="dv">53</span><span class="op">);</span></span>
+<span id="cb10-25"><a href="#cb10-25" aria-hidden="true" tabindex="-1"></a>        <span class="at">const</span> <span class="dt">double</span> u2 <span class="op">=</span> <span class="kw">static_cast</span><span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;(</span>next<span class="op">()</span> <span class="op">&gt;&gt;</span> <span class="dv">11</span><span class="op">)</span> <span class="op">*</span> <span class="bu">std::</span>ldexp<span class="op">(</span><span class="fl">1.0</span><span class="op">,</span> <span class="op">-</span><span class="dv">53</span><span class="op">);</span></span>
+<span id="cb10-26"><a href="#cb10-26" aria-hidden="true" tabindex="-1"></a>        out<span class="op">[</span>i<span class="op">]</span> <span class="op">=</span> <span class="bu">std::</span>sqrt<span class="op">(-</span><span class="fl">2.0</span> <span class="op">*</span> <span class="bu">std::</span>log<span class="op">(</span>u1<span class="op">))</span> <span class="op">*</span> <span class="bu">std::</span>cos<span class="op">(</span><span class="fl">2.0</span> <span class="op">*</span> pi <span class="op">*</span> u2<span class="op">);</span></span>
+<span id="cb10-27"><a href="#cb10-27" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb10-28"><a href="#cb10-28" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> out<span class="op">;</span></span>
+<span id="cb10-29"><a href="#cb10-29" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb10-30"><a href="#cb10-30" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-31"><a href="#cb10-31" aria-hidden="true" tabindex="-1"></a><span class="kw">struct</span> Moments <span class="op">{</span></span>
+<span id="cb10-32"><a href="#cb10-32" aria-hidden="true" tabindex="-1"></a>    <span class="dt">double</span> sxx<span class="op">,</span> syy<span class="op">,</span> sxy<span class="op">;</span></span>
+<span id="cb10-33"><a href="#cb10-33" aria-hidden="true" tabindex="-1"></a><span class="op">};</span></span>
+<span id="cb10-34"><a href="#cb10-34" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-35"><a href="#cb10-35" aria-hidden="true" tabindex="-1"></a>Moments moments<span class="op">(</span><span class="at">const</span> <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;&amp;</span> x<span class="op">,</span> <span class="at">const</span> <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;&amp;</span> y<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-36"><a href="#cb10-36" aria-hidden="true" tabindex="-1"></a>    <span class="at">const</span> <span class="dt">double</span> n <span class="op">=</span> <span class="kw">static_cast</span><span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;(</span>x<span class="op">.</span>size<span class="op">());</span></span>
+<span id="cb10-37"><a href="#cb10-37" aria-hidden="true" tabindex="-1"></a>    <span class="dt">double</span> mx <span class="op">=</span> <span class="dv">0</span><span class="op">,</span> my <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb10-38"><a href="#cb10-38" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> x<span class="op">.</span>size<span class="op">();</span> <span class="op">++</span>i<span class="op">)</span> <span class="op">{</span> mx <span class="op">+=</span> x<span class="op">[</span>i<span class="op">];</span> my <span class="op">+=</span> y<span class="op">[</span>i<span class="op">];</span> <span class="op">}</span></span>
+<span id="cb10-39"><a href="#cb10-39" aria-hidden="true" tabindex="-1"></a>    mx <span class="op">/=</span> n<span class="op">;</span> my <span class="op">/=</span> n<span class="op">;</span></span>
+<span id="cb10-40"><a href="#cb10-40" aria-hidden="true" tabindex="-1"></a>    Moments m<span class="op">{</span><span class="dv">0</span><span class="op">,</span> <span class="dv">0</span><span class="op">,</span> <span class="dv">0</span><span class="op">};</span></span>
+<span id="cb10-41"><a href="#cb10-41" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> x<span class="op">.</span>size<span class="op">();</span> <span class="op">++</span>i<span class="op">)</span> <span class="op">{</span>                 <span class="co">// 先求均值再求中心矩，数值更稳</span></span>
+<span id="cb10-42"><a href="#cb10-42" aria-hidden="true" tabindex="-1"></a>        <span class="at">const</span> <span class="dt">double</span> dx <span class="op">=</span> x<span class="op">[</span>i<span class="op">]</span> <span class="op">-</span> mx<span class="op">,</span> dy <span class="op">=</span> y<span class="op">[</span>i<span class="op">]</span> <span class="op">-</span> my<span class="op">;</span></span>
+<span id="cb10-43"><a href="#cb10-43" aria-hidden="true" tabindex="-1"></a>        m<span class="op">.</span>sxx <span class="op">+=</span> dx <span class="op">*</span> dx<span class="op">;</span> m<span class="op">.</span>syy <span class="op">+=</span> dy <span class="op">*</span> dy<span class="op">;</span> m<span class="op">.</span>sxy <span class="op">+=</span> dx <span class="op">*</span> dy<span class="op">;</span></span>
+<span id="cb10-44"><a href="#cb10-44" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb10-45"><a href="#cb10-45" aria-hidden="true" tabindex="-1"></a>    m<span class="op">.</span>sxx <span class="op">/=</span> n<span class="op">;</span> m<span class="op">.</span>syy <span class="op">/=</span> n<span class="op">;</span> m<span class="op">.</span>sxy <span class="op">/=</span> n<span class="op">;</span></span>
+<span id="cb10-46"><a href="#cb10-46" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> m<span class="op">;</span></span>
+<span id="cb10-47"><a href="#cb10-47" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb10-48"><a href="#cb10-48" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-49"><a href="#cb10-49" aria-hidden="true" tabindex="-1"></a><span class="dt">double</span> deming<span class="op">(</span><span class="at">const</span> Moments<span class="op">&amp;</span> m<span class="op">,</span> <span class="dt">double</span> delta<span class="op">)</span> <span class="op">{</span>             <span class="co">// delta = 1 时就是 TLS</span></span>
+<span id="cb10-50"><a href="#cb10-50" aria-hidden="true" tabindex="-1"></a>    <span class="at">const</span> <span class="dt">double</span> d <span class="op">=</span> m<span class="op">.</span>syy <span class="op">-</span> delta <span class="op">*</span> m<span class="op">.</span>sxx<span class="op">;</span></span>
+<span id="cb10-51"><a href="#cb10-51" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="op">(</span>d <span class="op">+</span> <span class="bu">std::</span>sqrt<span class="op">(</span>d <span class="op">*</span> d <span class="op">+</span> <span class="fl">4.0</span> <span class="op">*</span> delta <span class="op">*</span> m<span class="op">.</span>sxy <span class="op">*</span> m<span class="op">.</span>sxy<span class="op">))</span> <span class="op">/</span> <span class="op">(</span><span class="fl">2.0</span> <span class="op">*</span> m<span class="op">.</span>sxy<span class="op">);</span></span>
+<span id="cb10-52"><a href="#cb10-52" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb10-53"><a href="#cb10-53" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-54"><a href="#cb10-54" aria-hidden="true" tabindex="-1"></a><span class="dt">void</span> report<span class="op">(</span><span class="at">const</span> <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;&amp;</span> x<span class="op">,</span> <span class="at">const</span> <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;&amp;</span> y<span class="op">,</span> <span class="dt">double</span> delta<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-55"><a href="#cb10-55" aria-hidden="true" tabindex="-1"></a>    <span class="at">const</span> Moments m <span class="op">=</span> moments<span class="op">(</span>x<span class="op">,</span> y<span class="op">);</span></span>
+<span id="cb10-56"><a href="#cb10-56" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>printf<span class="op">(</span><span class="st">"ols </span><span class="sc">%.10f</span><span class="st"> reverse </span><span class="sc">%.10f</span><span class="st"> tls </span><span class="sc">%.10f</span><span class="st"> deming </span><span class="sc">%.10f\n</span><span class="st">"</span><span class="op">,</span></span>
+<span id="cb10-57"><a href="#cb10-57" aria-hidden="true" tabindex="-1"></a>                m<span class="op">.</span>sxy <span class="op">/</span> m<span class="op">.</span>sxx<span class="op">,</span>                              <span class="co">// 竖直距离</span></span>
+<span id="cb10-58"><a href="#cb10-58" aria-hidden="true" tabindex="-1"></a>                m<span class="op">.</span>syy <span class="op">/</span> m<span class="op">.</span>sxy<span class="op">,</span>                              <span class="co">// x 对 y 回归，再换算</span></span>
+<span id="cb10-59"><a href="#cb10-59" aria-hidden="true" tabindex="-1"></a>                deming<span class="op">(</span>m<span class="op">,</span> <span class="fl">1.0</span><span class="op">),</span>                             <span class="co">// 垂直距离</span></span>
+<span id="cb10-60"><a href="#cb10-60" aria-hidden="true" tabindex="-1"></a>                deming<span class="op">(</span>m<span class="op">,</span> delta<span class="op">));</span>                          <span class="co">// 误差方差之比已知</span></span>
+<span id="cb10-61"><a href="#cb10-61" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb10-62"><a href="#cb10-62" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-63"><a href="#cb10-63" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> main<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb10-64"><a href="#cb10-64" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>string mode<span class="op">;</span></span>
+<span id="cb10-65"><a href="#cb10-65" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>cin <span class="op">&gt;&gt;</span> mode<span class="op">;</span></span>
+<span id="cb10-66"><a href="#cb10-66" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(</span>mode <span class="op">==</span> <span class="st">"fit"</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-67"><a href="#cb10-67" aria-hidden="true" tabindex="-1"></a>        <span class="dt">size_t</span> n<span class="op">;</span></span>
+<span id="cb10-68"><a href="#cb10-68" aria-hidden="true" tabindex="-1"></a>        <span class="dt">double</span> delta<span class="op">;</span></span>
+<span id="cb10-69"><a href="#cb10-69" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>cin <span class="op">&gt;&gt;</span> n <span class="op">&gt;&gt;</span> delta<span class="op">;</span></span>
+<span id="cb10-70"><a href="#cb10-70" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;</span> x<span class="op">(</span>n<span class="op">),</span> y<span class="op">(</span>n<span class="op">);</span></span>
+<span id="cb10-71"><a href="#cb10-71" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> n<span class="op">;</span> <span class="op">++</span>i<span class="op">)</span> <span class="bu">std::</span>cin <span class="op">&gt;&gt;</span> x<span class="op">[</span>i<span class="op">]</span> <span class="op">&gt;&gt;</span> y<span class="op">[</span>i<span class="op">];</span></span>
+<span id="cb10-72"><a href="#cb10-72" aria-hidden="true" tabindex="-1"></a>        report<span class="op">(</span>x<span class="op">,</span> y<span class="op">,</span> delta<span class="op">);</span></span>
+<span id="cb10-73"><a href="#cb10-73" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span> <span class="cf">else</span> <span class="cf">if</span> <span class="op">(</span>mode <span class="op">==</span> <span class="st">"sim"</span><span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-74"><a href="#cb10-74" aria-hidden="true" tabindex="-1"></a>        <span class="dt">size_t</span> n<span class="op">;</span></span>
+<span id="cb10-75"><a href="#cb10-75" aria-hidden="true" tabindex="-1"></a>        <span class="dt">double</span> slope<span class="op">,</span> sdx<span class="op">,</span> sdy<span class="op">;</span></span>
+<span id="cb10-76"><a href="#cb10-76" aria-hidden="true" tabindex="-1"></a>        <span class="dt">uint64_t</span> seed<span class="op">;</span></span>
+<span id="cb10-77"><a href="#cb10-77" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>cin <span class="op">&gt;&gt;</span> n <span class="op">&gt;&gt;</span> slope <span class="op">&gt;&gt;</span> sdx <span class="op">&gt;&gt;</span> sdy <span class="op">&gt;&gt;</span> seed<span class="op">;</span></span>
+<span id="cb10-78"><a href="#cb10-78" aria-hidden="true" tabindex="-1"></a>        <span class="at">const</span> <span class="kw">auto</span> z <span class="op">=</span> normals<span class="op">(</span>seed<span class="op">,</span> <span class="dv">3</span> <span class="op">*</span> n<span class="op">);</span></span>
+<span id="cb10-79"><a href="#cb10-79" aria-hidden="true" tabindex="-1"></a>        <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;</span> x<span class="op">(</span>n<span class="op">),</span> y<span class="op">(</span>n<span class="op">);</span></span>
+<span id="cb10-80"><a href="#cb10-80" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> i <span class="op">=</span> <span class="dv">0</span><span class="op">;</span> i <span class="op">&lt;</span> n<span class="op">;</span> <span class="op">++</span>i<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb10-81"><a href="#cb10-81" aria-hidden="true" tabindex="-1"></a>            x<span class="op">[</span>i<span class="op">]</span> <span class="op">=</span> z<span class="op">[</span>i<span class="op">]</span> <span class="op">+</span> sdx <span class="op">*</span> z<span class="op">[</span>n <span class="op">+</span> i<span class="op">];</span>                    <span class="co">// 观测到的 x = 真实的 x* + 测量误差</span></span>
+<span id="cb10-82"><a href="#cb10-82" aria-hidden="true" tabindex="-1"></a>            y<span class="op">[</span>i<span class="op">]</span> <span class="op">=</span> slope <span class="op">*</span> z<span class="op">[</span>i<span class="op">]</span> <span class="op">+</span> sdy <span class="op">*</span> z<span class="op">[</span><span class="dv">2</span> <span class="op">*</span> n <span class="op">+</span> i<span class="op">];</span>        <span class="co">// y = slope · x* + 误差</span></span>
+<span id="cb10-83"><a href="#cb10-83" aria-hidden="true" tabindex="-1"></a>        <span class="op">}</span></span>
+<span id="cb10-84"><a href="#cb10-84" aria-hidden="true" tabindex="-1"></a>        report<span class="op">(</span>x<span class="op">,</span> y<span class="op">,</span> <span class="op">(</span>sdy <span class="op">/</span> sdx<span class="op">)</span> <span class="op">*</span> <span class="op">(</span>sdy <span class="op">/</span> sdx<span class="op">));</span></span>
+<span id="cb10-85"><a href="#cb10-85" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb10-86"><a href="#cb10-86" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb10-87"><a href="#cb10-87" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
-<div id="fe038b89" class="cell" data-execution_count="8">
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>代码</th>
+<th>意思</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>struct Moments { double sxx, syy, sxy; };</code></td>
+<td>四种斜率都只需要这三个数</td>
+</tr>
+<tr class="even">
+<td><code>mx /= n; my /= n;</code></td>
+<td>第一遍：均值</td>
+</tr>
+<tr class="odd">
+<td><code>const double dx = x[i] - mx, dy = y[i] - my;</code></td>
+<td>第二遍：中心化后累加，比“平方和减均值平方”数值更稳定</td>
+</tr>
+<tr class="even">
+<td><code>const double d = m.syy - delta * m.sxx;</code></td>
+<td>Deming 公式</td>
+</tr>
+<tr class="odd">
+<td><code>m.sxy / m.sxx</code> / <code>m.syy / m.sxy</code> / <code>deming(m, 1.0)</code></td>
+<td>OLS、反向回归、TLS</td>
+</tr>
+<tr class="even">
+<td><code>x[i] = z[i] + sdx * z[n + i];</code></td>
+<td>观测到的 x = 真实的 x* + 测量误差</td>
+</tr>
+<tr class="odd">
+<td><code>y[i] = slope * z[i] + sdy * z[2 * n + i];</code></td>
+<td>y = slope·x* + 误差</td>
+</tr>
+</tbody>
+</table>
+<div id="dd2a71c6" class="cell" data-execution_count="10">
 <details class="code-fold">
 <summary>看代码</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb9"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> cmd <span class="kw">in</span> [<span class="st">"fit 4 1 0 0 1 1 2 3 3 3"</span>, <span class="st">"sim 5000 2.0 0.7 0.5 1"</span>]:</span>
-<span id="cb9-2"><a href="#cb9-2" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(<span class="ss">f"$ echo '</span><span class="sc">{</span>cmd<span class="sc">}</span><span class="ss">' | ./tls"</span>)</span>
-<span id="cb9-3"><a href="#cb9-3" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(cpprun.run(EXE, cmd <span class="op">+</span> <span class="st">"</span><span class="ch">\n</span><span class="st">"</span>))</span>
-<span id="cb9-4"><a href="#cb9-4" aria-hidden="true" tabindex="-1"></a>x, y, _ <span class="op">=</span> T.errors_in_variables(<span class="dv">5000</span>, <span class="fl">2.0</span>, <span class="fl">0.7</span>, <span class="fl">0.5</span>, <span class="dv">1</span>)</span>
-<span id="cb9-5"><a href="#cb9-5" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"Python：ols </span><span class="sc">{</span>T<span class="sc">.</span>ols_slope(x, y)<span class="sc">:.10f}</span><span class="ss"> reverse </span><span class="sc">{</span>T<span class="sc">.</span>reverse_slope(x, y)<span class="sc">:.10f}</span><span class="ss"> tls </span><span class="sc">{</span>T<span class="sc">.</span>tls(x, y)<span class="sc">:.10f}</span><span class="ss"> deming </span><span class="sc">{</span>T<span class="sc">.</span>deming(x, y, (<span class="fl">0.5</span> <span class="op">/</span> <span class="fl">0.7</span>) <span class="op">**</span> <span class="dv">2</span>)<span class="sc">:.10f}</span><span class="ss">"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb11"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> cmd <span class="kw">in</span> [<span class="st">"fit 4 1 0 0 1 1 2 3 3 3"</span>, <span class="st">"sim 5000 2.0 0.7 0.5 1"</span>]:</span>
+<span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(<span class="ss">f"$ echo '</span><span class="sc">{</span>cmd<span class="sc">}</span><span class="ss">' | ./tls"</span>)</span>
+<span id="cb11-3"><a href="#cb11-3" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(cpprun.run(EXE, cmd <span class="op">+</span> <span class="st">"</span><span class="ch">\n</span><span class="st">"</span>))</span>
+<span id="cb11-4"><a href="#cb11-4" aria-hidden="true" tabindex="-1"></a>x, y, _ <span class="op">=</span> T.errors_in_variables(<span class="dv">5000</span>, <span class="fl">2.0</span>, <span class="fl">0.7</span>, <span class="fl">0.5</span>, <span class="dv">1</span>)</span>
+<span id="cb11-5"><a href="#cb11-5" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"Python：ols </span><span class="sc">{</span>T<span class="sc">.</span>ols_slope(x, y)<span class="sc">:.10f}</span><span class="ss"> reverse </span><span class="sc">{</span>T<span class="sc">.</span>reverse_slope(x, y)<span class="sc">:.10f}</span><span class="ss"> tls </span><span class="sc">{</span>T<span class="sc">.</span>tls(x, y)<span class="sc">:.10f}</span><span class="ss"> deming </span><span class="sc">{</span>T<span class="sc">.</span>deming(x, y, (<span class="fl">0.5</span> <span class="op">/</span> <span class="fl">0.7</span>) <span class="op">**</span> <span class="dv">2</span>)<span class="sc">:.10f}</span><span class="ss">"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
 <div class="cell-output cell-output-stdout">
 <pre><code>$ echo 'fit 4 1 0 0 1 1 2 3 3 3' | ./tls
@@ -1540,16 +1746,16 @@ Python：ols 1.3456005029 reverse 2.1392792498 tls 1.9176014278 deming 2.0135055
 </section>
 <section id="考场上最简洁的写法" class="level2">
 <h2 class="anchored" data-anchor-id="考场上最简洁的写法">9 考场上最简洁的写法</h2>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb11"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="im">import</span> numpy <span class="im">as</span> np</span>
-<span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a>C <span class="op">=</span> np.cov(x, y)                                   <span class="co"># [[s_xx, s_xy], [s_xy, s_yy]]</span></span>
-<span id="cb11-3"><a href="#cb11-3" aria-hidden="true" tabindex="-1"></a>b_ols <span class="op">=</span> C[<span class="dv">0</span>, <span class="dv">1</span>] <span class="op">/</span> C[<span class="dv">0</span>, <span class="dv">0</span>]</span>
-<span id="cb11-4"><a href="#cb11-4" aria-hidden="true" tabindex="-1"></a>w, v <span class="op">=</span> np.linalg.eigh(C)<span class="op">;</span> d <span class="op">=</span> v[:, <span class="op">-</span><span class="dv">1</span>]             <span class="co"># 最大特征值的特征向量</span></span>
-<span id="cb11-5"><a href="#cb11-5" aria-hidden="true" tabindex="-1"></a>b_tls <span class="op">=</span> d[<span class="dv">1</span>] <span class="op">/</span> d[<span class="dv">0</span>]</span>
-<span id="cb11-6"><a href="#cb11-6" aria-hidden="true" tabindex="-1"></a>dd <span class="op">=</span> C[<span class="dv">1</span>, <span class="dv">1</span>] <span class="op">-</span> delta <span class="op">*</span> C[<span class="dv">0</span>, <span class="dv">0</span>]</span>
-<span id="cb11-7"><a href="#cb11-7" aria-hidden="true" tabindex="-1"></a>b_dem <span class="op">=</span> (dd <span class="op">+</span> np.sqrt(dd <span class="op">**</span> <span class="dv">2</span> <span class="op">+</span> <span class="dv">4</span> <span class="op">*</span> delta <span class="op">*</span> C[<span class="dv">0</span>, <span class="dv">1</span>] <span class="op">**</span> <span class="dv">2</span>)) <span class="op">/</span> (<span class="dv">2</span> <span class="op">*</span> C[<span class="dv">0</span>, <span class="dv">1</span>])</span>
-<span id="cb11-8"><a href="#cb11-8" aria-hidden="true" tabindex="-1"></a>a <span class="op">=</span> y.mean() <span class="op">-</span> b <span class="op">*</span> x.mean()                        <span class="co"># 三条线都过中心</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb12"><pre class="sourceCode cpp code-with-copy"><code class="sourceCode cpp"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a><span class="dt">double</span> d <span class="op">=</span> syy <span class="op">-</span> delta <span class="op">*</span> sxx<span class="op">;</span></span>
-<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a><span class="dt">double</span> b_dem <span class="op">=</span> <span class="op">(</span>d <span class="op">+</span> <span class="bu">std::</span>sqrt<span class="op">(</span>d <span class="op">*</span> d <span class="op">+</span> <span class="dv">4</span> <span class="op">*</span> delta <span class="op">*</span> sxy <span class="op">*</span> sxy<span class="op">))</span> <span class="op">/</span> <span class="op">(</span><span class="dv">2</span> <span class="op">*</span> sxy<span class="op">);</span>   <span class="co">// delta = 1 是 TLS</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb13"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="im">import</span> numpy <span class="im">as</span> np</span>
+<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a>C <span class="op">=</span> np.cov(x, y)                                   <span class="co"># [[s_xx, s_xy], [s_xy, s_yy]]</span></span>
+<span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a>b_ols <span class="op">=</span> C[<span class="dv">0</span>, <span class="dv">1</span>] <span class="op">/</span> C[<span class="dv">0</span>, <span class="dv">0</span>]</span>
+<span id="cb13-4"><a href="#cb13-4" aria-hidden="true" tabindex="-1"></a>w, v <span class="op">=</span> np.linalg.eigh(C)<span class="op">;</span> d <span class="op">=</span> v[:, <span class="op">-</span><span class="dv">1</span>]             <span class="co"># 最大特征值的特征向量</span></span>
+<span id="cb13-5"><a href="#cb13-5" aria-hidden="true" tabindex="-1"></a>b_tls <span class="op">=</span> d[<span class="dv">1</span>] <span class="op">/</span> d[<span class="dv">0</span>]</span>
+<span id="cb13-6"><a href="#cb13-6" aria-hidden="true" tabindex="-1"></a>dd <span class="op">=</span> C[<span class="dv">1</span>, <span class="dv">1</span>] <span class="op">-</span> delta <span class="op">*</span> C[<span class="dv">0</span>, <span class="dv">0</span>]</span>
+<span id="cb13-7"><a href="#cb13-7" aria-hidden="true" tabindex="-1"></a>b_dem <span class="op">=</span> (dd <span class="op">+</span> np.sqrt(dd <span class="op">**</span> <span class="dv">2</span> <span class="op">+</span> <span class="dv">4</span> <span class="op">*</span> delta <span class="op">*</span> C[<span class="dv">0</span>, <span class="dv">1</span>] <span class="op">**</span> <span class="dv">2</span>)) <span class="op">/</span> (<span class="dv">2</span> <span class="op">*</span> C[<span class="dv">0</span>, <span class="dv">1</span>])</span>
+<span id="cb13-8"><a href="#cb13-8" aria-hidden="true" tabindex="-1"></a>a <span class="op">=</span> y.mean() <span class="op">-</span> b <span class="op">*</span> x.mean()                        <span class="co"># 三条线都过中心</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb14"><pre class="sourceCode cpp code-with-copy"><code class="sourceCode cpp"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a><span class="dt">double</span> d <span class="op">=</span> syy <span class="op">-</span> delta <span class="op">*</span> sxx<span class="op">;</span></span>
+<span id="cb14-2"><a href="#cb14-2" aria-hidden="true" tabindex="-1"></a><span class="dt">double</span> b_dem <span class="op">=</span> <span class="op">(</span>d <span class="op">+</span> <span class="bu">std::</span>sqrt<span class="op">(</span>d <span class="op">*</span> d <span class="op">+</span> <span class="dv">4</span> <span class="op">*</span> delta <span class="op">*</span> sxy <span class="op">*</span> sxy<span class="op">))</span> <span class="op">/</span> <span class="op">(</span><span class="dv">2</span> <span class="op">*</span> sxy<span class="op">);</span>   <span class="co">// delta = 1 是 TLS</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </section>
 <section id="追问" class="level2">
 <h2 class="anchored" data-anchor-id="追问">10 追问</h2>

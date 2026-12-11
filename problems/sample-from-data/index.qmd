@@ -61,6 +61,8 @@ DATA = RNG.standard_t(4, 40)            # 40 个来自厚尾分布的数，当�
 - 插值：排好序 $1, 2, 2, 5$ 放在位置 0、1、2、3。随机数 $u = 0.6$，位置 $= 0.6\times3 = 1.8$，落在第 1 个（值 2）和第 2 个（值 2）之间，插值得 2；$u = 0.9$，位置 2.7，在 2 和 5 之间的 70% 处：$2 + 0.7\times(5 - 2) = 4.1$。
 - 核密度：抽到 5，再加一个均值 0、标准差 $h$ 的正态数，可能得到 5.3 或 4.6。
 
+**数据是“值 + 权重”时怎么抽得又快又准？手算别名法。** 四个类别的概率 0.5、0.3、0.15、0.05。乘以 4 变成高度 2、1.2、0.6、0.2——平均高度正好是 1。想象 4 个高度为 1 的空格子：把矮的柱子（0.6、0.2）放进各自的格子，空着的部分用高柱子切一块补满。格子 3 只有 0.2，用类别 1 补 0.8，类别 1 剩 0.4，变成了矮柱；格子 1 有 0.4，用类别 0 补 0.6，类别 0 剩 1.4；格子 2 有 0.6，再用类别 0 补 0.4，类别 0 剩 1.0，正好满格。核对一下：类别 0 一共占 $1 + 0.6 + 0.4 = 2$ 个格子的面积，除以 4 正好是 0.5。这样每个格子里最多只有**两个**类别。抽样时：先均匀地挑一个格子（扔一个 4 面骰子），再扔一枚偏的硬币决定取格子的主人还是补它的那个——两次随机数，不管有多少类别，都是常数时间。
+
 **为什么“逆分布函数”这招总是对的？** 如果 $F$ 是分布函数、$u$ 在 0 到 1 上均匀，那么 $F^{-1}(u)$ 就服从 $F$：$P(F^{-1}(u)\le x) = P(u\le F(x)) = F(x)$。把 $F$ 换成数据的经验分布，就得到上面几种方法。
 
 **这和题目有什么关系？** 量化里时时在做这件事：用历史收益模拟未来（历史模拟法 VaR）、对回测的每日盈亏做自助法得到夏普的置信区间、为交易模拟器生成订单大小……关键的追问是：要不要超出历史范围（尾部风险）、数据有没有时间上的相关（不能一个个地抽）。
@@ -123,17 +125,74 @@ $n$ 个类别，概率 $p_1..p_n$。把每个概率乘以 $n$，平均高度为 
 
 ## 3 一步一步
 
+**第一步：插值法，每个随机数怎么变成一个值。**数据 $[1, 2, 2, 5]$ 排好序放在位置 0、1、2、3：
+
 ```{python}
+#| output: asis
 data0 = [1.0, 2.0, 2.0, 5.0]
-print("bootstrap 抽 8 个：", S.bootstrap(data0, 8, 1))
-print("插值抽 5 个：      ", S.inverse_interp(data0, 5, 2).round(4))
-p, a = S.alias_build([0.5, 0.3, 0.15, 0.05])
-print("别名法的表：prob =", p.round(3), " alias =", a)
+xs = np.sort(data0)
+u = S.uniforms01(2, 5)
+rows = []
+for uk, v in zip(u, S.inverse_interp(data0, 5, 2)):
+    pos = uk * 3
+    i = int(np.floor(pos))
+    rows.append([f"{uk:.4f}", f"{pos:.4f}", i, f"{pos - i:.4f}", f"{xs[i]:g}", f"{xs[i + 1]:g}", f"{v:.4f}"])
+nb.table(["均匀数 u", "位置 = 3u", "左边下标 i", "比例 frac", "x[i]", "x[i+1]", "x[i] + frac·(x[i+1] − x[i])"], rows)
+```
+
+**第二步：bootstrap，每个随机数挑中哪个下标。**
+
+```{python}
+#| output: asis
+u = S.uniforms01(1, 8)
+nb.table(["均匀数 u", "下标 ⌊4u⌋", "抽到的值"], [[f"{a:.4f}", int(np.floor(a * 4)), f"{b:g}"] for a, b in zip(u, S.bootstrap(data0, 8, 1))])
+```
+
+**第三步：别名法建表，每一轮挑哪根矮柱、用哪根高柱补。**目标概率 $[0.5, 0.3, 0.15, 0.05]$，乘以 4 得到高度 $[2, 1.2, 0.6, 0.2]$：
+
+```{python}
+#| output: asis
+w = np.array([0.5, 0.3, 0.15, 0.05])
+scaled = w / w.sum() * 4
+small = [i for i in range(4) if scaled[i] < 1]
+large = [i for i in range(4) if scaled[i] >= 1]
+rows = [["开始", "", "", " ".join(f"{v:.2f}" for v in scaled), str(small), str(large)]]
+while small and large:
+    s_, l_ = small.pop(), large.pop()
+    give = 1 - scaled[s_]
+    note = f"格子 {s_}：自己占 {scaled[s_]:.2f}，剩下 {give:.2f} 给 {l_}"
+    scaled[l_] -= give
+    (small if scaled[l_] < 1 else large).append(l_)
+    rows.append([f"矮柱 {s_}、高柱 {l_}", note, f"{l_} 剩 {scaled[l_]:.2f}", " ".join(f"{v:.2f}" for v in scaled), str(small), str(large)])
+nb.table(["这一轮", "做了什么", "高柱剩下的", "当前高度", "矮柱列表", "高柱列表"], rows)
+p, a = S.alias_build(w)
+print()
+nb.table(["格子 i", "prob[i]（留给自己）", "alias[i]（剩下给谁）"], [[i, f"{p[i]:.2f}", a[i]] for i in range(4)])
 f = np.bincount(S.alias_sample(p, a, 100000, 3), minlength=4) / 100000
-print("别名法抽 10 万次的频率：", f, "（目标 0.5, 0.3, 0.15, 0.05）")
+print(f"\n抽 10 万次的频率：{f}（目标 0.5, 0.3, 0.15, 0.05）。\n")
 ```
 
 别名法的表怎么读：4 个格子，每个格子被挑中的概率是 1/4；格子 $i$ 以 `prob[i]` 的概率给出 $i$ 自己，否则给出 `alias[i]`。类别 0 的总概率 = 它自己的格子（满格）+ 别的格子补给它的部分，加起来正好是 0.5。
+
+**第四步：蓄水池抽样，池子里的东西怎么变。**一条 0–9 的流，池子大小 3：
+
+```{python}
+#| output: asis
+import random
+r = random.Random(5)
+pool, rows = [], []
+for t, x in enumerate(range(10)):
+    if t < 3:
+        pool.append(x); note = "前 3 个直接放进去"
+    else:
+        j = r.randint(0, t)
+        note = f"随机数 j = {j}（0..{t}），" + (f"j < 3：替换位置 {j}" if j < 3 else "j ≥ 3：丢掉")
+        if j < 3:
+            pool[j] = x
+    rows.append([t, x, note, str(pool)])
+nb.table(["t", "来了", "怎么处理", "池子"], rows)
+print(f"\n和 `reservoir` 的结果一致：{S.reservoir(range(10), 3, 5) == pool}。\n")
+```
 
 ## 4 证明
 
@@ -189,12 +248,48 @@ nb.table(["序列", "一阶自相关"], [["原序列", f"{S.acf1(ar):.3f}"], ["�
 nb.show_code("code/sampler.py")
 ```
 
+| 代码 | 意思 |
+|---|---|
+| `(splitmix64(seed, n) >> np.uint64(11)).astype(np.float64) * TWO53` | 取 64 位随机整数的高 53 位，乘以 2^−53，得到 [0, 1) 上的均匀数（双精度浮点正好有 53 位有效数字） |
+| `idx = np.floor(uniforms01(seed, m) * len(data)).astype(int)` | bootstrap：均匀数乘以 n 取整，得到 0..n−1 里等概率的下标 |
+| `xs = np.sort(np.asarray(data, float))` | 插值法：先排序，排序后的数据就是经验分位数表 |
+| `pos = uniforms01(seed, m) * (n - 1)` | 均匀数映射到 [0, n−1) 上的位置 |
+| `i = np.floor(pos).astype(int); frac = pos - i` | 整数部分是左边的下标，小数部分是在两个数之间的比例 |
+| `return xs[i] + frac * (xs[i + 1] - xs[i])` | 线性插值 |
+| `0.9 * min(data.std(ddof=1), (q75 - q25) / 1.34) * len(data) ** (-0.2)` | Silverman 带宽：取标准差和“四分位距 / 1.34”中较小的那个（对厚尾更稳健），乘以 n^(−1/5) |
+| `return bootstrap(data, m, seed) + h * normals(seed + 1, m)` | 核密度抽样：先 bootstrap 抽一个，再加带宽倍的正态噪声 |
+| `scaled = w / w.sum() * n` | 别名法：归一化后乘以 n，平均高度是 1 |
+| `small = [...]` `large = [...]` | 矮柱（< 1）和高柱（≥ 1）两个列表 |
+| `prob[s], alias[s] = scaled[s], l` | 格子 s：自己占 scaled[s]，剩下的给高柱 l |
+| `scaled[l] -= 1.0 - scaled[s]` | 高柱 l 切出 1 − scaled[s] 去补，自己变矮 |
+| `(small if scaled[l] < 1.0 else large).append(l)` | 补完以后按新高度放回对应的列表 |
+| `for i in large + small: prob[i] = 1.0` | 剩下的格子（理论上高度正好是 1，只差浮点误差）都是满格 |
+| `return np.where(u[1::2] < prob[i], i, alias[i])` | 抽样：偶数位的均匀数挑格子，奇数位的均匀数决定取自己还是别名 |
+| `starts = np.floor(uniforms01(seed, k) * (len(x) - block + 1)).astype(int)` | 分块 bootstrap：随机挑 k 个起点（保证整段都在数据范围内） |
+| `np.concatenate([x[s:s + block] for s in starts])[:m]` | 把这些连续的段拼起来，截到长度 m |
+| `j = r.randint(0, t)` `if j < k: pool[j] = x` | 蓄水池：第 t 个元素以 k/(t+1) 的概率进入池子，替换一个随机位置 |
+| `fa = np.searchsorted(a, grid, side="right") / len(a)` | 经验分布函数：在每个格点上，有多少比例的数据不超过它 |
+| `return float(np.max(np.abs(fa - fb)))` | KS 距离：两个经验分布函数之间的最大差 |
+| `return float(x[:-1] @ x[1:] / (x @ x))` | 一阶自相关：去均值后，相邻两项乘积之和除以平方和 |
+
 ## 8 C++ 代码（逐行注释）
 
 ```{python}
 #| output: asis
 nb.show_code("code/sampler.cpp")
 ```
+
+| 代码 | 意思 |
+|---|---|
+| `v = static_cast<double>(z >> 11) * std::ldexp(1.0, -53);` | 均匀数：和 Python 一样取高 53 位；`ldexp(1.0, -53)` 就是 2^−53 |
+| `scaled[i] = w[i] / total * static_cast<double>(n);` | 归一化再乘以 n |
+| `(scaled[i] < 1.0 ? small : large).push_back(i);` | 条件表达式选出要放进哪个列表 |
+| `prob[s] = scaled[s]; alias[s] = l;` | 矮柱 s 用高柱 l 补满 |
+| `scaled[l] -= 1.0 - scaled[s];` | 高柱切掉补出去的部分 |
+| `const size_t i = static_cast<size_t>(std::floor(u[2 * k] * n));` | 均匀挑一个格子 |
+| `++count[u[2 * k + 1] < prob[i] ? i : alias[i]];` | 再扔一次硬币：小于 prob[i] 取 i，否则取它的别名；直接给那个类别计数加一 |
+| `std::sort(x.begin(), x.end());` | 插值法先排序 |
+| `const double v = x[i] + (pos - i) * (x[i + 1] - x[i]);` | 相邻两个数之间线性插值 |
 
 ```{python}
 for cmd in ["alias 4 0.5 0.3 0.15 0.05 100000 3", "interp 4 1 2 2 5 5 2", "boot 4 1 2 2 5 8 1"]:

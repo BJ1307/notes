@@ -1150,12 +1150,14 @@ window.Quarto = {
 </table>
 <p>结果是订单 8、10、11。订单 7 是第 5 个价格 ≥ 100 的订单、而且是买单，但它是“触发者”，不是“接下来”的；订单 12 来的时候规则已经结束。</p>
 <p><strong>为什么要拆成这么多类，不直接写一个函数？</strong> 直接写一个带三个计数器的函数，十行就够——面试官要看的不是这个。线上的规则会不断变：换阈值、换方向、加时间窗口、每个代码分开数、几个规则同时跑。拆成“条件 + 阶段 + 组合”之后，新规则是“拼”出来的；输入输出抽象成基类之后，同一份引擎代码既能接交易所，也能接单元测试。</p>
+<p><strong>再用同一个例子看“基类”到底换了什么。</strong> 上面这张表是同一个 <code>run(source, stage, sink)</code> 跑出来的。如果把 <code>ListSource</code>（订单在内存里）换成 <code>StreamSource</code>（从交易所的文本流里逐行解析），把 <code>RecordingSink</code>（把输出记在列表里）换成 <code>PrintSink</code>（真的发出去），<code>run</code> 一个字都不用改，输出还是 8、10、11——因为 <code>run</code> 只认识基类规定的两个动作：“给我下一个订单”和“把这个订单发出去”。这就是“生产类和测试类分别继承基类、各自 override”的意思：测试时塞进去的是演员，上线时塞进去的是真人，门卫（引擎）不变。</p>
+<p><strong>再看面试里那个“<code>map.find</code> 查了五次”。</strong> 假设每个代码有自己的计数器，放在一张以代码字符串为键的哈希表里。处理一个订单时，写成“先 <code>find</code> 看有没有、再 <code>find</code> 拿出来加一、再 <code>find</code> 看到 5 没有、再 <code>find</code> 改状态、再 <code>find</code> 读状态”，同一个键就被哈希了五次、比较了五次字符串。这像门卫每放一个人都去翻五遍花名册：翻一遍、用手指按住那一行（迭代器或引用），后面的事都在这一行上做就够了。更进一步，在订单进门时就把 <code>"AAPL"</code> 换成整数编号 0（第 84 题），之后直接用数组下标，连哈希都省了。本页第 5 节实测：200 万个订单，查五次约 280 毫秒，查一次约 90 毫秒，整数编号约 8 毫秒。</p>
 <p><strong>这和题目有什么关系？</strong> 面试官说“我们要有工业经验的人”，指的就是这种结构：接口（虚函数）、可替换的实现（生产 / 测试）、可组合、可测试，并且知道每个订单花了多少次哈希查找。</p>
 <p><strong>要小心的地方。</strong> 基类要有虚析构函数（否则通过基类指针删除子类对象是未定义行为）；“触发者算不算”要说清楚；同一个 key 不要反复 <code>find</code>。</p>
 <p><strong>记住这一句：</strong> 条件无状态、阶段有状态、组合出规则；引擎只依赖基类，生产和测试各写一个子类。</p>
 </div>
 </div>
-<div id="65e995de" class="cell" data-execution_count="3">
+<div id="579a250b" class="cell" data-execution_count="3">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb2"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a>fig, ax <span class="op">=</span> plt.subplots(figsize<span class="op">=</span>(<span class="fl">8.6</span>, <span class="fl">3.4</span>), layout<span class="op">=</span><span class="st">"constrained"</span>)</span>
@@ -1225,7 +1227,7 @@ window.Quarto = {
 <section id="哈希表只查一次" class="level3">
 <h3 class="anchored" data-anchor-id="哈希表只查一次">2.6 哈希表只查一次</h3>
 <p><code>std::unordered_map::find(key)</code> 每次都要对字符串算哈希、找桶、比较字符串。拿到迭代器 <code>it</code> 之后，<code>it-&gt;second</code> 就是值的引用，后面直接用它；“没有就插入”用 <code>try_emplace</code>（只有键不存在时才构造值）或者 <code>find</code> + <code>emplace</code>。更进一步，在入口处把代码字符串一次性换成整数编号，之后用数组下标访问（第 84 题）。</p>
-<div id="6f4c76db" class="cell" data-execution_count="4">
+<div id="8469d856" class="cell" data-execution_count="4">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb3"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a>fig, ax <span class="op">=</span> plt.subplots(figsize<span class="op">=</span>(<span class="fl">8.6</span>, <span class="fl">3.5</span>), layout<span class="op">=</span><span class="st">"constrained"</span>)</span>
@@ -1262,24 +1264,277 @@ window.Quarto = {
 </section>
 <section id="一步一步" class="level2">
 <h2 class="anchored" data-anchor-id="一步一步">3 一步一步</h2>
-<p><strong>组合出题目的规则，在手算的 12 个订单上跑：</strong></p>
-<div id="bb992e6d" class="cell" data-execution_count="5">
+<p><strong>第一步：组合出题目的规则，在手算的 12 个订单上跑，每个订单之后打印对象内部的状态。</strong><code>cur</code> 是 <code>Sequence</code> 当前在第几个阶段（0 = 等待，1 = 取买单，2 = 结束），<code>count</code> 是 <code>WaitFor</code> 的计数，<code>taken</code> 是 <code>TakeNext</code> 已经输出的个数：</p>
 <details class="code-fold">
 <summary>看代码</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb4"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a>sink <span class="op">=</span> E.RecordingSink()                                       <span class="co"># 测试用的输出：记下来</span></span>
-<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a>n <span class="op">=</span> E.run(E.ListSource(HAND), E.the_rule(), sink)              <span class="co"># 测试用的输入：内存里的列表</span></span>
-<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="st">"输出的订单："</span>, [o.<span class="bu">id</span> <span class="cf">for</span> o <span class="kw">in</span> sink.out])</span>
-<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a>sink2 <span class="op">=</span> E.RecordingSink()</span>
-<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a>E.run(E.ListSource(HAND), E.the_rule(repeat<span class="op">=</span><span class="va">True</span>), sink2)</span>
-<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="st">"循环模式（输出 3 个后重新数）："</span>, [o.<span class="bu">id</span> <span class="cf">for</span> o <span class="kw">in</span> sink2.out])</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb4"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> trace(rule, orders):</span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a>    rows <span class="op">=</span> []</span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> o <span class="kw">in</span> orders:</span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a>        out <span class="op">=</span> rule.on_order(o)</span>
+<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a>        w, t <span class="op">=</span> rule.stages</span>
+<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a>        rows.append([o.<span class="bu">id</span>, <span class="ss">f"</span><span class="sc">{</span>o<span class="sc">.</span>price<span class="sc">:.0f}</span><span class="ss">"</span>, <span class="st">"买"</span> <span class="cf">if</span> o.side <span class="op">==</span> <span class="st">"B"</span> <span class="cf">else</span> <span class="st">"卖"</span>, rule.cur, w.count, t.taken, <span class="st">"**输出**"</span> <span class="cf">if</span> out <span class="cf">else</span> <span class="st">""</span>])</span>
+<span id="cb4-7"><a href="#cb4-7" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> rows</span>
+<span id="cb4-8"><a href="#cb4-8" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"订单"</span>, <span class="st">"价格"</span>, <span class="st">"方向"</span>, <span class="st">"cur（之后）"</span>, <span class="st">"count"</span>, <span class="st">"taken"</span>, <span class="st">"输出"</span>], trace(E.the_rule(), HAND))</span>
+<span id="cb4-9"><a href="#cb4-9" aria-hidden="true" tabindex="-1"></a>sink <span class="op">=</span> E.RecordingSink()                                       <span class="co"># 测试用的输出：记下来</span></span>
+<span id="cb4-10"><a href="#cb4-10" aria-hidden="true" tabindex="-1"></a>E.run(E.ListSource(HAND), E.the_rule(), sink)                  <span class="co"># 测试用的输入：内存里的列表</span></span>
+<span id="cb4-11"><a href="#cb4-11" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"</span><span class="ch">\n</span><span class="ss">通过 `run` + `RecordingSink` 得到的输出：</span><span class="sc">{</span>[o.<span class="bu">id</span> <span class="cf">for</span> o <span class="kw">in</span> sink.out]<span class="sc">}</span><span class="ss">，和参照实现 `reference` 的 </span><span class="sc">{</span>E<span class="sc">.</span>reference(HAND)<span class="sc">}</span><span class="ss"> 一致。</span><span class="ch">\n</span><span class="ss">"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
-<div class="cell-output cell-output-stdout">
-<pre><code>输出的订单： [8, 10, 11]
-循环模式（输出 3 个后重新数）： [8, 10, 11]</code></pre>
-</div>
-</div>
-<p><strong>同样的引擎，换一条规则</strong>（看到 2 个卖单之后，输出接下来 2 个价格 ≥ 100 的买单）——只是换了零件，引擎和输入输出都没动：</p>
-<div id="6412efa9" class="cell" data-execution_count="6">
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: left;">订单</th>
+<th style="text-align: right;">价格</th>
+<th style="text-align: right;">方向</th>
+<th style="text-align: right;">cur（之后）</th>
+<th style="text-align: right;">count</th>
+<th style="text-align: right;">taken</th>
+<th style="text-align: right;">输出</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">1</td>
+<td style="text-align: right;">101</td>
+<td style="text-align: right;">卖</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;"></td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">2</td>
+<td style="text-align: right;">99</td>
+<td style="text-align: right;">买</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;"></td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">3</td>
+<td style="text-align: right;">100</td>
+<td style="text-align: right;">卖</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;"></td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">4</td>
+<td style="text-align: right;">102</td>
+<td style="text-align: right;">买</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">3</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;"></td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">5</td>
+<td style="text-align: right;">98</td>
+<td style="text-align: right;">买</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">3</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;"></td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">6</td>
+<td style="text-align: right;">103</td>
+<td style="text-align: right;">卖</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;"></td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">7</td>
+<td style="text-align: right;">104</td>
+<td style="text-align: right;">买</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">5</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;"></td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">8</td>
+<td style="text-align: right;">97</td>
+<td style="text-align: right;">买</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">5</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;"><strong>输出</strong></td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">9</td>
+<td style="text-align: right;">95</td>
+<td style="text-align: right;">卖</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">5</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;"></td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">10</td>
+<td style="text-align: right;">99</td>
+<td style="text-align: right;">买</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">5</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: right;"><strong>输出</strong></td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">11</td>
+<td style="text-align: right;">101</td>
+<td style="text-align: right;">买</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: right;">5</td>
+<td style="text-align: right;">3</td>
+<td style="text-align: right;"><strong>输出</strong></td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">12</td>
+<td style="text-align: right;">100</td>
+<td style="text-align: right;">买</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: right;">5</td>
+<td style="text-align: right;">3</td>
+<td style="text-align: right;"></td>
+</tr>
+</tbody>
+</table>
+<p>通过 <code>run</code> + <code>RecordingSink</code> 得到的输出：[8, 10, 11]，和参照实现 <code>reference</code> 的 [8, 10, 11] 一致。</p>
+<p>注意订单 7 那一行：<code>count</code> 变成 5 的同时 <code>cur</code> 从 0 变成 1，但这个订单已经交给过 <code>WaitFor</code> 了，不会再交给 <code>TakeNext</code>。</p>
+<p><strong>第二步：循环模式</strong>（输出 3 个后重置，重新数）。同样打印状态：</p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb5"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"订单"</span>, <span class="st">"价格"</span>, <span class="st">"方向"</span>, <span class="st">"cur（之后）"</span>, <span class="st">"count"</span>, <span class="st">"taken"</span>, <span class="st">"输出"</span>], trace(E.the_rule(repeat<span class="op">=</span><span class="va">True</span>), HAND))</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: left;">订单</th>
+<th style="text-align: right;">价格</th>
+<th style="text-align: right;">方向</th>
+<th style="text-align: right;">cur（之后）</th>
+<th style="text-align: right;">count</th>
+<th style="text-align: right;">taken</th>
+<th style="text-align: right;">输出</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">1</td>
+<td style="text-align: right;">101</td>
+<td style="text-align: right;">卖</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;"></td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">2</td>
+<td style="text-align: right;">99</td>
+<td style="text-align: right;">买</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;"></td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">3</td>
+<td style="text-align: right;">100</td>
+<td style="text-align: right;">卖</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;"></td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">4</td>
+<td style="text-align: right;">102</td>
+<td style="text-align: right;">买</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">3</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;"></td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">5</td>
+<td style="text-align: right;">98</td>
+<td style="text-align: right;">买</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">3</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;"></td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">6</td>
+<td style="text-align: right;">103</td>
+<td style="text-align: right;">卖</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;"></td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">7</td>
+<td style="text-align: right;">104</td>
+<td style="text-align: right;">买</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">5</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;"></td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">8</td>
+<td style="text-align: right;">97</td>
+<td style="text-align: right;">买</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">5</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;"><strong>输出</strong></td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">9</td>
+<td style="text-align: right;">95</td>
+<td style="text-align: right;">卖</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">5</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;"></td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">10</td>
+<td style="text-align: right;">99</td>
+<td style="text-align: right;">买</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">5</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: right;"><strong>输出</strong></td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">11</td>
+<td style="text-align: right;">101</td>
+<td style="text-align: right;">买</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;"><strong>输出</strong></td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">12</td>
+<td style="text-align: right;">100</td>
+<td style="text-align: right;">买</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;"></td>
+</tr>
+</tbody>
+</table>
+<p>订单 11 输出后，<code>TakeNext</code> 完成，<code>cur</code> 到 2，因为是循环模式立刻 <code>reset()</code>，所以表里看到的是 <code>cur = 0</code>、计数清零；订单 12 的价格是 100，重新开始计数。</p>
+<p><strong>第三步：同样的引擎，换一条规则</strong>（看到 2 个卖单之后，输出接下来 2 个价格 ≥ 100 的买单）——只是换了零件，引擎和输入输出都没动：</p>
+<div id="adedaa89" class="cell" data-execution_count="7">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb6"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a>rule <span class="op">=</span> E.Sequence([E.WaitFor(E.SideIs(<span class="st">"S"</span>), <span class="dv">2</span>), E.TakeNext(E.AllOf(E.SideIs(<span class="st">"B"</span>), E.PriceAtLeast(<span class="dv">100</span>)), <span class="dv">2</span>)])</span>
@@ -1291,29 +1546,169 @@ window.Quarto = {
 <pre><code>[4, 7]</code></pre>
 </div>
 </div>
-<p><strong>每个代码分开数</strong>（<code>PerSymbol</code> 给每个代码造一份独立的规则），并和直接按题意写的参照实现对拍：</p>
-<div id="247417b5" class="cell" data-execution_count="7">
+<p><strong>第四步：每个代码分开数</strong>（<code>PerSymbol</code> 给每个代码造一份独立的规则），并和直接按题意写的参照实现对拍。先看前 12 个订单里，每个代码自己的状态怎么变：</p>
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb8"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a>big <span class="op">=</span> E.random_orders(<span class="dv">3000</span>, <span class="dv">99</span>, <span class="dv">5</span>)</span>
-<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a>s <span class="op">=</span> E.RecordingSink()</span>
-<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a>E.run(E.ListSource(big), E.PerSymbol(<span class="kw">lambda</span>: E.the_rule(repeat<span class="op">=</span><span class="va">True</span>)), s)</span>
-<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a>ref <span class="op">=</span> <span class="bu">sorted</span>(<span class="bu">sum</span>((E.reference([o <span class="cf">for</span> o <span class="kw">in</span> big <span class="cf">if</span> o.symbol <span class="op">==</span> sym], repeat<span class="op">=</span><span class="va">True</span>) <span class="cf">for</span> sym <span class="kw">in</span> E.SYMBOLS[:<span class="dv">5</span>]), []))</span>
-<span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"3000 个订单、5 个代码：输出 </span><span class="sc">{</span><span class="bu">len</span>(s.out)<span class="sc">}</span><span class="ss"> 个，和参照实现一致：</span><span class="sc">{</span><span class="bu">sorted</span>(o.<span class="bu">id</span> <span class="cf">for</span> o <span class="kw">in</span> s.out) <span class="op">==</span> ref<span class="sc">}</span><span class="ss">"</span>)</span>
-<span id="cb8-6"><a href="#cb8-6" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="st">"前 5 行订单："</span>)</span>
-<span id="cb8-7"><a href="#cb8-7" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> line <span class="kw">in</span> E.to_lines(big[:<span class="dv">5</span>]):</span>
-<span id="cb8-8"><a href="#cb8-8" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(<span class="st">"  "</span>, line)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a>ps_rule <span class="op">=</span> E.PerSymbol(<span class="kw">lambda</span>: E.the_rule(repeat<span class="op">=</span><span class="va">True</span>))</span>
+<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a>rows <span class="op">=</span> []</span>
+<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> o <span class="kw">in</span> big[:<span class="dv">12</span>]:</span>
+<span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a>    out <span class="op">=</span> ps_rule.on_order(o)</span>
+<span id="cb8-6"><a href="#cb8-6" aria-hidden="true" tabindex="-1"></a>    st <span class="op">=</span> ps_rule.by_symbol[o.symbol]</span>
+<span id="cb8-7"><a href="#cb8-7" aria-hidden="true" tabindex="-1"></a>    rows.append([o.<span class="bu">id</span>, o.symbol, <span class="ss">f"</span><span class="sc">{</span>o<span class="sc">.</span>price<span class="sc">:.2f}</span><span class="ss">"</span>, <span class="st">"买"</span> <span class="cf">if</span> o.side <span class="op">==</span> <span class="st">"B"</span> <span class="cf">else</span> <span class="st">"卖"</span>, st.cur, st.stages[<span class="dv">0</span>].count, st.stages[<span class="dv">1</span>].taken, <span class="st">"**输出**"</span> <span class="cf">if</span> out <span class="cf">else</span> <span class="st">""</span>])</span>
+<span id="cb8-8"><a href="#cb8-8" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"订单"</span>, <span class="st">"代码"</span>, <span class="st">"价格"</span>, <span class="st">"方向"</span>, <span class="st">"该代码的 cur"</span>, <span class="st">"count"</span>, <span class="st">"taken"</span>, <span class="st">"输出"</span>], rows)</span>
+<span id="cb8-9"><a href="#cb8-9" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>()</span>
+<span id="cb8-10"><a href="#cb8-10" aria-hidden="true" tabindex="-1"></a>s <span class="op">=</span> E.RecordingSink()</span>
+<span id="cb8-11"><a href="#cb8-11" aria-hidden="true" tabindex="-1"></a>E.run(E.ListSource(big), E.PerSymbol(<span class="kw">lambda</span>: E.the_rule(repeat<span class="op">=</span><span class="va">True</span>)), s)</span>
+<span id="cb8-12"><a href="#cb8-12" aria-hidden="true" tabindex="-1"></a>ref <span class="op">=</span> <span class="bu">sorted</span>(<span class="bu">sum</span>((E.reference([o <span class="cf">for</span> o <span class="kw">in</span> big <span class="cf">if</span> o.symbol <span class="op">==</span> sym], repeat<span class="op">=</span><span class="va">True</span>) <span class="cf">for</span> sym <span class="kw">in</span> E.SYMBOLS[:<span class="dv">5</span>]), []))</span>
+<span id="cb8-13"><a href="#cb8-13" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"全部 3000 个订单、5 个代码：输出 </span><span class="sc">{</span><span class="bu">len</span>(s.out)<span class="sc">}</span><span class="ss"> 个，和参照实现一致：</span><span class="sc">{</span><span class="bu">sorted</span>(o.<span class="bu">id</span> <span class="cf">for</span> o <span class="kw">in</span> s.out) <span class="op">==</span> ref<span class="sc">}</span><span class="ss">。生产版的输入是这样的文本行：</span><span class="ch">\n</span><span class="ss">"</span>)</span>
+<span id="cb8-14"><a href="#cb8-14" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="st">"```"</span>)</span>
+<span id="cb8-15"><a href="#cb8-15" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> line <span class="kw">in</span> E.to_lines(big[:<span class="dv">5</span>]):</span>
+<span id="cb8-16"><a href="#cb8-16" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(line)</span>
+<span id="cb8-17"><a href="#cb8-17" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="st">"```"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
-<div class="cell-output cell-output-stdout">
-<pre><code>3000 个订单、5 个代码：输出 568 个，和参照实现一致：True
-前 5 行订单：
-   1,AAPL,S,98.09,100,1000
-   2,MSFT,S,97.36,400,1010
-   3,NVDA,S,100.18,400,1020
-   4,NVDA,B,98.04,400,1030
-   5,MSFT,B,97.94,100,1040</code></pre>
-</div>
-</div>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: left;">订单</th>
+<th style="text-align: right;">代码</th>
+<th style="text-align: right;">价格</th>
+<th style="text-align: right;">方向</th>
+<th style="text-align: right;">该代码的 cur</th>
+<th style="text-align: right;">count</th>
+<th style="text-align: right;">taken</th>
+<th style="text-align: right;">输出</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">1</td>
+<td style="text-align: right;">AAPL</td>
+<td style="text-align: right;">98.09</td>
+<td style="text-align: right;">卖</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;"></td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">2</td>
+<td style="text-align: right;">MSFT</td>
+<td style="text-align: right;">97.36</td>
+<td style="text-align: right;">卖</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;"></td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">3</td>
+<td style="text-align: right;">NVDA</td>
+<td style="text-align: right;">100.18</td>
+<td style="text-align: right;">卖</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;"></td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">4</td>
+<td style="text-align: right;">NVDA</td>
+<td style="text-align: right;">98.04</td>
+<td style="text-align: right;">买</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;"></td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">5</td>
+<td style="text-align: right;">MSFT</td>
+<td style="text-align: right;">97.94</td>
+<td style="text-align: right;">买</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;"></td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">6</td>
+<td style="text-align: right;">AAPL</td>
+<td style="text-align: right;">102.61</td>
+<td style="text-align: right;">买</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;"></td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">7</td>
+<td style="text-align: right;">MSFT</td>
+<td style="text-align: right;">103.90</td>
+<td style="text-align: right;">买</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;"></td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">8</td>
+<td style="text-align: right;">META</td>
+<td style="text-align: right;">103.20</td>
+<td style="text-align: right;">卖</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;"></td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">9</td>
+<td style="text-align: right;">AAPL</td>
+<td style="text-align: right;">99.51</td>
+<td style="text-align: right;">卖</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;"></td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">10</td>
+<td style="text-align: right;">META</td>
+<td style="text-align: right;">100.21</td>
+<td style="text-align: right;">卖</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;"></td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">11</td>
+<td style="text-align: right;">META</td>
+<td style="text-align: right;">98.53</td>
+<td style="text-align: right;">买</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;"></td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">12</td>
+<td style="text-align: right;">NVDA</td>
+<td style="text-align: right;">97.14</td>
+<td style="text-align: right;">卖</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;"></td>
+</tr>
+</tbody>
+</table>
+<p>全部 3000 个订单、5 个代码：输出 568 个，和参照实现一致：True。生产版的输入是这样的文本行：</p>
+<pre><code>1,AAPL,S,98.09,100,1000
+2,MSFT,S,97.36,400,1010
+3,NVDA,S,100.18,400,1020
+4,NVDA,B,98.04,400,1030
+5,MSFT,B,97.94,100,1040</code></pre>
 </section>
 <section id="为什么是对的" class="level2">
 <h2 class="anchored" data-anchor-id="为什么是对的">4 为什么是对的</h2>
@@ -1346,18 +1741,18 @@ window.Quarto = {
 <tbody>
 <tr class="odd">
 <td style="text-align: left;">每个订单 <code>m.find(sym)</code> 五次（面经里的写法）</td>
-<td style="text-align: right;">263.5</td>
+<td style="text-align: right;">241.5</td>
 <td style="text-align: right;">1×</td>
 </tr>
 <tr class="even">
 <td style="text-align: left;"><code>try_emplace</code> 一次，之后用引用</td>
-<td style="text-align: right;">81.4</td>
-<td style="text-align: right;">3.2× 快</td>
+<td style="text-align: right;">84.6</td>
+<td style="text-align: right;">2.9× 快</td>
 </tr>
 <tr class="odd">
 <td style="text-align: left;">入口处换成整数编号，<code>vector</code> 下标</td>
-<td style="text-align: right;">7.7</td>
-<td style="text-align: right;">34× 快</td>
+<td style="text-align: right;">8.2</td>
+<td style="text-align: right;">30× 快</td>
 </tr>
 </tbody>
 </table>
@@ -1674,6 +2069,104 @@ window.Quarto = {
 <span id="cb12-287"><a href="#cb12-287" aria-hidden="true" tabindex="-1"></a>    ref <span class="op">=</span> <span class="bu">sorted</span>(<span class="bu">sum</span>((reference([o <span class="cf">for</span> o <span class="kw">in</span> big <span class="cf">if</span> o.symbol <span class="op">==</span> s], repeat<span class="op">=</span><span class="va">True</span>) <span class="cf">for</span> s <span class="kw">in</span> SYMBOLS[:<span class="dv">3</span>]), []))</span>
 <span id="cb12-288"><a href="#cb12-288" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(<span class="st">"每个代码:"</span>, <span class="bu">len</span>(s3.out), <span class="bu">sorted</span>(o.<span class="bu">id</span> <span class="cf">for</span> o <span class="kw">in</span> s3.out) <span class="op">==</span> ref)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>代码</th>
+<th>意思</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>from abc import ABC, abstractmethod</code></td>
+<td>Python 表达“抽象基类”的工具：继承 <code>ABC</code>、用 <code>@abstractmethod</code> 标记的方法，子类不实现就不能创建对象</td>
+</tr>
+<tr class="even">
+<td><code>@dataclass(frozen=True)</code> <code>class Order:</code></td>
+<td>自动生成构造函数和比较；<code>frozen=True</code> 让订单不可修改，各个阶段可以放心共享同一个对象</td>
+</tr>
+<tr class="odd">
+<td><code>class Predicate(ABC):</code> <code>def test(self, o) -&gt; bool: ...</code></td>
+<td>条件的接口：只有一个方法，给一个订单回答是或否，不记任何状态</td>
+</tr>
+<tr class="even">
+<td><code>return o.price &gt;= self.px</code></td>
+<td><code>PriceAtLeast</code> 的实现：题目里的“价格 ≥ 100”</td>
+</tr>
+<tr class="odd">
+<td><code>return all(p.test(o) for p in self.ps)</code></td>
+<td><code>AllOf</code>：所有子条件都成立才成立；<code>all</code> 遇到第一个假就停（短路）</td>
+</tr>
+<tr class="even">
+<td><code>class Stage(ABC):</code> <code>on_order</code> / <code>done</code> / <code>reset</code></td>
+<td>阶段的接口：处理一个订单并回答“要不要输出它”、“我完成了吗”、“回到初始状态”</td>
+</tr>
+<tr class="odd">
+<td><code>if self.count &lt; self.n and self.pred.test(o): self.count += 1</code></td>
+<td><code>WaitFor</code>：满足条件就计数，数满 <code>n</code> 个就不再数</td>
+</tr>
+<tr class="even">
+<td><code>return False</code></td>
+<td><code>WaitFor</code> 从不输出——它只负责“等”</td>
+</tr>
+<tr class="odd">
+<td><code>if self.taken &lt; self.k and self.pred.test(o): self.taken += 1; return True</code></td>
+<td><code>TakeNext</code>：满足条件的订单输出，直到输出了 <code>k</code> 个</td>
+</tr>
+<tr class="even">
+<td><code>if self.cur == len(self.stages): return False</code></td>
+<td><code>Sequence</code>：所有阶段都跑完了（一次性的规则），之后的订单一律不管</td>
+</tr>
+<tr class="odd">
+<td><code>out = self.stages[self.cur].on_order(o)</code></td>
+<td>把订单交给<strong>当前</strong>阶段</td>
+</tr>
+<tr class="even">
+<td><code>if self.stages[self.cur].done(): self.cur += 1</code></td>
+<td>当前阶段完成了，就切到下一个；触发切换的这个订单不再交给下一个阶段——所以订单 7 不会被输出</td>
+</tr>
+<tr class="odd">
+<td><code>if self.cur == len(self.stages) and self.repeat: self.reset()</code></td>
+<td>循环模式：最后一个阶段完成后，全部重置，从第一个阶段重新开始</td>
+</tr>
+<tr class="even">
+<td><code>st = self.by_symbol.get(o.symbol)</code></td>
+<td><code>PerSymbol</code>：每个订单只查一次字典，拿到这个代码自己的阶段对象</td>
+</tr>
+<tr class="odd">
+<td><code>st = self.by_symbol[o.symbol] = self.factory()</code></td>
+<td>第一次见到这个代码时，用工厂函数造一份新的规则</td>
+</tr>
+<tr class="even">
+<td><code>class StreamSource(OrderSource):</code> … <code>yield Order(...)</code></td>
+<td>生产用的输入：逐行解析文本；<code>yield</code> 让它成为生成器，一次只解析一行</td>
+</tr>
+<tr class="odd">
+<td><code>class RecordingSink(OrderSink):</code> <code>self.out.append(o)</code></td>
+<td>测试用的输出：只是记下来，测试再检查记下来的内容</td>
+</tr>
+<tr class="even">
+<td><code>def run(source, stage, sink):</code></td>
+<td>引擎：只调用基类规定的方法，所以任何子类都能塞进来</td>
+</tr>
+<tr class="odd">
+<td><code>return Sequence([WaitFor(PriceAtLeast(px), n), TakeNext(SideIs("B"), k)], repeat=repeat)</code></td>
+<td>题目的规则就是两个阶段串起来：先等 5 个价格 ≥ 100，再取 3 个买单</td>
+</tr>
+<tr class="even">
+<td><code>def reference(orders, ...)</code></td>
+<td>不用任何类、按题意直接写的版本，用来和类的版本对拍</td>
+</tr>
+<tr class="odd">
+<td><code>z = (z ^ (z &gt;&gt; 30)) * C1</code> …</td>
+<td>splitmix64 随机数，和 C++ 用完全一样的算法，保证两边生成同样的订单</td>
+</tr>
+</tbody>
+</table>
 </section>
 <section id="c-代码逐行注释" class="level2">
 <h2 class="anchored" data-anchor-id="c-代码逐行注释">8 C++ 代码（逐行注释）</h2>
@@ -1987,7 +2480,109 @@ window.Quarto = {
 <span id="cb14-300"><a href="#cb14-300" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="dv">0</span><span class="op">;</span></span>
 <span id="cb14-301"><a href="#cb14-301" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
-<div id="367d6675" class="cell" data-execution_count="11">
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>代码</th>
+<th>意思</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>enum class Side : char { Buy = 'B', Sell = 'S' };</code></td>
+<td>强类型枚举：方向只能是这两个值，底层用一个字节存，值正好是文本里的字符</td>
+</tr>
+<tr class="even">
+<td><code>virtual ~Predicate() = default;</code></td>
+<td>虚析构函数：通过基类指针删除子类对象时，才会调用子类的析构函数；有虚函数的基类都要有它</td>
+</tr>
+<tr class="odd">
+<td><code>virtual bool test(const Order&amp; o) const = 0;</code></td>
+<td>纯虚函数（<code>= 0</code>）：基类不实现，子类必须实现；<code>const</code> 表示不修改条件对象本身</td>
+</tr>
+<tr class="even">
+<td><code>using PredPtr = std::shared_ptr&lt;const Predicate&gt;;</code></td>
+<td>条件不可变，可以被多个阶段共享，用共享指针管理生命周期</td>
+</tr>
+<tr class="odd">
+<td><code>class PriceAtLeast final : public Predicate</code></td>
+<td><code>final</code>：不能再被继承，编译器可以据此省掉一部分虚调用</td>
+</tr>
+<tr class="even">
+<td><code>bool test(const Order&amp; o) const override</code></td>
+<td><code>override</code>：声明这是在覆盖基类的虚函数，签名写错时编译器会报错</td>
+</tr>
+<tr class="odd">
+<td><code>explicit PriceAtLeast(double px)</code></td>
+<td><code>explicit</code>：禁止把一个 <code>double</code> 隐式转换成条件对象</td>
+</tr>
+<tr class="even">
+<td><code>if (count_ &lt; n_ &amp;&amp; p_-&gt;test(o)) ++count_;</code></td>
+<td><code>WaitFor</code> 计数；<code>p_-&gt;test(o)</code> 是一次虚函数调用，运行时根据对象的实际类型决定调哪个</td>
+</tr>
+<tr class="odd">
+<td><code>std::vector&lt;std::unique_ptr&lt;Stage&gt;&gt; stages_;</code></td>
+<td>序列独占它的阶段：阶段有状态，不能被别的规则共享</td>
+</tr>
+<tr class="even">
+<td><code>if (cur_ == stages_.size() &amp;&amp; repeat_) reset();</code></td>
+<td>循环模式下跑完一轮就重置</td>
+</tr>
+<tr class="odd">
+<td><code>auto it = by_symbol_.find(o.symbol);</code></td>
+<td>每个订单只查一次哈希表</td>
+</tr>
+<tr class="even">
+<td><code>it = by_symbol_.emplace(o.symbol, factory_()).first;</code></td>
+<td>没找到就插入一份新的规则；<code>emplace</code> 返回 (迭代器, 是否插入)，取 <code>.first</code></td>
+</tr>
+<tr class="odd">
+<td><code>return it-&gt;second-&gt;on_order(o);</code></td>
+<td>之后都通过迭代器访问，不再 <code>find</code></td>
+</tr>
+<tr class="even">
+<td><code>virtual std::optional&lt;Order&gt; next() = 0;</code></td>
+<td>输入的接口：返回下一个订单，没有了就返回空的 <code>optional</code></td>
+</tr>
+<tr class="odd">
+<td><code>return Order{std::stoull(f[0]), f[1], static_cast&lt;Side&gt;(f[2][0]), ...};</code></td>
+<td>生产版：把一行 <code>id,symbol,side,price,qty,ts</code> 解析成订单</td>
+</tr>
+<tr class="even">
+<td><code>if (i_ == v_.size()) return std::nullopt; return v_[i_++];</code></td>
+<td>测试版：从内存里的 <code>vector</code> 依次取</td>
+</tr>
+<tr class="odd">
+<td><code>size_t run(OrderSource&amp; src, Stage&amp; stage, OrderSink&amp; sink)</code></td>
+<td>引擎的参数都是基类引用：传进来的是哪个子类，运行时才知道</td>
+</tr>
+<tr class="even">
+<td><code>while (auto o = src.next())</code></td>
+<td><code>optional</code> 可以当布尔值用：有订单时为真</td>
+</tr>
+<tr class="odd">
+<td><code>if (m1.find(k) == m1.end()) m1[k] = State{};</code> … <code>m1.find(k)-&gt;second...</code></td>
+<td>面试里那种写法：一个订单对同一个键查了五次</td>
+</tr>
+<tr class="even">
+<td><code>auto [it, inserted] = m2.try_emplace(syms[pick[i]]);</code> <code>State&amp; st = it-&gt;second;</code></td>
+<td>只查一次：没有就插入，有就返回已有的；之后都通过引用 <code>st</code> 访问</td>
+</tr>
+<tr class="odd">
+<td><code>State&amp; st = v3[pick[i]];</code></td>
+<td>入口处已经把代码换成整数编号，直接用下标，不用哈希</td>
+</tr>
+<tr class="even">
+<td><code>const std::vector&lt;uint64_t&gt; expect{8, 10, 11};</code></td>
+<td>单元测试：手算的答案</td>
+</tr>
+</tbody>
+</table>
+<div id="e25c0bfd" class="cell" data-execution_count="12">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb15"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="st">"$ echo selftest | ./eventfilter     # 用测试版的 VectorSource + RecordingSink"</span>)</span>

@@ -1050,12 +1050,14 @@ window.Quarto = {
 </table>
 <p>I 的答案是 5（第 1 天买、第 4 天卖）；II 的答案是 <span class="math inline">4 + 3 = 7</span>（1 买 5 卖，3 买 6 卖）。</p>
 <p><strong>为什么 II 可以“每天都算”？</strong> 从第 1 天持有到第 4 天的利润 <span class="math inline">6 - 1 = 5</span>，正好等于每天涨跌的和 <span class="math inline">(5-1) + (3-5) + (6-3) = 4 - 2 + 3</span>。中间那个 <span class="math inline">-2</span> 是亏的，如果能在第 2 天卖、第 3 天再买回来，就能把它避开，利润变成 7。所以最优做法是“只在上涨的那天持有”。</p>
+<p><strong>加上手续费，为什么就不能“每段上坡都吃”了？</strong> 看 LeetCode 714 的例子：价格 <span class="math inline">[1, 3, 2, 8, 4, 9]</span>，每笔交易手续费 2。不加手续费时，三段上坡 <span class="math inline">1 \to 3</span>、<span class="math inline">2 \to 8</span>、<span class="math inline">4 \to 9</span> 一共赚 <span class="math inline">2 + 6 + 5 = 13</span>。加手续费后，第一段 <span class="math inline">3 - 1 - 2 = 0</span>，白干；更好的是“1 买、8 卖”赚 <span class="math inline">7 - 2 = 5</span>，“4 买、9 卖”赚 <span class="math inline">5 - 2 = 3</span>，一共 8。中间那次“3 卖、2 买”省下的 1 块钱，抵不过多交的 2 块手续费。所以要判断的不再是“明天涨不涨”，而是“现在空仓和持仓，哪种状态手里的钱更多”——这就是两个状态的动态规划：每天只记两个数，空仓时最多有多少现金（cash）、持仓时最多有多少现金（hold）。</p>
+<p><strong>最大回撤也手算一遍。</strong> 净值依次是 100、110、90、120、80。从左往右走，手里记“到目前为止的最高点”：110 之后跌到 90，回撤 20；之后到了新高 120，最高点换成 120；再跌到 80，回撤 40。最大回撤是 40（从 120 到 80），不是 30（从 110 到 80）——因为 80 之前出现过更高的 120。和 I 一模一样的扫描，只是把“最低价”换成“最高价”、把“今天卖能赚多少”换成“从最高点跌了多少”。</p>
 <p><strong>这和题目有什么关系？</strong> 这是“完全知道未来”时的利润上限。量化研究里经常要回答：我的信号赚的钱，离“完全预知”还差多远？同一个扫描方法倒过来（记住最高点、看跌了多少），就是衡量风险的<strong>最大回撤</strong>。</p>
 <p><strong>要小心的地方。</strong> II 的“上限”在没有交易成本时会随着数据变密而无限变大（第 5 节），所以它只有加上成本才有意义；I 要注意“先买后卖”，不能用之后的最低价。</p>
 <p><strong>记住这一句：</strong> I = 每天和“之前最低价”比；II = 吃掉每一个上坡；加成本就用两个状态的动态规划。</p>
 </div>
 </div>
-<div id="dce3ad77" class="cell" data-execution_count="2">
+<div id="ad8359b6" class="cell" data-execution_count="2">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb1"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a>p <span class="op">=</span> S.random_walk(<span class="dv">60</span>, <span class="dv">5</span>)</span>
@@ -1111,6 +1113,7 @@ window.Quarto = {
 </section>
 <section id="一步一步" class="level2">
 <h2 class="anchored" data-anchor-id="一步一步">3 一步一步</h2>
+<p><strong>第一步：题目的例子，I 和 II 每天的中间量。</strong></p>
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb2"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a>p0 <span class="op">=</span> [<span class="dv">7</span>, <span class="dv">1</span>, <span class="dv">5</span>, <span class="dv">3</span>, <span class="dv">6</span>, <span class="dv">4</span>]</span>
@@ -1201,6 +1204,189 @@ window.Quarto = {
 </tbody>
 </table>
 <p>I = 5；II = 7（DP 的最后一个 cash 也是 7）；交易：[(1, 2), (3, 4)]。</p>
+<p><strong>第二步：带手续费的动态规划，每天的两个状态。</strong>LeetCode 714 的例子，手续费 2（买入时付）：</p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb3"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a>pf, fee <span class="op">=</span> [<span class="dv">1</span>, <span class="dv">3</span>, <span class="dv">2</span>, <span class="dv">8</span>, <span class="dv">4</span>, <span class="dv">9</span>], <span class="dv">2</span></span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a>cash, hold, rows <span class="op">=</span> <span class="fl">0.0</span>, <span class="op">-</span><span class="bu">float</span>(<span class="st">"inf"</span>), []</span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> i, x <span class="kw">in</span> <span class="bu">enumerate</span>(pf):</span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a>    c2, h2 <span class="op">=</span> <span class="bu">max</span>(cash, hold <span class="op">+</span> x), <span class="bu">max</span>(hold, cash <span class="op">-</span> x <span class="op">-</span> fee)</span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a>    why_c <span class="op">=</span> <span class="st">"昨天就空仓"</span> <span class="cf">if</span> c2 <span class="op">==</span> cash <span class="cf">else</span> <span class="ss">f"今天卖：</span><span class="sc">{</span>hold<span class="sc">:g}</span><span class="ss"> + </span><span class="sc">{</span>x<span class="sc">}</span><span class="ss"> = </span><span class="sc">{</span>hold <span class="op">+</span> x<span class="sc">:g}</span><span class="ss">"</span></span>
+<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a>    why_h <span class="op">=</span> <span class="st">"昨天就持仓"</span> <span class="cf">if</span> h2 <span class="op">==</span> hold <span class="cf">else</span> <span class="ss">f"今天买：</span><span class="sc">{</span>cash<span class="sc">:g}</span><span class="ss"> − </span><span class="sc">{</span>x<span class="sc">}</span><span class="ss"> − </span><span class="sc">{</span>fee<span class="sc">}</span><span class="ss"> = </span><span class="sc">{</span>cash <span class="op">-</span> x <span class="op">-</span> fee<span class="sc">:g}</span><span class="ss">"</span></span>
+<span id="cb3-7"><a href="#cb3-7" aria-hidden="true" tabindex="-1"></a>    cash, hold <span class="op">=</span> c2, h2</span>
+<span id="cb3-8"><a href="#cb3-8" aria-hidden="true" tabindex="-1"></a>    rows.append([i, x, <span class="ss">f"</span><span class="sc">{</span>cash<span class="sc">:g}</span><span class="ss">"</span>, why_c, <span class="ss">f"</span><span class="sc">{</span>hold<span class="sc">:g}</span><span class="ss">"</span>, why_h])</span>
+<span id="cb3-9"><a href="#cb3-9" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"天"</span>, <span class="st">"价格"</span>, <span class="st">"cash"</span>, <span class="st">"cash 从哪来"</span>, <span class="st">"hold"</span>, <span class="st">"hold 从哪来"</span>], rows)</span>
+<span id="cb3-10"><a href="#cb3-10" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"</span><span class="ch">\n</span><span class="ss">答案 = 最后的 cash = </span><span class="sc">{</span>cash<span class="sc">:g}</span><span class="ss">，和 `with_fee` 的 </span><span class="sc">{</span>S<span class="sc">.</span>with_fee(pf, fee)<span class="sc">:g}</span><span class="ss"> 一致；不加手续费时是 </span><span class="sc">{</span>S<span class="sc">.</span>unlimited(pf)[<span class="dv">0</span>]<span class="sc">}</span><span class="ss">。</span><span class="ch">\n</span><span class="ss">"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: left;">天</th>
+<th style="text-align: right;">价格</th>
+<th style="text-align: right;">cash</th>
+<th style="text-align: right;">cash 从哪来</th>
+<th style="text-align: right;">hold</th>
+<th style="text-align: right;">hold 从哪来</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">0</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">昨天就空仓</td>
+<td style="text-align: right;">-3</td>
+<td style="text-align: right;">今天买：0 − 1 − 2 = -3</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">1</td>
+<td style="text-align: right;">3</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">昨天就空仓</td>
+<td style="text-align: right;">-3</td>
+<td style="text-align: right;">昨天就持仓</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">2</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">昨天就空仓</td>
+<td style="text-align: right;">-3</td>
+<td style="text-align: right;">昨天就持仓</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">3</td>
+<td style="text-align: right;">8</td>
+<td style="text-align: right;">5</td>
+<td style="text-align: right;">今天卖：-3 + 8 = 5</td>
+<td style="text-align: right;">-3</td>
+<td style="text-align: right;">昨天就持仓</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">4</td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">5</td>
+<td style="text-align: right;">昨天就空仓</td>
+<td style="text-align: right;">-1</td>
+<td style="text-align: right;">今天买：5 − 4 − 2 = -1</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">5</td>
+<td style="text-align: right;">9</td>
+<td style="text-align: right;">8</td>
+<td style="text-align: right;">今天卖：-1 + 9 = 8</td>
+<td style="text-align: right;">-1</td>
+<td style="text-align: right;">昨天就持仓</td>
+</tr>
+</tbody>
+</table>
+<p>答案 = 最后的 cash = 8，和 <code>with_fee</code> 的 8 一致；不加手续费时是 13。</p>
+<p><strong>第三步：最大回撤，和 I 对称——记住之前的最高点。</strong></p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb4"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a>v <span class="op">=</span> [<span class="dv">100</span>, <span class="dv">104</span>, <span class="dv">101</span>, <span class="dv">107</span>, <span class="dv">99</span>, <span class="dv">95</span>, <span class="dv">102</span>, <span class="dv">110</span>, <span class="dv">103</span>]</span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a>peak, best, rows <span class="op">=</span> <span class="op">-</span><span class="bu">float</span>(<span class="st">"inf"</span>), <span class="dv">0</span>, []</span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> t, x <span class="kw">in</span> <span class="bu">enumerate</span>(v):</span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a>    peak <span class="op">=</span> <span class="bu">max</span>(peak, x)</span>
+<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a>    best <span class="op">=</span> <span class="bu">max</span>(best, peak <span class="op">-</span> x)</span>
+<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a>    rows.append([t, x, peak, peak <span class="op">-</span> x, best])</span>
+<span id="cb4-7"><a href="#cb4-7" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"天"</span>, <span class="st">"净值"</span>, <span class="st">"之前的最高点"</span>, <span class="st">"今天的回撤"</span>, <span class="st">"最大回撤"</span>], rows)</span>
+<span id="cb4-8"><a href="#cb4-8" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"</span><span class="ch">\n</span><span class="ss">最大回撤 = </span><span class="sc">{</span>S<span class="sc">.</span>max_drawdown(v)<span class="sc">}</span><span class="ss">：(回撤, 高点日, 低点日)。</span><span class="ch">\n</span><span class="ss">"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: left;">天</th>
+<th style="text-align: right;">净值</th>
+<th style="text-align: right;">之前的最高点</th>
+<th style="text-align: right;">今天的回撤</th>
+<th style="text-align: right;">最大回撤</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">0</td>
+<td style="text-align: right;">100</td>
+<td style="text-align: right;">100</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">1</td>
+<td style="text-align: right;">104</td>
+<td style="text-align: right;">104</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">2</td>
+<td style="text-align: right;">101</td>
+<td style="text-align: right;">104</td>
+<td style="text-align: right;">3</td>
+<td style="text-align: right;">3</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">3</td>
+<td style="text-align: right;">107</td>
+<td style="text-align: right;">107</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">3</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">4</td>
+<td style="text-align: right;">99</td>
+<td style="text-align: right;">107</td>
+<td style="text-align: right;">8</td>
+<td style="text-align: right;">8</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">5</td>
+<td style="text-align: right;">95</td>
+<td style="text-align: right;">107</td>
+<td style="text-align: right;">12</td>
+<td style="text-align: right;">12</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">6</td>
+<td style="text-align: right;">102</td>
+<td style="text-align: right;">107</td>
+<td style="text-align: right;">5</td>
+<td style="text-align: right;">12</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">7</td>
+<td style="text-align: right;">110</td>
+<td style="text-align: right;">110</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">12</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">8</td>
+<td style="text-align: right;">103</td>
+<td style="text-align: right;">110</td>
+<td style="text-align: right;">7</td>
+<td style="text-align: right;">12</td>
+</tr>
+</tbody>
+</table>
+<p>最大回撤 = (12, 3, 5)：(回撤, 高点日, 低点日)。</p>
+<p><strong>第四步：和暴力枚举对拍。</strong></p>
+<div id="55f9f31c" class="cell" data-execution_count="6">
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb5"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a><span class="im">import</span> random</span>
+<span id="cb5-2"><a href="#cb5-2" aria-hidden="true" tabindex="-1"></a>rng <span class="op">=</span> random.Random(<span class="dv">3</span>)</span>
+<span id="cb5-3"><a href="#cb5-3" aria-hidden="true" tabindex="-1"></a>ok1 <span class="op">=</span> ok2 <span class="op">=</span> <span class="va">True</span></span>
+<span id="cb5-4"><a href="#cb5-4" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> _ <span class="kw">in</span> <span class="bu">range</span>(<span class="dv">300</span>):</span>
+<span id="cb5-5"><a href="#cb5-5" aria-hidden="true" tabindex="-1"></a>    p <span class="op">=</span> [rng.randint(<span class="dv">1</span>, <span class="dv">20</span>) <span class="cf">for</span> _ <span class="kw">in</span> <span class="bu">range</span>(rng.randint(<span class="dv">1</span>, <span class="dv">12</span>))]</span>
+<span id="cb5-6"><a href="#cb5-6" aria-hidden="true" tabindex="-1"></a>    ok1 <span class="op">&amp;=</span> S.one_transaction(p)[<span class="dv">0</span>] <span class="op">==</span> S.one_transaction_brute(p)</span>
+<span id="cb5-7"><a href="#cb5-7" aria-hidden="true" tabindex="-1"></a>    ok2 <span class="op">&amp;=</span> S.unlimited(p)[<span class="dv">0</span>] <span class="op">==</span> S.unlimited_brute(p)</span>
+<span id="cb5-8"><a href="#cb5-8" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"300 组随机价格（长度 1–12）：I 和枚举所有 (买, 卖) 对一致：</span><span class="sc">{</span>ok1<span class="sc">}</span><span class="ss">；II 和枚举所有 2^(n−1) 种持仓方案一致：</span><span class="sc">{</span>ok2<span class="sc">}</span><span class="ss">"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="cell-output cell-output-stdout">
+<pre><code>300 组随机价格（长度 1–12）：I 和枚举所有 (买, 卖) 对一致：True；II 和枚举所有 2^(n−1) 种持仓方案一致：True</code></pre>
+</div>
+</div>
 </section>
 <section id="证明" class="level2">
 <h2 class="anchored" data-anchor-id="证明">4 证明</h2>
@@ -1213,9 +1399,9 @@ window.Quarto = {
 <p><strong>最大回撤是 I 的镜像。</strong>把“到目前为止的最低价”换成“到目前为止的最高点”，每天算“从最高点跌了多少”，最大值就是最大回撤——衡量一个策略、一个账户最坏经历的标准风险指标，<span class="math inline">O(n)</span> 一次扫描：</p>
 <details class="code-fold">
 <summary>看代码</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb3"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a>pnl <span class="op">=</span> np.cumsum(np.random.default_rng(<span class="dv">3</span>).normal(<span class="fl">0.05</span>, <span class="fl">1.0</span>, <span class="dv">750</span>))</span>
-<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a>dd, a, b <span class="op">=</span> S.max_drawdown(<span class="bu">list</span>(pnl))</span>
-<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"一条 750 天的模拟累计收益曲线：最大回撤 </span><span class="sc">{</span>dd<span class="sc">:.1f}</span><span class="ss">，从第 </span><span class="sc">{</span>a<span class="sc">}</span><span class="ss"> 天的高点跌到第 </span><span class="sc">{</span>b<span class="sc">}</span><span class="ss"> 天。C++ 版本给出同样的数（第 7 节）。</span><span class="ch">\n</span><span class="ss">"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb7"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a>pnl <span class="op">=</span> np.cumsum(np.random.default_rng(<span class="dv">3</span>).normal(<span class="fl">0.05</span>, <span class="fl">1.0</span>, <span class="dv">750</span>))</span>
+<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a>dd, a, b <span class="op">=</span> S.max_drawdown(<span class="bu">list</span>(pnl))</span>
+<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="ss">f"一条 750 天的模拟累计收益曲线：最大回撤 </span><span class="sc">{</span>dd<span class="sc">:.1f}</span><span class="ss">，从第 </span><span class="sc">{</span>a<span class="sc">}</span><span class="ss"> 天的高点跌到第 </span><span class="sc">{</span>b<span class="sc">}</span><span class="ss"> 天。C++ 版本给出同样的数（第 7 节）。</span><span class="ch">\n</span><span class="ss">"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
 <p>一条 750 天的模拟累计收益曲线：最大回撤 10.6，从第 297 天的高点跌到第 326 天。C++ 版本给出同样的数（第 7 节）。</p>
 <p><strong>“完全知道未来”的利润上限。</strong>II 的答案是给定价格路径能赚的最多的钱（一股、无成本）。它有两个用途：</p>
@@ -1224,29 +1410,29 @@ window.Quarto = {
 <li>生成训练标签：用“最优的买卖方案”给每一天打上“该持有 / 该空仓”的标签，作为监督学习的目标（要非常小心：标签用了未来的信息，只能做目标，不能做特征）。</li>
 </ul>
 <p><strong>但没有成本的上限没有意义。</strong>随机游走的价格，采样越密，<span class="math inline">\sum\max(0, \Delta_t)</span> 越大（大约和采样点数的平方根成正比）——每一个微小的上涨都被“吃掉”了。加上手续费后，上限迅速下降，随采样变密的增长也明显放缓（只有足够大的波动才值得交易）：</p>
-<div id="1c1adef5" class="cell" data-execution_count="5">
+<div id="0045ce8e" class="cell" data-execution_count="8">
 <details class="code-fold">
 <summary>看代码</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb4"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a>pp <span class="op">=</span> S.random_walk(<span class="dv">40000</span>, <span class="dv">11</span>, step<span class="op">=</span><span class="fl">0.1</span>)</span>
-<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a>ms <span class="op">=</span> [<span class="dv">1000</span>, <span class="dv">300</span>, <span class="dv">100</span>, <span class="dv">30</span>, <span class="dv">10</span>, <span class="dv">3</span>, <span class="dv">1</span>]</span>
-<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a>free <span class="op">=</span> [S.unlimited(<span class="bu">list</span>(pp[::m]))[<span class="dv">0</span>] <span class="cf">for</span> m <span class="kw">in</span> ms]</span>
-<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a>fee_ <span class="op">=</span> [S.with_fee(<span class="bu">list</span>(pp[::m]), <span class="fl">0.5</span>) <span class="cf">for</span> m <span class="kw">in</span> ms]</span>
-<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a>fees <span class="op">=</span> [<span class="dv">0</span>, <span class="fl">0.05</span>, <span class="fl">0.1</span>, <span class="fl">0.2</span>, <span class="fl">0.5</span>, <span class="dv">1</span>, <span class="dv">2</span>, <span class="dv">5</span>]</span>
-<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a>fig, axs <span class="op">=</span> plt.subplots(<span class="dv">1</span>, <span class="dv">2</span>, figsize<span class="op">=</span>(<span class="fl">8.4</span>, <span class="fl">3.0</span>), layout<span class="op">=</span><span class="st">"constrained"</span>)</span>
-<span id="cb4-7"><a href="#cb4-7" aria-hidden="true" tabindex="-1"></a>ax <span class="op">=</span> axs[<span class="dv">0</span>]</span>
-<span id="cb4-8"><a href="#cb4-8" aria-hidden="true" tabindex="-1"></a>ax.plot([<span class="dv">40000</span> <span class="op">/</span> m <span class="cf">for</span> m <span class="kw">in</span> ms], free, <span class="st">"o-"</span>, color<span class="op">=</span>ps.ORANGE, lw<span class="op">=</span><span class="dv">2</span>, label<span class="op">=</span><span class="st">"没有成本"</span>)</span>
-<span id="cb4-9"><a href="#cb4-9" aria-hidden="true" tabindex="-1"></a>ax.plot([<span class="dv">40000</span> <span class="op">/</span> m <span class="cf">for</span> m <span class="kw">in</span> ms], fee_, <span class="st">"o-"</span>, color<span class="op">=</span>ps.BLUE, lw<span class="op">=</span><span class="dv">2</span>, label<span class="op">=</span><span class="st">"手续费 0.5"</span>)</span>
-<span id="cb4-10"><a href="#cb4-10" aria-hidden="true" tabindex="-1"></a>ax.set_xscale(<span class="st">"log"</span>)<span class="op">;</span> ax.set_yscale(<span class="st">"log"</span>)<span class="op">;</span> ax.set_xlabel(<span class="st">"采样点数"</span>)<span class="op">;</span> ax.set_ylabel(<span class="st">"利润上限"</span>)</span>
-<span id="cb4-11"><a href="#cb4-11" aria-hidden="true" tabindex="-1"></a>ax.legend(loc<span class="op">=</span><span class="st">"upper left"</span>, frameon<span class="op">=</span><span class="va">False</span>, fontsize<span class="op">=</span><span class="dv">9</span>)</span>
-<span id="cb4-12"><a href="#cb4-12" aria-hidden="true" tabindex="-1"></a>ax <span class="op">=</span> axs[<span class="dv">1</span>]</span>
-<span id="cb4-13"><a href="#cb4-13" aria-hidden="true" tabindex="-1"></a>ax.plot(fees, [S.with_fee(<span class="bu">list</span>(pp), f) <span class="cf">for</span> f <span class="kw">in</span> fees], <span class="st">"o-"</span>, color<span class="op">=</span>ps.BLUE, lw<span class="op">=</span><span class="dv">2</span>)</span>
-<span id="cb4-14"><a href="#cb4-14" aria-hidden="true" tabindex="-1"></a>ax.set_xlabel(<span class="st">"每笔交易的手续费"</span>)<span class="op">;</span> ax.set_ylabel(<span class="st">"利润上限（完整数据）"</span>)<span class="op">;</span> ax.set_yscale(<span class="st">"log"</span>)</span>
-<span id="cb4-15"><a href="#cb4-15" aria-hidden="true" tabindex="-1"></a>plt.show()</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb8"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a>pp <span class="op">=</span> S.random_walk(<span class="dv">40000</span>, <span class="dv">11</span>, step<span class="op">=</span><span class="fl">0.1</span>)</span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a>ms <span class="op">=</span> [<span class="dv">1000</span>, <span class="dv">300</span>, <span class="dv">100</span>, <span class="dv">30</span>, <span class="dv">10</span>, <span class="dv">3</span>, <span class="dv">1</span>]</span>
+<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a>free <span class="op">=</span> [S.unlimited(<span class="bu">list</span>(pp[::m]))[<span class="dv">0</span>] <span class="cf">for</span> m <span class="kw">in</span> ms]</span>
+<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a>fee_ <span class="op">=</span> [S.with_fee(<span class="bu">list</span>(pp[::m]), <span class="fl">0.5</span>) <span class="cf">for</span> m <span class="kw">in</span> ms]</span>
+<span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a>fees <span class="op">=</span> [<span class="dv">0</span>, <span class="fl">0.05</span>, <span class="fl">0.1</span>, <span class="fl">0.2</span>, <span class="fl">0.5</span>, <span class="dv">1</span>, <span class="dv">2</span>, <span class="dv">5</span>]</span>
+<span id="cb8-6"><a href="#cb8-6" aria-hidden="true" tabindex="-1"></a>fig, axs <span class="op">=</span> plt.subplots(<span class="dv">1</span>, <span class="dv">2</span>, figsize<span class="op">=</span>(<span class="fl">8.4</span>, <span class="fl">3.0</span>), layout<span class="op">=</span><span class="st">"constrained"</span>)</span>
+<span id="cb8-7"><a href="#cb8-7" aria-hidden="true" tabindex="-1"></a>ax <span class="op">=</span> axs[<span class="dv">0</span>]</span>
+<span id="cb8-8"><a href="#cb8-8" aria-hidden="true" tabindex="-1"></a>ax.plot([<span class="dv">40000</span> <span class="op">/</span> m <span class="cf">for</span> m <span class="kw">in</span> ms], free, <span class="st">"o-"</span>, color<span class="op">=</span>ps.ORANGE, lw<span class="op">=</span><span class="dv">2</span>, label<span class="op">=</span><span class="st">"没有成本"</span>)</span>
+<span id="cb8-9"><a href="#cb8-9" aria-hidden="true" tabindex="-1"></a>ax.plot([<span class="dv">40000</span> <span class="op">/</span> m <span class="cf">for</span> m <span class="kw">in</span> ms], fee_, <span class="st">"o-"</span>, color<span class="op">=</span>ps.BLUE, lw<span class="op">=</span><span class="dv">2</span>, label<span class="op">=</span><span class="st">"手续费 0.5"</span>)</span>
+<span id="cb8-10"><a href="#cb8-10" aria-hidden="true" tabindex="-1"></a>ax.set_xscale(<span class="st">"log"</span>)<span class="op">;</span> ax.set_yscale(<span class="st">"log"</span>)<span class="op">;</span> ax.set_xlabel(<span class="st">"采样点数"</span>)<span class="op">;</span> ax.set_ylabel(<span class="st">"利润上限"</span>)</span>
+<span id="cb8-11"><a href="#cb8-11" aria-hidden="true" tabindex="-1"></a>ax.legend(loc<span class="op">=</span><span class="st">"upper left"</span>, frameon<span class="op">=</span><span class="va">False</span>, fontsize<span class="op">=</span><span class="dv">9</span>)</span>
+<span id="cb8-12"><a href="#cb8-12" aria-hidden="true" tabindex="-1"></a>ax <span class="op">=</span> axs[<span class="dv">1</span>]</span>
+<span id="cb8-13"><a href="#cb8-13" aria-hidden="true" tabindex="-1"></a>ax.plot(fees, [S.with_fee(<span class="bu">list</span>(pp), f) <span class="cf">for</span> f <span class="kw">in</span> fees], <span class="st">"o-"</span>, color<span class="op">=</span>ps.BLUE, lw<span class="op">=</span><span class="dv">2</span>)</span>
+<span id="cb8-14"><a href="#cb8-14" aria-hidden="true" tabindex="-1"></a>ax.set_xlabel(<span class="st">"每笔交易的手续费"</span>)<span class="op">;</span> ax.set_ylabel(<span class="st">"利润上限（完整数据）"</span>)<span class="op">;</span> ax.set_yscale(<span class="st">"log"</span>)</span>
+<span id="cb8-15"><a href="#cb8-15" aria-hidden="true" tabindex="-1"></a>plt.show()</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
 <div class="cell-output cell-output-display">
 <div class="quarto-figure quarto-figure-center">
 <figure class="figure">
-<p><img src="index_files/figure-html/cell-6-output-1.png" width="936" height="342" class="figure-img"></p>
+<p><img src="index_files/figure-html/cell-9-output-1.png" width="936" height="342" class="figure-img"></p>
 <figcaption>左：同一条随机游走（4 万步），每隔 m 步取一个价格。没有成本时 II 的上限随采样变密不断变大；每笔交易收 0.5 的手续费时，上限增长慢得多——小的波动已经不值得交易。右：完整数据上，上限随手续费下降得很快——交易成本决定了能赚到的上限。</figcaption>
 </figure>
 </div>
@@ -1259,106 +1445,172 @@ window.Quarto = {
 <h2 class="anchored" data-anchor-id="python-代码逐行注释">6 Python 代码（逐行注释）</h2>
 <details class="code-fold">
 <summary>看代码</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb5"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a>nb.show_code(<span class="st">"code/stock.py"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb9"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a>nb.show_code(<span class="st">"code/stock.py"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
 <div class="code-with-filename">
 <div class="code-with-filename-file">
 <pre><strong>stock.py</strong></pre>
 </div>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb6" data-filename="stock.py"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a><span class="co">"""第 70 题：LeetCode 121 / 122 买卖股票的最佳时机 I、II，以及两个推广：带手续费（LeetCode 714）、最大回撤。</span></span>
-<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a><span class="co">  one_transaction     I：最多买卖一次。从左往右扫，记住"到目前为止的最低价"，每天算"今天卖出能赚多少"</span></span>
-<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a><span class="co">  unlimited           II：可以买卖任意多次（手里最多一股）。答案 = 所有上涨日的涨幅之和</span></span>
-<span id="cb6-5"><a href="#cb6-5" aria-hidden="true" tabindex="-1"></a><span class="co">  with_fee            II 加上每笔交易的手续费：两个状态（空仓的最多现金、持仓的最多现金）的动态规划</span></span>
-<span id="cb6-6"><a href="#cb6-6" aria-hidden="true" tabindex="-1"></a><span class="co">  max_drawdown        和 I 对称：记住"到目前为止的最高点"，每天算"从最高点跌了多少"</span></span>
-<span id="cb6-7"><a href="#cb6-7" aria-hidden="true" tabindex="-1"></a><span class="co">"""</span></span>
-<span id="cb6-8"><a href="#cb6-8" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-9"><a href="#cb6-9" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-10"><a href="#cb6-10" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> one_transaction(p):</span>
-<span id="cb6-11"><a href="#cb6-11" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""返回 (最大利润, 买入日, 卖出日)；不交易时利润 0，日期为 None。"""</span></span>
-<span id="cb6-12"><a href="#cb6-12" aria-hidden="true" tabindex="-1"></a>    best, buy, sell <span class="op">=</span> <span class="dv">0</span>, <span class="va">None</span>, <span class="va">None</span></span>
-<span id="cb6-13"><a href="#cb6-13" aria-hidden="true" tabindex="-1"></a>    lo, lo_day <span class="op">=</span> <span class="bu">float</span>(<span class="st">"inf"</span>), <span class="va">None</span></span>
-<span id="cb6-14"><a href="#cb6-14" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> t, x <span class="kw">in</span> <span class="bu">enumerate</span>(p):</span>
-<span id="cb6-15"><a href="#cb6-15" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> x <span class="op">&lt;</span> lo:</span>
-<span id="cb6-16"><a href="#cb6-16" aria-hidden="true" tabindex="-1"></a>            lo, lo_day <span class="op">=</span> x, t                  <span class="co"># 更低的买点</span></span>
-<span id="cb6-17"><a href="#cb6-17" aria-hidden="true" tabindex="-1"></a>        <span class="cf">elif</span> x <span class="op">-</span> lo <span class="op">&gt;</span> best:</span>
-<span id="cb6-18"><a href="#cb6-18" aria-hidden="true" tabindex="-1"></a>            best, buy, sell <span class="op">=</span> x <span class="op">-</span> lo, lo_day, t</span>
-<span id="cb6-19"><a href="#cb6-19" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> best, buy, sell</span>
-<span id="cb6-20"><a href="#cb6-20" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-21"><a href="#cb6-21" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-22"><a href="#cb6-22" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> one_transaction_brute(p):</span>
-<span id="cb6-23"><a href="#cb6-23" aria-hidden="true" tabindex="-1"></a>    best <span class="op">=</span> <span class="dv">0</span></span>
-<span id="cb6-24"><a href="#cb6-24" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> i <span class="kw">in</span> <span class="bu">range</span>(<span class="bu">len</span>(p)):</span>
-<span id="cb6-25"><a href="#cb6-25" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> j <span class="kw">in</span> <span class="bu">range</span>(i <span class="op">+</span> <span class="dv">1</span>, <span class="bu">len</span>(p)):</span>
-<span id="cb6-26"><a href="#cb6-26" aria-hidden="true" tabindex="-1"></a>            best <span class="op">=</span> <span class="bu">max</span>(best, p[j] <span class="op">-</span> p[i])</span>
-<span id="cb6-27"><a href="#cb6-27" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> best</span>
-<span id="cb6-28"><a href="#cb6-28" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-29"><a href="#cb6-29" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-30"><a href="#cb6-30" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> unlimited(p):</span>
-<span id="cb6-31"><a href="#cb6-31" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""返回 (最大利润, 交易列表)。交易 = 每一段连续上涨的 (谷底日, 峰顶日)。"""</span></span>
-<span id="cb6-32"><a href="#cb6-32" aria-hidden="true" tabindex="-1"></a>    profit <span class="op">=</span> <span class="bu">sum</span>(<span class="bu">max</span>(<span class="dv">0</span>, b <span class="op">-</span> a) <span class="cf">for</span> a, b <span class="kw">in</span> <span class="bu">zip</span>(p, p[<span class="dv">1</span>:]))</span>
-<span id="cb6-33"><a href="#cb6-33" aria-hidden="true" tabindex="-1"></a>    trades, t, n <span class="op">=</span> [], <span class="dv">0</span>, <span class="bu">len</span>(p)</span>
-<span id="cb6-34"><a href="#cb6-34" aria-hidden="true" tabindex="-1"></a>    <span class="cf">while</span> t <span class="op">&lt;</span> n <span class="op">-</span> <span class="dv">1</span>:</span>
-<span id="cb6-35"><a href="#cb6-35" aria-hidden="true" tabindex="-1"></a>        <span class="cf">while</span> t <span class="op">&lt;</span> n <span class="op">-</span> <span class="dv">1</span> <span class="kw">and</span> p[t <span class="op">+</span> <span class="dv">1</span>] <span class="op">&lt;=</span> p[t]:</span>
-<span id="cb6-36"><a href="#cb6-36" aria-hidden="true" tabindex="-1"></a>            t <span class="op">+=</span> <span class="dv">1</span>                             <span class="co"># 往下走到谷底</span></span>
-<span id="cb6-37"><a href="#cb6-37" aria-hidden="true" tabindex="-1"></a>        s <span class="op">=</span> t</span>
-<span id="cb6-38"><a href="#cb6-38" aria-hidden="true" tabindex="-1"></a>        <span class="cf">while</span> t <span class="op">&lt;</span> n <span class="op">-</span> <span class="dv">1</span> <span class="kw">and</span> p[t <span class="op">+</span> <span class="dv">1</span>] <span class="op">&gt;</span> p[t]:</span>
-<span id="cb6-39"><a href="#cb6-39" aria-hidden="true" tabindex="-1"></a>            t <span class="op">+=</span> <span class="dv">1</span>                             <span class="co"># 往上走到峰顶</span></span>
-<span id="cb6-40"><a href="#cb6-40" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> t <span class="op">&gt;</span> s:</span>
-<span id="cb6-41"><a href="#cb6-41" aria-hidden="true" tabindex="-1"></a>            trades.append((s, t))</span>
-<span id="cb6-42"><a href="#cb6-42" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> profit, trades</span>
-<span id="cb6-43"><a href="#cb6-43" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-44"><a href="#cb6-44" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-45"><a href="#cb6-45" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> unlimited_brute(p):</span>
-<span id="cb6-46"><a href="#cb6-46" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""枚举每一天"持仓还是空仓"（2^(n−1) 种），持仓那天赚第二天的涨跌。只用于小 n 的对照。"""</span></span>
-<span id="cb6-47"><a href="#cb6-47" aria-hidden="true" tabindex="-1"></a>    n, best <span class="op">=</span> <span class="bu">len</span>(p), <span class="dv">0</span></span>
-<span id="cb6-48"><a href="#cb6-48" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> mask <span class="kw">in</span> <span class="bu">range</span>(<span class="dv">1</span> <span class="op">&lt;&lt;</span> <span class="bu">max</span>(n <span class="op">-</span> <span class="dv">1</span>, <span class="dv">0</span>)):</span>
-<span id="cb6-49"><a href="#cb6-49" aria-hidden="true" tabindex="-1"></a>        best <span class="op">=</span> <span class="bu">max</span>(best, <span class="bu">sum</span>(p[t <span class="op">+</span> <span class="dv">1</span>] <span class="op">-</span> p[t] <span class="cf">for</span> t <span class="kw">in</span> <span class="bu">range</span>(n <span class="op">-</span> <span class="dv">1</span>) <span class="cf">if</span> mask <span class="op">&gt;&gt;</span> t <span class="op">&amp;</span> <span class="dv">1</span>))</span>
-<span id="cb6-50"><a href="#cb6-50" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> best</span>
-<span id="cb6-51"><a href="#cb6-51" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-52"><a href="#cb6-52" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-53"><a href="#cb6-53" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> with_fee(p, fee):</span>
-<span id="cb6-54"><a href="#cb6-54" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""cash：今天结束时空仓的最多现金；hold：今天结束时持有一股的最多现金。买入时付手续费。"""</span></span>
-<span id="cb6-55"><a href="#cb6-55" aria-hidden="true" tabindex="-1"></a>    cash, hold <span class="op">=</span> <span class="fl">0.0</span>, <span class="op">-</span><span class="bu">float</span>(<span class="st">"inf"</span>)</span>
-<span id="cb6-56"><a href="#cb6-56" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> x <span class="kw">in</span> p:</span>
-<span id="cb6-57"><a href="#cb6-57" aria-hidden="true" tabindex="-1"></a>        cash, hold <span class="op">=</span> <span class="bu">max</span>(cash, hold <span class="op">+</span> x), <span class="bu">max</span>(hold, cash <span class="op">-</span> x <span class="op">-</span> fee)</span>
-<span id="cb6-58"><a href="#cb6-58" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> cash</span>
-<span id="cb6-59"><a href="#cb6-59" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-60"><a href="#cb6-60" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-61"><a href="#cb6-61" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> max_drawdown(v):</span>
-<span id="cb6-62"><a href="#cb6-62" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""返回 (最大回撤, 高点日, 低点日)。回撤 = 之前的最高点 − 现在。"""</span></span>
-<span id="cb6-63"><a href="#cb6-63" aria-hidden="true" tabindex="-1"></a>    best, peak, peak_day, a, b <span class="op">=</span> <span class="fl">0.0</span>, <span class="op">-</span><span class="bu">float</span>(<span class="st">"inf"</span>), <span class="va">None</span>, <span class="va">None</span>, <span class="va">None</span></span>
-<span id="cb6-64"><a href="#cb6-64" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> t, x <span class="kw">in</span> <span class="bu">enumerate</span>(v):</span>
-<span id="cb6-65"><a href="#cb6-65" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> x <span class="op">&gt;</span> peak:</span>
-<span id="cb6-66"><a href="#cb6-66" aria-hidden="true" tabindex="-1"></a>            peak, peak_day <span class="op">=</span> x, t</span>
-<span id="cb6-67"><a href="#cb6-67" aria-hidden="true" tabindex="-1"></a>        <span class="cf">elif</span> peak <span class="op">-</span> x <span class="op">&gt;</span> best:</span>
-<span id="cb6-68"><a href="#cb6-68" aria-hidden="true" tabindex="-1"></a>            best, a, b <span class="op">=</span> peak <span class="op">-</span> x, peak_day, t</span>
-<span id="cb6-69"><a href="#cb6-69" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> best, a, b</span>
-<span id="cb6-70"><a href="#cb6-70" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-71"><a href="#cb6-71" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-72"><a href="#cb6-72" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> random_walk(n, seed, step<span class="op">=</span><span class="fl">1.0</span>, start<span class="op">=</span><span class="fl">100.0</span>):</span>
-<span id="cb6-73"><a href="#cb6-73" aria-hidden="true" tabindex="-1"></a>    <span class="im">import</span> numpy <span class="im">as</span> np</span>
-<span id="cb6-74"><a href="#cb6-74" aria-hidden="true" tabindex="-1"></a>    rng <span class="op">=</span> np.random.default_rng(seed)</span>
-<span id="cb6-75"><a href="#cb6-75" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> start <span class="op">+</span> np.cumsum(rng.normal(<span class="dv">0</span>, step, n))</span>
-<span id="cb6-76"><a href="#cb6-76" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-77"><a href="#cb6-77" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb6-78"><a href="#cb6-78" aria-hidden="true" tabindex="-1"></a><span class="cf">if</span> <span class="va">__name__</span> <span class="op">==</span> <span class="st">"__main__"</span>:</span>
-<span id="cb6-79"><a href="#cb6-79" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(<span class="st">"I :"</span>, one_transaction([<span class="dv">7</span>, <span class="dv">1</span>, <span class="dv">5</span>, <span class="dv">3</span>, <span class="dv">6</span>, <span class="dv">4</span>]))       <span class="co"># 5（第 1 天买 1，第 4 天卖 6）</span></span>
-<span id="cb6-80"><a href="#cb6-80" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(<span class="st">"II:"</span>, unlimited([<span class="dv">7</span>, <span class="dv">1</span>, <span class="dv">5</span>, <span class="dv">3</span>, <span class="dv">6</span>, <span class="dv">4</span>]))             <span class="co"># 7（1→5 赚 4，3→6 赚 3）</span></span>
-<span id="cb6-81"><a href="#cb6-81" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(<span class="st">"手续费 2:"</span>, with_fee([<span class="dv">1</span>, <span class="dv">3</span>, <span class="dv">2</span>, <span class="dv">8</span>, <span class="dv">4</span>, <span class="dv">9</span>], <span class="dv">2</span>))     <span class="co"># 8（LeetCode 714 的例子）</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb10" data-filename="stock.py"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="co">"""第 70 题：LeetCode 121 / 122 买卖股票的最佳时机 I、II，以及两个推广：带手续费（LeetCode 714）、最大回撤。</span></span>
+<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a><span class="co">  one_transaction     I：最多买卖一次。从左往右扫，记住"到目前为止的最低价"，每天算"今天卖出能赚多少"</span></span>
+<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a><span class="co">  unlimited           II：可以买卖任意多次（手里最多一股）。答案 = 所有上涨日的涨幅之和</span></span>
+<span id="cb10-5"><a href="#cb10-5" aria-hidden="true" tabindex="-1"></a><span class="co">  with_fee            II 加上每笔交易的手续费：两个状态（空仓的最多现金、持仓的最多现金）的动态规划</span></span>
+<span id="cb10-6"><a href="#cb10-6" aria-hidden="true" tabindex="-1"></a><span class="co">  max_drawdown        和 I 对称：记住"到目前为止的最高点"，每天算"从最高点跌了多少"</span></span>
+<span id="cb10-7"><a href="#cb10-7" aria-hidden="true" tabindex="-1"></a><span class="co">"""</span></span>
+<span id="cb10-8"><a href="#cb10-8" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-9"><a href="#cb10-9" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-10"><a href="#cb10-10" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> one_transaction(p):</span>
+<span id="cb10-11"><a href="#cb10-11" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""返回 (最大利润, 买入日, 卖出日)；不交易时利润 0，日期为 None。"""</span></span>
+<span id="cb10-12"><a href="#cb10-12" aria-hidden="true" tabindex="-1"></a>    best, buy, sell <span class="op">=</span> <span class="dv">0</span>, <span class="va">None</span>, <span class="va">None</span></span>
+<span id="cb10-13"><a href="#cb10-13" aria-hidden="true" tabindex="-1"></a>    lo, lo_day <span class="op">=</span> <span class="bu">float</span>(<span class="st">"inf"</span>), <span class="va">None</span></span>
+<span id="cb10-14"><a href="#cb10-14" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> t, x <span class="kw">in</span> <span class="bu">enumerate</span>(p):</span>
+<span id="cb10-15"><a href="#cb10-15" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> x <span class="op">&lt;</span> lo:</span>
+<span id="cb10-16"><a href="#cb10-16" aria-hidden="true" tabindex="-1"></a>            lo, lo_day <span class="op">=</span> x, t                  <span class="co"># 更低的买点</span></span>
+<span id="cb10-17"><a href="#cb10-17" aria-hidden="true" tabindex="-1"></a>        <span class="cf">elif</span> x <span class="op">-</span> lo <span class="op">&gt;</span> best:</span>
+<span id="cb10-18"><a href="#cb10-18" aria-hidden="true" tabindex="-1"></a>            best, buy, sell <span class="op">=</span> x <span class="op">-</span> lo, lo_day, t</span>
+<span id="cb10-19"><a href="#cb10-19" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> best, buy, sell</span>
+<span id="cb10-20"><a href="#cb10-20" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-21"><a href="#cb10-21" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-22"><a href="#cb10-22" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> one_transaction_brute(p):</span>
+<span id="cb10-23"><a href="#cb10-23" aria-hidden="true" tabindex="-1"></a>    best <span class="op">=</span> <span class="dv">0</span></span>
+<span id="cb10-24"><a href="#cb10-24" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> i <span class="kw">in</span> <span class="bu">range</span>(<span class="bu">len</span>(p)):</span>
+<span id="cb10-25"><a href="#cb10-25" aria-hidden="true" tabindex="-1"></a>        <span class="cf">for</span> j <span class="kw">in</span> <span class="bu">range</span>(i <span class="op">+</span> <span class="dv">1</span>, <span class="bu">len</span>(p)):</span>
+<span id="cb10-26"><a href="#cb10-26" aria-hidden="true" tabindex="-1"></a>            best <span class="op">=</span> <span class="bu">max</span>(best, p[j] <span class="op">-</span> p[i])</span>
+<span id="cb10-27"><a href="#cb10-27" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> best</span>
+<span id="cb10-28"><a href="#cb10-28" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-29"><a href="#cb10-29" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-30"><a href="#cb10-30" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> unlimited(p):</span>
+<span id="cb10-31"><a href="#cb10-31" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""返回 (最大利润, 交易列表)。交易 = 每一段连续上涨的 (谷底日, 峰顶日)。"""</span></span>
+<span id="cb10-32"><a href="#cb10-32" aria-hidden="true" tabindex="-1"></a>    profit <span class="op">=</span> <span class="bu">sum</span>(<span class="bu">max</span>(<span class="dv">0</span>, b <span class="op">-</span> a) <span class="cf">for</span> a, b <span class="kw">in</span> <span class="bu">zip</span>(p, p[<span class="dv">1</span>:]))</span>
+<span id="cb10-33"><a href="#cb10-33" aria-hidden="true" tabindex="-1"></a>    trades, t, n <span class="op">=</span> [], <span class="dv">0</span>, <span class="bu">len</span>(p)</span>
+<span id="cb10-34"><a href="#cb10-34" aria-hidden="true" tabindex="-1"></a>    <span class="cf">while</span> t <span class="op">&lt;</span> n <span class="op">-</span> <span class="dv">1</span>:</span>
+<span id="cb10-35"><a href="#cb10-35" aria-hidden="true" tabindex="-1"></a>        <span class="cf">while</span> t <span class="op">&lt;</span> n <span class="op">-</span> <span class="dv">1</span> <span class="kw">and</span> p[t <span class="op">+</span> <span class="dv">1</span>] <span class="op">&lt;=</span> p[t]:</span>
+<span id="cb10-36"><a href="#cb10-36" aria-hidden="true" tabindex="-1"></a>            t <span class="op">+=</span> <span class="dv">1</span>                             <span class="co"># 往下走到谷底</span></span>
+<span id="cb10-37"><a href="#cb10-37" aria-hidden="true" tabindex="-1"></a>        s <span class="op">=</span> t</span>
+<span id="cb10-38"><a href="#cb10-38" aria-hidden="true" tabindex="-1"></a>        <span class="cf">while</span> t <span class="op">&lt;</span> n <span class="op">-</span> <span class="dv">1</span> <span class="kw">and</span> p[t <span class="op">+</span> <span class="dv">1</span>] <span class="op">&gt;</span> p[t]:</span>
+<span id="cb10-39"><a href="#cb10-39" aria-hidden="true" tabindex="-1"></a>            t <span class="op">+=</span> <span class="dv">1</span>                             <span class="co"># 往上走到峰顶</span></span>
+<span id="cb10-40"><a href="#cb10-40" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> t <span class="op">&gt;</span> s:</span>
+<span id="cb10-41"><a href="#cb10-41" aria-hidden="true" tabindex="-1"></a>            trades.append((s, t))</span>
+<span id="cb10-42"><a href="#cb10-42" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> profit, trades</span>
+<span id="cb10-43"><a href="#cb10-43" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-44"><a href="#cb10-44" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-45"><a href="#cb10-45" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> unlimited_brute(p):</span>
+<span id="cb10-46"><a href="#cb10-46" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""枚举每一天"持仓还是空仓"（2^(n−1) 种），持仓那天赚第二天的涨跌。只用于小 n 的对照。"""</span></span>
+<span id="cb10-47"><a href="#cb10-47" aria-hidden="true" tabindex="-1"></a>    n, best <span class="op">=</span> <span class="bu">len</span>(p), <span class="dv">0</span></span>
+<span id="cb10-48"><a href="#cb10-48" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> mask <span class="kw">in</span> <span class="bu">range</span>(<span class="dv">1</span> <span class="op">&lt;&lt;</span> <span class="bu">max</span>(n <span class="op">-</span> <span class="dv">1</span>, <span class="dv">0</span>)):</span>
+<span id="cb10-49"><a href="#cb10-49" aria-hidden="true" tabindex="-1"></a>        best <span class="op">=</span> <span class="bu">max</span>(best, <span class="bu">sum</span>(p[t <span class="op">+</span> <span class="dv">1</span>] <span class="op">-</span> p[t] <span class="cf">for</span> t <span class="kw">in</span> <span class="bu">range</span>(n <span class="op">-</span> <span class="dv">1</span>) <span class="cf">if</span> mask <span class="op">&gt;&gt;</span> t <span class="op">&amp;</span> <span class="dv">1</span>))</span>
+<span id="cb10-50"><a href="#cb10-50" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> best</span>
+<span id="cb10-51"><a href="#cb10-51" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-52"><a href="#cb10-52" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-53"><a href="#cb10-53" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> with_fee(p, fee):</span>
+<span id="cb10-54"><a href="#cb10-54" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""cash：今天结束时空仓的最多现金；hold：今天结束时持有一股的最多现金。买入时付手续费。"""</span></span>
+<span id="cb10-55"><a href="#cb10-55" aria-hidden="true" tabindex="-1"></a>    cash, hold <span class="op">=</span> <span class="fl">0.0</span>, <span class="op">-</span><span class="bu">float</span>(<span class="st">"inf"</span>)</span>
+<span id="cb10-56"><a href="#cb10-56" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> x <span class="kw">in</span> p:</span>
+<span id="cb10-57"><a href="#cb10-57" aria-hidden="true" tabindex="-1"></a>        cash, hold <span class="op">=</span> <span class="bu">max</span>(cash, hold <span class="op">+</span> x), <span class="bu">max</span>(hold, cash <span class="op">-</span> x <span class="op">-</span> fee)</span>
+<span id="cb10-58"><a href="#cb10-58" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> cash</span>
+<span id="cb10-59"><a href="#cb10-59" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-60"><a href="#cb10-60" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-61"><a href="#cb10-61" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> max_drawdown(v):</span>
+<span id="cb10-62"><a href="#cb10-62" aria-hidden="true" tabindex="-1"></a>    <span class="co">"""返回 (最大回撤, 高点日, 低点日)。回撤 = 之前的最高点 − 现在。"""</span></span>
+<span id="cb10-63"><a href="#cb10-63" aria-hidden="true" tabindex="-1"></a>    best, peak, peak_day, a, b <span class="op">=</span> <span class="fl">0.0</span>, <span class="op">-</span><span class="bu">float</span>(<span class="st">"inf"</span>), <span class="va">None</span>, <span class="va">None</span>, <span class="va">None</span></span>
+<span id="cb10-64"><a href="#cb10-64" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> t, x <span class="kw">in</span> <span class="bu">enumerate</span>(v):</span>
+<span id="cb10-65"><a href="#cb10-65" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> x <span class="op">&gt;</span> peak:</span>
+<span id="cb10-66"><a href="#cb10-66" aria-hidden="true" tabindex="-1"></a>            peak, peak_day <span class="op">=</span> x, t</span>
+<span id="cb10-67"><a href="#cb10-67" aria-hidden="true" tabindex="-1"></a>        <span class="cf">elif</span> peak <span class="op">-</span> x <span class="op">&gt;</span> best:</span>
+<span id="cb10-68"><a href="#cb10-68" aria-hidden="true" tabindex="-1"></a>            best, a, b <span class="op">=</span> peak <span class="op">-</span> x, peak_day, t</span>
+<span id="cb10-69"><a href="#cb10-69" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> best, a, b</span>
+<span id="cb10-70"><a href="#cb10-70" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-71"><a href="#cb10-71" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-72"><a href="#cb10-72" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> random_walk(n, seed, step<span class="op">=</span><span class="fl">1.0</span>, start<span class="op">=</span><span class="fl">100.0</span>):</span>
+<span id="cb10-73"><a href="#cb10-73" aria-hidden="true" tabindex="-1"></a>    <span class="im">import</span> numpy <span class="im">as</span> np</span>
+<span id="cb10-74"><a href="#cb10-74" aria-hidden="true" tabindex="-1"></a>    rng <span class="op">=</span> np.random.default_rng(seed)</span>
+<span id="cb10-75"><a href="#cb10-75" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> start <span class="op">+</span> np.cumsum(rng.normal(<span class="dv">0</span>, step, n))</span>
+<span id="cb10-76"><a href="#cb10-76" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-77"><a href="#cb10-77" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb10-78"><a href="#cb10-78" aria-hidden="true" tabindex="-1"></a><span class="cf">if</span> <span class="va">__name__</span> <span class="op">==</span> <span class="st">"__main__"</span>:</span>
+<span id="cb10-79"><a href="#cb10-79" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(<span class="st">"I :"</span>, one_transaction([<span class="dv">7</span>, <span class="dv">1</span>, <span class="dv">5</span>, <span class="dv">3</span>, <span class="dv">6</span>, <span class="dv">4</span>]))       <span class="co"># 5（第 1 天买 1，第 4 天卖 6）</span></span>
+<span id="cb10-80"><a href="#cb10-80" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(<span class="st">"II:"</span>, unlimited([<span class="dv">7</span>, <span class="dv">1</span>, <span class="dv">5</span>, <span class="dv">3</span>, <span class="dv">6</span>, <span class="dv">4</span>]))             <span class="co"># 7（1→5 赚 4，3→6 赚 3）</span></span>
+<span id="cb10-81"><a href="#cb10-81" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(<span class="st">"手续费 2:"</span>, with_fee([<span class="dv">1</span>, <span class="dv">3</span>, <span class="dv">2</span>, <span class="dv">8</span>, <span class="dv">4</span>, <span class="dv">9</span>], <span class="dv">2</span>))     <span class="co"># 8（LeetCode 714 的例子）</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
-<div id="7505ca17" class="cell" data-execution_count="7">
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>代码</th>
+<th>意思</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>lo, lo_day = float("inf"), None</code></td>
+<td>到目前为止的最低价和它是哪天；一开始是正无穷，第一天一定会更新</td>
+</tr>
+<tr class="even">
+<td><code>if x &lt; lo: lo, lo_day = x, t</code></td>
+<td>今天更便宜：以后的卖出日都应该在今天买</td>
+</tr>
+<tr class="odd">
+<td><code>elif x - lo &gt; best:</code></td>
+<td>否则看今天卖出能不能刷新最大利润（今天的价格不比最低价低，才可能赚钱）</td>
+</tr>
+<tr class="even">
+<td><code>for i in range(len(p)): for j in range(i + 1, len(p)):</code></td>
+<td>暴力对照：所有 (买, 卖) 对，O(n²)</td>
+</tr>
+<tr class="odd">
+<td><code>sum(max(0, b - a) for a, b in zip(p, p[1:]))</code></td>
+<td>II：相邻两天配对，只加上涨的部分</td>
+</tr>
+<tr class="even">
+<td><code>while t &lt; n - 1 and p[t + 1] &lt;= p[t]: t += 1</code></td>
+<td>找交易：先往下走到谷底（买点）</td>
+</tr>
+<tr class="odd">
+<td><code>while t &lt; n - 1 and p[t + 1] &gt; p[t]: t += 1</code></td>
+<td>再往上走到峰顶（卖点）</td>
+</tr>
+<tr class="even">
+<td><code>for mask in range(1 &lt;&lt; max(n - 1, 0)):</code></td>
+<td>暴力对照：每一天持仓或空仓，用二进制的每一位表示，共 2^(n−1) 种</td>
+</tr>
+<tr class="odd">
+<td><code>cash, hold = 0.0, -float("inf")</code></td>
+<td>第 0 天之前：空仓现金 0；持仓不可能，记负无穷</td>
+</tr>
+<tr class="even">
+<td><code>cash, hold = max(cash, hold + x), max(hold, cash - x - fee)</code></td>
+<td>状态转移：右边用的都是昨天的值（Python 先算完右边再赋值）</td>
+</tr>
+<tr class="odd">
+<td><code>if x &gt; peak: peak, peak_day = x, t</code></td>
+<td>最大回撤：新高，更新最高点</td>
+</tr>
+<tr class="even">
+<td><code>elif peak - x &gt; best:</code></td>
+<td>否则看从最高点跌了多少</td>
+</tr>
+<tr class="odd">
+<td><code>start + np.cumsum(rng.normal(0, step, n))</code></td>
+<td>随机游走：每天的涨跌是正态分布，累加起来就是价格</td>
+</tr>
+</tbody>
+</table>
+<div id="2b7b2df0" class="cell" data-execution_count="10">
 <details class="code-fold">
 <summary>看代码</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb7"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="im">import</span> random</span>
-<span id="cb7-2"><a href="#cb7-2" aria-hidden="true" tabindex="-1"></a>r <span class="op">=</span> random.Random(<span class="dv">0</span>)</span>
-<span id="cb7-3"><a href="#cb7-3" aria-hidden="true" tabindex="-1"></a>bad <span class="op">=</span> <span class="dv">0</span></span>
-<span id="cb7-4"><a href="#cb7-4" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> _ <span class="kw">in</span> <span class="bu">range</span>(<span class="dv">500</span>):</span>
-<span id="cb7-5"><a href="#cb7-5" aria-hidden="true" tabindex="-1"></a>    n <span class="op">=</span> r.randint(<span class="dv">1</span>, <span class="dv">11</span>)</span>
-<span id="cb7-6"><a href="#cb7-6" aria-hidden="true" tabindex="-1"></a>    q <span class="op">=</span> [r.randint(<span class="dv">1</span>, <span class="dv">20</span>) <span class="cf">for</span> _ <span class="kw">in</span> <span class="bu">range</span>(n)]</span>
-<span id="cb7-7"><a href="#cb7-7" aria-hidden="true" tabindex="-1"></a>    bad <span class="op">+=</span> S.one_transaction(q)[<span class="dv">0</span>] <span class="op">!=</span> S.one_transaction_brute(q)</span>
-<span id="cb7-8"><a href="#cb7-8" aria-hidden="true" tabindex="-1"></a>    bad <span class="op">+=</span> <span class="kw">not</span> (S.unlimited(q)[<span class="dv">0</span>] <span class="op">==</span> S.unlimited_brute(q) <span class="op">==</span> S.with_fee(q, <span class="dv">0</span>))</span>
-<span id="cb7-9"><a href="#cb7-9" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="st">"500 组随机价格，和暴力枚举不一致的次数:"</span>, bad)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb11"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="im">import</span> random</span>
+<span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a>r <span class="op">=</span> random.Random(<span class="dv">0</span>)</span>
+<span id="cb11-3"><a href="#cb11-3" aria-hidden="true" tabindex="-1"></a>bad <span class="op">=</span> <span class="dv">0</span></span>
+<span id="cb11-4"><a href="#cb11-4" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> _ <span class="kw">in</span> <span class="bu">range</span>(<span class="dv">500</span>):</span>
+<span id="cb11-5"><a href="#cb11-5" aria-hidden="true" tabindex="-1"></a>    n <span class="op">=</span> r.randint(<span class="dv">1</span>, <span class="dv">11</span>)</span>
+<span id="cb11-6"><a href="#cb11-6" aria-hidden="true" tabindex="-1"></a>    q <span class="op">=</span> [r.randint(<span class="dv">1</span>, <span class="dv">20</span>) <span class="cf">for</span> _ <span class="kw">in</span> <span class="bu">range</span>(n)]</span>
+<span id="cb11-7"><a href="#cb11-7" aria-hidden="true" tabindex="-1"></a>    bad <span class="op">+=</span> S.one_transaction(q)[<span class="dv">0</span>] <span class="op">!=</span> S.one_transaction_brute(q)</span>
+<span id="cb11-8"><a href="#cb11-8" aria-hidden="true" tabindex="-1"></a>    bad <span class="op">+=</span> <span class="kw">not</span> (S.unlimited(q)[<span class="dv">0</span>] <span class="op">==</span> S.unlimited_brute(q) <span class="op">==</span> S.with_fee(q, <span class="dv">0</span>))</span>
+<span id="cb11-9"><a href="#cb11-9" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="st">"500 组随机价格，和暴力枚举不一致的次数:"</span>, bad)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
 <div class="cell-output cell-output-stdout">
 <pre><code>500 组随机价格，和暴力枚举不一致的次数: 0</code></pre>
@@ -1369,79 +1621,125 @@ window.Quarto = {
 <h2 class="anchored" data-anchor-id="c-代码逐行注释">7 C++ 代码（逐行注释）</h2>
 <details class="code-fold">
 <summary>看代码</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb9"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a>nb.show_code(<span class="st">"code/stock.cpp"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb13"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a>nb.show_code(<span class="st">"code/stock.cpp"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
 <div class="code-with-filename">
 <div class="code-with-filename-file">
 <pre><strong>stock.cpp</strong></pre>
 </div>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb10" data-filename="stock.cpp"><pre class="sourceCode cpp code-with-copy"><code class="sourceCode cpp"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="co">// 第 70 题：LeetCode 121 / 122（以及带手续费的 714、最大回撤），C++17。</span></span>
-<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a><span class="co">// 用法（stdin）：第一行 n fee，第二行 n 个价格；输出四个结果。</span></span>
-<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;algorithm&gt;</span></span>
-<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;cstdio&gt;</span></span>
-<span id="cb10-5"><a href="#cb10-5" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;iostream&gt;</span></span>
-<span id="cb10-6"><a href="#cb10-6" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;limits&gt;</span></span>
-<span id="cb10-7"><a href="#cb10-7" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;vector&gt;</span></span>
-<span id="cb10-8"><a href="#cb10-8" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb10-9"><a href="#cb10-9" aria-hidden="true" tabindex="-1"></a><span class="co">// I：最多一次。记住到目前为止的最低价，每天算今天卖出的利润</span></span>
-<span id="cb10-10"><a href="#cb10-10" aria-hidden="true" tabindex="-1"></a><span class="dt">double</span> one_transaction<span class="op">(</span><span class="at">const</span> <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;&amp;</span> p<span class="op">)</span> <span class="op">{</span></span>
-<span id="cb10-11"><a href="#cb10-11" aria-hidden="true" tabindex="-1"></a>    <span class="dt">double</span> lo <span class="op">=</span> <span class="bu">std::</span>numeric_limits<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;::</span>infinity<span class="op">(),</span> best <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
-<span id="cb10-12"><a href="#cb10-12" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">double</span> x <span class="op">:</span> p<span class="op">)</span> <span class="op">{</span></span>
-<span id="cb10-13"><a href="#cb10-13" aria-hidden="true" tabindex="-1"></a>        lo <span class="op">=</span> <span class="bu">std::</span>min<span class="op">(</span>lo<span class="op">,</span> x<span class="op">);</span></span>
-<span id="cb10-14"><a href="#cb10-14" aria-hidden="true" tabindex="-1"></a>        best <span class="op">=</span> <span class="bu">std::</span>max<span class="op">(</span>best<span class="op">,</span> x <span class="op">-</span> lo<span class="op">);</span></span>
-<span id="cb10-15"><a href="#cb10-15" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
-<span id="cb10-16"><a href="#cb10-16" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> best<span class="op">;</span></span>
-<span id="cb10-17"><a href="#cb10-17" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
-<span id="cb10-18"><a href="#cb10-18" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb10-19"><a href="#cb10-19" aria-hidden="true" tabindex="-1"></a><span class="co">// II：任意多次。所有上涨日的涨幅之和</span></span>
-<span id="cb10-20"><a href="#cb10-20" aria-hidden="true" tabindex="-1"></a><span class="dt">double</span> unlimited<span class="op">(</span><span class="at">const</span> <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;&amp;</span> p<span class="op">)</span> <span class="op">{</span></span>
-<span id="cb10-21"><a href="#cb10-21" aria-hidden="true" tabindex="-1"></a>    <span class="dt">double</span> s <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
-<span id="cb10-22"><a href="#cb10-22" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> t <span class="op">=</span> <span class="dv">1</span><span class="op">;</span> t <span class="op">&lt;</span> p<span class="op">.</span>size<span class="op">();</span> <span class="op">++</span>t<span class="op">)</span> s <span class="op">+=</span> <span class="bu">std::</span>max<span class="op">(</span><span class="fl">0.0</span><span class="op">,</span> p<span class="op">[</span>t<span class="op">]</span> <span class="op">-</span> p<span class="op">[</span>t <span class="op">-</span> <span class="dv">1</span><span class="op">]);</span></span>
-<span id="cb10-23"><a href="#cb10-23" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> s<span class="op">;</span></span>
-<span id="cb10-24"><a href="#cb10-24" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
-<span id="cb10-25"><a href="#cb10-25" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb10-26"><a href="#cb10-26" aria-hidden="true" tabindex="-1"></a><span class="co">// 带手续费：cash = 今天空仓时的最多现金，hold = 今天持仓时的最多现金</span></span>
-<span id="cb10-27"><a href="#cb10-27" aria-hidden="true" tabindex="-1"></a><span class="dt">double</span> with_fee<span class="op">(</span><span class="at">const</span> <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;&amp;</span> p<span class="op">,</span> <span class="dt">double</span> fee<span class="op">)</span> <span class="op">{</span></span>
-<span id="cb10-28"><a href="#cb10-28" aria-hidden="true" tabindex="-1"></a>    <span class="dt">double</span> cash <span class="op">=</span> <span class="dv">0</span><span class="op">,</span> hold <span class="op">=</span> <span class="op">-</span><span class="bu">std::</span>numeric_limits<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;::</span>infinity<span class="op">();</span></span>
-<span id="cb10-29"><a href="#cb10-29" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">double</span> x <span class="op">:</span> p<span class="op">)</span> <span class="op">{</span></span>
-<span id="cb10-30"><a href="#cb10-30" aria-hidden="true" tabindex="-1"></a>        <span class="at">const</span> <span class="dt">double</span> c2 <span class="op">=</span> <span class="bu">std::</span>max<span class="op">(</span>cash<span class="op">,</span> hold <span class="op">+</span> x<span class="op">);</span>       <span class="co">// 今天空仓：昨天就空仓，或者今天卖掉</span></span>
-<span id="cb10-31"><a href="#cb10-31" aria-hidden="true" tabindex="-1"></a>        <span class="at">const</span> <span class="dt">double</span> h2 <span class="op">=</span> <span class="bu">std::</span>max<span class="op">(</span>hold<span class="op">,</span> cash <span class="op">-</span> x <span class="op">-</span> fee<span class="op">);</span> <span class="co">// 今天持仓：昨天就持仓，或者今天买入（付手续费）</span></span>
-<span id="cb10-32"><a href="#cb10-32" aria-hidden="true" tabindex="-1"></a>        cash <span class="op">=</span> c2<span class="op">;</span></span>
-<span id="cb10-33"><a href="#cb10-33" aria-hidden="true" tabindex="-1"></a>        hold <span class="op">=</span> h2<span class="op">;</span></span>
-<span id="cb10-34"><a href="#cb10-34" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
-<span id="cb10-35"><a href="#cb10-35" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> cash<span class="op">;</span></span>
-<span id="cb10-36"><a href="#cb10-36" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
-<span id="cb10-37"><a href="#cb10-37" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb10-38"><a href="#cb10-38" aria-hidden="true" tabindex="-1"></a><span class="co">// 最大回撤：记住之前的最高点，每天算从最高点跌了多少</span></span>
-<span id="cb10-39"><a href="#cb10-39" aria-hidden="true" tabindex="-1"></a><span class="dt">double</span> max_drawdown<span class="op">(</span><span class="at">const</span> <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;&amp;</span> v<span class="op">)</span> <span class="op">{</span></span>
-<span id="cb10-40"><a href="#cb10-40" aria-hidden="true" tabindex="-1"></a>    <span class="dt">double</span> peak <span class="op">=</span> <span class="op">-</span><span class="bu">std::</span>numeric_limits<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;::</span>infinity<span class="op">(),</span> best <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
-<span id="cb10-41"><a href="#cb10-41" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">double</span> x <span class="op">:</span> v<span class="op">)</span> <span class="op">{</span></span>
-<span id="cb10-42"><a href="#cb10-42" aria-hidden="true" tabindex="-1"></a>        peak <span class="op">=</span> <span class="bu">std::</span>max<span class="op">(</span>peak<span class="op">,</span> x<span class="op">);</span></span>
-<span id="cb10-43"><a href="#cb10-43" aria-hidden="true" tabindex="-1"></a>        best <span class="op">=</span> <span class="bu">std::</span>max<span class="op">(</span>best<span class="op">,</span> peak <span class="op">-</span> x<span class="op">);</span></span>
-<span id="cb10-44"><a href="#cb10-44" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
-<span id="cb10-45"><a href="#cb10-45" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> best<span class="op">;</span></span>
-<span id="cb10-46"><a href="#cb10-46" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
-<span id="cb10-47"><a href="#cb10-47" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb10-48"><a href="#cb10-48" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> main<span class="op">()</span> <span class="op">{</span></span>
-<span id="cb10-49"><a href="#cb10-49" aria-hidden="true" tabindex="-1"></a>    <span class="dt">size_t</span> n<span class="op">;</span></span>
-<span id="cb10-50"><a href="#cb10-50" aria-hidden="true" tabindex="-1"></a>    <span class="dt">double</span> fee<span class="op">;</span></span>
-<span id="cb10-51"><a href="#cb10-51" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(!(</span><span class="bu">std::</span>cin <span class="op">&gt;&gt;</span> n <span class="op">&gt;&gt;</span> fee<span class="op">))</span> <span class="cf">return</span> <span class="dv">1</span><span class="op">;</span></span>
-<span id="cb10-52"><a href="#cb10-52" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;</span> p<span class="op">(</span>n<span class="op">);</span></span>
-<span id="cb10-53"><a href="#cb10-53" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">double</span><span class="op">&amp;</span> x <span class="op">:</span> p<span class="op">)</span> <span class="bu">std::</span>cin <span class="op">&gt;&gt;</span> x<span class="op">;</span></span>
-<span id="cb10-54"><a href="#cb10-54" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>printf<span class="op">(</span><span class="st">"one </span><span class="sc">%.6f</span><span class="st"> unlimited </span><span class="sc">%.6f</span><span class="st"> with_fee </span><span class="sc">%.6f</span><span class="st"> max_drawdown </span><span class="sc">%.6f\n</span><span class="st">"</span><span class="op">,</span> one_transaction<span class="op">(</span>p<span class="op">),</span> unlimited<span class="op">(</span>p<span class="op">),</span> with_fee<span class="op">(</span>p<span class="op">,</span> fee<span class="op">),</span></span>
-<span id="cb10-55"><a href="#cb10-55" aria-hidden="true" tabindex="-1"></a>                max_drawdown<span class="op">(</span>p<span class="op">));</span></span>
-<span id="cb10-56"><a href="#cb10-56" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="dv">0</span><span class="op">;</span></span>
-<span id="cb10-57"><a href="#cb10-57" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb14" data-filename="stock.cpp"><pre class="sourceCode cpp code-with-copy"><code class="sourceCode cpp"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a><span class="co">// 第 70 题：LeetCode 121 / 122（以及带手续费的 714、最大回撤），C++17。</span></span>
+<span id="cb14-2"><a href="#cb14-2" aria-hidden="true" tabindex="-1"></a><span class="co">// 用法（stdin）：第一行 n fee，第二行 n 个价格；输出四个结果。</span></span>
+<span id="cb14-3"><a href="#cb14-3" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;algorithm&gt;</span></span>
+<span id="cb14-4"><a href="#cb14-4" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;cstdio&gt;</span></span>
+<span id="cb14-5"><a href="#cb14-5" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;iostream&gt;</span></span>
+<span id="cb14-6"><a href="#cb14-6" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;limits&gt;</span></span>
+<span id="cb14-7"><a href="#cb14-7" aria-hidden="true" tabindex="-1"></a><span class="pp">#include </span><span class="im">&lt;vector&gt;</span></span>
+<span id="cb14-8"><a href="#cb14-8" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb14-9"><a href="#cb14-9" aria-hidden="true" tabindex="-1"></a><span class="co">// I：最多一次。记住到目前为止的最低价，每天算今天卖出的利润</span></span>
+<span id="cb14-10"><a href="#cb14-10" aria-hidden="true" tabindex="-1"></a><span class="dt">double</span> one_transaction<span class="op">(</span><span class="at">const</span> <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;&amp;</span> p<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb14-11"><a href="#cb14-11" aria-hidden="true" tabindex="-1"></a>    <span class="dt">double</span> lo <span class="op">=</span> <span class="bu">std::</span>numeric_limits<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;::</span>infinity<span class="op">(),</span> best <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb14-12"><a href="#cb14-12" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">double</span> x <span class="op">:</span> p<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb14-13"><a href="#cb14-13" aria-hidden="true" tabindex="-1"></a>        lo <span class="op">=</span> <span class="bu">std::</span>min<span class="op">(</span>lo<span class="op">,</span> x<span class="op">);</span></span>
+<span id="cb14-14"><a href="#cb14-14" aria-hidden="true" tabindex="-1"></a>        best <span class="op">=</span> <span class="bu">std::</span>max<span class="op">(</span>best<span class="op">,</span> x <span class="op">-</span> lo<span class="op">);</span></span>
+<span id="cb14-15"><a href="#cb14-15" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb14-16"><a href="#cb14-16" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> best<span class="op">;</span></span>
+<span id="cb14-17"><a href="#cb14-17" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb14-18"><a href="#cb14-18" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb14-19"><a href="#cb14-19" aria-hidden="true" tabindex="-1"></a><span class="co">// II：任意多次。所有上涨日的涨幅之和</span></span>
+<span id="cb14-20"><a href="#cb14-20" aria-hidden="true" tabindex="-1"></a><span class="dt">double</span> unlimited<span class="op">(</span><span class="at">const</span> <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;&amp;</span> p<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb14-21"><a href="#cb14-21" aria-hidden="true" tabindex="-1"></a>    <span class="dt">double</span> s <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb14-22"><a href="#cb14-22" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> t <span class="op">=</span> <span class="dv">1</span><span class="op">;</span> t <span class="op">&lt;</span> p<span class="op">.</span>size<span class="op">();</span> <span class="op">++</span>t<span class="op">)</span> s <span class="op">+=</span> <span class="bu">std::</span>max<span class="op">(</span><span class="fl">0.0</span><span class="op">,</span> p<span class="op">[</span>t<span class="op">]</span> <span class="op">-</span> p<span class="op">[</span>t <span class="op">-</span> <span class="dv">1</span><span class="op">]);</span></span>
+<span id="cb14-23"><a href="#cb14-23" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> s<span class="op">;</span></span>
+<span id="cb14-24"><a href="#cb14-24" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb14-25"><a href="#cb14-25" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb14-26"><a href="#cb14-26" aria-hidden="true" tabindex="-1"></a><span class="co">// 带手续费：cash = 今天空仓时的最多现金，hold = 今天持仓时的最多现金</span></span>
+<span id="cb14-27"><a href="#cb14-27" aria-hidden="true" tabindex="-1"></a><span class="dt">double</span> with_fee<span class="op">(</span><span class="at">const</span> <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;&amp;</span> p<span class="op">,</span> <span class="dt">double</span> fee<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb14-28"><a href="#cb14-28" aria-hidden="true" tabindex="-1"></a>    <span class="dt">double</span> cash <span class="op">=</span> <span class="dv">0</span><span class="op">,</span> hold <span class="op">=</span> <span class="op">-</span><span class="bu">std::</span>numeric_limits<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;::</span>infinity<span class="op">();</span></span>
+<span id="cb14-29"><a href="#cb14-29" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">double</span> x <span class="op">:</span> p<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb14-30"><a href="#cb14-30" aria-hidden="true" tabindex="-1"></a>        <span class="at">const</span> <span class="dt">double</span> c2 <span class="op">=</span> <span class="bu">std::</span>max<span class="op">(</span>cash<span class="op">,</span> hold <span class="op">+</span> x<span class="op">);</span>       <span class="co">// 今天空仓：昨天就空仓，或者今天卖掉</span></span>
+<span id="cb14-31"><a href="#cb14-31" aria-hidden="true" tabindex="-1"></a>        <span class="at">const</span> <span class="dt">double</span> h2 <span class="op">=</span> <span class="bu">std::</span>max<span class="op">(</span>hold<span class="op">,</span> cash <span class="op">-</span> x <span class="op">-</span> fee<span class="op">);</span> <span class="co">// 今天持仓：昨天就持仓，或者今天买入（付手续费）</span></span>
+<span id="cb14-32"><a href="#cb14-32" aria-hidden="true" tabindex="-1"></a>        cash <span class="op">=</span> c2<span class="op">;</span></span>
+<span id="cb14-33"><a href="#cb14-33" aria-hidden="true" tabindex="-1"></a>        hold <span class="op">=</span> h2<span class="op">;</span></span>
+<span id="cb14-34"><a href="#cb14-34" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb14-35"><a href="#cb14-35" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> cash<span class="op">;</span></span>
+<span id="cb14-36"><a href="#cb14-36" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb14-37"><a href="#cb14-37" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb14-38"><a href="#cb14-38" aria-hidden="true" tabindex="-1"></a><span class="co">// 最大回撤：记住之前的最高点，每天算从最高点跌了多少</span></span>
+<span id="cb14-39"><a href="#cb14-39" aria-hidden="true" tabindex="-1"></a><span class="dt">double</span> max_drawdown<span class="op">(</span><span class="at">const</span> <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;&amp;</span> v<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb14-40"><a href="#cb14-40" aria-hidden="true" tabindex="-1"></a>    <span class="dt">double</span> peak <span class="op">=</span> <span class="op">-</span><span class="bu">std::</span>numeric_limits<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;::</span>infinity<span class="op">(),</span> best <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb14-41"><a href="#cb14-41" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">double</span> x <span class="op">:</span> v<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb14-42"><a href="#cb14-42" aria-hidden="true" tabindex="-1"></a>        peak <span class="op">=</span> <span class="bu">std::</span>max<span class="op">(</span>peak<span class="op">,</span> x<span class="op">);</span></span>
+<span id="cb14-43"><a href="#cb14-43" aria-hidden="true" tabindex="-1"></a>        best <span class="op">=</span> <span class="bu">std::</span>max<span class="op">(</span>best<span class="op">,</span> peak <span class="op">-</span> x<span class="op">);</span></span>
+<span id="cb14-44"><a href="#cb14-44" aria-hidden="true" tabindex="-1"></a>    <span class="op">}</span></span>
+<span id="cb14-45"><a href="#cb14-45" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> best<span class="op">;</span></span>
+<span id="cb14-46"><a href="#cb14-46" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb14-47"><a href="#cb14-47" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb14-48"><a href="#cb14-48" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> main<span class="op">()</span> <span class="op">{</span></span>
+<span id="cb14-49"><a href="#cb14-49" aria-hidden="true" tabindex="-1"></a>    <span class="dt">size_t</span> n<span class="op">;</span></span>
+<span id="cb14-50"><a href="#cb14-50" aria-hidden="true" tabindex="-1"></a>    <span class="dt">double</span> fee<span class="op">;</span></span>
+<span id="cb14-51"><a href="#cb14-51" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="op">(!(</span><span class="bu">std::</span>cin <span class="op">&gt;&gt;</span> n <span class="op">&gt;&gt;</span> fee<span class="op">))</span> <span class="cf">return</span> <span class="dv">1</span><span class="op">;</span></span>
+<span id="cb14-52"><a href="#cb14-52" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>vector<span class="op">&lt;</span><span class="dt">double</span><span class="op">&gt;</span> p<span class="op">(</span>n<span class="op">);</span></span>
+<span id="cb14-53"><a href="#cb14-53" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">double</span><span class="op">&amp;</span> x <span class="op">:</span> p<span class="op">)</span> <span class="bu">std::</span>cin <span class="op">&gt;&gt;</span> x<span class="op">;</span></span>
+<span id="cb14-54"><a href="#cb14-54" aria-hidden="true" tabindex="-1"></a>    <span class="bu">std::</span>printf<span class="op">(</span><span class="st">"one </span><span class="sc">%.6f</span><span class="st"> unlimited </span><span class="sc">%.6f</span><span class="st"> with_fee </span><span class="sc">%.6f</span><span class="st"> max_drawdown </span><span class="sc">%.6f\n</span><span class="st">"</span><span class="op">,</span> one_transaction<span class="op">(</span>p<span class="op">),</span> unlimited<span class="op">(</span>p<span class="op">),</span> with_fee<span class="op">(</span>p<span class="op">,</span> fee<span class="op">),</span></span>
+<span id="cb14-55"><a href="#cb14-55" aria-hidden="true" tabindex="-1"></a>                max_drawdown<span class="op">(</span>p<span class="op">));</span></span>
+<span id="cb14-56"><a href="#cb14-56" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb14-57"><a href="#cb14-57" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
-<div id="2b790aed" class="cell" data-execution_count="9">
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>代码</th>
+<th>意思</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>double lo = std::numeric_limits&lt;double&gt;::infinity(), best = 0;</code></td>
+<td>最低价从正无穷开始；利润从 0 开始（可以不交易）</td>
+</tr>
+<tr class="even">
+<td><code>lo = std::min(lo, x); best = std::max(best, x - lo);</code></td>
+<td>先更新最低价再算利润：同一天买卖利润是 0，不影响答案</td>
+</tr>
+<tr class="odd">
+<td><code>s += std::max(0.0, p[t] - p[t - 1]);</code></td>
+<td>II：只加上涨</td>
+</tr>
+<tr class="even">
+<td><code>const double c2 = std::max(cash, hold + x);</code></td>
+<td>今天空仓：昨天就空仓，或者今天卖掉</td>
+</tr>
+<tr class="odd">
+<td><code>const double h2 = std::max(hold, cash - x - fee);</code></td>
+<td>今天持仓：昨天就持仓，或者今天买入并付手续费</td>
+</tr>
+<tr class="even">
+<td><code>cash = c2; hold = h2;</code></td>
+<td>先用临时变量算出两个新值再一起赋值，避免用到今天已经更新过的值</td>
+</tr>
+<tr class="odd">
+<td><code>peak = std::max(peak, x); best = std::max(best, peak - x);</code></td>
+<td>最大回撤：和 I 完全对称</td>
+</tr>
+<tr class="even">
+<td><code>if (!(std::cin &gt;&gt; n &gt;&gt; fee)) return 1;</code></td>
+<td>读入失败就退出</td>
+</tr>
+</tbody>
+</table>
+<div id="3d988361" class="cell" data-execution_count="12">
 <details class="code-fold">
 <summary>看代码</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb11"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="st">"$ printf '6 0</span><span class="ch">\\</span><span class="st">n7 1 5 3 6 4</span><span class="ch">\\</span><span class="st">n' | ./stock"</span>)</span>
-<span id="cb11-2"><a href="#cb11-2" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(cpprun.run(EXE, <span class="st">"6 0</span><span class="ch">\n</span><span class="st">7 1 5 3 6 4</span><span class="ch">\n</span><span class="st">"</span>))</span>
-<span id="cb11-3"><a href="#cb11-3" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="st">"$ printf '6 2</span><span class="ch">\\</span><span class="st">n1 3 2 8 4 9</span><span class="ch">\\</span><span class="st">n' | ./stock    # LeetCode 714 的例子，手续费 2"</span>)</span>
-<span id="cb11-4"><a href="#cb11-4" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(cpprun.run(EXE, <span class="st">"6 2</span><span class="ch">\n</span><span class="st">1 3 2 8 4 9</span><span class="ch">\n</span><span class="st">"</span>))</span>
-<span id="cb11-5"><a href="#cb11-5" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="st">"$ ./stock &lt; 750 天的模拟收益曲线"</span>)</span>
-<span id="cb11-6"><a href="#cb11-6" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(cpprun.run(EXE, <span class="ss">f"</span><span class="sc">{</span><span class="bu">len</span>(pnl)<span class="sc">}</span><span class="ss"> 0</span><span class="ch">\n</span><span class="ss">"</span> <span class="op">+</span> <span class="st">" "</span>.join(<span class="bu">repr</span>(<span class="bu">float</span>(x)) <span class="cf">for</span> x <span class="kw">in</span> pnl) <span class="op">+</span> <span class="st">"</span><span class="ch">\n</span><span class="st">"</span>))</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb15"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="st">"$ printf '6 0</span><span class="ch">\\</span><span class="st">n7 1 5 3 6 4</span><span class="ch">\\</span><span class="st">n' | ./stock"</span>)</span>
+<span id="cb15-2"><a href="#cb15-2" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(cpprun.run(EXE, <span class="st">"6 0</span><span class="ch">\n</span><span class="st">7 1 5 3 6 4</span><span class="ch">\n</span><span class="st">"</span>))</span>
+<span id="cb15-3"><a href="#cb15-3" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="st">"$ printf '6 2</span><span class="ch">\\</span><span class="st">n1 3 2 8 4 9</span><span class="ch">\\</span><span class="st">n' | ./stock    # LeetCode 714 的例子，手续费 2"</span>)</span>
+<span id="cb15-4"><a href="#cb15-4" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(cpprun.run(EXE, <span class="st">"6 2</span><span class="ch">\n</span><span class="st">1 3 2 8 4 9</span><span class="ch">\n</span><span class="st">"</span>))</span>
+<span id="cb15-5"><a href="#cb15-5" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="st">"$ ./stock &lt; 750 天的模拟收益曲线"</span>)</span>
+<span id="cb15-6"><a href="#cb15-6" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(cpprun.run(EXE, <span class="ss">f"</span><span class="sc">{</span><span class="bu">len</span>(pnl)<span class="sc">}</span><span class="ss"> 0</span><span class="ch">\n</span><span class="ss">"</span> <span class="op">+</span> <span class="st">" "</span>.join(<span class="bu">repr</span>(<span class="bu">float</span>(x)) <span class="cf">for</span> x <span class="kw">in</span> pnl) <span class="op">+</span> <span class="st">"</span><span class="ch">\n</span><span class="st">"</span>))</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
 <div class="cell-output cell-output-stdout">
 <pre><code>$ printf '6 0\n7 1 5 3 6 4\n' | ./stock
@@ -1458,29 +1756,29 @@ one 89.466878 unlimited 332.898797 with_fee 332.898797 max_drawdown 10.567032
 </section>
 <section id="考场上最简洁的写法" class="level2">
 <h2 class="anchored" data-anchor-id="考场上最简洁的写法">8 考场上最简洁的写法</h2>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb13"><pre class="sourceCode cpp code-with-copy"><code class="sourceCode cpp"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> maxProfitI<span class="op">(</span><span class="at">const</span> vector<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;&amp;</span> p<span class="op">)</span> <span class="op">{</span></span>
-<span id="cb13-2"><a href="#cb13-2" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int</span> lo <span class="op">=</span> INT_MAX<span class="op">,</span> best <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
-<span id="cb13-3"><a href="#cb13-3" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> x <span class="op">:</span> p<span class="op">)</span> <span class="op">{</span> lo <span class="op">=</span> min<span class="op">(</span>lo<span class="op">,</span> x<span class="op">);</span> best <span class="op">=</span> max<span class="op">(</span>best<span class="op">,</span> x <span class="op">-</span> lo<span class="op">);</span> <span class="op">}</span></span>
-<span id="cb13-4"><a href="#cb13-4" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> best<span class="op">;</span></span>
-<span id="cb13-5"><a href="#cb13-5" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
-<span id="cb13-6"><a href="#cb13-6" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> maxProfitII<span class="op">(</span><span class="at">const</span> vector<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;&amp;</span> p<span class="op">)</span> <span class="op">{</span></span>
-<span id="cb13-7"><a href="#cb13-7" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int</span> s <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
-<span id="cb13-8"><a href="#cb13-8" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> i <span class="op">=</span> <span class="dv">1</span><span class="op">;</span> i <span class="op">&lt;</span> p<span class="op">.</span>size<span class="op">();</span> <span class="op">++</span>i<span class="op">)</span> s <span class="op">+=</span> max<span class="op">(</span><span class="dv">0</span><span class="op">,</span> p<span class="op">[</span>i<span class="op">]</span> <span class="op">-</span> p<span class="op">[</span>i <span class="op">-</span> <span class="dv">1</span><span class="op">]);</span></span>
-<span id="cb13-9"><a href="#cb13-9" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> s<span class="op">;</span></span>
-<span id="cb13-10"><a href="#cb13-10" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
-<span id="cb13-11"><a href="#cb13-11" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> maxProfitFee<span class="op">(</span><span class="at">const</span> vector<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;&amp;</span> p<span class="op">,</span> <span class="dt">int</span> fee<span class="op">)</span> <span class="op">{</span></span>
-<span id="cb13-12"><a href="#cb13-12" aria-hidden="true" tabindex="-1"></a>    <span class="dt">long</span> <span class="dt">long</span> cash <span class="op">=</span> <span class="dv">0</span><span class="op">,</span> hold <span class="op">=</span> LLONG_MIN <span class="op">/</span> <span class="dv">2</span><span class="op">;</span></span>
-<span id="cb13-13"><a href="#cb13-13" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> x <span class="op">:</span> p<span class="op">)</span> <span class="op">{</span> <span class="dt">long</span> <span class="dt">long</span> c <span class="op">=</span> max<span class="op">(</span>cash<span class="op">,</span> hold <span class="op">+</span> x<span class="op">);</span> hold <span class="op">=</span> max<span class="op">(</span>hold<span class="op">,</span> cash <span class="op">-</span> x <span class="op">-</span> fee<span class="op">);</span> cash <span class="op">=</span> c<span class="op">;</span> <span class="op">}</span></span>
-<span id="cb13-14"><a href="#cb13-14" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="op">(</span><span class="dt">int</span><span class="op">)</span>cash<span class="op">;</span></span>
-<span id="cb13-15"><a href="#cb13-15" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb14"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> max_profit_1(p):</span>
-<span id="cb14-2"><a href="#cb14-2" aria-hidden="true" tabindex="-1"></a>    lo, best <span class="op">=</span> <span class="bu">float</span>(<span class="st">"inf"</span>), <span class="dv">0</span></span>
-<span id="cb14-3"><a href="#cb14-3" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> x <span class="kw">in</span> p:</span>
-<span id="cb14-4"><a href="#cb14-4" aria-hidden="true" tabindex="-1"></a>        lo <span class="op">=</span> <span class="bu">min</span>(lo, x)<span class="op">;</span> best <span class="op">=</span> <span class="bu">max</span>(best, x <span class="op">-</span> lo)</span>
-<span id="cb14-5"><a href="#cb14-5" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> best</span>
-<span id="cb14-6"><a href="#cb14-6" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb14-7"><a href="#cb14-7" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> max_profit_2(p):</span>
-<span id="cb14-8"><a href="#cb14-8" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="bu">sum</span>(<span class="bu">max</span>(<span class="dv">0</span>, b <span class="op">-</span> a) <span class="cf">for</span> a, b <span class="kw">in</span> <span class="bu">zip</span>(p, p[<span class="dv">1</span>:]))</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb17"><pre class="sourceCode cpp code-with-copy"><code class="sourceCode cpp"><span id="cb17-1"><a href="#cb17-1" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> maxProfitI<span class="op">(</span><span class="at">const</span> vector<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;&amp;</span> p<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb17-2"><a href="#cb17-2" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int</span> lo <span class="op">=</span> INT_MAX<span class="op">,</span> best <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb17-3"><a href="#cb17-3" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> x <span class="op">:</span> p<span class="op">)</span> <span class="op">{</span> lo <span class="op">=</span> min<span class="op">(</span>lo<span class="op">,</span> x<span class="op">);</span> best <span class="op">=</span> max<span class="op">(</span>best<span class="op">,</span> x <span class="op">-</span> lo<span class="op">);</span> <span class="op">}</span></span>
+<span id="cb17-4"><a href="#cb17-4" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> best<span class="op">;</span></span>
+<span id="cb17-5"><a href="#cb17-5" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb17-6"><a href="#cb17-6" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> maxProfitII<span class="op">(</span><span class="at">const</span> vector<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;&amp;</span> p<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb17-7"><a href="#cb17-7" aria-hidden="true" tabindex="-1"></a>    <span class="dt">int</span> s <span class="op">=</span> <span class="dv">0</span><span class="op">;</span></span>
+<span id="cb17-8"><a href="#cb17-8" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">size_t</span> i <span class="op">=</span> <span class="dv">1</span><span class="op">;</span> i <span class="op">&lt;</span> p<span class="op">.</span>size<span class="op">();</span> <span class="op">++</span>i<span class="op">)</span> s <span class="op">+=</span> max<span class="op">(</span><span class="dv">0</span><span class="op">,</span> p<span class="op">[</span>i<span class="op">]</span> <span class="op">-</span> p<span class="op">[</span>i <span class="op">-</span> <span class="dv">1</span><span class="op">]);</span></span>
+<span id="cb17-9"><a href="#cb17-9" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> s<span class="op">;</span></span>
+<span id="cb17-10"><a href="#cb17-10" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span>
+<span id="cb17-11"><a href="#cb17-11" aria-hidden="true" tabindex="-1"></a><span class="dt">int</span> maxProfitFee<span class="op">(</span><span class="at">const</span> vector<span class="op">&lt;</span><span class="dt">int</span><span class="op">&gt;&amp;</span> p<span class="op">,</span> <span class="dt">int</span> fee<span class="op">)</span> <span class="op">{</span></span>
+<span id="cb17-12"><a href="#cb17-12" aria-hidden="true" tabindex="-1"></a>    <span class="dt">long</span> <span class="dt">long</span> cash <span class="op">=</span> <span class="dv">0</span><span class="op">,</span> hold <span class="op">=</span> LLONG_MIN <span class="op">/</span> <span class="dv">2</span><span class="op">;</span></span>
+<span id="cb17-13"><a href="#cb17-13" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> <span class="op">(</span><span class="dt">int</span> x <span class="op">:</span> p<span class="op">)</span> <span class="op">{</span> <span class="dt">long</span> <span class="dt">long</span> c <span class="op">=</span> max<span class="op">(</span>cash<span class="op">,</span> hold <span class="op">+</span> x<span class="op">);</span> hold <span class="op">=</span> max<span class="op">(</span>hold<span class="op">,</span> cash <span class="op">-</span> x <span class="op">-</span> fee<span class="op">);</span> cash <span class="op">=</span> c<span class="op">;</span> <span class="op">}</span></span>
+<span id="cb17-14"><a href="#cb17-14" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="op">(</span><span class="dt">int</span><span class="op">)</span>cash<span class="op">;</span></span>
+<span id="cb17-15"><a href="#cb17-15" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb18"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb18-1"><a href="#cb18-1" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> max_profit_1(p):</span>
+<span id="cb18-2"><a href="#cb18-2" aria-hidden="true" tabindex="-1"></a>    lo, best <span class="op">=</span> <span class="bu">float</span>(<span class="st">"inf"</span>), <span class="dv">0</span></span>
+<span id="cb18-3"><a href="#cb18-3" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> x <span class="kw">in</span> p:</span>
+<span id="cb18-4"><a href="#cb18-4" aria-hidden="true" tabindex="-1"></a>        lo <span class="op">=</span> <span class="bu">min</span>(lo, x)<span class="op">;</span> best <span class="op">=</span> <span class="bu">max</span>(best, x <span class="op">-</span> lo)</span>
+<span id="cb18-5"><a href="#cb18-5" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> best</span>
+<span id="cb18-6"><a href="#cb18-6" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb18-7"><a href="#cb18-7" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> max_profit_2(p):</span>
+<span id="cb18-8"><a href="#cb18-8" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="bu">sum</span>(<span class="bu">max</span>(<span class="dv">0</span>, b <span class="op">-</span> a) <span class="cf">for</span> a, b <span class="kw">in</span> <span class="bu">zip</span>(p, p[<span class="dv">1</span>:]))</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </section>
 <section id="追问" class="level2">
 <h2 class="anchored" data-anchor-id="追问">9 追问</h2>

@@ -1010,12 +1010,13 @@ window.Quarto = {
 <p>判断满和空只要比较两个计数器，计数器只增不减（64 位整数一辈子都加不满），取模用 <code>&amp; (8 − 1)</code> 代替。</p>
 <p><strong>为什么多个人改同一个数就麻烦了？</strong> 如果是一摞盘子（栈），好几个人都要从顶上拿或放，“顶上是哪个”就成了共享的数。这时用 CAS：我看了一眼顶上是 A，A 下面是 B；我只在“顶上仍然是 A”的情况下，原子地把顶改成 B。别人抢先改了，CAS 失败，我重新看一眼再试。</p>
 <p><strong>ABA：看起来没变，其实变过。</strong> 你离开前看到桌上是一个红杯子，回来还是一个红杯子，就以为没人动过——其实有人拿走红杯子、拿走蓝杯子、又把红杯子放回来了，蓝杯子已经不在下面了。CAS 只比较“是不是同一个值”，被骗了。解决办法是给杯子贴一个“被动过几次”的计数：回来一看次数变了，就知道要重新检查。</p>
+<p><strong>还有一个看不见的“排队”：伪共享。</strong> CPU 不是按单个变量、而是按 64 字节一条的<strong>缓存行</strong>在核之间搬数据。如果 <code>head</code>（客人改）和 <code>tail</code>（厨师改）挨着放在同一条缓存行里，厨师每改一次 <code>tail</code>，客人那个核里的整条缓存行就作废，要重新从厨师的核那里搬过来；客人改 <code>head</code> 时又反过来。两个人明明各改各的数，硬件上却在抢同一条缓存行，就像两个人的储物柜共用一把锁。办法是让它们各占一条缓存行（C++ 里 <code>alignas(64)</code>）。生产者再顺手记住一份“上次看到的 <code>head</code>”，只有看起来满了才去读真实的 <code>head</code>，又省掉大部分跨核读取。</p>
 <p><strong>这和题目有什么关系？</strong> 交易系统里线程之间的消息传递（行情线程 → 策略线程 → 下单线程）就是这些结构。锁在争抢时会让线程睡眠、被操作系统调度，延迟从几十纳秒变成几十微秒；无锁结构让最坏情况也可控。</p>
 <p><strong>要小心的地方。</strong> 无锁代码的错误往往在百万次里才出现一次，测试很难覆盖。能用 SPSC 就不要用更复杂的；能让一个线程独占数据就不要共享。</p>
 <p><strong>记住这一句：</strong> SPSC 靠“各写各的 + release/acquire”；多写者靠 CAS；CAS 怕 ABA，加版本号。</p>
 </div>
 </div>
-<div id="ba4d07df" class="cell" data-execution_count="2">
+<div id="7a41d51f" class="cell" data-execution_count="2">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb1"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a>fig, axs <span class="op">=</span> plt.subplots(<span class="dv">1</span>, <span class="dv">2</span>, figsize<span class="op">=</span>(<span class="fl">8.4</span>, <span class="fl">3.4</span>), layout<span class="op">=</span><span class="st">"constrained"</span>, gridspec_kw<span class="op">=</span>{<span class="st">"width_ratios"</span>: [<span class="dv">1</span>, <span class="fl">1.1</span>]})</span>
@@ -1095,51 +1096,228 @@ window.Quarto = {
 <p><strong>只有一个写者</strong>：<code>tail</code> 只有生产者写，<code>head</code> 只有消费者写。所以每个线程读自己写的计数器时用 <code>relaxed</code> 就够了。</p>
 <p><strong>数据可见</strong>：生产者的顺序是“写格子 <span class="math inline">t</span> → release 写 <code>tail = t + 1</code>”。消费者 acquire 读到 <code>tail ≥ t + 1</code> 时，release 之前的写（格子 <span class="math inline">t</span> 的内容）一定已经可见。反过来，消费者“读格子 <span class="math inline">h</span> → release 写 <code>head = h + 1</code>”，生产者 acquire 读到新的 <code>head</code> 后才会覆盖格子 <span class="math inline">h</span>，所以不会覆盖还没读的数据。</p>
 <p><strong>满和空</strong>：计数器只增不减，<span class="math inline">0\le\text{tail}-\text{head}\le N</span>。生产者只在 <span class="math inline">\text{tail}-\text{head}&lt;N</span> 时写，消费者只在 <span class="math inline">\text{tail}-\text{head}&gt;0</span> 时读。生产者看到的 <code>head</code> 可能是旧的（偏小），只会让它更保守地认为满了，不会出错；消费者看到的 <code>tail</code> 偏小，只会认为数据更少，也不会出错。这就是可以缓存对方计数器的原因：缓存值只会“偏保守”。</p>
+<p><strong>把手算的例子跑一遍。</strong>容量 8，<code>buf</code> 一栏是 8 个格子里现在放的东西（· 表示从来没写过；被读走以后内容其实还在，但已经可以覆盖）：</p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb2"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a>N <span class="op">=</span> <span class="dv">8</span></span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a>buf, head, tail, rows <span class="op">=</span> [<span class="st">"·"</span>] <span class="op">*</span> N, <span class="dv">0</span>, <span class="dv">0</span>, []</span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a><span class="kw">def</span> ring_row(op, note<span class="op">=</span><span class="st">""</span>):</span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a>    rows.append([op, head, tail, tail <span class="op">-</span> head, <span class="st">" "</span>.join(buf), note])</span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a>ring_row(<span class="st">"开始"</span>)</span>
+<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> k <span class="kw">in</span> <span class="bu">range</span>(<span class="dv">5</span>):</span>
+<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a>    buf[tail <span class="op">&amp;</span> (N <span class="op">-</span> <span class="dv">1</span>)] <span class="op">=</span> <span class="ss">f"s</span><span class="sc">{</span>tail<span class="sc">}</span><span class="ss">"</span><span class="op">;</span> tail <span class="op">+=</span> <span class="dv">1</span></span>
+<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a>ring_row(<span class="st">"厨师放 5 份"</span>, <span class="st">"写格子 0–4，最后 release 写 tail"</span>)</span>
+<span id="cb2-9"><a href="#cb2-9" aria-hidden="true" tabindex="-1"></a>got <span class="op">=</span> []</span>
+<span id="cb2-10"><a href="#cb2-10" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> k <span class="kw">in</span> <span class="bu">range</span>(<span class="dv">3</span>):</span>
+<span id="cb2-11"><a href="#cb2-11" aria-hidden="true" tabindex="-1"></a>    got.append(buf[head <span class="op">&amp;</span> (N <span class="op">-</span> <span class="dv">1</span>)])<span class="op">;</span> head <span class="op">+=</span> <span class="dv">1</span></span>
+<span id="cb2-12"><a href="#cb2-12" aria-hidden="true" tabindex="-1"></a>ring_row(<span class="st">"客人拿 3 份"</span>, <span class="ss">f"读到 </span><span class="sc">{</span><span class="st">' '</span><span class="sc">.</span>join(got)<span class="sc">}</span><span class="ss">，最后 release 写 head"</span>)</span>
+<span id="cb2-13"><a href="#cb2-13" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> k <span class="kw">in</span> <span class="bu">range</span>(<span class="dv">6</span>):</span>
+<span id="cb2-14"><a href="#cb2-14" aria-hidden="true" tabindex="-1"></a>    buf[tail <span class="op">&amp;</span> (N <span class="op">-</span> <span class="dv">1</span>)] <span class="op">=</span> <span class="ss">f"s</span><span class="sc">{</span>tail<span class="sc">}</span><span class="ss">"</span><span class="op">;</span> tail <span class="op">+=</span> <span class="dv">1</span></span>
+<span id="cb2-15"><a href="#cb2-15" aria-hidden="true" tabindex="-1"></a>ring_row(<span class="st">"厨师放 6 份"</span>, <span class="st">"写格子 5 6 7 0 1 2，转了一圈"</span>)</span>
+<span id="cb2-16"><a href="#cb2-16" aria-hidden="true" tabindex="-1"></a>ring_row(<span class="st">"厨师想再放 1 份"</span>, <span class="ss">f"tail − head = </span><span class="sc">{</span>tail <span class="op">-</span> head<span class="sc">}</span><span class="ss"> = N：满了，push 返回 false"</span>)</span>
+<span id="cb2-17"><a href="#cb2-17" aria-hidden="true" tabindex="-1"></a>got <span class="op">=</span> []</span>
+<span id="cb2-18"><a href="#cb2-18" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> k <span class="kw">in</span> <span class="bu">range</span>(<span class="dv">8</span>):</span>
+<span id="cb2-19"><a href="#cb2-19" aria-hidden="true" tabindex="-1"></a>    got.append(buf[head <span class="op">&amp;</span> (N <span class="op">-</span> <span class="dv">1</span>)])<span class="op">;</span> head <span class="op">+=</span> <span class="dv">1</span></span>
+<span id="cb2-20"><a href="#cb2-20" aria-hidden="true" tabindex="-1"></a>ring_row(<span class="st">"客人拿 8 份"</span>, <span class="ss">f"按顺序读到 </span><span class="sc">{</span><span class="st">' '</span><span class="sc">.</span>join(got)<span class="sc">}</span><span class="ss">"</span>)</span>
+<span id="cb2-21"><a href="#cb2-21" aria-hidden="true" tabindex="-1"></a>ring_row(<span class="st">"客人想再拿"</span>, <span class="st">"tail − head = 0：空了，pop 返回 false"</span>)</span>
+<span id="cb2-22"><a href="#cb2-22" aria-hidden="true" tabindex="-1"></a>nb.table([<span class="st">"操作"</span>, <span class="st">"head"</span>, <span class="st">"tail"</span>, <span class="st">"tail − head"</span>, <span class="st">"buf[0..7]"</span>, <span class="st">"说明"</span>], rows)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 16%">
+<col style="width: 16%">
+<col style="width: 16%">
+<col style="width: 16%">
+<col style="width: 16%">
+<col style="width: 16%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">操作</th>
+<th style="text-align: right;">head</th>
+<th style="text-align: right;">tail</th>
+<th style="text-align: right;">tail − head</th>
+<th style="text-align: right;">buf[0..7]</th>
+<th style="text-align: right;">说明</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">开始</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">· · · · · · · ·</td>
+<td style="text-align: right;"></td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">厨师放 5 份</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">5</td>
+<td style="text-align: right;">5</td>
+<td style="text-align: right;">s0 s1 s2 s3 s4 · · ·</td>
+<td style="text-align: right;">写格子 0–4，最后 release 写 tail</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">客人拿 3 份</td>
+<td style="text-align: right;">3</td>
+<td style="text-align: right;">5</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: right;">s0 s1 s2 s3 s4 · · ·</td>
+<td style="text-align: right;">读到 s0 s1 s2，最后 release 写 head</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">厨师放 6 份</td>
+<td style="text-align: right;">3</td>
+<td style="text-align: right;">11</td>
+<td style="text-align: right;">8</td>
+<td style="text-align: right;">s8 s9 s10 s3 s4 s5 s6 s7</td>
+<td style="text-align: right;">写格子 5 6 7 0 1 2，转了一圈</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">厨师想再放 1 份</td>
+<td style="text-align: right;">3</td>
+<td style="text-align: right;">11</td>
+<td style="text-align: right;">8</td>
+<td style="text-align: right;">s8 s9 s10 s3 s4 s5 s6 s7</td>
+<td style="text-align: right;">tail − head = 8 = N：满了，push 返回 false</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">客人拿 8 份</td>
+<td style="text-align: right;">11</td>
+<td style="text-align: right;">11</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">s8 s9 s10 s3 s4 s5 s6 s7</td>
+<td style="text-align: right;">按顺序读到 s3 s4 s5 s6 s7 s8 s9 s10</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">客人想再拿</td>
+<td style="text-align: right;">11</td>
+<td style="text-align: right;">11</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">s8 s9 s10 s3 s4 s5 s6 s7</td>
+<td style="text-align: right;">tail − head = 0：空了，pop 返回 false</td>
+</tr>
+</tbody>
+</table>
+<p><code>tail − head</code> 始终在 0 到 8 之间；格子编号是 <code>计数器 &amp; 7</code>，计数器本身一直往上加。</p>
 </section>
 <section id="一步一步无锁栈和-aba" class="level2">
 <h2 class="anchored" data-anchor-id="一步一步无锁栈和-aba">4 一步一步：无锁栈和 ABA</h2>
 <p>把两个线程的执行顺序一步步排出来（Python 模拟，见第 8 节）：</p>
-<div id="5150cdb5" class="cell" data-execution_count="3">
 <details class="code-fold">
 <summary>看代码</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb2"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> tagged <span class="kw">in</span> (<span class="va">False</span>, <span class="va">True</span>):</span>
-<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(<span class="st">"== 带版本号"</span> <span class="cf">if</span> tagged <span class="cf">else</span> <span class="st">"== 不带版本号（只比较下标）"</span>)</span>
-<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a>    log, bad <span class="op">=</span> aba.aba_scenario(tagged)</span>
-<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(<span class="st">"</span><span class="ch">\n</span><span class="st">"</span>.join(log))</span>
-<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(<span class="st">"结果："</span>, <span class="st">"栈被破坏"</span> <span class="cf">if</span> bad <span class="cf">else</span> <span class="st">"正确"</span>)</span>
-<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>()</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb3"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> tagged <span class="kw">in</span> (<span class="va">False</span>, <span class="va">True</span>):</span>
+<span id="cb3-2"><a href="#cb3-2" aria-hidden="true" tabindex="-1"></a>    log, bad <span class="op">=</span> aba.aba_scenario(tagged)</span>
+<span id="cb3-3"><a href="#cb3-3" aria-hidden="true" tabindex="-1"></a>    rows <span class="op">=</span> []</span>
+<span id="cb3-4"><a href="#cb3-4" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> k, line <span class="kw">in</span> <span class="bu">enumerate</span>(log):</span>
+<span id="cb3-5"><a href="#cb3-5" aria-hidden="true" tabindex="-1"></a>        who, _, what <span class="op">=</span> line.partition(<span class="st">"："</span>)</span>
+<span id="cb3-6"><a href="#cb3-6" aria-hidden="true" tabindex="-1"></a>        rows.append([k, who, what])</span>
+<span id="cb3-7"><a href="#cb3-7" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(<span class="ss">f"</span><span class="ch">\n</span><span class="ss">**</span><span class="sc">{</span><span class="st">'带版本号'</span> <span class="cf">if</span> tagged <span class="cf">else</span> <span class="st">'不带版本号（只比较下标）'</span><span class="sc">}</span><span class="ss">：**</span><span class="ch">\n</span><span class="ss">"</span>)</span>
+<span id="cb3-8"><a href="#cb3-8" aria-hidden="true" tabindex="-1"></a>    nb.table([<span class="st">"步骤"</span>, <span class="st">"谁"</span>, <span class="st">"做了什么、栈和栈顶的样子"</span>], rows)</span>
+<span id="cb3-9"><a href="#cb3-9" aria-hidden="true" tabindex="-1"></a>    <span class="bu">print</span>(<span class="ss">f"</span><span class="ch">\n</span><span class="ss">结果：</span><span class="sc">{</span><span class="st">'栈被破坏'</span> <span class="cf">if</span> bad <span class="cf">else</span> <span class="st">'正确'</span><span class="sc">}</span><span class="ss">。</span><span class="ch">\n</span><span class="ss">"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
-<div class="cell-output cell-output-stdout">
-<pre><code>== 不带版本号（只比较下标）
-初始：栈 ['A', 'B', 'C']，top = A
-线程 1：读到 top = A，下一个 = B，然后被暂停
-线程 2：弹出 A、弹出 B（B 正在被线程 2 使用）
-线程 2：把 A 压回去，栈 ['A', 'C']，top = A
-线程 1：CAS(期望 A → 改成 B) 成功
-线程 1：以为弹出了 A，现在栈 ['B', 'C']——B 正被线程 2 使用，却又出现在栈里
-结果： 栈被破坏
-
-== 带版本号
-初始：栈 ['A', 'B', 'C']，top = ('A', 3)
-线程 1：读到 top = ('A', 3)，下一个 = B，然后被暂停
-线程 2：弹出 A、弹出 B（B 正在被线程 2 使用）
-线程 2：把 A 压回去，栈 ['A', 'C']，top = ('A', 6)
-线程 1：CAS(期望 ('A', 3) → 改成 ('B', 4)) 失败，重新读栈顶再试
-线程 1：重试，弹出 A，栈 ['C']
-结果： 正确
-</code></pre>
-</div>
-</div>
+<p><strong>不带版本号（只比较下标）：</strong></p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 33%">
+<col style="width: 33%">
+<col style="width: 33%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: left;">步骤</th>
+<th style="text-align: right;">谁</th>
+<th style="text-align: right;">做了什么、栈和栈顶的样子</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">0</td>
+<td style="text-align: right;">初始</td>
+<td style="text-align: right;">栈 [‘A’, ‘B’, ‘C’]，top = A</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">1</td>
+<td style="text-align: right;">线程 1</td>
+<td style="text-align: right;">读到 top = A，下一个 = B，然后被暂停</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">2</td>
+<td style="text-align: right;">线程 2</td>
+<td style="text-align: right;">弹出 A、弹出 B（B 正在被线程 2 使用）</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">3</td>
+<td style="text-align: right;">线程 2</td>
+<td style="text-align: right;">把 A 压回去，栈 [‘A’, ‘C’]，top = A</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">4</td>
+<td style="text-align: right;">线程 1</td>
+<td style="text-align: right;">CAS(期望 A → 改成 B) 成功</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">5</td>
+<td style="text-align: right;">线程 1</td>
+<td style="text-align: right;">以为弹出了 A，现在栈 [‘B’, ‘C’]——B 正被线程 2 使用，却又出现在栈里</td>
+</tr>
+</tbody>
+</table>
+<p>结果：栈被破坏。</p>
+<p><strong>带版本号：</strong></p>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: left;">步骤</th>
+<th style="text-align: right;">谁</th>
+<th style="text-align: right;">做了什么、栈和栈顶的样子</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">0</td>
+<td style="text-align: right;">初始</td>
+<td style="text-align: right;">栈 [‘A’, ‘B’, ‘C’]，top = (‘A’, 3)</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">1</td>
+<td style="text-align: right;">线程 1</td>
+<td style="text-align: right;">读到 top = (‘A’, 3)，下一个 = B，然后被暂停</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">2</td>
+<td style="text-align: right;">线程 2</td>
+<td style="text-align: right;">弹出 A、弹出 B（B 正在被线程 2 使用）</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">3</td>
+<td style="text-align: right;">线程 2</td>
+<td style="text-align: right;">把 A 压回去，栈 [‘A’, ‘C’]，top = (‘A’, 6)</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">4</td>
+<td style="text-align: right;">线程 1</td>
+<td style="text-align: right;">CAS(期望 (‘A’, 3) → 改成 (‘B’, 4)) 失败，重新读栈顶再试</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">5</td>
+<td style="text-align: right;">线程 1</td>
+<td style="text-align: right;">重试，弹出 A，栈 [‘C’]</td>
+</tr>
+</tbody>
+</table>
+<p>结果：正确。</p>
 <p>不带版本号时，线程 1 的 CAS 只检查“栈顶是不是 A”，被骗成功，把正在被线程 2 使用的 B 重新放回栈里——两个人会拿到同一个节点。带版本号时，栈顶从（A, 3）变成了（A, 6），CAS 失败，线程 1 重读后正常弹出。</p>
 <p><strong>C++ 里怎么做</strong>：节点放在固定数组里（第 67 题的内存池），用 32 位下标代替指针，栈顶是一个 64 位原子整数 = 版本号 &lt;&lt; 32 | 下标，一次 CAS 同时比较两者。用下标还有一个好处：节点内存永远不会还给系统，所以“读一个已经被弹出的节点的 next”不会访问到已释放的内存。</p>
 <p><strong>压力测试</strong>：2 个线程各做 200 万次“弹出 → 检查有没有别人同时拿着这个节点 → 压回去”，节点只有 64 个，争抢很激烈：</p>
-<div id="fa4ef213" class="cell" data-execution_count="4">
+<div id="95b934c4" class="cell" data-execution_count="5">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb4"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(STACK)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
 <div class="cell-output cell-output-stdout">
-<pre><code>stack threads 2 ops 4000000 nodes_back 64 of 64 distinct yes conflicts 0 lock_free yes Mops_per_s 7.0
+<pre><code>stack threads 2 ops 4000000 nodes_back 64 of 64 distinct yes conflicts 0 lock_free yes Mops_per_s 16.8
 </code></pre>
 </div>
 </div>
@@ -1295,6 +1473,72 @@ window.Quarto = {
 <span id="cb7-78"><a href="#cb7-78" aria-hidden="true" tabindex="-1"></a>        <span class="bu">print</span>(<span class="st">"</span><span class="ch">\n</span><span class="st">"</span>.join(log))</span>
 <span id="cb7-79"><a href="#cb7-79" aria-hidden="true" tabindex="-1"></a>        <span class="bu">print</span>(<span class="st">"结果："</span>, <span class="st">"栈被破坏"</span> <span class="cf">if</span> bad <span class="cf">else</span> <span class="st">"正确"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>代码</th>
+<th>意思</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>self.nxt = {}</code></td>
+<td>每个节点下面是哪个节点：用字典模拟节点里的 <code>next</code> 指针</td>
+</tr>
+<tr class="even">
+<td><code>self.top = (None, 0) if tagged else None</code></td>
+<td>栈顶：不带版本号时只是节点；带版本号时是 (节点, 版本号)</td>
+</tr>
+<tr class="odd">
+<td><code>for x in reversed(items): self.push(x)</code></td>
+<td>倒着压入，这样 <code>items[0]</code> 在栈顶</td>
+</tr>
+<tr class="even">
+<td><code>def cas(self, expect, new):</code></td>
+<td>比较并交换：只有当前栈顶等于期望值时才改，返回是否成功。真实 CPU 上这是一条原子指令</td>
+</tr>
+<tr class="odd">
+<td><code>return (x, old[1] + 1) if self.tagged else x</code></td>
+<td>新的栈顶值：带版本号时版本号加一</td>
+</tr>
+<tr class="even">
+<td><code>self.nxt[x] = self.node(old)</code></td>
+<td>压入：新节点指向旧栈顶</td>
+</tr>
+<tr class="odd">
+<td><code>assert self.cas(old, self.make(old, x))</code></td>
+<td>再用 CAS 把栈顶换成新节点；单线程时不会有人插队，一定成功</td>
+</tr>
+<tr class="even">
+<td><code>assert self.cas(old, self.make(old, self.nxt[x]))</code></td>
+<td>弹出：把栈顶换成它下面的节点</td>
+</tr>
+<tr class="odd">
+<td><code>t1_old = s.top</code> <code>t1_next = s.nxt[s.node(t1_old)]</code></td>
+<td>线程 1 读到栈顶 A 和 A 的下一个 B，然后被暂停</td>
+</tr>
+<tr class="even">
+<td><code>a = s.pop(); b = s.pop()</code> <code>s.push(a)</code></td>
+<td>线程 2 在这期间弹出 A、B，再把 A 压回去：栈顶又是 A，但下面已经是 C</td>
+</tr>
+<tr class="odd">
+<td><code>ok = s.cas(t1_old, s.make(t1_old, t1_next))</code></td>
+<td>线程 1 恢复：用旧的期望值做 CAS。不带版本号时“栈顶还是 A”成立，错误地把栈顶改成了 B</td>
+</tr>
+<tr class="even">
+<td><code>if not ok: x = s.pop()</code></td>
+<td>带版本号时版本号已经变了，CAS 失败，按正常流程重读栈顶再弹出</td>
+</tr>
+<tr class="odd">
+<td><code>corrupted = b in s.as_list()</code></td>
+<td>B 正被线程 2 使用，如果它又出现在栈里，就是栈被破坏了</td>
+</tr>
+</tbody>
+</table>
 </section>
 <section id="c-代码逐行注释" class="level2">
 <h2 class="anchored" data-anchor-id="c-代码逐行注释">9 C++ 代码（逐行注释）</h2>
@@ -1487,7 +1731,105 @@ window.Quarto = {
 <span id="cb9-179"><a href="#cb9-179" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="dv">0</span><span class="op">;</span></span>
 <span id="cb9-180"><a href="#cb9-180" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
-<div id="7ba226d0" class="cell" data-execution_count="7">
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>代码</th>
+<th>意思</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>constexpr size_t kCacheLine = 64;</code></td>
+<td>一条缓存行 64 字节</td>
+</tr>
+<tr class="even">
+<td><code>static_assert((N &amp; (N - 1)) == 0, ...)</code></td>
+<td>编译时检查容量是 2 的幂：2 的幂减一是低位全 1，和原数按位与为 0</td>
+</tr>
+<tr class="odd">
+<td><code>alignas(kCacheLine) std::atomic&lt;size_t&gt; head_{0};</code></td>
+<td><code>head_</code> 独占一条缓存行，和 <code>tail_</code> 分开，避免伪共享</td>
+</tr>
+<tr class="even">
+<td><code>size_t tail_cache_ = 0;</code></td>
+<td>消费者自己缓存的 <code>tail</code>：只有看起来空了才去读真实的 <code>tail_</code></td>
+</tr>
+<tr class="odd">
+<td><code>const size_t t = tail_.load(std::memory_order_relaxed);</code></td>
+<td>生产者读自己写的计数器，不需要同步，用最弱的 relaxed</td>
+</tr>
+<tr class="even">
+<td><code>if (t - head_cache_ == N)</code></td>
+<td>按缓存的 <code>head</code> 看起来满了，才重新读一次真实的 <code>head</code></td>
+</tr>
+<tr class="odd">
+<td><code>head_cache_ = head_.load(std::memory_order_acquire);</code></td>
+<td>acquire：和消费者写 <code>head</code> 时的 release 配对，保证消费者已经读完那个格子</td>
+</tr>
+<tr class="even">
+<td><code>buf_[t &amp; (N - 1)] = v;</code></td>
+<td>先写数据；<code>&amp; (N − 1)</code> 等于对 N 取模</td>
+</tr>
+<tr class="odd">
+<td><code>tail_.store(t + 1, std::memory_order_release);</code></td>
+<td>再发布：release 保证这之前的写（数据）对 acquire 读到新 <code>tail</code> 的线程可见</td>
+</tr>
+<tr class="even">
+<td><code>v = buf_[h &amp; (N - 1)];</code> <code>head_.store(h + 1, std::memory_order_release);</code></td>
+<td>消费者读数据，再发布新的 <code>head</code>，告诉生产者这个格子可以覆盖了</td>
+</tr>
+<tr class="odd">
+<td><code>std::lock_guard&lt;std::mutex&gt; g(m_);</code></td>
+<td>对照组：加锁，离开作用域自动解锁</td>
+</tr>
+<tr class="even">
+<td><code>while (!q.push(i)) {}</code></td>
+<td>满了就原地重试（忙等），不睡眠</td>
+</tr>
+<tr class="odd">
+<td><code>if (v != expect) ok = false;</code></td>
+<td>检查顺序：必须按放入的顺序取出、一个不丢</td>
+</tr>
+<tr class="even">
+<td><code>static uint64_t pack(uint32_t tag, uint32_t idx)</code></td>
+<td>把版本号放在高 32 位、节点下标放在低 32 位，拼成一个 64 位整数，一次 CAS 同时比较两者</td>
+</tr>
+<tr class="odd">
+<td><code>nodes_[i].next.store(static_cast&lt;uint32_t&gt;(old), ...);</code></td>
+<td>压入：新节点的 <code>next</code> 指向旧栈顶（取 <code>old</code> 的低 32 位）</td>
+</tr>
+<tr class="even">
+<td><code>const uint64_t neu = pack(static_cast&lt;uint32_t&gt;(old &gt;&gt; 32) + 1, i);</code></td>
+<td>新栈顶：版本号加一，下标是新节点</td>
+</tr>
+<tr class="odd">
+<td><code>if (top_.compare_exchange_weak(old, neu, ...)) return;</code></td>
+<td>CAS 成功就结束；失败时 <code>old</code> 被自动更新成当前真实的栈顶，循环重试。<code>weak</code> 版本允许偶尔“假失败”，在循环里用更快</td>
+</tr>
+<tr class="even">
+<td><code>const uint32_t nxt = nodes_[idx].next.load(...);</code></td>
+<td>弹出：读栈顶节点的下一个。节点在固定数组里、从不归还，所以即使它刚被别人弹走，读它也不会访问已释放的内存</td>
+</tr>
+<tr class="odd">
+<td><code>std::memory_order_acq_rel</code></td>
+<td>弹出成功时既要看到压入者写的 <code>next</code>（acquire），也要让自己之后的操作有序（release）</td>
+</tr>
+<tr class="even">
+<td><code>if (st.node(i).owner.exchange(k) != 0) conflicts.fetch_add(1);</code></td>
+<td>测试：原子地把节点标记为“线程 k 拿着”，如果原来已经有人拿着，就是两个线程同时拿到了同一个节点</td>
+</tr>
+<tr class="odd">
+<td><code>std::atomic&lt;uint64_t&gt;::is_always_lock_free</code></td>
+<td>编译期常量：这台机器上 64 位原子操作是否是真正的硬件指令</td>
+</tr>
+</tbody>
+</table>
+<div id="3de4384a" class="cell" data-execution_count="8">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb10"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(<span class="st">"$ echo 'spsc 20000000' | ./lockfree"</span>)</span>
@@ -1497,10 +1839,10 @@ window.Quarto = {
 </details>
 <div class="cell-output cell-output-stdout">
 <pre><code>$ echo 'spsc 20000000' | ./lockfree
-spsc ring_Mmsg_per_s 50.5 order_ok yes locked_Mmsg_per_s 4.8 order_ok yes
+spsc ring_Mmsg_per_s 48.6 order_ok yes locked_Mmsg_per_s 5.7 order_ok yes
 
 $ echo 'stack 2000000 2' | ./lockfree
-stack threads 2 ops 4000000 nodes_back 64 of 64 distinct yes conflicts 0 lock_free yes Mops_per_s 7.0
+stack threads 2 ops 4000000 nodes_back 64 of 64 distinct yes conflicts 0 lock_free yes Mops_per_s 16.8
 </code></pre>
 </div>
 </div>

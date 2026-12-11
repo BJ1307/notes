@@ -54,6 +54,10 @@ CMAP = ListedColormap([ps.BLUE, ps.ORANGE, ps.AQUA, ps.VIOLET])
 
 **为什么独热编码之后 k-means 也能用？** 每道题在独热向量里占一段，这段里恰好有一个 1。两个人在某题上选得一样，这段完全相同（距离 0）；选得不一样，各有一个位置不同（平方距离 $1 + 1 = 2$）。所以平方欧氏距离 = 2 × 汉明距离。差别只在“中心”：k-means 的中心是比例，k-modes 的中心是众数。
 
+**想要“属于每一类的概率”？手算一次潜在类别模型的后验。** 假设只有两类，各占一半；第一类的人每道题以 0.6 的概率选 A，第二类以 0.6 的概率选 B（其余选项各 0.2 或 0.133，这里只看 A、B）。一个人三道题答了 A、A、B。在第一类里出现这份答卷的概率 $\propto 0.6 \times 0.6 \times 0.2 = 0.072$；在第二类里 $\propto 0.2 \times 0.2 \times 0.6 = 0.024$。乘上各自的比例 0.5 再归一化：属于第一类的概率 $0.072 / (0.072 + 0.024) = 0.75$。k-modes 只会说“他是第一类”，潜在类别模型会说“75% 是第一类”——答得模棱两可的人，概率就接近一半。EM 算法就是反复做两件事：用当前参数算每个人的这种后验概率（E 步），再用后验概率当权重重新估计每类的比例和选项概率（M 步）。
+
+**分几类怎么定？** k-modes 的总代价（所有人到自己中心的不同题数之和）随类数 $K$ 增加总是下降的，$K$ 等于人数时代价是 0，所以不能只看代价最小。常用两种办法：画出代价随 $K$ 的曲线，找下降突然变缓的“拐点”；或者用潜在类别模型，比较不同 $K$ 的 BIC（对数似然减去按参数个数的惩罚），取 BIC 最小的。后者因为是概率模型，选类数有统计上的依据。
+
 **这和题目有什么关系？** 题目问的就是这三步：类别数据的距离怎么定义、中心怎么定义、要不要换成概率模型。
 
 **要小心的地方。** 有序的选项（“非常不同意”到“非常同意”）丢掉顺序会浪费信息，可以当数值或者用有序模型；选项很多、很稀有时，汉明距离把“罕见的一致”和“常见的一致”看得一样重，可以按频率加权；类别不平衡时 k-modes 偏向大类。
@@ -138,7 +142,29 @@ $$P(x_i) = \sum_{k=1}^K \pi_k\prod_{j=1}^M\theta_{k j x_{ij}}.$$
 
 ## 3 一步一步
 
-数据长这样（前 5 个人，0–3 代表 A–D；最后一列是真实的人群，算法看不到）：
+**先在第 1 节手算的四个人上跑一遍 k-modes，看每一轮的距离、分配和中心。**甲 (A, A, B)、乙 (A, A, C)、丙 (B, C, C)、丁 (B, C, D)，初始中心取甲和丙：
+
+```{python}
+#| output: asis
+X4 = np.array([[0, 0, 1], [0, 0, 2], [1, 2, 2], [1, 2, 3]])
+names4 = ["甲", "乙", "丙", "丁"]
+cen = X4[[0, 2]].copy()
+lab = np.full(4, -1)
+rows = []
+for it in range(1, 4):
+    d = CC.hamming(X4, cen)
+    new = np.argmin(d, axis=1)
+    rows.append([it, " ".join("".join("ABCD"[v] for v in c) for c in cen), " ".join(f"{names4[i]}:{d[i, 0]}/{d[i, 1]}" for i in range(4)),
+                 " ".join(f"{names4[i]}→{new[i]}" for i in range(4)), "不变，结束" if (new == lab).all() else "有变化"])
+    if (new == lab).all():
+        break
+    lab = new
+    cen = CC.mode_rows(X4, lab, 2, 4, cen)
+nb.table(["轮", "当前两个中心", "到两个中心的距离", "分配", "分配有没有变"], rows)
+print(f"\n最后的中心：{' 和 '.join(''.join('ABCD'[v] for v in c) for c in cen)}；总代价 {int(CC.hamming(X4, cen)[np.arange(4), lab].sum())}。\n")
+```
+
+**再看模拟的问卷数据。**数据长这样（前 5 个人，0–3 代表 A–D；最后一列是真实的人群，算法看不到）：
 
 ```{python}
 #| output: asis
@@ -160,6 +186,40 @@ for g in range(3):
 nb.table(["", "每题的众数 / 偏好选项", "对应"], rows)
 print(f"\nk-modes：{ITERS} 轮收敛，总代价（所有人到自己中心的不同题数之和）{COST}。\n")
 ```
+
+**k-modes 在 800 个人的数据上，每一轮发生了什么。**用最好的那次初始化重跑一遍，记下每轮有多少人换了类、总代价是多少：
+
+```{python}
+#| output: asis
+best_seed = min(range(100, 110), key=lambda sd: CC.kmodes_once(X, 3, 4, sd)[2])
+cen = CC.init_centers(X, 3, best_seed)
+lab = np.full(len(X), -1)
+rows = []
+for it in range(1, 30):
+    d = CC.hamming(X, cen)
+    new = np.argmin(d, axis=1)
+    moved = int((new != lab).sum())
+    cost = int(d[np.arange(len(X)), new].sum())
+    rows.append([it, moved, cost, " / ".join(str(int((new == k).sum())) for k in range(3))])
+    if moved == 0:
+        break
+    lab = new
+    cen = CC.mode_rows(X, lab, 3, 4, cen)
+nb.table(["轮", "换了类的人数", "按当前中心分配后的总代价", "三类各多少人"], rows)
+```
+
+**潜在类别分析的 EM，每一轮的对数似然。**
+
+```{python}
+#| output: asis
+rows = []
+for iters in (1, 2, 3, 5, 10, 20, 50, 200):
+    res = CC.lca(X, 3, seed=0, max_iter=iters, tol=-np.inf)
+    rows.append([iters, f"{res['loglik']:.2f}", " / ".join(f"{p:.3f}" for p in res["pi"]), f"{CC.ari(res['labels'], Z):.3f}"])
+nb.table(["做了几轮 EM", "对数似然", "三类的比例 π", "和真实人群的 ARI"], rows)
+```
+
+EM 每一轮都不会让对数似然下降；比例逐渐接近真实的 0.5、0.3、0.2（类的编号顺序是任意的）。
 
 ## 4 证明
 
@@ -217,6 +277,30 @@ plt.show()
 nb.show_code("code/catclust.py")
 ```
 
+| 代码 | 意思 |
+|---|---|
+| `fav = np.floor(u[:K * M] * C).astype(int).reshape(K, M)` | 每个群体每道题的偏好选项：随机挑一个 |
+| `g = int(np.searchsorted(cum, u[pos], side="right"))` | 按群体比例抽群体：均匀数落在累积比例的哪一段 |
+| `probs[fav[g, j]] = p_fav` | 偏好选项的概率 0.6，其余平分 |
+| `X[i, j] = min(int(np.searchsorted(np.cumsum(probs), u[pos], side="right")), C - 1)` | 逆分布函数抽选项；`min` 防止浮点误差越界 |
+| `(A[:, None, :] != B[None, :, :]).sum(axis=2)` | 汉明距离矩阵：广播成 (A 的行数, B 的行数, 题数)，数不相同的题 |
+| `centers[k, j] = int(np.argmax(np.bincount(rows[:, j], minlength=C)))` | 众数：数每个选项出现几次，取最多的；`argmax` 平局取编号小的 |
+| `if len(rows) == 0: continue` | 空类保留原来的中心 |
+| `if i not in chosen and not any((X[i] == X[c]).all() for c in chosen):` | 初始中心：下标不同、内容也不同，否则两个中心一模一样 |
+| `new = np.argmin(d, axis=1)` | 分配：每个人去最近的中心，平局取编号小的类 |
+| `if (new == labels).all(): break` | 分配不再变化就停 |
+| `if best is None or res[2] < best[2]:` | 多次初始化，留总代价最小的 |
+| `out[np.arange(N)[:, None], np.arange(M) * C + X] = 1.0` | 独热编码：第 j 题选了 c，就在第 j·C + c 列放 1 |
+| `linkage(pdist(X, metric="hamming"), method=method)` | 层次聚类：scipy 的汉明距离是“不同题数的比例” |
+| `r = rng.dirichlet(np.ones(K), size=N)` | EM 的初始化：每个人随机的软分配 |
+| `theta = (np.einsum("ik,ijc->kjc", r, oh) + alpha) / (nk[:, None, None] + alpha * C)` | M 步：每类每题每个选项的加权次数，加 alpha 平滑后归一化 |
+| `logp = np.log(pi)[None, :] + np.einsum("ijc,kjc->ik", oh, np.log(theta))` | E 步：每个人在每一类下的对数概率（比例的对数 + 每题所选选项概率的对数之和） |
+| `mx = logp.max(1, keepdims=True)` | log-sum-exp 技巧：先减去最大值再取指数，防止下溢成 0 |
+| `r = np.exp(logp - mx); r /= r.sum(1, keepdims=True)` | 归一化得到后验概率 |
+| `n_params = (K - 1) + K * M * (C - 1)` | 参数个数：K−1 个比例，每类每题 C−1 个选项概率 |
+| `bic = -2 * ll + n_params * np.log(N)` | BIC：用来选类数，越小越好 |
+| `np.where(match, np.log(p_fav), np.log(other)).sum(2)` | 知道真实参数时的最优分类：每题选了偏好项加 log 0.6，否则加 log 0.133 |
+
 ## 8 C++ 代码（逐行注释）
 
 k-modes 用 C++ 实现（同样的初始中心、同样的平局规则），和 Python 逐步相同：
@@ -225,6 +309,18 @@ k-modes 用 C++ 实现（同样的初始中心、同样的平局规则），和 
 #| output: asis
 nb.show_code("code/kmodes.cpp")
 ```
+
+| 代码 | 意思 |
+|---|---|
+| `using Matrix = std::vector<std::vector<int>>;` | N 行 M 列的答卷 |
+| `for (size_t j = 0; j < a.size(); ++j) d += (a[j] != b[j]);` | 汉明距离：布尔值转成 0/1 累加 |
+| <code>for (size_t c : chosen) dup = dup &#124;&#124; c == i &#124;&#124; X[c] == X[i];</code> | 初始中心去重：`vector` 的 `==` 逐个元素比较 |
+| `if (d < bd) { bd = d; best = k; }` | 严格小于才更新，所以平局取编号小的类，和 Python 的 `argmin` 一致 |
+| `if (labels[i] != best) { labels[i] = best; changed = true; }` | 记录有没有人换类 |
+| `std::vector<std::vector<int>> cnt(M, std::vector<int>(C, 0));` | 每题每个选项的计数 |
+| `if (cnt[j][c] > cnt[j][arg]) arg = c;` | 众数：严格大于才更新，平局取编号小的选项 |
+| `if (members == 0) continue;` | 空类保留原来的中心 |
+| <code>if (!have &#124;&#124; res.cost &lt; best.cost) { best = res; have = true; }</code> | 多次初始化，留总代价最小的 |
 
 ```{python}
 inp = "800 15 4 3 10 100\n" + "\n".join(" ".join(map(str, r)) for r in X) + "\n"

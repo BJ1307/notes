@@ -1052,12 +1052,14 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <span id="cb1-4"><a href="#cb1-4" aria-hidden="true" tabindex="-1"></a>b <span class="op">=</span> Tracer<span class="op">{};</span>                <span class="co">// b 已存在：构造临时 #4 → 移动赋值给 b → 析构 #4</span></span>
 <span id="cb1-5"><a href="#cb1-5" aria-hidden="true" tabindex="-1"></a>Tracer p <span class="op">=</span> make<span class="op">();</span>           <span class="co">// make() 返回 Tracer{}：纯右值，C++17 保证只有一次默认构造</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 <p><strong>为什么 C++17 要“保证”省略？</strong> C++11/14 里 <code>T x = T{};</code> 理论上是“构造临时 + 移动”，编译器<strong>可以</strong>省掉但不保证，所以要求类必须有可用的移动/拷贝构造。C++17 改了规则：纯右值不再是“临时对象”，而是“初始化某个对象的配方”，直接在目标位置执行，于是不可移动的类型（比如 <code>std::mutex</code>、<code>std::atomic</code>）也能被函数按值返回。</p>
+<p><strong>为什么移动构造要标 <code>noexcept</code>？手算一次 vector 扩容。</strong> 一个 <code>std::vector</code> 容量是 2，里面已经有两个对象 #1、#2，现在要放第三个。容量不够，它会申请一块能放 4 个的新内存，把 #1、#2 挪过去，再放新的。“挪”有两种办法：拷贝（原件还在，出错了可以退回原样）或者移动（原件被掏空，挪到一半出错就回不去了）。标准要求 <code>push_back</code> 出错时 vector 必须保持原样（强异常安全），所以只有当移动构造<strong>保证不抛异常</strong>（<code>noexcept</code>）时，vector 才敢移动；否则它宁可拷贝。本页第 3 节的日志里可以看到：<code>Tracer</code> 的移动标了 <code>noexcept</code>，扩容时打印的是两行 <code>move</code>；<code>NoNoexcept</code> 没标，扩容时打印的是两行 <code>copy</code>——如果对象里有一个大数组，这就是白白多出来的深拷贝。</p>
+<p><strong>一个最容易错的地方：有名字的右值引用是左值。</strong> <code>void f(Tracer&amp;&amp; t) { Tracer u = t; }</code> 里，参数 <code>t</code> 的类型是右值引用，但它有名字，所以表达式 <code>t</code> 是<strong>左值</strong>，<code>Tracer u = t;</code> 调用的是<strong>拷贝</strong>构造。想移动就要再写一次 <code>Tracer u = std::move(t);</code>。判断的规则只看表达式本身：有名字、能取地址的就是左值，和它声明成什么类型无关。</p>
 <p><strong>这和题目有什么关系？</strong> 面试官指着一行问“这里调用了什么”，就是在问：这是新对象还是已有对象？源头是左值、右值还是纯右值？有没有 const？有没有 explicit、initializer_list？</p>
 <p><strong>要小心的地方。</strong> <code>std::move</code> 不移动任何东西，它只是一个类型转换；<code>Tracer t();</code> 不是创建对象，而是声明了一个函数（“最令人烦恼的解析”）；返回局部变量不要写 <code>std::move</code>。</p>
 <p><strong>记住这一句：</strong> 先问“新的还是已有的”，再问“源头是什么值类别”，最后看 const、explicit 和大括号。</p>
 </div>
 </div>
-<div id="538eba9d" class="cell" data-execution_count="2">
+<div id="c5983e1c" class="cell" data-execution_count="2">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb2"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a>fig, ax <span class="op">=</span> plt.subplots(figsize<span class="op">=</span>(<span class="fl">8.6</span>, <span class="fl">4.6</span>), layout<span class="op">=</span><span class="st">"constrained"</span>)</span>
@@ -1351,7 +1353,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </tbody>
 </table>
 <p>几个值得看完整日志的场景：</p>
-<div id="b6716c6e" class="cell" data-execution_count="4">
+<div id="1adddaa5" class="cell" data-execution_count="4">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb4"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a>want <span class="op">=</span> [<span class="st">"b = Tracer</span><span class="sc">{}</span><span class="st">;"</span>, <span class="st">"Tracer r = make_moved();"</span>, <span class="st">"v.push_back(Tracer</span><span class="sc">{}</span><span class="st">) when full"</span>, <span class="st">"vector growth when move ctor is NOT noexcept"</span>, <span class="st">"std::vector&lt;int&gt; v1(3, 1);"</span>]</span>
@@ -1440,7 +1442,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 </section>
 <section id="实测c17-的特性和解析速度" class="level2">
 <h2 class="anchored" data-anchor-id="实测c17-的特性和解析速度">5 实测：C++17 的特性和解析速度</h2>
-<div id="7044c17b" class="cell" data-execution_count="6">
+<div id="f7a76f1d" class="cell" data-execution_count="6">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb7"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a><span class="bu">print</span>(cpprun.run(EXE_17, <span class="st">""</span>))</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
@@ -1498,9 +1500,9 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <tbody>
 <tr class="odd">
 <td style="text-align: left;">是</td>
-<td style="text-align: right;">261.71</td>
-<td style="text-align: right;">78.19</td>
-<td style="text-align: right;">16.95</td>
+<td style="text-align: right;">369.07</td>
+<td style="text-align: right;">116.28</td>
+<td style="text-align: right;">24.95</td>
 </tr>
 </tbody>
 </table>
@@ -1608,6 +1610,52 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <span id="cb11-77"><a href="#cb11-77" aria-hidden="true" tabindex="-1"></a>    <span class="cf">for</span> row <span class="kw">in</span> python_analog():</span>
 <span id="cb11-78"><a href="#cb11-78" aria-hidden="true" tabindex="-1"></a>        <span class="bu">print</span>(row)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>代码</th>
+<th>意思</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>if line.startswith("== "): scenes.append((line[3:], []))</code></td>
+<td>C++ 程序每个场景先打印一行 <code>== 名字</code>，以它为界切开</td>
+</tr>
+<tr class="even">
+<td><code>scenes[-1][1].append(line.strip())</code></td>
+<td>其余的行归到最近的场景下面</td>
+</tr>
+<tr class="odd">
+<td><code>re.match(r"(default|from int|copy=|move=|copy|move|destroy)(?=\s|$)", call)</code></td>
+<td>取出调用的类型；<code>copy=</code> 要写在 <code>copy</code> 前面，否则会先匹配到短的那个；末尾的“先行断言”要求后面紧跟空白或行尾</td>
+</tr>
+<tr class="even">
+<td><code>return "，".join(f"{k}×{counts[k]}" for k in order)</code></td>
+<td>按第一次出现的顺序，压成“default×1，move×1”这样的摘要</td>
+</tr>
+<tr class="odd">
+<td><code>Order.created += 1</code></td>
+<td>Python 里只有真正创建新对象（<code>__init__</code> 或 <code>__copy__</code>）时计数才会加一</td>
+</tr>
+<tr class="even">
+<td><code>b = a</code></td>
+<td>Python 的赋值只是让名字 <code>b</code> 指向同一个对象：不创建、不拷贝，相当于 C++ 的引用</td>
+</tr>
+<tr class="odd">
+<td><code>c = copy.copy(a)</code></td>
+<td>浅拷贝：新对象，但里面的列表还是同一个</td>
+</tr>
+<tr class="even">
+<td><code>d = copy.deepcopy(a)</code></td>
+<td>深拷贝：里面的列表也复制一份</td>
+</tr>
+</tbody>
+</table>
 </section>
 <section id="c-代码逐行注释" class="level2">
 <h2 class="anchored" data-anchor-id="c-代码逐行注释">8 C++ 代码（逐行注释）</h2>
@@ -1746,6 +1794,80 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <span id="cb13-124"><a href="#cb13-124" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="dv">0</span><span class="op">;</span></span>
 <span id="cb13-125"><a href="#cb13-125" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>代码</th>
+<th>意思</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>static inline int next_id = 0;</code></td>
+<td>C++17 的 inline 静态成员：在类里直接定义和初始化，不用在类外再写一遍</td>
+</tr>
+<tr class="even">
+<td><code>Tracer() : id(++next_id) { std::printf("  default ..."); }</code></td>
+<td>每个特殊成员函数都打印一行，并给新对象一个编号</td>
+</tr>
+<tr class="odd">
+<td><code>explicit Tracer(int v)</code></td>
+<td><code>explicit</code>：只能写 <code>Tracer x{7}</code> 或 <code>Tracer x(7)</code>，不能写 <code>Tracer x = 7</code></td>
+</tr>
+<tr class="even">
+<td><code>Tracer(const Tracer&amp; o)</code></td>
+<td>拷贝构造：参数是常量左值引用</td>
+</tr>
+<tr class="odd">
+<td><code>Tracer(Tracer&amp;&amp; o) noexcept</code></td>
+<td>移动构造：参数是右值引用；标了 <code>noexcept</code>，vector 扩容时才会用它</td>
+</tr>
+<tr class="even">
+<td><code>Tracer&amp; operator=(const Tracer&amp; o)</code> / <code>operator=(Tracer&amp;&amp; o)</code></td>
+<td>拷贝赋值、移动赋值：对象已经存在时才会调用</td>
+</tr>
+<tr class="odd">
+<td><code>NoNoexcept(NoNoexcept&amp;&amp; o)</code></td>
+<td>没有 <code>noexcept</code> 的移动构造：用来对比 vector 扩容的行为</td>
+</tr>
+<tr class="even">
+<td><code>Tracer make_prvalue() { return Tracer{}; }</code></td>
+<td>返回纯右值：C++17 保证直接在调用者的变量里构造</td>
+</tr>
+<tr class="odd">
+<td><code>Tracer t; return t;</code></td>
+<td>返回具名局部变量：编译器通常做 NRVO 省掉，省不掉时会用移动</td>
+</tr>
+<tr class="even">
+<td><code>return std::move(t);</code></td>
+<td>画蛇添足：返回的不再是局部变量的名字，NRVO 不能做了，多一次移动；GCC 会警告，这里专门关掉警告来演示</td>
+</tr>
+<tr class="odd">
+<td><code>#define SCENE(name) std::printf("== %s\n", name);</code></td>
+<td>每个场景先打印名字，方便 Python 切分</td>
+</tr>
+<tr class="even">
+<td><code>const Tracer k; Tracer m = std::move(k);</code></td>
+<td><code>std::move</code> 一个 const 对象得到 <code>const Tracer&amp;&amp;</code>，绑不到 <code>Tracer&amp;&amp;</code> 上，只能退回拷贝构造</td>
+</tr>
+<tr class="odd">
+<td><code>v.reserve(4);</code></td>
+<td>先留好空间，前几个 <code>push_back</code> 不会扩容</td>
+</tr>
+<tr class="even">
+<td><code>v.emplace_back(5);</code></td>
+<td>把参数 5 转发给 <code>Tracer(int)</code>，直接在 vector 的内存里构造</td>
+</tr>
+<tr class="odd">
+<td><code>std::vector&lt;int&gt; v2{3, 1};</code></td>
+<td>大括号优先匹配 <code>initializer_list</code> 构造：得到 {3, 1} 两个元素，不是 3 个 1</td>
+</tr>
+</tbody>
+</table>
 <p><strong>C++17 特性和解析测速</strong>：</p>
 <details class="code-fold">
 <summary>看代码</summary>
@@ -1876,6 +1998,88 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <span id="cb15-119"><a href="#cb15-119" aria-hidden="true" tabindex="-1"></a>    <span class="cf">return</span> <span class="dv">0</span><span class="op">;</span></span>
 <span id="cb15-120"><a href="#cb15-120" aria-hidden="true" tabindex="-1"></a><span class="op">}</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </div>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 50%">
+<col style="width: 50%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>代码</th>
+<th>意思</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><code>namespace venue::nyse { ... }</code></td>
+<td>C++17 的嵌套命名空间写法</td>
+</tr>
+<tr class="even">
+<td><code>inline constexpr double tick = 0.01;</code></td>
+<td>inline 变量：放在头文件里被多个源文件包含，也只有一份定义</td>
+</tr>
+<tr class="odd">
+<td><code>return (xs + ... + 0);</code></td>
+<td>折叠表达式：把参数包 <code>xs</code> 用 <code>+</code> 连起来，<code>0</code> 是空包时的初值</td>
+</tr>
+<tr class="even">
+<td><code>if constexpr (std::is_integral_v&lt;T&gt;)</code></td>
+<td>编译期分支：没选中的分支不会被实例化，所以 <code>std::string(x)</code> 对整数类型不会报错</td>
+</tr>
+<tr class="odd">
+<td><code>auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), v);</code></td>
+<td><code>from_chars</code> 返回一个结构体（停在哪、错误码），用结构化绑定拆开</td>
+</tr>
+<tr class="even">
+<td><code>if (ec != std::errc() || ptr != s.data() + s.size()) return std::nullopt;</code></td>
+<td>解析出错，或者没有用完整个字符串（例如 “99.5x”），都算失败</td>
+</tr>
+<tr class="odd">
+<td><code>using Msg = std::variant&lt;Add, Cancel, Trade&gt;;</code></td>
+<td>一条消息是三种类型之一，<code>variant</code> 记着当前是哪一种</td>
+</tr>
+<tr class="even">
+<td><code>template &lt;class... Fs&gt; struct overloaded : Fs... { using Fs::operator()...; };</code></td>
+<td>把几个 lambda 合成一个有多个重载的函数对象</td>
+</tr>
+<tr class="odd">
+<td><code>template &lt;class... Fs&gt; overloaded(Fs...) -&gt; overloaded&lt;Fs...&gt;;</code></td>
+<td>推导指引：让 <code>overloaded{...}</code> 能自动推出模板参数</td>
+</tr>
+<tr class="even">
+<td><code>std::visit(overloaded{...}, m);</code></td>
+<td>根据 <code>m</code> 里实际是哪种类型，调用对应的 lambda</td>
+</tr>
+<tr class="odd">
+<td><code>[[nodiscard]] int must_use()</code></td>
+<td>调用者忽略返回值时编译器会警告</td>
+</tr>
+<tr class="even">
+<td><code>if (auto it = pos.find("AAPL"); it != pos.end())</code></td>
+<td>if 语句里带初始化：<code>it</code> 的作用域只在这个 if 里</td>
+</tr>
+<tr class="odd">
+<td><code>pos.try_emplace("AAPL", 999)</code></td>
+<td>键已经存在时什么都不做（也不会构造值）；<code>insert_or_assign</code> 则会覆盖</td>
+</tr>
+<tr class="even">
+<td><code>std::string_view sym = sv.substr(0, sv.find(','));</code></td>
+<td><code>string_view</code> 的子串只是“指针 + 长度”，不拷贝字符</td>
+</tr>
+<tr class="odd">
+<td><code>std::pair p{1, 2.5};</code></td>
+<td>类模板参数推导（CTAD）：自动推出 <code>std::pair&lt;int, double&gt;</code></td>
+</tr>
+<tr class="even">
+<td><code>std::istringstream in(s); in &gt;&gt; v;</code></td>
+<td>最慢的解析：每次构造一个流对象，还要查 locale</td>
+</tr>
+<tr class="odd">
+<td><code>std::from_chars(s.data(), s.data() + s.size(), v);</code></td>
+<td>最快的解析：不分配内存、不看 locale、不抛异常</td>
+</tr>
+</tbody>
+</table>
 </section>
 <section id="考场上最简洁的写法" class="level2">
 <h2 class="anchored" data-anchor-id="考场上最简洁的写法">9 考场上最简洁的写法</h2>

@@ -68,6 +68,12 @@ EXE = cpprun.compile_cpp("code/asof.cpp")
 
 **为什么要用 (时间, 行号) 一起排？** 时间相同时，行号大的排后面，“往前一个”自然取到最后插入的那一行；二分时用 $(t_0, \infty)$ 当上界，保证所有时间等于 $t_0$ 的都算“不晚于”。
 
+**如果查询是一次性全部给的（离线），还有更简单的办法。** 把五行数据和所有查询放在一起按时间排序，从早到晚走一遍，手里只拿一本小本子：“每个代码最新的一行是哪行”。走到一行数据，就把本子上这个代码的记录改成这一行；走到一个查询，直接翻本子回答。比如查询“t0 = 6、AAPL”排在时间 5 的行之后、时间 7 的行之前，这时本子上 AAPL 记的是行 1，答案就是行 1。时间相同时先处理数据行，这样“时间 = t0 的行”也算“不晚于 t0”。pandas 的 `merge_asof` 做的就是这件事。
+
+**快了多少？算一笔账。** 100 万行、100 万个查询。暴力做法每个查询扫一遍表，一共 $10^{12}$ 次比较，要十几分钟；建索引以后每个查询是一次哈希加一次二分，二分大约 $\log_2 10^6 \approx 20$ 步，一共 $2 \times 10^7$ 步左右，零点几秒。建索引本身要把每一行放进对应的时间线，按时间顺序到达时每行 $O(1)$。
+
+**数据乱序到达时怎么办？** 实盘里不同交易所的消息走不同的线路，时间戳 4 的行可能在时间戳 7 的行之后才到。这时不能简单地追加到时间线末尾，否则时间线不再有序、二分会出错。做法是二分找到它该在的位置插进去：AAPL 的时间线 $[(1, 0), (3, 1), (7, 3), (7, 4)]$ 来了一行 $(4, 5)$，插到 $(3, 1)$ 和 $(7, 3)$ 之间。之后查询“时间 ≤ 6、AAPL”就会得到新的行 5。数组中间插入要挪动后面的元素，如果乱序很多，可以给每个键换成平衡树（`std::map`），插入和查询都是 $O(\log n)$。
+
 **这和题目有什么关系？** 题目要的就是：把“满足条件”变成“找到对的那条时间线”（哈希），把“时间不晚于、最新”变成“有序数组里的二分”。
 
 **要小心的地方。** 不要把每个查询都写成全表扫描；不要忘了“没有满足的行”（返回 `std::optional` 的空值）；拼键时要加分隔符（否则 “AB”+“C” 和 “A”+“BC” 会撞成同一个键）。
@@ -127,19 +133,66 @@ plt.show()
 
 ## 3 一步一步
 
+**第一步：第 1 节的五行数据，每个查询走了哪条时间线、二分停在哪里。**
+
 ```{python}
+#| output: asis
 t = A.AsofTable()
 for ts, c in [(1, ["AAPL", "NYSE"]), (3, ["AAPL", "BATS"]), (5, ["MSFT", "NYSE"]), (7, ["AAPL", "NYSE"]), (7, ["AAPL", "NYSE"])]:
     t.insert(ts, c)
-for q in [(6, [(0, "AAPL")]), (6, [(0, "AAPL"), (1, "NYSE")]), (7, [(0, "AAPL"), (1, "NYSE")]), (0, [(0, "AAPL")]), (9, [(1, "IEX")])]:
-    print(f"查询 t0={q[0]}, 条件 {q[1]} → 行 {t.query(*q)}")
-print("\n建好的索引（列集合 → 键 → [(时间, 行号)]）：")
-for cs, idx in t.index.items():
-    print(" ", cs, {k.replace(A.SEP, '|'): v for k, v in idx.items()})
+from bisect import bisect_right
+rows = []
+for t0, eq in [(6, [(0, "AAPL")]), (6, [(0, "AAPL"), (1, "NYSE")]), (7, [(0, "AAPL"), (1, "NYSE")]), (0, [(0, "AAPL")]), (9, [(1, "IEX")])]:
+    ans = t.query(t0, eq)
+    colset = tuple(c for c, _ in sorted(eq))
+    key = A.SEP.join(v for _, v in sorted(eq))
+    lst = t.index[colset].get(key)
+    pos = bisect_right(lst, (t0, float("inf"))) if lst else None
+    rows.append([t0, " 且 ".join(f"第{c}列={v}" for c, v in eq), str(colset), " / ".join(v for _, v in sorted(eq)),
+                 str(lst) if lst else "（没有这个键）", "" if pos is None else pos, "无" if ans is None else ans])
+nb.table(["t0", "条件", "用到的列", "键", "这个键的时间线 [(时间, 行号)]", "upper_bound 的位置", "答案（前一个的行号）"], rows)
 ```
 
-第一次查询只用到第 0 列，于是建了“列集合 (0,)”的索引；第二次用到第 0、1 列，又建了 (0, 1) 的索引。之后再插入新行时，两个索引都会更新。
+第一次查询只用到第 0 列，于是建了“列集合 (0,)”的索引；第二次用到第 0、1 列，又建了 (0, 1) 的索引。建好的索引：
 
+```{python}
+#| output: asis
+rows = []
+for cs, idx in t.index.items():
+    for k, v in idx.items():
+        rows.append([str(cs), k.replace(A.SEP, " / "), str(v)])
+nb.table(["列集合", "键", "按 (时间, 行号) 排好的列表"], rows)
+```
+
+之后再插入新行时，两个索引都会更新。插入一行时间戳 4 的乱序行 (AAPL, NYSE)：
+
+```{python}
+#| output: asis
+t.insert(4, ["AAPL", "NYSE"])
+nb.table(["列集合", "键", "插入后的列表"], [[str(cs), k.replace(A.SEP, " / "), str(v)] for cs, idx in t.index.items() for k, v in idx.items() if k.startswith("AAPL")])
+print(f"\n它的时间戳比列表末尾的 7 小，所以用二分插到 (3, 1) 和 (7, 3) 之间（或 (1, 0) 和 (7, 3) 之间）。现在查询 t0=6、(AAPL, NYSE) → 行 {t.query(6, [(0, 'AAPL'), (1, 'NYSE')])}。\n")
+```
+
+**第二步：离线批量的扫描线。**行和查询放在一起按时间排序（时间相同时先处理行），维护“每个键最新的一行”：
+
+```{python}
+#| output: asis
+rows5 = [(1, ["AAPL", "NYSE"]), (3, ["AAPL", "BATS"]), (5, ["MSFT", "NYSE"]), (7, ["AAPL", "NYSE"]), (7, ["AAPL", "NYSE"])]
+qs = [(6, ("AAPL",)), (0, ("AAPL",)), (7, ("AAPL",)), (5, ("MSFT",))]
+events = sorted([(ts, 0, i) for i, (ts, _) in enumerate(rows5)] + [(t0, 1, j) for j, (t0, _) in enumerate(qs)])
+latest, out, trace = {}, [None] * len(qs), []
+for ts, kind, k in events:
+    if kind == 0:
+        latest[(rows5[k][1][0],)] = k
+        trace.append([ts, f"行 {k}（{rows5[k][1][0]}）", "更新这个代码的最新行", str({kk[0]: vv for kk, vv in latest.items()})])
+    else:
+        out[k] = latest.get(qs[k][1])
+        trace.append([ts, f"查询 {k}（{qs[k][1][0]}）", f"答案：{'无' if out[k] is None else '行 ' + str(out[k])}", str({kk[0]: vv for kk, vv in latest.items()})])
+nb.table(["时间", "事件", "做了什么", "每个代码最新的行"], trace)
+print(f"\n和 `asof_join_sweep` 的结果一致：{A.asof_join_sweep(rows5, qs, [0]) == out}。\n")
+```
+
+**第三步：随机数据对拍。**
 随机的 3,000 行（10% 乱序到达）和 2,000 个查询，索引版、暴力版、C++ 版完全一致：
 
 ```{python}
@@ -207,12 +260,49 @@ nb.table(["行数", "查询数", "乱序比例", "对拍", "索引版（建表 +
 nb.show_code("code/asof.py")
 ```
 
+| 代码 | 意思 |
+|---|---|
+| `SEP = "\x1f"` | 拼键用的分隔符（ASCII 的“单元分隔符”），不会出现在正常数据里 |
+| `if best is None or ts >= self.rows[best][0]:` | 暴力版：时间不晚于 t0 且条件都满足；`>=` 保证时间相同时取后插入的 |
+| `self.index = {}` | 列集合（排好序的元组）→ {键: [(时间, 行号), …]} |
+| `return SEP.join(cols[c] for c in colset)` | 把这组列的取值用分隔符拼成一个字符串当键 |
+| `for colset, idx in self.index.items():` | 插入新行时，更新每个已经建好的索引 |
+| `lst = idx.setdefault(self._key(cols, colset), [])` | 取这个键的列表，没有就新建一个空列表 |
+| `if not lst or lst[-1][0] <= ts: lst.append((ts, i))` | 按时间到达：直接追加，O(1) |
+| `else: insort(lst, (ts, i))` | 乱序到达：二分找到位置插进去（插入本身要挪元素，O(n)） |
+| `for lst in idx.values(): lst.sort()` | 第一次用到这组列时建索引：分组后每组排序 |
+| `eq = sorted(eq)` | 条件按列号排序，这样 (代码, 交易所) 和 (交易所, 代码) 用同一个索引 |
+| `idx = self.index.get(colset) or self._build(colset)` | 有索引就用，没有就现建（懒惰建索引） |
+| `pos = bisect_right(lst, (t0, float("inf"))) - 1` | 第一个大于 (t0, 无穷大) 的位置减一，就是最后一个时间 ≤ t0 的元素 |
+| `return lst[pos][1] if pos >= 0 else None` | 位置是 −1 说明这条时间线上所有行都晚于 t0 |
+| `events.sort()` | 离线扫描：行记 0、查询记 1，时间相同时行先处理 |
+| `latest[tuple(rows[k][1][c] for c in by)] = k` | 走到一行：更新这个键最新的一行 |
+| `out[k] = latest.get(tuple(queries[k][1]))` | 走到一个查询：直接查表 |
+| `t = ts if u[6 * i + 5] >= shuffle_frac else max(0, ts - int(u[6 * i + 4] * 200))` | 随机数据：一部分行的时间戳往前挪，模拟乱序到达 |
+
 ## 8 C++ 代码（逐行注释）
 
 ```{python}
 #| output: asis
 nb.show_code("code/asof.cpp")
 ```
+
+| 代码 | 意思 |
+|---|---|
+| `using Condition = std::vector<std::pair<int, std::string>>;` | 查询条件：(列号, 要求的值) 的列表 |
+| `void insert(Row r)` | 按值传进来再 `std::move` 进数组：调用方传临时对象时不拷贝字符串 |
+| `for (auto& [colset, index] : indices_)` | 结构化绑定，遍历所有已建好的索引 |
+| `auto& lst = index[key(row.cols, colset)];` | `operator[]` 找不到键时会插入一个空列表 |
+| `lst.insert(std::upper_bound(lst.begin(), lst.end(), e), e);` | 乱序到达：插到第一个比它大的元素前面 |
+| `std::optional<size_t> query(int64_t t0, Condition eq)` | 返回 `optional`：找不到时是 `std::nullopt`，比返回 −1 更清楚 |
+| `if (it == indices_.end()) it = build(colset);` | 懒惰建索引 |
+| `Entry{t0, std::numeric_limits<size_t>::max()}` | 上界 (t0, 最大行号)：所有时间等于 t0 的元素都排在它前面 |
+| `if (pos == lst.begin()) return std::nullopt;` | 第一个元素就晚于 t0：没有答案 |
+| `return std::prev(pos)->second;` | 前一个元素的行号 |
+| `k += '\x1f';` | 每个值后面加分隔符 |
+| `std::map<std::vector<int>, Index> indices_;` | 列集合 → 索引；`vector<int>` 自带字典序比较，可以当 `map` 的键 |
+| `return indices_.emplace(colset, std::move(index)).first;` | 把建好的索引移动进去，返回指向它的迭代器 |
+| <code>if (ok &amp;&amp; (!best &#124;&#124; rows[i].ts &gt;= rows[*best].ts)) best = i;</code> | 暴力版：`*best` 取出 `optional` 里的值 |
 
 ```{python}
 cmds = "ROW 1 AAPL NYSE\nROW 3 AAPL BATS\nROW 5 MSFT NYSE\nROW 7 AAPL NYSE\nROW 7 AAPL NYSE\nQRY 6 1 0 AAPL\nQRY 6 2 0 AAPL 1 NYSE\nQRY 7 2 1 NYSE 0 AAPL\nQRY 0 1 0 AAPL\nQRY 9 1 1 IEX\n"
