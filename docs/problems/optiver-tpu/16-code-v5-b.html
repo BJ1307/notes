@@ -1,0 +1,2389 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="zh-Hans" xml:lang="zh-Hans"><head>
+
+<meta charset="utf-8">
+<meta name="generator" content="quarto-1.11.9">
+
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+
+
+<title>代码拆解②：逐段读 v5.tpu，再对着模拟器的真实输出一拍一拍地看 – 面试题笔记</title>
+<style>
+/* Default styles provided by pandoc.
+** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
+*/
+span.smallcaps{font-variant: small-caps;}
+div.columns{display: flex; gap: 1.5em;}
+div.column{flex: auto;}
+@media screen {
+div.columns{gap: min(4vw, 1.5em);}
+div.column{overflow-x: auto;}
+}
+div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+ul.task-list{list-style: none;}
+ul.task-list li input[type="checkbox"] {
+  width: 0.8em;
+  margin: 0 0.8em 0.2em -1em; /* quarto-specific, see https://github.com/quarto-dev/quarto-cli/issues/4556 */ 
+  vertical-align: middle;
+}
+/* CSS for syntax highlighting */
+html { -webkit-text-size-adjust: 100%; }
+pre > code.sourceCode { white-space: pre; position: relative; }
+pre > code.sourceCode > span { display: inline-block; line-height: 1.25; }
+pre > code.sourceCode > span:empty { height: 1.2em; }
+.sourceCode { overflow: visible; }
+code.sourceCode > span { color: inherit; text-decoration: inherit; }
+div.sourceCode { margin: 1em 0; }
+pre.sourceCode { margin: 0; }
+@media screen {
+div.sourceCode { overflow: auto; }
+}
+@media print {
+pre > code.sourceCode { white-space: pre-wrap; }
+pre > code.sourceCode > span { text-indent: -5em; padding-left: 5em; }
+}
+pre.numberSource code
+  { counter-reset: source-line 0; }
+pre.numberSource code > span
+  { position: relative; left: -4em; counter-increment: source-line; }
+pre.numberSource code > span > a:first-child::before
+  { content: counter(source-line);
+    position: relative; left: -1em; text-align: right; vertical-align: baseline;
+    border: none; display: inline-block;
+    -webkit-touch-callout: none; -webkit-user-select: none;
+    -khtml-user-select: none; -moz-user-select: none;
+    -ms-user-select: none; user-select: none;
+    padding: 0 4px; width: 4em;
+  }
+pre.numberSource { margin-left: 3em;  padding-left: 4px; }
+div.sourceCode
+  {   }
+@media screen {
+pre > code.sourceCode > span > a:first-child::before { text-decoration: underline; }
+}
+</style>
+
+
+<script src="../../site_libs/quarto-nav/quarto-nav.js"></script>
+<script src="../../site_libs/quarto-nav/headroom.min.js"></script>
+<script src="../../site_libs/clipboard/clipboard.min.js"></script>
+<script src="../../site_libs/quarto-search/autocomplete.umd.js"></script>
+<script src="../../site_libs/quarto-search/fuse.min.js"></script>
+<script src="../../site_libs/quarto-search/quarto-search.js"></script>
+<meta name="quarto:offset" content="../../">
+<link href="../../problems/optiver-tpu/17-lessons.html" rel="next">
+<link href="../../problems/optiver-tpu/15-code-v5-a.html" rel="prev">
+<script src="../../site_libs/quarto-html/quarto.js" type="module"></script>
+<script src="../../site_libs/quarto-html/tabsets/tabsets.js" type="module"></script>
+<script src="../../site_libs/quarto-html/scrollable-regions/scrollable-regions.js" type="module"></script>
+<script src="../../site_libs/quarto-html/popper.min.js"></script>
+<script src="../../site_libs/quarto-html/tippy.umd.min.js"></script>
+<script src="../../site_libs/quarto-html/anchor.min.js"></script>
+<link href="../../site_libs/quarto-html/tippy.css" rel="stylesheet">
+<link href="../../site_libs/quarto-html/quarto-syntax-highlighting-dark-083d3c9366fabcc23016a89727a8a832.css" rel="stylesheet" id="quarto-text-highlighting-styles">
+<script src="../../site_libs/bootstrap/bootstrap.min.js"></script>
+<link href="../../site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
+<link href="../../site_libs/bootstrap/bootstrap-20d6928137f4fe2d0e3b7a179dd8c14b.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="dark">
+<script id="quarto-search-options" type="application/json">{
+  "location": "sidebar",
+  "copy-button": false,
+  "collapse-after": 3,
+  "panel-placement": "start",
+  "type": "textbox",
+  "limit": 50,
+  "keyboard-shortcut": [
+    "f",
+    "/",
+    "s"
+  ],
+  "show-item-context": false,
+  "language": {
+    "search-no-results-text": "没有结果",
+    "search-matching-documents-text": "匹配的文档",
+    "search-copy-link-title": "复制搜索链接",
+    "search-hide-matches-text": "隐藏其它匹配结果",
+    "search-more-match-text": "更多匹配结果",
+    "search-more-matches-text": "更多匹配结果",
+    "search-clear-button-title": "清除",
+    "search-text-placeholder": "",
+    "search-detached-cancel-button-title": "取消",
+    "search-submit-button-title": "提交",
+    "search-label": "搜索"
+  }
+}</script>
+<style>html{ scroll-behavior: smooth; }</style>
+
+  <script>window.backupDefine = window.define; window.define = undefined;</script><script src="../../assets/katex/katex.min.js"></script>
+  <script>document.addEventListener("DOMContentLoaded", function () {
+ var mathElements = document.getElementsByClassName("math");
+ var macros = [];
+ for (var i = 0; i < mathElements.length; i++) {
+  var texText = mathElements[i].firstChild;
+  if (mathElements[i].tagName == "SPAN") {
+   katex.render(texText.data, mathElements[i], {
+    displayMode: mathElements[i].classList.contains('display'),
+    throwOnError: false,
+    macros: macros,
+    fleqn: false
+   });
+}}});
+  </script>
+  <script>window.define = window.backupDefine; window.backupDefine = undefined;</script><link rel="stylesheet" href="../../assets/katex/katex.min.css">
+
+<script type="text/javascript">
+const typesetMath = (el) => {
+  if (window.MathJax) {
+    // MathJax Typeset
+    window.MathJax.typeset([el]);
+  } else if (window.katex) {
+    // KaTeX Render
+    var mathElements = el.getElementsByClassName("math");
+    var macros = [];
+    for (var i = 0; i < mathElements.length; i++) {
+      var texText = mathElements[i].firstChild;
+      if (mathElements[i].tagName == "SPAN" && texText && texText.data) {
+        window.katex.render(texText.data, mathElements[i], {
+          displayMode: mathElements[i].classList.contains('display'),
+          throwOnError: false,
+          macros: macros,
+          fleqn: false
+        });
+      }
+    }
+  }
+}
+window.Quarto = {
+  typesetMath
+};
+</script>
+
+<link rel="stylesheet" href="../../styles.css">
+</head>
+
+<body class="nav-sidebar docked quarto-light"><a id="quarto-skip-link" class="visually-hidden-focusable" href="#quarto-document-content">跳至主要内容</a>
+
+<div id="quarto-search-results"></div>
+  <header id="quarto-header" class="headroom fixed-top">
+  <nav class="quarto-secondary-nav" aria-label="工具栏">
+    <div class="container-fluid d-flex">
+      <button type="button" class="quarto-btn-toggle btn" data-bs-toggle="collapse" role="button" data-bs-target=".quarto-sidebar-collapse-item" aria-controls="quarto-sidebar" aria-expanded="false" aria-label="展开或折叠侧边栏导航" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">
+        <i class="bi bi-layout-text-sidebar-reverse"></i>
+      </button>
+        <nav class="quarto-page-breadcrumbs" aria-label="路径"><ol class="breadcrumb"><li class="breadcrumb-item">Optiver</li><li class="breadcrumb-item"><a href="../../problems/optiver-tpu/index.html">105 · TPU 笔试：低延迟交易芯片</a></li><li class="breadcrumb-item"><a href="../../problems/optiver-tpu/16-code-v5-b.html">16 · 代码②：逐段读 + 真实轨迹</a></li></ol></nav>
+        <a class="flex-grow-1" data-bs-toggle="collapse" data-bs-target=".quarto-sidebar-collapse-item" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">      
+        </a>
+      <button type="button" class="btn quarto-search-button" aria-label="搜索" onclick="window.quartoOpenSearch();">
+        <i class="bi bi-search"></i>
+      </button>
+    </div>
+  </nav>
+</header>
+<!-- content -->
+<div id="quarto-content" class="quarto-container page-columns page-rows-contents page-layout-article">
+<!-- sidebar -->
+  <nav id="quarto-sidebar" class="sidebar collapse collapse-horizontal quarto-sidebar-collapse-item sidebar-navigation docked overflow-auto" aria-label="网站">
+    <div class="pt-lg-2 mt-2 text-left sidebar-header">
+    <div class="sidebar-title mb-0 py-0">
+      <a href="../../">面试题笔记</a> 
+    </div>
+      </div>
+        <div class="mt-2 flex-shrink-0 align-items-center">
+        <div class="sidebar-search">
+        <div id="quarto-search" class="" title="搜索"></div>
+        </div>
+        </div>
+    <div class="sidebar-menu-container"> 
+    <ul class="list-unstyled mt-1">
+        <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">首页</span></a>
+  </div>
+</li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-1" aria-controls="quarto-sidebar-section-1" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-1-label">Headlands · on-site</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-1" aria-labelledby="quarto-sidebar-section-1-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-2" aria-controls="quarto-sidebar-section-2" aria-expanded="false">
+ <span class="menu-text" id="quarto-sidebar-section-2-label">1 · 均匀重采样</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-2" aria-labelledby="quarto-sidebar-section-2-label" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/uniform-resampler/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">主讲义</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/uniform-resampler/followups.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">追问与实际用途</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/uniform-resampler/engineering.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">代码与工程</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/uniform-resampler/faq.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">疑难问答与自测</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-3" aria-controls="quarto-sidebar-section-3" aria-expanded="false">
+ <span class="menu-text" id="quarto-sidebar-section-3-label">2 · 依赖排序</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-3" aria-labelledby="quarto-sidebar-section-3-label" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/topo-sort/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">主讲义</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/topo-sort/followups.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">追问与实际用途</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/topo-sort/engineering.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">代码、工程与自测</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/subjective-code-alpha/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">14 · 主观题：好代码、代码库、判断 alpha</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/param-change-backtest/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">15 · 改参数后回测变好：真的吗</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/optimal-trade-size/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">16 · 15 分钟 alpha 交易多少</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/subjective-trading-python/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">17 · 主观题：交易 vs AI；改 Python</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/count-inversions/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">18 · 数逆序对 O(N log N)</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/sliding-variance/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">19 · 最近 k 个数的方差</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/lost-boarding-pass/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">20 · 丢了登机牌的乘客</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/volume-alpha/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">21 · 用成交量构造 alpha</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/twitter-signal/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">22 · 推特帖子变成收益信号</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/market-industry-beta/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">23 · 市场 beta 和行业 beta</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/r2-vs-profit/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">24 · R² 更高为什么赚得更少</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/validate-predictor/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">25 · 验证日频信号要多少数据</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/pvalue-sample-size/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">26 · 同样的 p 值、不同的样本量</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/ridge-via-ols/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">27 · 用 OLS 求解器做岭回归</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/car-groups/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">28 · 单车道车队数 H_n</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/flight-occupancy/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">29 · 乘客看到的上座率 2/3</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/ooo-kv-store/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">31 · 乱序消息的键值表</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/tick-ladder/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">32 · 可配置的价格阶梯</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/machine-allocation-debug/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">33 · C++ 调试：任务分配给最少的机器</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/abc-subsequences/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">34 · 数 abc 子序列：一次扫描常数空间</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/ridge-relative-change/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">35 · 岭回归相对 OLS 的变化与量纲</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/ridge-penalty-constraint/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">36 · 岭回归：惩罚形式与约束形式</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/added-predictor-corr/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">37 · 加入自变量后 ŷ_old 与 Δŷ 不相关</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/pooled-r2-bounds/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">38 · 四组合并后 R² 的上下界</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/coin-100-tail/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">39 · 100 枚硬币多于 60 个正面</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/coefficient-sign-flip/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">40 · 加入 X2 后 X1 的系数变号</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/open-tank-min-area/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">41 · 体积为 1 的无盖鱼缸，面积最小</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/median-two-sorted/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">42 · 两个有序数组的中位数（二分）</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/backtest-vs-live/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">43 · 回测好、实盘不赚钱：原因与排查</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/hft-vs-mft/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">44 · 夏普相同的 HFT 与 MFT 怎么选</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-4" aria-controls="quarto-sidebar-section-4" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-4-label">Headlands · 第一轮</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-4" aria-labelledby="quarto-sidebar-section-4-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/headlands-r1-summary/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">总结 · 第一轮考什么、先复习什么</span></a>
+  </div>
+</li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-5" aria-controls="quarto-sidebar-section-5" aria-expanded="false">
+ <span class="menu-text" id="quarto-sidebar-section-5-label">3 · 随机子空间投影</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-5" aria-labelledby="quarto-sidebar-section-5-label" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/random-subspace/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">主讲义</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/random-subspace/followups.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">追问与实际用途</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/random-subspace/engineering.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">代码、工程与自测</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/regression-confidence/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">45 · 回归的 confidence 指标与样本量</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/rolling-std-plot/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">46 · 滚动训练：目标与预测的标准差</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/fibonacci-paths/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">47 · 有向图里的 Fibonacci 路径计数</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/matrix-chain-abx/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">48 · 优化 A @ B @ X</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/matrix-power-vector/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">49 · 优化 A^k @ x（矩阵幂乘向量）</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/sum-matrix-product/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">50 · 优化 A @ B 所有元素之和</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/pairwise-sq-dist/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">51 · 所有样本对的平方距离之和</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/list-vs-tuple/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">52 · list 和 tuple；tuple 何时可变</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/generator-vs-list/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">53 · generator 和 list</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/ols-assumptions/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">54 · OLS 的假设</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/ab-test-proportions/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">55 · A/B 测试：p_A = p_B 吗</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/winrate-ci/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">56 · 胜率 ±2% 要多少笔交易</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/pvalue-definition/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">57 · 什么是 p 值</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/ols-basics/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">58 · OLS 两句话 + 损失函数</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/regularization/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">59 · 正则化；Ridge 对 OLS，Lasso 对 Ridge</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/feed-delay-500ms/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">60 · 行情固定 500ms 延迟怎么办</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/convince-improvement/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">61 · 怎么说服同事改进有效</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/trading-system-design/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">62 · 自动交易系统怎么拆</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/cpp-vs-python/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">63 · C++ 和 Python 的区别</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/cpp-smart-pointers/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">64 · C++ 智能指针</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/top-k-notional/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">65 · 按成交额取 top K（ticker 取最大）</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/order-queue-position/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">66 · 订单队列：前面有几笔、多少量</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/memory-pool/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">67 · 固定大小的内存池</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/lockfree-design/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">68 · 无锁数据结构：SPSC 队列与 ABA</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/stack-increment/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">69 · LeetCode 1381 带增量的栈</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/stock-buy-sell/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">70 · LeetCode 121/122 买卖股票</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/house-robber/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">71 · LeetCode 198 打家劫舍</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/merge-intervals/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">72 · LeetCode 56 合并区间</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/model-evaluation/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">73 · 好的假设；R² 当准则的问题</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/beyond-linear-regression/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">74 · 线性回归之外的回归模型</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/sample-from-data/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">75 · 按一组数的分布随机生成</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/microstructure-signals/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">76 · 微观结构信号；单资产订单数据</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/orthogonal-regression/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">77 · OLS 的依据；何时用垂直距离</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/selection-correlation/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">78 · 只看大学生，IQ 与 EQ 还不相关吗</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/categorical-clustering/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">79 · 类别特征（问卷投票）怎么聚类</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/asof-join/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">80 · C++：as-of join</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/cpp17-constructors/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">81 · C++17 新特性；调用的是哪个构造函数</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/oop-event-filter/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">83 · OOP 事件过滤器</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/ticker-hash/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">84 · ticker 变成 64 位整数</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/multi-frequency-features/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">85 · 不同频率的特征怎么合并</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/new-feature-short-history/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">86 · 历史很短的新特征</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/mutable-default-arg/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">87 · 默认参数为什么别用空列表</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/significance-power/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">88 · 显著性和检验力；R² 小 β 显著</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/tail-recursion/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">89 · 尾递归</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/josephus/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">90 · 约瑟夫环 F(N, k)</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/regression-h0-mle/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">91 · 回归的 H0、α、MLE 解析解、R²</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/negative-r2/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">92 · OLS 和岭回归的 R² 能为负吗</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/hedge-ratio/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">93 · 对冲比例：β 的问题与对称版本</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/robust-hyperparameter/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">94 · 超参数：选平坦高原不选尖峰</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/feature-inclusion-test/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">95 · 加第 101 个特征；比较两个模型</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/variable-screening/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">96 · 1000 个变量；PCA 的问题；HFT 选 Ridge 还是 Lasso</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/arima-assumptions/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">97 · ARIMA 的假设与违反</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/overfitting-backtest/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">98 · 过拟合；时间序列回测</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/take-or-regenerate/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">99 · 抽数游戏：拿走还是重抽</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/feature-selection-10k/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">100 · 10,000 个特征选 30 个；PCA 复杂度</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-6" aria-controls="quarto-sidebar-section-6" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-6-label">Three Red Partners</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-6" aria-labelledby="quarto-sidebar-section-6-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-7" aria-controls="quarto-sidebar-section-7" aria-expanded="false">
+ <span class="menu-text" id="quarto-sidebar-section-7-label">4 · 订单簿 code test</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-7" aria-labelledby="quarto-sidebar-section-7-label" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/lob-code-test/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">题目与总览</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/lob-code-test/eda.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">数据全貌（EDA）</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/lob-code-test/part1.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Part 1：C++ 重建订单簿</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/lob-code-test/part2.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">Part 2：面试官想要的做法</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-8" aria-controls="quarto-sidebar-section-8" aria-expanded="false">
+ <span class="menu-text" id="quarto-sidebar-section-8-label">5 · TWAP 母单识别</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-8" aria-labelledby="quarto-sidebar-section-8-label" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/twap/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">主讲义</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/twap/followups.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">追问与实际用途</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/twap/engineering.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">代码、工程与自测</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-9" aria-controls="quarto-sidebar-section-9" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-9-label">Arrowstreet · on-site</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-9" aria-labelledby="quarto-sidebar-section-9-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/portfolio-cash/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">6 · 风险资产与现金</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/two-assets/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">7 · 两项风险资产</span></a>
+  </div>
+</li>
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-10" aria-controls="quarto-sidebar-section-10" aria-expanded="false">
+ <span class="menu-text" id="quarto-sidebar-section-10-label">8 · 自相关与反向回归</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-10" aria-labelledby="quarto-sidebar-section-10-label" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/autocorr-regression/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">A：自相关下的样本方差</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/autocorr-regression/reverse.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">B：反向回归</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/interaction-attenuation/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">9 · 交互项与衰减偏差</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/max-sharpe-two/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">30 · 两个 Sharpe 组合的最大 Sharpe</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-11" aria-controls="quarto-sidebar-section-11" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-11-label">HRT · 第一轮</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-11" aria-labelledby="quarto-sidebar-section-11-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/islands/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">10 · 岛屿与飞地</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/dice-game/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">11 · 骰子游戏</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/is-square/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">12 · 判断正方形</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/swap-square/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">13 · 交换恢复 a² = b</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-12" aria-controls="quarto-sidebar-section-12" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-12-label">Five Rings</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-12" aria-labelledby="quarto-sidebar-section-12-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start collapsed" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-13" aria-controls="quarto-sidebar-section-13" aria-expanded="false">
+ <span class="menu-text" id="quarto-sidebar-section-13-label">奖池题</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-13" aria-labelledby="quarto-sidebar-section-13-label" class="collapse list-unstyled sidebar-section depth2 ">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/parimutuel-read/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">101 · 奖池怎么读、押哪边</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/parimutuel-bet-size/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">102 · 押 1 美元赚、押 5 美元亏；池子深度</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/parimutuel-optimal-bet/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">103 · 最优金额 √21 − 3；我加钱和你加钱</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/parimutuel-two-markets/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">104 · 两个奖池的套利：押多少</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-14" aria-controls="quarto-sidebar-section-14" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-14-label">Optiver</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-14" aria-labelledby="quarto-sidebar-section-14-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-15" aria-controls="quarto-sidebar-section-15" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-15-label">105 · TPU 笔试：低延迟交易芯片</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-15" aria-labelledby="quarto-sidebar-section-15-label" class="collapse list-unstyled sidebar-section depth2 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/optiver-tpu/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">0 · 总览：题目、结果、怎么读</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/optiver-tpu/01-market.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">1 · 基础①：报价、theo、edge、抢单</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/optiver-tpu/02-clock.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">2 · 基础②：时钟、线、字段与 k</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/optiver-tpu/03-language.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">3 · 基础③：TPU 语言与示例程序</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/optiver-tpu/04-decompose.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">4 · 问题拆解：钱从哪里来</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/optiver-tpu/05-tools.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">5 · 工具：模拟器变实验室</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/optiver-tpu/06-race-curve.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">6 · 实验①：k 与胜率曲线</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/optiver-tpu/07-idle-penalty.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">7 · 实验②：空闲惩罚与预挂</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/optiver-tpu/08-competitor.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">8 · 实验③：对手是谁</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/optiver-tpu/09-quote-model.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">9 · 实验④：报价模型与挂单</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/optiver-tpu/10-v1-slot.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">10 · v1：槽位，第一个赚钱的程序</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/optiver-tpu/11-v2-optimal-stopping.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">11 · v2：空线抢单 + 最优停止</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/optiver-tpu/12-v3-counterfactual.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">12 · v3：买方偏差、FB、反事实</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/optiver-tpu/13-v4.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">13 · v4：第二次机会、追单、对侧穿越</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/optiver-tpu/14-v5.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">14 · v5：报价替换与限价保险</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/optiver-tpu/15-code-v5-a.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">15 · 代码①：骨架、状态机、内存</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/optiver-tpu/16-code-v5-b.html" class="sidebar-item-text sidebar-link active">
+ <span class="menu-text">16 · 代码②：逐段读 + 真实轨迹</span></a>
+  </div>
+</li>
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/optiver-tpu/17-lessons.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">17 · 复盘：钱在哪、负结果、报告</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+      </ul>
+  </li>
+        <li class="sidebar-item sidebar-item-section">
+      <div class="sidebar-item-container"> 
+            <button type="button" class="sidebar-item-text sidebar-item-toggle sidebar-link text-start" data-bs-toggle="collapse" data-bs-target="#quarto-sidebar-section-16" aria-controls="quarto-sidebar-section-16" aria-expanded="true">
+ <span class="menu-text" id="quarto-sidebar-section-16-label">杂题</span><i class="bi bi-chevron-right" aria-hidden="true"></i></button>
+      </div>
+      <ul id="quarto-sidebar-section-16" aria-labelledby="quarto-sidebar-section-16-label" class="collapse list-unstyled sidebar-section depth1 show">  
+          <li class="sidebar-item">
+  <div class="sidebar-item-container"> 
+  <a href="../../problems/poly-reciprocal/index.html" class="sidebar-item-text sidebar-link">
+ <span class="menu-text">82 · p(n) = 1/n，求 p(101)</span></a>
+  </div>
+</li>
+      </ul>
+  </li>
+    </ul>
+    </div>
+</nav>
+<div id="quarto-sidebar-glass" class="quarto-sidebar-collapse-item" data-bs-toggle="collapse" data-bs-target=".quarto-sidebar-collapse-item"></div>
+<!-- margin-sidebar -->
+    <div id="quarto-margin-sidebar" class="sidebar margin-sidebar">
+        <nav id="TOC" role="doc-toc" aria-labelledby="toc-title" class="toc-active">
+    <h2 id="toc-title">本页目录</h2>
+   
+  <ul>
+  <li><a href="#先看直觉" id="toc-先看直觉" class="nav-link active" data-scroll-target="#先看直觉">1 先看直觉</a></li>
+  <li><a href="#第一段存字段算有效手续费第-18-行" id="toc-第一段存字段算有效手续费第-18-行" class="nav-link" data-scroll-target="#第一段存字段算有效手续费第-18-行">2 第一段：存字段、算有效手续费（第 1–8 行）</a></li>
+  <li><a href="#第二段bid-时认品种判断机会第-1067-行" id="toc-第二段bid-时认品种判断机会第-1067-行" class="nav-link" data-scroll-target="#第二段bid-时认品种判断机会第-1067-行">3 第二段：bid 时认品种、判断机会（第 10–67 行）</a></li>
+  <li><a href="#第三段报价结束时学习第-68266-行" id="toc-第三段报价结束时学习第-68266-行" class="nav-link" data-scroll-target="#第三段报价结束时学习第-68266-行">4 第三段：报价结束时学习（第 68–266 行）</a></li>
+  <li><a href="#第四段线的状态第-332337-行" id="toc-第四段线的状态第-332337-行" class="nav-link" data-scroll-target="#第四段线的状态第-332337-行">5 第四段：线的状态（第 332–337 行）</a></li>
+  <li><a href="#第五段空线抢单第-339453-行" id="toc-第五段空线抢单第-339453-行" class="nav-link" data-scroll-target="#第五段空线抢单第-339453-行">6 第五段：空线抢单（第 339–453 行）</a></li>
+  <li><a href="#第六段槽位开火追单第二次机会第-472525-行" id="toc-第六段槽位开火追单第二次机会第-472525-行" class="nav-link" data-scroll-target="#第六段槽位开火追单第二次机会第-472525-行">7 第六段：槽位开火、追单、第二次机会（第 472–525 行）</a></li>
+  <li><a href="#第七八九段穿越换槽位发送" id="toc-第七八九段穿越换槽位发送" class="nav-link" data-scroll-target="#第七八九段穿越换槽位发送">8 第七、八、九段：穿越、换槽位、发送</a></li>
+  <li><a href="#对着真实轨迹看-7-个场景" id="toc-对着真实轨迹看-7-个场景" class="nav-link" data-scroll-target="#对着真实轨迹看-7-个场景">9 对着真实轨迹看 7 个场景</a>
+  <ul class="collapse">
+  <li><a href="#开盘空线抢单变成槽位" id="toc-开盘空线抢单变成槽位" class="nav-link" data-scroll-target="#开盘空线抢单变成槽位">9.1 开盘：空线抢单变成槽位</a></li>
+  <li><a href="#穿越打一条没人抢的旧报价" id="toc-穿越打一条没人抢的旧报价" class="nav-link" data-scroll-target="#穿越打一条没人抢的旧报价">9.2 穿越：打一条没人抢的旧报价</a></li>
+  <li><a href="#第二次机会k-9" id="toc-第二次机会k-9" class="nav-link" data-scroll-target="#第二次机会k-9">9.3 第二次机会（<span class="math inline">k = 9</span>）</a></li>
+  <li><a href="#槽位卖出k-7" id="toc-槽位卖出k-7" class="nav-link" data-scroll-target="#槽位卖出k-7">9.4 槽位卖出（<span class="math inline">k = 7</span>）</a></li>
+  <li><a href="#追单先丢弃再连发k-10" id="toc-追单先丢弃再连发k-10" class="nav-link" data-scroll-target="#追单先丢弃再连发k-10">9.5 追单：先丢弃，再连发（<span class="math inline">k = 10</span>）</a></li>
+  <li><a href="#对侧穿越先丢弃槽位再发整张单" id="toc-对侧穿越先丢弃槽位再发整张单" class="nav-link" data-scroll-target="#对侧穿越先丢弃槽位再发整张单">9.6 对侧穿越：先丢弃槽位，再发整张单</a></li>
+  <li><a href="#报价被替换限价当保险" id="toc-报价被替换限价当保险" class="nav-link" data-scroll-target="#报价被替换限价当保险">9.7 报价被替换，限价当保险</a></li>
+  </ul></li>
+  <li><a href="#小结读这个程序的三把钥匙" id="toc-小结读这个程序的三把钥匙" class="nav-link" data-scroll-target="#小结读这个程序的三把钥匙">10 小结：读这个程序的三把钥匙</a></li>
+  </ul>
+</nav>
+    </div>
+<!-- main -->
+<main class="content" id="quarto-document-content" tabindex="-1">
+
+<header id="title-block-header" class="quarto-title-block default"><nav class="quarto-page-breadcrumbs quarto-title-breadcrumbs d-none d-lg-block" aria-label="路径"><ol class="breadcrumb"><li class="breadcrumb-item">Optiver</li><li class="breadcrumb-item"><a href="../../problems/optiver-tpu/index.html">105 · TPU 笔试：低延迟交易芯片</a></li><li class="breadcrumb-item"><a href="../../problems/optiver-tpu/16-code-v5-b.html">16 · 代码②：逐段读 + 真实轨迹</a></li></ol></nav>
+<div class="quarto-title">
+<h1 class="title">代码拆解②：逐段读 v5.tpu，再对着模拟器的真实输出一拍一拍地看</h1>
+<p class="subtitle lead">八段代码各讲一遍，再拿模拟器 <code>--orders</code> 打印的真实时钟轨迹对照：空线抢单变成槽位、穿越、第二次机会（<span class="math inline">k=9</span>）、槽位卖出（<span class="math inline">k=7</span>）、追单（先丢弃再连发，<span class="math inline">k=10</span>）、对侧穿越，以及一张因为报价被替换而被限价挡住的买单。</p>
+  <div class="quarto-categories">
+    <div class="quarto-category">Optiver</div>
+    <div class="quarto-category">代码拆解</div>
+    <div class="quarto-category">状态机</div>
+  </div>
+  </div>
+
+
+
+<div class="quarto-title-meta">
+
+    
+  
+    
+  </div>
+  
+
+
+</header>
+
+
+<section id="先看直觉" class="level2">
+<h2 class="anchored" data-anchor-id="先看直觉">1 先看直觉</h2>
+<div class="callout callout-style-default callout-tip callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">提示</span>一句话：读这种程序，最好的办法是“拿一条报价跟着走”：它的每个字段到达时，八段代码里哪几段被触发、改了哪些内存、往发送队列里放了什么，下一拍输出线上就出现什么。
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p>上一页给了地图（八段代码、7 个状态、内存键）。这一页是实地走一遍：先逐段读代码，每段只挑关键的几行；然后用模拟器真实打印出的时钟轨迹，挑 7 个典型场景，对着代码解释每一拍。</p>
+<p><strong>怎么读模拟器的轨迹。</strong><code>node tools/tpu.mjs run strategies/v5.tpu --orders 40</code> 打印前 40 张订单附近的时钟。每行三列：时钟、输入线（字段名和值）、输出线（字段名和值），<code>·</code> 是空闲，<code>···</code> 表示中间省略了一些没有事情发生的时钟。输出线那一列的字段名是模拟器按“第几个值”给的标签（<code>len, type, symbol, side, qty, price</code>），对应我们发出的 <code>6, "order", 品种, 方向, 数量, 价格</code>。</p>
+</div>
+</div>
+</section>
+<section id="第一段存字段算有效手续费第-18-行" class="level2">
+<h2 class="anchored" data-anchor-id="第一段存字段算有效手续费第-18-行">2 第一段：存字段、算有效手续费（第 1–8 行）</h2>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb1"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a>show.lines(<span class="st">"strategies/v5.tpu"</span>, <span class="dv">1</span>, <span class="dv">8</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="code-with-filename">
+<div class="code-with-filename-file">
+<pre><strong>strategies/v5.tpu（第 1–8 行）</strong></pre>
+</div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2" data-filename="strategies/v5.tpu（第 1–8 行）"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a><span class="co"># ---- PROSPECT v4 (generated) ----</span></span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a><span class="cf">if</span> fieldname() <span class="op">!=</span> <span class="st">"idle"</span>:</span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a>    put(fieldname(), fieldvalue())</span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a>put(<span class="st">"off"</span>, fieldoffset())</span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a><span class="cf">if</span> true:</span>
+<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a>    put(<span class="st">"feff"</span>, <span class="dv">25</span> <span class="op">-</span> <span class="bu">max</span>(<span class="dv">0</span>, <span class="bu">min</span>(<span class="dv">20</span>, get(<span class="st">"fbe"</span>, <span class="dv">10</span>))))</span>
+<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a><span class="cf">else</span>:</span>
+<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a>    put(<span class="st">"feff"</span>, <span class="dv">25</span> <span class="op">-</span> <span class="dv">10</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</div>
+<ul>
+<li>第 2–3 行：和示例程序一样，把每个字段按名字存起来。</li>
+<li>第 4 行：<code>off</code> = 当前字段的位置（0–7，空闲是 −1）。后面所有判断都用 <code>get("off")</code>。</li>
+<li>第 5–8 行：<code>feff = 25 − clamp(fbe, 0, 20)</code>。<code>fbe</code> 是 FB 的在线估计，初值 10（第 12 页）。<code>if true:</code> 是生成器把开关 <code>FBAUTO=True</code> 填进模板的结果——生成器的开关在 TPU 里就变成了 <code>true</code> / <code>false</code> 常量。</li>
+</ul>
+</section>
+<section id="第二段bid-时认品种判断机会第-1067-行" class="level2">
+<h2 class="anchored" data-anchor-id="第二段bid-时认品种判断机会第-1067-行">3 第二段：bid 时认品种、判断机会（第 10–67 行）</h2>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb3"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb3-1"><a href="#cb3-1" aria-hidden="true" tabindex="-1"></a>show.lines(<span class="st">"strategies/v5.tpu"</span>, <span class="dv">10</span>, <span class="dv">20</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="code-with-filename">
+<div class="code-with-filename-file">
+<pre><strong>strategies/v5.tpu（第 10–20 行）</strong></pre>
+</div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb4" data-filename="strategies/v5.tpu（第 10–20 行）"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb4-1"><a href="#cb4-1" aria-hidden="true" tabindex="-1"></a><span class="co"># ---- at the bid: which symbol is this, and is either side worth an order? -------------</span></span>
+<span id="cb4-2"><a href="#cb4-2" aria-hidden="true" tabindex="-1"></a><span class="cf">if</span> get(<span class="st">"off"</span>) <span class="op">==</span> <span class="dv">3</span> <span class="kw">and</span> get(<span class="st">"type"</span>, <span class="st">"quote"</span>) <span class="op">==</span> <span class="st">"quote"</span>:</span>
+<span id="cb4-3"><a href="#cb4-3" aria-hidden="true" tabindex="-1"></a>    put(<span class="st">"csym"</span>, <span class="st">"?"</span>)</span>
+<span id="cb4-4"><a href="#cb4-4" aria-hidden="true" tabindex="-1"></a>    put(<span class="st">"cdist"</span>, <span class="dv">8</span>)</span>
+<span id="cb4-5"><a href="#cb4-5" aria-hidden="true" tabindex="-1"></a>    put(<span class="st">"n"</span>, <span class="bu">len</span>(get(<span class="st">"syms"</span>, [])))</span>
+<span id="cb4-6"><a href="#cb4-6" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> get(<span class="st">"n"</span>) <span class="op">&gt;</span> <span class="dv">0</span>:</span>
+<span id="cb4-7"><a href="#cb4-7" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"s"</span>, get(<span class="st">"syms"</span>)[<span class="dv">0</span>])</span>
+<span id="cb4-8"><a href="#cb4-8" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"d"</span>, <span class="bu">abs</span>(fieldvalue() <span class="op">-</span> theo(get(<span class="st">"s"</span>))) <span class="op">/</span> <span class="bu">max</span>(<span class="fl">0.000001</span>, get(<span class="bu">str</span>(<span class="st">"spr"</span>, get(<span class="st">"s"</span>)), <span class="dv">1</span>)))</span>
+<span id="cb4-9"><a href="#cb4-9" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> get(<span class="st">"d"</span>) <span class="op">&lt;</span> get(<span class="st">"cdist"</span>):</span>
+<span id="cb4-10"><a href="#cb4-10" aria-hidden="true" tabindex="-1"></a>            put(<span class="st">"csym"</span>, get(<span class="st">"s"</span>))</span>
+<span id="cb4-11"><a href="#cb4-11" aria-hidden="true" tabindex="-1"></a>            put(<span class="st">"cdist"</span>, get(<span class="st">"d"</span>))</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</div>
+<p>认品种：对已知品种（最多 6 个，这里只显示第一份）算距离 <span class="math inline">d = |\text{bid} - \theta_s| / \overline{\text{spread}}_s</span>，取最小的且小于 8 的。</p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb5"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb5-1"><a href="#cb5-1" aria-hidden="true" tabindex="-1"></a>show.lines(<span class="st">"strategies/v5.tpu"</span>, <span class="dv">50</span>, <span class="dv">67</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="code-with-filename">
+<div class="code-with-filename-file">
+<pre><strong>strategies/v5.tpu（第 50–67 行）</strong></pre>
+</div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb6" data-filename="strategies/v5.tpu（第 50–67 行）"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb6-1"><a href="#cb6-1" aria-hidden="true" tabindex="-1"></a>            put(<span class="st">"cdist"</span>, get(<span class="st">"d"</span>))</span>
+<span id="cb6-2"><a href="#cb6-2" aria-hidden="true" tabindex="-1"></a>    put(<span class="st">"sellopp"</span>, false)</span>
+<span id="cb6-3"><a href="#cb6-3" aria-hidden="true" tabindex="-1"></a>    put(<span class="st">"buyopp"</span>, false)</span>
+<span id="cb6-4"><a href="#cb6-4" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> get(<span class="st">"csym"</span>) <span class="op">!=</span> <span class="st">"?"</span>:</span>
+<span id="cb6-5"><a href="#cb6-5" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"th3"</span>, theo(get(<span class="st">"csym"</span>)))</span>
+<span id="cb6-6"><a href="#cb6-6" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"b"</span>, fieldvalue() <span class="op">-</span> get(<span class="st">"th3"</span>))</span>
+<span id="cb6-7"><a href="#cb6-7" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"u"</span>, <span class="fl">1.0</span> <span class="op">*</span> get(<span class="st">"feff"</span>) <span class="op">/</span> (<span class="fl">0.88</span> <span class="op">*</span> <span class="bu">max</span>(<span class="dv">1</span>, get(<span class="bu">str</span>(<span class="st">"sqb"</span>, get(<span class="st">"csym"</span>)), <span class="dv">50</span>) <span class="op">/</span> <span class="bu">max</span>(<span class="dv">1</span>, get(<span class="bu">str</span>(<span class="st">"nq"</span>, get(<span class="st">"csym"</span>)), <span class="dv">1</span>)))))</span>
+<span id="cb6-8"><a href="#cb6-8" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"sellopp"</span>, get(<span class="st">"b"</span>) <span class="op">&gt;</span> get(<span class="st">"u"</span>))</span>
+<span id="cb6-9"><a href="#cb6-9" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> get(<span class="bu">str</span>(<span class="st">"nq"</span>, get(<span class="st">"csym"</span>)), <span class="dv">0</span>) <span class="op">&gt;=</span> <span class="dv">30</span> <span class="kw">and</span> get(<span class="bu">str</span>(<span class="st">"vb"</span>, get(<span class="st">"csym"</span>)), <span class="dv">0</span>) <span class="op">&gt;</span> <span class="dv">0</span>:</span>
+<span id="cb6-10"><a href="#cb6-10" aria-hidden="true" tabindex="-1"></a>            put(<span class="st">"buyopp"</span>, get(<span class="st">"b"</span>) <span class="op">&lt;</span> get(<span class="bu">str</span>(<span class="st">"mb"</span>, get(<span class="st">"csym"</span>))) <span class="op">-</span> (get(<span class="bu">str</span>(<span class="st">"kb"</span>, get(<span class="st">"csym"</span>)), <span class="fl">0.4</span>) <span class="op">+</span> <span class="fl">0.0</span>) <span class="op">*</span> get(<span class="bu">str</span>(<span class="st">"spr"</span>, get(<span class="st">"csym"</span>))))</span>
+<span id="cb6-11"><a href="#cb6-11" aria-hidden="true" tabindex="-1"></a>    <span class="co"># an earlier order of ours that arrives after this quote went live (clock c0 - 1) is matched against THIS quote</span></span>
+<span id="cb6-12"><a href="#cb6-12" aria-hidden="true" tabindex="-1"></a>    put(<span class="st">"hita"</span>, true <span class="kw">and</span> get(<span class="st">"csym"</span>) <span class="op">!=</span> <span class="st">"?"</span> <span class="kw">and</span> get(<span class="st">"psask"</span>, <span class="st">"?"</span>) <span class="op">==</span> get(<span class="st">"csym"</span>) <span class="kw">and</span> get(<span class="st">"peask"</span>, <span class="op">-</span><span class="dv">1</span>) <span class="op">&gt;=</span> clock() <span class="op">-</span> <span class="dv">4</span>)</span>
+<span id="cb6-13"><a href="#cb6-13" aria-hidden="true" tabindex="-1"></a>    put(<span class="st">"hitb"</span>, true <span class="kw">and</span> get(<span class="st">"csym"</span>) <span class="op">!=</span> <span class="st">"?"</span> <span class="kw">and</span> get(<span class="st">"psbid"</span>, <span class="st">"?"</span>) <span class="op">==</span> get(<span class="st">"csym"</span>) <span class="kw">and</span> get(<span class="st">"pebid"</span>, <span class="op">-</span><span class="dv">1</span>) <span class="op">&gt;=</span> clock() <span class="op">-</span> <span class="dv">4</span>)</span>
+<span id="cb6-14"><a href="#cb6-14" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> get(<span class="st">"hita"</span>):</span>
+<span id="cb6-15"><a href="#cb6-15" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"sellopp"</span>, false)</span>
+<span id="cb6-16"><a href="#cb6-16" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> get(<span class="st">"hitb"</span>):</span>
+<span id="cb6-17"><a href="#cb6-17" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"buyopp"</span>, false)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</div>
+<ul>
+<li><code>th3</code>、<code>b</code>：这个品种此刻的 theo，以及 bid − theo。</li>
+<li><code>u</code>：卖方盈亏平衡门槛 <span class="math inline">\text{feff} / (0.88 \times \bar q_{\text{bid}})</span>。<code>sellopp</code>：<code>b &gt; u</code>。</li>
+<li><code>buyopp</code>：这个品种见过至少 30 条（<code>WARM</code>）、做买槽位的累计价值为正、并且 bid 比平均偏差低 <span class="math inline">\kappa</span> 个价差以上（<span class="math inline">\kappa</span> 是在线选出的 <code>kb</code>，默认 0.4）。</li>
+<li><code>hita</code>、<code>hitb</code>（v5 的 NODH）：上一张同品种卖单 / 买单的撮合时钟 <span class="math inline">\ge c_0 - 1</span>（这一拍是 <span class="math inline">c_0 + 3</span>，所以写成 <code>clock() − 4</code>），那张单撮合的就是这条报价；这一侧不再开火。</li>
+</ul>
+</section>
+<section id="第三段报价结束时学习第-68266-行" class="level2">
+<h2 class="anchored" data-anchor-id="第三段报价结束时学习第-68266-行">4 第三段：报价结束时学习（第 68–266 行）</h2>
+<p>这一段最长（大部分是 11 个 κ 的记账），但逻辑只有四件事：</p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb7"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb7-1"><a href="#cb7-1" aria-hidden="true" tabindex="-1"></a>show.lines(<span class="st">"strategies/v5.tpu"</span>, <span class="dv">69</span>, <span class="dv">81</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="code-with-filename">
+<div class="code-with-filename-file">
+<pre><strong>strategies/v5.tpu（第 69–81 行）</strong></pre>
+</div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb8" data-filename="strategies/v5.tpu（第 69–81 行）"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb8-1"><a href="#cb8-1" aria-hidden="true" tabindex="-1"></a><span class="cf">if</span> get(<span class="st">"off"</span>) <span class="op">==</span> <span class="dv">7</span> <span class="kw">and</span> get(<span class="st">"type"</span>, <span class="st">"quote"</span>) <span class="op">==</span> <span class="st">"quote"</span>:</span>
+<span id="cb8-2"><a href="#cb8-2" aria-hidden="true" tabindex="-1"></a>    put(<span class="st">"s7"</span>, fieldvalue())</span>
+<span id="cb8-3"><a href="#cb8-3" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="kw">not</span> get(<span class="bu">str</span>(<span class="st">"known"</span>, get(<span class="st">"s7"</span>)), false):</span>
+<span id="cb8-4"><a href="#cb8-4" aria-hidden="true" tabindex="-1"></a>        put(<span class="bu">str</span>(<span class="st">"known"</span>, get(<span class="st">"s7"</span>)), true)</span>
+<span id="cb8-5"><a href="#cb8-5" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"syms"</span>, push(get(<span class="st">"syms"</span>, []), get(<span class="st">"s7"</span>)))</span>
+<span id="cb8-6"><a href="#cb8-6" aria-hidden="true" tabindex="-1"></a>    put(<span class="st">"th7"</span>, theo(get(<span class="st">"s7"</span>)))</span>
+<span id="cb8-7"><a href="#cb8-7" aria-hidden="true" tabindex="-1"></a>    put(<span class="st">"b7"</span>, get(<span class="st">"bid_price"</span>) <span class="op">-</span> get(<span class="st">"th7"</span>))</span>
+<span id="cb8-8"><a href="#cb8-8" aria-hidden="true" tabindex="-1"></a>    put(<span class="st">"a7"</span>, get(<span class="st">"ask_price"</span>) <span class="op">-</span> get(<span class="st">"th7"</span>))</span>
+<span id="cb8-9"><a href="#cb8-9" aria-hidden="true" tabindex="-1"></a>    put(<span class="st">"n7"</span>, get(<span class="bu">str</span>(<span class="st">"nq"</span>, get(<span class="st">"s7"</span>)), <span class="dv">0</span>))</span>
+<span id="cb8-10"><a href="#cb8-10" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> get(<span class="st">"n7"</span>) <span class="op">&gt;</span> <span class="dv">0</span>:</span>
+<span id="cb8-11"><a href="#cb8-11" aria-hidden="true" tabindex="-1"></a>        <span class="co"># sell policy: fire when b &gt; break-even unit edge</span></span>
+<span id="cb8-12"><a href="#cb8-12" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> get(<span class="st">"b7"</span>) <span class="op">&gt;</span> <span class="fl">1.0</span> <span class="op">*</span> get(<span class="st">"feff"</span>) <span class="op">/</span> (<span class="fl">0.88</span> <span class="op">*</span> <span class="bu">max</span>(<span class="dv">1</span>, get(<span class="bu">str</span>(<span class="st">"sqb"</span>, get(<span class="st">"s7"</span>))) <span class="op">/</span> get(<span class="st">"n7"</span>))):</span>
+<span id="cb8-13"><a href="#cb8-13" aria-hidden="true" tabindex="-1"></a>            put(<span class="bu">str</span>(<span class="st">"vs"</span>, get(<span class="st">"s7"</span>)), get(<span class="bu">str</span>(<span class="st">"vs"</span>, get(<span class="st">"s7"</span>)), <span class="dv">0</span>) <span class="op">+</span> <span class="fl">0.88</span> <span class="op">*</span> get(<span class="st">"b7"</span>) <span class="op">*</span> <span class="bu">min</span>(get(<span class="st">"bid_qty"</span>), <span class="dv">100000</span>) <span class="op">-</span> get(<span class="st">"feff"</span>))</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</div>
+<ol type="1">
+<li><strong>学品种</strong>（第 71–73 行）：第一次见到就加入 <code>syms</code>。</li>
+<li><strong>反事实记账</strong>（第 78 行起）：卖方规则会不会开火、赚多少（<code>vs</code>）；第二次机会的价值 <code>scv</code>；追单的价值 <code>chv</code>；11 个 κ 各自的累计 <code>cb0…cb10</code>，取最大得 <code>kb</code>、<code>vb</code>（第 12、13 页已经讲过）。</li>
+<li><strong>θ 的方差</strong>：</li>
+</ol>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb9"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb9-1"><a href="#cb9-1" aria-hidden="true" tabindex="-1"></a>show.lines(<span class="st">"strategies/v5.tpu"</span>, <span class="dv">209</span>, <span class="dv">221</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="code-with-filename">
+<div class="code-with-filename-file">
+<pre><strong>strategies/v5.tpu（第 209–221 行）</strong></pre>
+</div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb10" data-filename="strategies/v5.tpu（第 209–221 行）"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb10-1"><a href="#cb10-1" aria-hidden="true" tabindex="-1"></a>        <span class="co"># theo variance per clock (between quotes of this symbol)</span></span>
+<span id="cb10-2"><a href="#cb10-2" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"dt"</span>, clock() <span class="op">-</span> get(<span class="bu">str</span>(<span class="st">"lc"</span>, get(<span class="st">"s7"</span>))))</span>
+<span id="cb10-3"><a href="#cb10-3" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> get(<span class="st">"dt"</span>) <span class="op">&lt;=</span> <span class="dv">8</span>:</span>
+<span id="cb10-4"><a href="#cb10-4" aria-hidden="true" tabindex="-1"></a>            put(<span class="bu">str</span>(<span class="st">"h8"</span>, get(<span class="st">"s7"</span>)), get(<span class="bu">str</span>(<span class="st">"h8"</span>, get(<span class="st">"s7"</span>)), <span class="dv">0</span>) <span class="op">+</span> <span class="dv">1</span>)</span>
+<span id="cb10-5"><a href="#cb10-5" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> get(<span class="st">"dt"</span>) <span class="op">&lt;=</span> <span class="dv">10</span>:</span>
+<span id="cb10-6"><a href="#cb10-6" aria-hidden="true" tabindex="-1"></a>            put(<span class="bu">str</span>(<span class="st">"h10"</span>, get(<span class="st">"s7"</span>)), get(<span class="bu">str</span>(<span class="st">"h10"</span>, get(<span class="st">"s7"</span>)), <span class="dv">0</span>) <span class="op">+</span> <span class="dv">1</span>)</span>
+<span id="cb10-7"><a href="#cb10-7" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> get(<span class="st">"dt"</span>) <span class="op">&lt;=</span> <span class="dv">11</span>:</span>
+<span id="cb10-8"><a href="#cb10-8" aria-hidden="true" tabindex="-1"></a>            put(<span class="bu">str</span>(<span class="st">"h11"</span>, get(<span class="st">"s7"</span>)), get(<span class="bu">str</span>(<span class="st">"h11"</span>, get(<span class="st">"s7"</span>)), <span class="dv">0</span>) <span class="op">+</span> <span class="dv">1</span>)</span>
+<span id="cb10-9"><a href="#cb10-9" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> get(<span class="st">"dt"</span>) <span class="op">&gt;</span> <span class="dv">0</span>:</span>
+<span id="cb10-10"><a href="#cb10-10" aria-hidden="true" tabindex="-1"></a>            put(<span class="st">"inc"</span>, (get(<span class="st">"th7"</span>) <span class="op">-</span> get(<span class="bu">str</span>(<span class="st">"lt"</span>, get(<span class="st">"s7"</span>)))) <span class="op">*</span> (get(<span class="st">"th7"</span>) <span class="op">-</span> get(<span class="bu">str</span>(<span class="st">"lt"</span>, get(<span class="st">"s7"</span>)))) <span class="op">/</span> get(<span class="st">"dt"</span>))</span>
+<span id="cb10-11"><a href="#cb10-11" aria-hidden="true" tabindex="-1"></a>            <span class="cf">if</span> get(<span class="st">"n7"</span>) <span class="op">==</span> <span class="dv">1</span>:</span>
+<span id="cb10-12"><a href="#cb10-12" aria-hidden="true" tabindex="-1"></a>                put(<span class="bu">str</span>(<span class="st">"var"</span>, get(<span class="st">"s7"</span>)), get(<span class="st">"inc"</span>))</span>
+<span id="cb10-13"><a href="#cb10-13" aria-hidden="true" tabindex="-1"></a>            <span class="cf">else</span>:</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</div>
+<p><code>dt</code> 是这个品种上一条报价到这一条的间隔，<code>inc</code> = 两次报价之间 theo 变化的平方除以 <code>dt</code>，即“每拍方差”的一个估计；用权重 0.02 做指数加权平均。（v2 是每拍更新一次槽位品种的方差；v4 起改成每条报价更新一次、每个品种各自一份。）</p>
+<ol start="4" type="1">
+<li><strong>FB 和运行均值、记下挂着的报价</strong>：</li>
+</ol>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb11"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb11-1"><a href="#cb11-1" aria-hidden="true" tabindex="-1"></a>show.lines(<span class="st">"strategies/v5.tpu"</span>, <span class="dv">250</span>, <span class="dv">266</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="code-with-filename">
+<div class="code-with-filename-file">
+<pre><strong>strategies/v5.tpu（第 250–266 行）</strong></pre>
+</div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb12" data-filename="strategies/v5.tpu（第 250–266 行）"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb12-1"><a href="#cb12-1" aria-hidden="true" tabindex="-1"></a>            put(<span class="st">"fbe"</span>, (<span class="dv">1</span> <span class="op">-</span> <span class="fl">0.002</span>) <span class="op">*</span> get(<span class="st">"fbe"</span>, <span class="dv">10</span>) <span class="op">+</span> <span class="fl">0.002</span> <span class="op">*</span> (get(<span class="st">"vF"</span>) <span class="op">-</span> get(<span class="st">"vS"</span>)))</span>
+<span id="cb12-2"><a href="#cb12-2" aria-hidden="true" tabindex="-1"></a>    put(<span class="st">"n7"</span>, get(<span class="st">"n7"</span>) <span class="op">+</span> <span class="dv">1</span>)</span>
+<span id="cb12-3"><a href="#cb12-3" aria-hidden="true" tabindex="-1"></a>    put(<span class="bu">str</span>(<span class="st">"nq"</span>, get(<span class="st">"s7"</span>)), get(<span class="st">"n7"</span>))</span>
+<span id="cb12-4"><a href="#cb12-4" aria-hidden="true" tabindex="-1"></a>    put(<span class="bu">str</span>(<span class="st">"sqb"</span>, get(<span class="st">"s7"</span>)), get(<span class="bu">str</span>(<span class="st">"sqb"</span>, get(<span class="st">"s7"</span>)), <span class="dv">0</span>) <span class="op">+</span> <span class="bu">min</span>(get(<span class="st">"bid_qty"</span>), <span class="dv">100000</span>))</span>
+<span id="cb12-5"><a href="#cb12-5" aria-hidden="true" tabindex="-1"></a>    put(<span class="bu">str</span>(<span class="st">"sqa"</span>, get(<span class="st">"s7"</span>)), get(<span class="bu">str</span>(<span class="st">"sqa"</span>, get(<span class="st">"s7"</span>)), <span class="dv">0</span>) <span class="op">+</span> <span class="bu">min</span>(get(<span class="st">"ask_qty"</span>), <span class="dv">100000</span>))</span>
+<span id="cb12-6"><a href="#cb12-6" aria-hidden="true" tabindex="-1"></a>    put(<span class="bu">str</span>(<span class="st">"mb"</span>, get(<span class="st">"s7"</span>)), get(<span class="bu">str</span>(<span class="st">"mb"</span>, get(<span class="st">"s7"</span>)), <span class="dv">0</span>) <span class="op">+</span> (get(<span class="st">"b7"</span>) <span class="op">-</span> get(<span class="bu">str</span>(<span class="st">"mb"</span>, get(<span class="st">"s7"</span>)), <span class="dv">0</span>)) <span class="op">/</span> get(<span class="st">"n7"</span>))</span>
+<span id="cb12-7"><a href="#cb12-7" aria-hidden="true" tabindex="-1"></a>    put(<span class="bu">str</span>(<span class="st">"spr"</span>, get(<span class="st">"s7"</span>)), get(<span class="bu">str</span>(<span class="st">"spr"</span>, get(<span class="st">"s7"</span>)), <span class="dv">0</span>) <span class="op">+</span> (get(<span class="st">"ask_price"</span>) <span class="op">-</span> get(<span class="st">"bid_price"</span>) <span class="op">-</span> get(<span class="bu">str</span>(<span class="st">"spr"</span>, get(<span class="st">"s7"</span>)), <span class="dv">0</span>)) <span class="op">/</span> get(<span class="st">"n7"</span>))</span>
+<span id="cb12-8"><a href="#cb12-8" aria-hidden="true" tabindex="-1"></a>    put(<span class="bu">str</span>(<span class="st">"lc"</span>, get(<span class="st">"s7"</span>)), clock())</span>
+<span id="cb12-9"><a href="#cb12-9" aria-hidden="true" tabindex="-1"></a>    put(<span class="bu">str</span>(<span class="st">"lt"</span>, get(<span class="st">"s7"</span>)), get(<span class="st">"th7"</span>))</span>
+<span id="cb12-10"><a href="#cb12-10" aria-hidden="true" tabindex="-1"></a>    <span class="co"># the resting quote; a side is still live only if it was not mispriced at arrival (else it was raced)</span></span>
+<span id="cb12-11"><a href="#cb12-11" aria-hidden="true" tabindex="-1"></a>    put(<span class="bu">str</span>(<span class="st">"rb"</span>, get(<span class="st">"s7"</span>)), get(<span class="st">"bid_price"</span>))</span>
+<span id="cb12-12"><a href="#cb12-12" aria-hidden="true" tabindex="-1"></a>    put(<span class="bu">str</span>(<span class="st">"rs"</span>, get(<span class="st">"s7"</span>)), get(<span class="st">"seq"</span>))</span>
+<span id="cb12-13"><a href="#cb12-13" aria-hidden="true" tabindex="-1"></a>    put(<span class="bu">str</span>(<span class="st">"rq"</span>, get(<span class="st">"s7"</span>)), get(<span class="st">"bid_qty"</span>))</span>
+<span id="cb12-14"><a href="#cb12-14" aria-hidden="true" tabindex="-1"></a>    put(<span class="bu">str</span>(<span class="st">"rlb"</span>, get(<span class="st">"s7"</span>)), get(<span class="st">"b7"</span>) <span class="op">&lt;</span> <span class="dv">0</span> <span class="kw">and</span> <span class="kw">not</span> (get(<span class="st">"hita"</span>, false) <span class="kw">and</span> get(<span class="st">"bid_price"</span>) <span class="op">&gt;=</span> get(<span class="st">"plask"</span>, <span class="dv">0</span>)))</span>
+<span id="cb12-15"><a href="#cb12-15" aria-hidden="true" tabindex="-1"></a>    put(<span class="bu">str</span>(<span class="st">"ra"</span>, get(<span class="st">"s7"</span>)), get(<span class="st">"ask_price"</span>))</span>
+<span id="cb12-16"><a href="#cb12-16" aria-hidden="true" tabindex="-1"></a>    put(<span class="bu">str</span>(<span class="st">"raq"</span>, get(<span class="st">"s7"</span>)), get(<span class="st">"ask_qty"</span>))</span>
+<span id="cb12-17"><a href="#cb12-17" aria-hidden="true" tabindex="-1"></a>    put(<span class="bu">str</span>(<span class="st">"rla"</span>, get(<span class="st">"s7"</span>)), get(<span class="st">"a7"</span>) <span class="op">&gt;</span> <span class="dv">0</span> <span class="kw">and</span> <span class="kw">not</span> (get(<span class="st">"hitb"</span>, false) <span class="kw">and</span> get(<span class="st">"ask_price"</span>) <span class="op">&lt;=</span> get(<span class="st">"plbid"</span>, <span class="dv">0</span>)))</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</div>
+<ul>
+<li><code>nq</code>、<code>sqb</code>、<code>sqa</code>：条数、bid / ask 数量的累计；<code>mb</code>、<code>spr</code>：增量平均。</li>
+<li><code>lc</code>、<code>lt</code>：这一条的时钟和 theo，下次算方差用。</li>
+<li><code>rb</code>、<code>rq</code>、<code>rlb</code>：挂着的 bid 和数量，以及它是否还“活着”可以穿越——到达时 bid 低于 theo（没人抢；否则对手已经抢了），并且不是“我们刚打过、限价又够得着”的情况（NODH）。ask 一侧同理。</li>
+</ul>
+</section>
+<section id="第四段线的状态第-332337-行" class="level2">
+<h2 class="anchored" data-anchor-id="第四段线的状态第-332337-行">5 第四段：线的状态（第 332–337 行）</h2>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb13"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb13-1"><a href="#cb13-1" aria-hidden="true" tabindex="-1"></a>show.lines(<span class="st">"strategies/v5.tpu"</span>, <span class="dv">332</span>, <span class="dv">337</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="code-with-filename">
+<div class="code-with-filename-file">
+<pre><strong>strategies/v5.tpu（第 332–337 行）</strong></pre>
+</div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb14" data-filename="strategies/v5.tpu（第 332–337 行）"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb14-1"><a href="#cb14-1" aria-hidden="true" tabindex="-1"></a><span class="co"># ---- line state -------------------------------------------------------------------------</span></span>
+<span id="cb14-2"><a href="#cb14-2" aria-hidden="true" tabindex="-1"></a>put(<span class="st">"q"</span>, <span class="bu">len</span>(get(<span class="st">"out"</span>, [])) <span class="op">==</span> <span class="dv">0</span>)</span>
+<span id="cb14-3"><a href="#cb14-3" aria-hidden="true" tabindex="-1"></a><span class="cf">if</span> get(<span class="st">"st"</span>, <span class="st">"free"</span>) <span class="op">==</span> <span class="st">"busy"</span> <span class="kw">and</span> get(<span class="st">"q"</span>):</span>
+<span id="cb14-4"><a href="#cb14-4" aria-hidden="true" tabindex="-1"></a>    put(<span class="st">"st"</span>, <span class="st">"free"</span>)</span>
+<span id="cb14-5"><a href="#cb14-5" aria-hidden="true" tabindex="-1"></a>put(<span class="st">"ready"</span>, get(<span class="st">"st"</span>, <span class="st">"free"</span>) <span class="op">==</span> <span class="st">"staged"</span> <span class="kw">and</span> get(<span class="st">"q"</span>))</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</div>
+<p><code>q</code>：发送队列空了。<code>busy</code> 且队列空 → 回到 <code>free</code>。<code>ready</code>：槽位挂好（<code>staged</code>）并且前 5 个字段都已经发出去了。</p>
+</section>
+<section id="第五段空线抢单第-339453-行" class="level2">
+<h2 class="anchored" data-anchor-id="第五段空线抢单第-339453-行">6 第五段：空线抢单（第 339–453 行）</h2>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb15"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb15-1"><a href="#cb15-1" aria-hidden="true" tabindex="-1"></a>show.lines(<span class="st">"strategies/v5.tpu"</span>, <span class="dv">339</span>, <span class="dv">366</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="code-with-filename">
+<div class="code-with-filename-file">
+<pre><strong>strategies/v5.tpu（第 339–366 行）</strong></pre>
+</div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb16" data-filename="strategies/v5.tpu（第 339–366 行）"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb16-1"><a href="#cb16-1" aria-hidden="true" tabindex="-1"></a><span class="co"># ---- Mode F: speculative header ------------------------------------------------------------</span></span>
+<span id="cb16-2"><a href="#cb16-2" aria-hidden="true" tabindex="-1"></a><span class="cf">if</span> true <span class="kw">and</span> get(<span class="st">"st"</span>, <span class="st">"free"</span>) <span class="op">==</span> <span class="st">"free"</span> <span class="kw">and</span> get(<span class="st">"q"</span>) <span class="kw">and</span> get(<span class="st">"slot"</span>, <span class="st">"?"</span>) <span class="op">!=</span> <span class="st">"?"</span>:</span>
+<span id="cb16-3"><a href="#cb16-3" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> false <span class="kw">and</span> get(<span class="st">"off"</span>) <span class="op">==</span> <span class="dv">0</span>:</span>
+<span id="cb16-4"><a href="#cb16-4" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"out"</span>, [<span class="dv">6</span>, <span class="st">"order"</span>, get(<span class="st">"slot"</span>)])</span>
+<span id="cb16-5"><a href="#cb16-5" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"st"</span>, <span class="st">"hdr0"</span>)</span>
+<span id="cb16-6"><a href="#cb16-6" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> <span class="kw">not</span> false <span class="kw">and</span> get(<span class="st">"off"</span>) <span class="op">==</span> <span class="dv">1</span>:</span>
+<span id="cb16-7"><a href="#cb16-7" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"out"</span>, [<span class="dv">6</span>, <span class="st">"order"</span>])</span>
+<span id="cb16-8"><a href="#cb16-8" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"st"</span>, <span class="st">"hdr"</span>)</span>
+<span id="cb16-9"><a href="#cb16-9" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb16-10"><a href="#cb16-10" aria-hidden="true" tabindex="-1"></a><span class="co"># hdr: (6, order) on the line; at the bid choose: sell any symbol | defer on slot | buy any symbol | stage slot</span></span>
+<span id="cb16-11"><a href="#cb16-11" aria-hidden="true" tabindex="-1"></a><span class="cf">if</span> get(<span class="st">"st"</span>, <span class="st">"free"</span>) <span class="op">==</span> <span class="st">"hdr"</span> <span class="kw">and</span> get(<span class="st">"off"</span>) <span class="op">==</span> <span class="dv">3</span>:</span>
+<span id="cb16-12"><a href="#cb16-12" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> get(<span class="st">"sellopp"</span>):</span>
+<span id="cb16-13"><a href="#cb16-13" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"out"</span>, [get(<span class="st">"csym"</span>), <span class="st">"ask"</span>, <span class="dv">100000</span>, get(<span class="st">"th3"</span>) <span class="op">+</span> <span class="fl">0.0</span>])</span>
+<span id="cb16-14"><a href="#cb16-14" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"st"</span>, <span class="st">"busy"</span>)</span>
+<span id="cb16-15"><a href="#cb16-15" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"psask"</span>, get(<span class="st">"csym"</span>))</span>
+<span id="cb16-16"><a href="#cb16-16" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"peask"</span>, clock() <span class="op">+</span> <span class="dv">4</span>)</span>
+<span id="cb16-17"><a href="#cb16-17" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"plask"</span>, get(<span class="st">"th3"</span>) <span class="op">+</span> <span class="fl">0.0</span>)</span>
+<span id="cb16-18"><a href="#cb16-18" aria-hidden="true" tabindex="-1"></a>    <span class="cf">elif</span> true <span class="kw">and</span> get(<span class="st">"csym"</span>) <span class="op">==</span> get(<span class="st">"slot"</span>) <span class="kw">and</span> get(<span class="st">"sside"</span>) <span class="op">==</span> <span class="st">"bid"</span> <span class="kw">and</span> <span class="kw">not</span> get(<span class="st">"hitb"</span>):</span>
+<span id="cb16-19"><a href="#cb16-19" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"out"</span>, [get(<span class="st">"slot"</span>)])</span>
+<span id="cb16-20"><a href="#cb16-20" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"dsym"</span>, get(<span class="st">"slot"</span>))</span>
+<span id="cb16-21"><a href="#cb16-21" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"st"</span>, <span class="st">"dfr"</span>)</span>
+<span id="cb16-22"><a href="#cb16-22" aria-hidden="true" tabindex="-1"></a>    <span class="cf">elif</span> false <span class="kw">and</span> get(<span class="st">"csym"</span>) <span class="op">!=</span> <span class="st">"?"</span> <span class="kw">and</span> get(<span class="bu">str</span>(<span class="st">"nq"</span>, get(<span class="st">"csym"</span>)), <span class="dv">0</span>) <span class="op">&gt;=</span> <span class="dv">30</span> <span class="kw">and</span> get(<span class="st">"b"</span>) <span class="op">&lt;</span> get(<span class="bu">str</span>(<span class="st">"mb"</span>, get(<span class="st">"csym"</span>))) <span class="op">-</span> (get(<span class="bu">str</span>(<span class="st">"kb"</span>, get(<span class="st">"csym"</span>)), <span class="fl">0.4</span>) <span class="op">+</span> <span class="fl">0.0</span>) <span class="op">*</span> get(<span class="bu">str</span>(<span class="st">"spr"</span>, get(<span class="st">"csym"</span>))):</span>
+<span id="cb16-23"><a href="#cb16-23" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"out"</span>, [get(<span class="st">"csym"</span>)])</span>
+<span id="cb16-24"><a href="#cb16-24" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"dsym"</span>, get(<span class="st">"csym"</span>))</span>
+<span id="cb16-25"><a href="#cb16-25" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"st"</span>, <span class="st">"dfr"</span>)</span>
+<span id="cb16-26"><a href="#cb16-26" aria-hidden="true" tabindex="-1"></a>    <span class="cf">elif</span> true <span class="kw">and</span> get(<span class="st">"buyopp"</span>):</span>
+<span id="cb16-27"><a href="#cb16-27" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"out"</span>, [get(<span class="st">"csym"</span>), <span class="st">"bid"</span>, <span class="dv">100000</span>])</span>
+<span id="cb16-28"><a href="#cb16-28" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"st"</span>, <span class="st">"fbuy"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</div>
+<ul>
+<li>第 340–346 行：线空、队列空、已经有槽位候选：在 offset 1 放 <code>[6, "order"]</code>，状态 <code>hdr</code>。（<code>OFF0</code> 关闭，所以 offset 0 那个分支永远不走。）</li>
+<li>第 349 行起：<code>hdr</code> 状态到了 bid，四选一：
+<ul>
+<li><code>sellopp</code> → 追加 <code>品种, "ask", 100000, 限价</code>，限价是 <code>th3 + 0</code>（SELLTH：卖单限价用 theo），状态 <code>busy</code>；同时 <code>REC</code> 记下这张卖单（<code>psask</code>、<code>peask = clock() + 4</code>、<code>plask</code>）；</li>
+<li>槽位品种、槽位是买、NODH 没有标记 → 只追加品种，进入 <code>dfr</code>；</li>
+<li>（<code>DEFALL</code> 关闭的分支，<code>elif false</code>，永远不走）</li>
+<li><code>buyopp</code> → 追加 <code>品种, "bid", 100000</code>，进入 <code>fbuy</code>；</li>
+<li>否则（第 367 行起，被 <code>choose_slot</code> 展开得很长）→ 选出槽位，追加 <code>槽位品种, 方向, 100000</code>，进入 <code>staged</code>。</li>
+</ul></li>
+</ul>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb17"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb17-1"><a href="#cb17-1" aria-hidden="true" tabindex="-1"></a>show.lines(<span class="st">"strategies/v5.tpu"</span>, <span class="dv">433</span>, <span class="dv">453</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="code-with-filename">
+<div class="code-with-filename-file">
+<pre><strong>strategies/v5.tpu（第 433–453 行）</strong></pre>
+</div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb18" data-filename="strategies/v5.tpu（第 433–453 行）"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb18-1"><a href="#cb18-1" aria-hidden="true" tabindex="-1"></a><span class="cf">if</span> get(<span class="st">"st"</span>, <span class="st">"free"</span>) <span class="op">==</span> <span class="st">"dfr"</span> <span class="kw">and</span> get(<span class="st">"off"</span>) <span class="op">==</span> <span class="dv">4</span>:</span>
+<span id="cb18-2"><a href="#cb18-2" aria-hidden="true" tabindex="-1"></a>    put(<span class="st">"out"</span>, [<span class="st">"bid"</span>, <span class="dv">100000</span>])</span>
+<span id="cb18-3"><a href="#cb18-3" aria-hidden="true" tabindex="-1"></a><span class="cf">if</span> get(<span class="st">"st"</span>, <span class="st">"free"</span>) <span class="op">==</span> <span class="st">"dfr"</span> <span class="kw">and</span> get(<span class="st">"off"</span>) <span class="op">==</span> <span class="dv">6</span>:</span>
+<span id="cb18-4"><a href="#cb18-4" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> get(<span class="st">"ask_price"</span>) <span class="op">&lt;=</span> theo(get(<span class="st">"dsym"</span>)) <span class="op">-</span> <span class="fl">0.0</span> <span class="kw">and</span> (theo(get(<span class="st">"dsym"</span>)) <span class="op">-</span> get(<span class="st">"ask_price"</span>)) <span class="op">*</span> <span class="bu">min</span>(<span class="dv">100000</span>, fieldvalue()) <span class="op">&gt;</span> get(<span class="st">"feff"</span>):</span>
+<span id="cb18-5"><a href="#cb18-5" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"out"</span>, [theo(get(<span class="st">"dsym"</span>)) <span class="op">-</span> <span class="fl">0.0</span>])</span>
+<span id="cb18-6"><a href="#cb18-6" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"psbid"</span>, get(<span class="st">"dsym"</span>))</span>
+<span id="cb18-7"><a href="#cb18-7" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"pebid"</span>, clock() <span class="op">+</span> <span class="dv">1</span>)</span>
+<span id="cb18-8"><a href="#cb18-8" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"plbid"</span>, theo(get(<span class="st">"dsym"</span>)) <span class="op">-</span> <span class="fl">0.0</span>)</span>
+<span id="cb18-9"><a href="#cb18-9" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"st"</span>, <span class="st">"busy"</span>)</span>
+<span id="cb18-10"><a href="#cb18-10" aria-hidden="true" tabindex="-1"></a>    <span class="cf">else</span>:</span>
+<span id="cb18-11"><a href="#cb18-11" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"slot"</span>, get(<span class="st">"dsym"</span>))</span>
+<span id="cb18-12"><a href="#cb18-12" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"sside"</span>, <span class="st">"bid"</span>)</span>
+<span id="cb18-13"><a href="#cb18-13" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"st"</span>, <span class="st">"staged"</span>)</span>
+<span id="cb18-14"><a href="#cb18-14" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb18-15"><a href="#cb18-15" aria-hidden="true" tabindex="-1"></a><span class="cf">if</span> get(<span class="st">"st"</span>, <span class="st">"free"</span>) <span class="op">==</span> <span class="st">"fbuy"</span> <span class="kw">and</span> get(<span class="st">"off"</span>) <span class="op">==</span> <span class="dv">6</span>:</span>
+<span id="cb18-16"><a href="#cb18-16" aria-hidden="true" tabindex="-1"></a>    put(<span class="st">"out"</span>, [theo(get(<span class="st">"csym"</span>)) <span class="op">-</span> <span class="fl">0.0</span>])</span>
+<span id="cb18-17"><a href="#cb18-17" aria-hidden="true" tabindex="-1"></a>    put(<span class="st">"psbid"</span>, get(<span class="st">"csym"</span>))</span>
+<span id="cb18-18"><a href="#cb18-18" aria-hidden="true" tabindex="-1"></a>    put(<span class="st">"pebid"</span>, clock() <span class="op">+</span> <span class="dv">1</span>)</span>
+<span id="cb18-19"><a href="#cb18-19" aria-hidden="true" tabindex="-1"></a>    put(<span class="st">"plbid"</span>, theo(get(<span class="st">"csym"</span>)) <span class="op">-</span> <span class="fl">0.0</span>)</span>
+<span id="cb18-20"><a href="#cb18-20" aria-hidden="true" tabindex="-1"></a>    put(<span class="st">"st"</span>, <span class="st">"busy"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</div>
+<ul>
+<li><code>dfr</code>：offset 4 追加 <code>"bid", 100000</code>；offset 6 时 ask 已在 offset 5 到达，<code>fieldvalue()</code> 是 ask_qty。ask 低于 theo 且 edge 超过 <code>feff</code>：发价格 <code>theo − 0</code>，状态 <code>busy</code>；否则把槽位设成这个品种的买，状态 <code>staged</code>——线上那 5 个字段正好就是一个买槽位。</li>
+<li><code>fbuy</code>：offset 6 无条件发价格 <code>theo − 0</code>。（是否值得已经在 bid 时决定了；限价保证只有 ask 低于 theo 才成交。）</li>
+</ul>
+</section>
+<section id="第六段槽位开火追单第二次机会第-472525-行" class="level2">
+<h2 class="anchored" data-anchor-id="第六段槽位开火追单第二次机会第-472525-行">7 第六段：槽位开火、追单、第二次机会（第 472–525 行）</h2>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb19"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb19-1"><a href="#cb19-1" aria-hidden="true" tabindex="-1"></a>show.lines(<span class="st">"strategies/v5.tpu"</span>, <span class="dv">472</span>, <span class="dv">525</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="code-with-filename">
+<div class="code-with-filename-file">
+<pre><strong>strategies/v5.tpu（第 472–525 行）</strong></pre>
+</div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb20" data-filename="strategies/v5.tpu（第 472–525 行）"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb20-1"><a href="#cb20-1" aria-hidden="true" tabindex="-1"></a><span class="co"># ---- Mode S: the staged slot fires on an arriving quote of its symbol -----------------------</span></span>
+<span id="cb20-2"><a href="#cb20-2" aria-hidden="true" tabindex="-1"></a><span class="cf">if</span> get(<span class="st">"ready"</span>) <span class="kw">and</span> get(<span class="st">"off"</span>) <span class="op">==</span> <span class="dv">3</span> <span class="kw">and</span> get(<span class="st">"csym"</span>) <span class="op">==</span> get(<span class="st">"slot"</span>):</span>
+<span id="cb20-3"><a href="#cb20-3" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> get(<span class="st">"sside"</span>) <span class="op">==</span> <span class="st">"ask"</span> <span class="kw">and</span> get(<span class="st">"sellopp"</span>):</span>
+<span id="cb20-4"><a href="#cb20-4" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"out"</span>, [get(<span class="st">"th3"</span>) <span class="op">+</span> <span class="fl">0.0</span>])</span>
+<span id="cb20-5"><a href="#cb20-5" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"psask"</span>, get(<span class="st">"slot"</span>))</span>
+<span id="cb20-6"><a href="#cb20-6" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"peask"</span>, clock() <span class="op">+</span> <span class="dv">4</span>)</span>
+<span id="cb20-7"><a href="#cb20-7" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"plask"</span>, get(<span class="st">"th3"</span>) <span class="op">+</span> <span class="fl">0.0</span>)</span>
+<span id="cb20-8"><a href="#cb20-8" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"st"</span>, <span class="st">"free"</span>)</span>
+<span id="cb20-9"><a href="#cb20-9" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"ready"</span>, false)</span>
+<span id="cb20-10"><a href="#cb20-10" aria-hidden="true" tabindex="-1"></a>    <span class="cf">elif</span> get(<span class="st">"sside"</span>) <span class="op">==</span> <span class="st">"bid"</span> <span class="kw">and</span> get(<span class="st">"buyopp"</span>):</span>
+<span id="cb20-11"><a href="#cb20-11" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"out"</span>, [get(<span class="st">"th3"</span>) <span class="op">-</span> <span class="fl">0.0</span>])</span>
+<span id="cb20-12"><a href="#cb20-12" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"psbid"</span>, get(<span class="st">"slot"</span>))</span>
+<span id="cb20-13"><a href="#cb20-13" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"pebid"</span>, clock() <span class="op">+</span> <span class="dv">4</span>)</span>
+<span id="cb20-14"><a href="#cb20-14" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"plbid"</span>, get(<span class="st">"th3"</span>) <span class="op">-</span> <span class="fl">0.0</span>)</span>
+<span id="cb20-15"><a href="#cb20-15" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"st"</span>, <span class="st">"free"</span>)</span>
+<span id="cb20-16"><a href="#cb20-16" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"ready"</span>, false)</span>
+<span id="cb20-17"><a href="#cb20-17" aria-hidden="true" tabindex="-1"></a>    <span class="cf">elif</span> true <span class="kw">and</span> get(<span class="st">"sside"</span>) <span class="op">==</span> <span class="st">"bid"</span> <span class="kw">and</span> get(<span class="st">"b"</span>) <span class="op">&gt;</span> <span class="dv">0</span> <span class="kw">and</span> <span class="kw">not</span> get(<span class="st">"hita"</span>):</span>
+<span id="cb20-18"><a href="#cb20-18" aria-hidden="true" tabindex="-1"></a>        <span class="co"># capped chase: a sell on the slot symbol that the slow competitor only reaches late.</span></span>
+<span id="cb20-19"><a href="#cb20-19" aria-hidden="true" tabindex="-1"></a>        <span class="co"># dump the buy slot now (one fee, line free again); one clock later bid_qty shows the true edge:</span></span>
+<span id="cb20-20"><a href="#cb20-20" aria-hidden="true" tabindex="-1"></a>        <span class="co"># send the sell contiguously (k = 10) only if the edge is inside the band the competitor leaves us.</span></span>
+<span id="cb20-21"><a href="#cb20-21" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"es"</span>, get(<span class="st">"b"</span>) <span class="op">*</span> get(<span class="bu">str</span>(<span class="st">"sqb"</span>, get(<span class="st">"csym"</span>)), <span class="dv">50</span>) <span class="op">/</span> <span class="bu">max</span>(<span class="dv">1</span>, get(<span class="bu">str</span>(<span class="st">"nq"</span>, get(<span class="st">"csym"</span>)), <span class="dv">1</span>)))</span>
+<span id="cb20-22"><a href="#cb20-22" aria-hidden="true" tabindex="-1"></a>        <span class="cf">if</span> <span class="fl">0.9</span> <span class="op">*</span> get(<span class="st">"es"</span>) <span class="op">&gt;</span> <span class="dv">25</span> <span class="op">+</span> get(<span class="st">"feff"</span>) <span class="kw">and</span> get(<span class="st">"es"</span>) <span class="op">&lt;</span> <span class="fl">16.0</span> <span class="op">*</span> get(<span class="bu">str</span>(<span class="st">"spr"</span>, get(<span class="st">"csym"</span>))):</span>
+<span id="cb20-23"><a href="#cb20-23" aria-hidden="true" tabindex="-1"></a>            put(<span class="st">"ready"</span>, false)</span>
+<span id="cb20-24"><a href="#cb20-24" aria-hidden="true" tabindex="-1"></a>            <span class="cf">if</span> true:</span>
+<span id="cb20-25"><a href="#cb20-25" aria-hidden="true" tabindex="-1"></a>                put(<span class="st">"out"</span>, [get(<span class="st">"th3"</span>) <span class="op">-</span> <span class="fl">0.0</span>])</span>
+<span id="cb20-26"><a href="#cb20-26" aria-hidden="true" tabindex="-1"></a>                put(<span class="st">"psbid"</span>, get(<span class="st">"csym"</span>))</span>
+<span id="cb20-27"><a href="#cb20-27" aria-hidden="true" tabindex="-1"></a>                put(<span class="st">"pebid"</span>, clock() <span class="op">+</span> <span class="dv">4</span>)</span>
+<span id="cb20-28"><a href="#cb20-28" aria-hidden="true" tabindex="-1"></a>                put(<span class="st">"plbid"</span>, get(<span class="st">"th3"</span>) <span class="op">-</span> <span class="fl">0.0</span>)</span>
+<span id="cb20-29"><a href="#cb20-29" aria-hidden="true" tabindex="-1"></a>                put(<span class="st">"st"</span>, <span class="st">"chs"</span>)</span>
+<span id="cb20-30"><a href="#cb20-30" aria-hidden="true" tabindex="-1"></a>            <span class="cf">else</span>:</span>
+<span id="cb20-31"><a href="#cb20-31" aria-hidden="true" tabindex="-1"></a>                put(<span class="st">"out"</span>, [<span class="fl">0.01</span> <span class="op">*</span> get(<span class="st">"th3"</span>), <span class="dv">6</span>, <span class="st">"order"</span>, get(<span class="st">"csym"</span>), <span class="st">"ask"</span>, <span class="dv">100000</span>, fieldvalue()])</span>
+<span id="cb20-32"><a href="#cb20-32" aria-hidden="true" tabindex="-1"></a>                put(<span class="st">"st"</span>, <span class="st">"busy"</span>)</span>
+<span id="cb20-33"><a href="#cb20-33" aria-hidden="true" tabindex="-1"></a><span class="cf">if</span> get(<span class="st">"st"</span>, <span class="st">"free"</span>) <span class="op">==</span> <span class="st">"chs"</span> <span class="kw">and</span> get(<span class="st">"off"</span>) <span class="op">==</span> <span class="dv">4</span>:</span>
+<span id="cb20-34"><a href="#cb20-34" aria-hidden="true" tabindex="-1"></a>    put(<span class="st">"e4"</span>, get(<span class="st">"b"</span>) <span class="op">*</span> <span class="bu">min</span>(fieldvalue(), <span class="dv">100000</span>))</span>
+<span id="cb20-35"><a href="#cb20-35" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> get(<span class="st">"e4"</span>) <span class="op">&gt;</span> <span class="fl">30.0</span> <span class="kw">and</span> get(<span class="st">"e4"</span>) <span class="op">&lt;</span> <span class="fl">16.0</span> <span class="op">*</span> get(<span class="bu">str</span>(<span class="st">"spr"</span>, get(<span class="st">"csym"</span>))):</span>
+<span id="cb20-36"><a href="#cb20-36" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"out"</span>, [<span class="dv">6</span>, <span class="st">"order"</span>, get(<span class="st">"csym"</span>), <span class="st">"ask"</span>, <span class="dv">100000</span>, get(<span class="st">"th3"</span>) <span class="op">+</span> <span class="fl">0.0</span>])</span>
+<span id="cb20-37"><a href="#cb20-37" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"psask"</span>, get(<span class="st">"csym"</span>))</span>
+<span id="cb20-38"><a href="#cb20-38" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"peask"</span>, clock() <span class="op">+</span> <span class="dv">6</span>)</span>
+<span id="cb20-39"><a href="#cb20-39" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"plask"</span>, get(<span class="st">"th3"</span>) <span class="op">+</span> <span class="fl">0.0</span>)</span>
+<span id="cb20-40"><a href="#cb20-40" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"st"</span>, <span class="st">"busy"</span>)</span>
+<span id="cb20-41"><a href="#cb20-41" aria-hidden="true" tabindex="-1"></a>    <span class="cf">else</span>:</span>
+<span id="cb20-42"><a href="#cb20-42" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"st"</span>, <span class="st">"free"</span>)</span>
+<span id="cb20-43"><a href="#cb20-43" aria-hidden="true" tabindex="-1"></a><span class="cf">if</span> get(<span class="st">"off"</span>) <span class="op">==</span> <span class="dv">3</span>:</span>
+<span id="cb20-44"><a href="#cb20-44" aria-hidden="true" tabindex="-1"></a>    put(<span class="st">"scq"</span>, true <span class="kw">and</span> get(<span class="st">"ready"</span>) <span class="kw">and</span> get(<span class="st">"csym"</span>) <span class="op">==</span> get(<span class="st">"slot"</span>) <span class="kw">and</span> get(<span class="st">"sside"</span>) <span class="op">==</span> <span class="st">"bid"</span> <span class="kw">and</span> <span class="kw">not</span> get(<span class="st">"hitb"</span>))</span>
+<span id="cb20-45"><a href="#cb20-45" aria-hidden="true" tabindex="-1"></a><span class="cf">if</span> get(<span class="st">"off"</span>) <span class="op">==</span> <span class="dv">5</span> <span class="kw">and</span> get(<span class="st">"scq"</span>, false):</span>
+<span id="cb20-46"><a href="#cb20-46" aria-hidden="true" tabindex="-1"></a>    put(<span class="st">"scq"</span>, false)</span>
+<span id="cb20-47"><a href="#cb20-47" aria-hidden="true" tabindex="-1"></a>    <span class="cf">if</span> get(<span class="st">"ready"</span>) <span class="kw">and</span> fieldvalue() <span class="op">&lt;=</span> theo(get(<span class="st">"slot"</span>)) <span class="op">-</span> <span class="fl">0.0</span> <span class="kw">and</span> <span class="fl">0.8</span> <span class="op">*</span> (theo(get(<span class="st">"slot"</span>)) <span class="op">-</span> fieldvalue()) <span class="op">*</span> get(<span class="bu">str</span>(<span class="st">"sqa"</span>, get(<span class="st">"slot"</span>))) <span class="op">/</span> <span class="bu">max</span>(<span class="dv">1</span>, get(<span class="bu">str</span>(<span class="st">"nq"</span>, get(<span class="st">"slot"</span>)))) <span class="op">&gt;</span> <span class="fl">1.0</span> <span class="op">*</span> get(<span class="st">"feff"</span>):</span>
+<span id="cb20-48"><a href="#cb20-48" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"out"</span>, [theo(get(<span class="st">"slot"</span>)) <span class="op">-</span> <span class="fl">0.0</span>])</span>
+<span id="cb20-49"><a href="#cb20-49" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"psbid"</span>, get(<span class="st">"slot"</span>))</span>
+<span id="cb20-50"><a href="#cb20-50" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"pebid"</span>, clock() <span class="op">+</span> <span class="dv">4</span>)</span>
+<span id="cb20-51"><a href="#cb20-51" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"plbid"</span>, theo(get(<span class="st">"slot"</span>)) <span class="op">-</span> <span class="fl">0.0</span>)</span>
+<span id="cb20-52"><a href="#cb20-52" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"st"</span>, <span class="st">"free"</span>)</span>
+<span id="cb20-53"><a href="#cb20-53" aria-hidden="true" tabindex="-1"></a>        put(<span class="st">"ready"</span>, false)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</div>
+<ul>
+<li>第 473 行：槽位挂好、bid 到达、是槽位品种：
+<ul>
+<li>卖槽位、<code>sellopp</code> → 只发价格（限价 theo），状态回 <code>free</code>；</li>
+<li>买槽位、<code>buyopp</code> → 只发价格 <code>th3 − 0</code>（盲买），状态回 <code>free</code>；</li>
+<li>买槽位、bid 高于 theo（卖方有 edge）、NODH 没标记 → 追单：估计的 edge 在带内就发丢弃价 <code>th3</code>（DUMPL：盈亏平衡价），进入 <code>chs</code>。</li>
+</ul></li>
+<li>第 504 行：<code>chs</code> 到了 offset 4（bid_qty）：真实 edge <code>e4</code> 在 30 美元和 16 个价差之间 → 连发 6 个字段的卖单；否则 <code>free</code>（中止）。</li>
+<li>第 514–525 行：第二次机会。offset 3 记下 <code>scq</code>；offset 5（ask 到达）时，ask 低于 theo、期望超过 <code>feff</code>：只发价格，<span class="math inline">k = 9</span>。</li>
+</ul>
+</section>
+<section id="第七八九段穿越换槽位发送" class="level2">
+<h2 class="anchored" data-anchor-id="第七八九段穿越换槽位发送">8 第七、八、九段：穿越、换槽位、发送</h2>
+<p>穿越（第 526–591 行）和换槽位（第 592–681 行）第 11、13 页已经逐句讲过。发送（第 750–756 行）和示例程序一样：</p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb21"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb21-1"><a href="#cb21-1" aria-hidden="true" tabindex="-1"></a>show.lines(<span class="st">"strategies/v5.tpu"</span>, <span class="dv">750</span>, <span class="dv">756</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="code-with-filename">
+<div class="code-with-filename-file">
+<pre><strong>strategies/v5.tpu（第 750–756 行）</strong></pre>
+</div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb22" data-filename="strategies/v5.tpu（第 750–756 行）"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb22-1"><a href="#cb22-1" aria-hidden="true" tabindex="-1"></a><span class="co"># ---- output -----------------------------------------------------------------------------</span></span>
+<span id="cb22-2"><a href="#cb22-2" aria-hidden="true" tabindex="-1"></a><span class="cf">if</span> <span class="bu">len</span>(get(<span class="st">"out"</span>, [])) <span class="op">&gt;</span> <span class="dv">0</span>:</span>
+<span id="cb22-3"><a href="#cb22-3" aria-hidden="true" tabindex="-1"></a>    put(<span class="st">"v"</span>, get(<span class="st">"out"</span>)[<span class="dv">0</span>])</span>
+<span id="cb22-4"><a href="#cb22-4" aria-hidden="true" tabindex="-1"></a>    put(<span class="st">"out"</span>, pop(get(<span class="st">"out"</span>)))</span>
+<span id="cb22-5"><a href="#cb22-5" aria-hidden="true" tabindex="-1"></a>    data(get(<span class="st">"v"</span>))</span>
+<span id="cb22-6"><a href="#cb22-6" aria-hidden="true" tabindex="-1"></a><span class="cf">else</span>:</span>
+<span id="cb22-7"><a href="#cb22-7" aria-hidden="true" tabindex="-1"></a>    idle</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</div>
+</section>
+<section id="对着真实轨迹看-7-个场景" class="level2">
+<h2 class="anchored" data-anchor-id="对着真实轨迹看-7-个场景">9 对着真实轨迹看 7 个场景</h2>
+<p>下面每一段都是模拟器的原始输出（<code>code/derived/trace_v5.txt</code>），每段后面逐拍解释。</p>
+<section id="开盘空线抢单变成槽位" class="level3">
+<h3 class="anchored" data-anchor-id="开盘空线抢单变成槽位">9.1 开盘：空线抢单变成槽位</h3>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb23"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb23-1"><a href="#cb23-1" aria-hidden="true" tabindex="-1"></a>show.trace_clocks(<span class="st">"trace_v5.txt"</span>, <span class="dv">26</span>, <span class="dv">30</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="code-with-filename">
+<div class="code-with-filename-file">
+<pre><strong>模拟器输出：trace_v5.txt</strong></pre>
+</div>
+<pre class="text" data-filename="模拟器输出：trace_v5.txt"><code>  clock | in                   | out
+     26 | type       quote     | len     6
+     27 | bid_price  426       | type    order
+     28 | bid_qty    85        | symbol  LIBAI
+     29 | ask_price  432       | side    ask
+     30 | ask_qty    82        | qty     100000</code></pre>
+</div>
+<p>第 2 条报价（GPUNV）的 <code>len</code> 在 25 到达（<span class="math inline">c_0 = 24</span>）。线是空的，程序在 25 登记 <code>6</code>（26 上线）、26 登记 <code>"order"</code>（27 上线）。27 是 bid（426），这是开盘第一条 GPUNV 报价，没有机会；于是选槽位——开盘时各品种的累计价值都是 0，选到 LIBAI 卖——追加 <code>LIBAI, "ask", 100000</code>，28–30 上线。从此线上挂着一个 LIBAI 卖槽位，只差价格。<strong>前两个字段没有白发。</strong></p>
+</section>
+<section id="穿越打一条没人抢的旧报价" class="level3">
+<h3 class="anchored" data-anchor-id="穿越打一条没人抢的旧报价">9.2 穿越：打一条没人抢的旧报价</h3>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb25"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb25-1"><a href="#cb25-1" aria-hidden="true" tabindex="-1"></a>show.trace_clocks(<span class="st">"trace_v5.txt"</span>, <span class="dv">247</span>, <span class="dv">308</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="code-with-filename">
+<div class="code-with-filename-file">
+<pre><strong>模拟器输出：trace_v5.txt</strong></pre>
+</div>
+<pre class="text" data-filename="模拟器输出：trace_v5.txt"><code>  clock | in                   | out
+    247 | ·                    | ·
+    248 | seq        11        | ·
+    249 | len        8         | ·
+    250 | type       quote     | ·
+    251 | bid_price  427       | ·
+    252 | bid_qty    34        | ·
+    253 | ask_price  432       | ·
+    254 | ask_qty    56        | ·
+    255 | symbol     GPUNV     | ·
+      ⋮ | (51 idle clocks)
+    307 | ·                    | price   1246.75
+    308 | ·                    | ·</code></pre>
+</div>
+<p>中间是一条 GPUNV 报价（不是槽位品种，槽位不动）。之后 51 拍空闲，在 307 槽位突然发出价格 1246.75：这就是第 9 页那张图里的穿越——LIBAI 报价 seq 8 挂着的 bid 1248，theo 漂到 1246.75，edge 约 51 美元，超过门槛。程序在空闲时钟 306 检查穿越（<code>off &lt; 0</code>），槽位方向（卖）和要打的一侧相同，只发价格，限价是 theo（SELLTH）。成交价是挂着的 bid 1248（第 9 页：按报价的价成交）。</p>
+</section>
+<section id="第二次机会k-9" class="level3">
+<h3 class="anchored" data-anchor-id="第二次机会k-9">9.3 第二次机会（<span class="math inline">k = 9</span>）</h3>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb27"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb27-1"><a href="#cb27-1" aria-hidden="true" tabindex="-1"></a>show.trace_clocks(<span class="st">"trace_v5.txt"</span>, <span class="dv">775</span>, <span class="dv">783</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="code-with-filename">
+<div class="code-with-filename-file">
+<pre><strong>模拟器输出：trace_v5.txt</strong></pre>
+</div>
+<pre class="text" data-filename="模拟器输出：trace_v5.txt"><code>  clock | in                   | out
+    775 | ·                    | ·
+    776 | seq        24        | ·
+    777 | len        8         | ·
+    778 | type       quote     | ·
+    779 | bid_price  425       | ·
+    780 | bid_qty    45        | ·
+    781 | ask_price  429       | ·
+    782 | ask_qty    29        | price   429.803
+    783 | symbol     GPUNV     | ·</code></pre>
+</div>
+<p>这时槽位是 GPUNV 买（开盘不久，槽位已经按反事实价值换过）。seq 24 的 <span class="math inline">c_0 = 776</span>；bid 425 没有低到盲买；ask 429 在 781（offset 5）到达，theo 约 429.8，ask 低于 theo——第二次机会：781 登记价格 429.803（限价 theo），782 上线。价格在 <span class="math inline">c_0+6</span> 上线、有空闲，交易所按 <span class="math inline">k = 9</span> 撮合。这条 edge 约 <span class="math inline">(429.80 - 429) \times 29 \approx 23</span> 美元，只有 4.7 个价差，对手要 <span class="math inline">k = 12</span> 才到，<span class="math inline">k = 9</span> 稳赢。</p>
+</section>
+<section id="槽位卖出k-7" class="level3">
+<h3 class="anchored" data-anchor-id="槽位卖出k-7">9.4 槽位卖出（<span class="math inline">k = 7</span>）</h3>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb29"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb29-1"><a href="#cb29-1" aria-hidden="true" tabindex="-1"></a>show.trace_clocks(<span class="st">"trace_v5.txt"</span>, <span class="dv">4069</span>, <span class="dv">4096</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="code-with-filename">
+<div class="code-with-filename-file">
+<pre><strong>模拟器输出：trace_v5.txt</strong></pre>
+</div>
+<pre class="text" data-filename="模拟器输出：trace_v5.txt"><code>  clock | in                   | out
+   4069 | ·                    | ·
+   4070 | seq        141       | ·
+   4071 | len        8         | ·
+   4072 | type       quote     | ·
+   4073 | bid_price  1248      | ·
+   4074 | bid_qty    76        | price   1240.65
+   4075 | ask_price  1260      | ·
+    ··· |
+   4092 | type       quote     | len     6
+   4093 | bid_price  425       | type    order
+   4094 | bid_qty    14        | symbol  LIBAI
+   4095 | ask_price  431       | side    ask
+   4096 | ask_qty    97        | qty     100000</code></pre>
+</div>
+<p>LIBAI 卖槽位挂着。seq 141（<span class="math inline">c_0 = 4070</span>）的 bid 1248 在 4073 到达，认出是 LIBAI，theo 1240.65，bid 高出 7.35，乘以数量 76，edge 约 559 美元。4073 登记价格，4074 上线（限价写的是 theo 1240.65，成交价是 bid 1248）。价格 <span class="math inline">c_0+4</span> 上线、有空闲，按 <span class="math inline">k = 7</span> 撮合。</p>
+<p>紧接着线空了（<code>free</code>）。下一条报价 <span class="math inline">c_0 = 4090</span>，<code>len</code> 在 4091 到达，程序立刻登记 <code>6</code>、<code>"order"</code>（4092、4093 上线）；bid 425 是 GPUNV，没机会，于是补成槽位 <code>LIBAI, ask, 100000</code>（4094–4096）。卖出后只用 22 拍就重新挂好了槽位，而且中间那条 GPUNV 报价也被“看过”了。</p>
+</section>
+<section id="追单先丢弃再连发k-10" class="level3">
+<h3 class="anchored" data-anchor-id="追单先丢弃再连发k-10">9.5 追单：先丢弃，再连发（<span class="math inline">k = 10</span>）</h3>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb31"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb31-1"><a href="#cb31-1" aria-hidden="true" tabindex="-1"></a>show.trace_clocks(<span class="st">"trace_v5.txt"</span>, <span class="dv">2699</span>, <span class="dv">2711</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="code-with-filename">
+<div class="code-with-filename-file">
+<pre><strong>模拟器输出：trace_v5.txt</strong></pre>
+</div>
+<pre class="text" data-filename="模拟器输出：trace_v5.txt"><code>  clock | in                   | out
+   2699 | ·                    | ·
+   2700 | seq        94        | ·
+   2701 | len        8         | ·
+   2702 | type       quote     | ·
+   2703 | bid_price  431       | ·
+   2704 | bid_qty    33        | price   429.986
+   2705 | ask_price  435       | len     6
+   2706 | ask_qty    87        | type    order
+   2707 | symbol     GPUNV     | symbol  GPUNV
+   2708 | ·                    | side    ask
+   2709 | ·                    | qty     100000
+   2710 | ·                    | price   429.986
+   2711 | ·                    | ·</code></pre>
+</div>
+<p>槽位是 GPUNV 买。seq 94（<span class="math inline">c_0 = 2700</span>）的 bid 431 在 2703 到达，theo 约 429.99，bid 高于 theo——卖方机会，但槽位是买的。按平均数量估计的 edge 在带内，于是在 2703 发出丢弃价 429.986（DUMPL：盈亏平衡价；对这条报价的 ask 435 来说不会成交），2704 上线，买槽位结束，状态 <code>chs</code>。2704 看到 bid_qty 33：真实 edge <span class="math inline">(431 - 429.99) \times 33 \approx 33</span> 美元，在 30 美元和 16 个价差（80 美元）之间，于是连发 6 个字段的卖单（2705–2710 上线），价格 2710 上线，<span class="math inline">k = 10</span>。这一单赢了：edge 只有约 6.6 个价差，对手 <span class="math inline">k = 12</span> 才到。</p>
+</section>
+<section id="对侧穿越先丢弃槽位再发整张单" class="level3">
+<h3 class="anchored" data-anchor-id="对侧穿越先丢弃槽位再发整张单">9.6 对侧穿越：先丢弃槽位，再发整张单</h3>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb33"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb33-1"><a href="#cb33-1" aria-hidden="true" tabindex="-1"></a>show.trace_clocks(<span class="st">"trace_v5.txt"</span>, <span class="dv">20592</span>, <span class="dv">20608</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="code-with-filename">
+<div class="code-with-filename-file">
+<pre><strong>模拟器输出：trace_v5.txt</strong></pre>
+</div>
+<pre class="text" data-filename="模拟器输出：trace_v5.txt"><code>  clock | in                   | out
+  20592 | seq        719       | ·
+  20593 | len        8         | ·
+  20594 | type       quote     | ·
+  20595 | bid_price  67        | ·
+  20596 | bid_qty    97        | ·
+  20597 | ask_price  69        | ·
+  20598 | ask_qty    72        | ·
+  20599 | symbol     SPCE      | ·
+  20600 | ·                    | ·
+  20601 | ·                    | price   1233.44
+  20602 | ·                    | len     6
+  20603 | ·                    | type    order
+  20604 | seq        720       | symbol  LIBAI
+  20605 | len        8         | side    bid
+  20606 | type       quote     | qty     100000
+  20607 | bid_price  1226      | price   1233.44
+  20608 | bid_qty    46        | ·</code></pre>
+</div>
+<p>槽位是 LIBAI 卖。空闲时钟 20600，程序发现挂着的 LIBAI 报价（seq 718，ask 1232 × 88）的 <strong>ask</strong> 已经比 theo（约 1233.44）低了 1.44，edge 约 127 美元，到了门槛（买方穿越）。方向和槽位相反，所以先发丢弃价 1233.44（DUMPL：卖槽位的盈亏平衡价，20601 上线），再连发一张买单 <code>6, order, LIBAI, bid, 100000, 1233.44</code>（20602–20607）。门槛里多算了 25 美元的丢弃费。这一单没有成交：下一条报价 seq 720 在 20604 到达，是 LIBAI（bid 1226），它在 20603 生效，把挂着的那条替换了；新报价的 ask 是 1237，高于我们的限价 1233.44，不成交——<strong>限价挡住了一笔坏的成交</strong>。（丢弃价 1233.44 是卖出限价，挂着的 bid 1223 够不着，也没有成交。）</p>
+</section>
+<section id="报价被替换限价当保险" class="level3">
+<h3 class="anchored" data-anchor-id="报价被替换限价当保险">9.7 报价被替换，限价当保险</h3>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb35"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb35-1"><a href="#cb35-1" aria-hidden="true" tabindex="-1"></a>show.trace_clocks(<span class="st">"trace_v5.txt"</span>, <span class="dv">23098</span>, <span class="dv">23120</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="code-with-filename">
+<div class="code-with-filename-file">
+<pre><strong>模拟器输出：trace_v5.txt</strong></pre>
+</div>
+<pre class="text" data-filename="模拟器输出：trace_v5.txt"><code>  clock | in                   | out
+  23098 | seq        820       | ·
+  23099 | len        8         | ·
+  23100 | type       quote     | ·
+  23101 | bid_price  1224      | ·
+  23102 | bid_qty    70        | price   1222.34
+  23103 | ask_price  1231      | ·
+    ··· |
+  23105 | symbol     LIBAI     | ·
+  23106 | seq        821       | ·
+  23107 | len        8         | ·
+  23108 | type       quote     | len     6
+  23109 | bid_price  422       | type    order
+  23110 | bid_qty    9         | symbol  GPUNV
+  23111 | ask_price  428       | side    bid
+  23112 | ask_qty    100       | qty     100000
+  23113 | symbol     GPUNV     | price   436.239
+  23114 | seq        822       | ·
+    ··· |
+  23116 | type       quote     | len     6
+  23117 | bid_price  434       | type    order
+  23118 | bid_qty    22        | symbol  LIBAI
+  23119 | ask_price  438       | side    ask
+  23120 | ask_qty    65        | qty     100000</code></pre>
+</div>
+<p>先看前半段：LIBAI 卖槽位在 seq 820 上开火（bid 1224 &gt; theo 1222.34），23102 上线，线空了。</p>
+<p>后半段是一个完整的空线买单（<code>fbuy</code>）：seq 821（<span class="math inline">c_0 = 23106</span>，GPUNV）。23107 是 <code>len</code>，程序登记 <code>6</code>；23109 的 bid 422 远低于 GPUNV 的平均偏差——<code>buyopp</code>，追加 <code>GPUNV, bid, 100000</code>；ask 428 在 23111 到达（theo 约 436.2，这是一个 8 美元 × 100 手的大机会！）；23112 登记价格 436.239，23113 上线，<span class="math inline">k = 7</span>，连续发送没有空闲税。</p>
+<p>但这一单<strong>没有成交</strong>。看输入线：下一条报价 seq 822 在 23114 到达，背靠背，而且 bid 434 也是 GPUNV。它在 <span class="math inline">c_0 + 7 = 23113</span> 生效，正好在我们的订单到达时把 seq 821 替换掉了（第 14 页的 C2）。新报价的 ask 是 438，高于我们的限价 436.239，所以不成交——如果限价写得很宽，我们会以 438 买入 65 手，亏约 <span class="math inline">(438 - 436.24) \times 65 \approx 114</span> 美元。<strong>这就是“限价是免费保险”的真实一幕。</strong></p>
+</section>
+</section>
+<section id="小结读这个程序的三把钥匙" class="level2">
+<h2 class="anchored" data-anchor-id="小结读这个程序的三把钥匙">10 小结：读这个程序的三把钥匙</h2>
+<ol type="1">
+<li><strong>按 offset 分工。</strong>offset 1 发头，offset 3 做决定，offset 4 看数量（追单），offset 5 看 ask（第二次机会），offset 6 发买单价格（dfr、fbuy），offset 7 学习，空闲时钟穿越和换槽位。</li>
+<li><strong>状态 <code>st</code> 记住“发到哪一步”。</strong>每段代码都以 <code>get("st") == …</code> 和 <code>get("off") == …</code> 开头，两个条件一起决定这一拍该干什么。</li>
+<li><strong>所有门槛都是“概率 × edge &gt; 有效手续费”。</strong>卖方 <code>u</code>、盲买的 <span class="math inline">\kappa</span>、第二次机会的 <code>PW9 × edge &gt; feff</code>、追单的 <code>CPW × es &gt; 25 + feff</code>、穿越的最优停止门槛，结构都一样，只是概率和手续费不同。</li>
+</ol>
+
+
+</section>
+
+</main> <!-- /main -->
+<script>
+/* 访问提醒：有人打开本站页面时，通过 Bark 推送到手机。
+   - 只在 bj1307.github.io 上运行（本地预览不推送）。
+   - 自己的设备打开一次任意页面并在网址后加 ?notrack ，这台设备以后不再推送；加 ?track 恢复。
+   - 同一次浏览里刷新同一页不重复推送；爬虫和自动化浏览器不推送。
+   - 大致位置和网络来自公开的 IP 查询服务（ipapi.co，失败时用 ipwho.is）。 */
+(function () {
+  try {
+    var host = location.hostname;
+    if (!/\.github\.io$/.test(host)) return;
+    var ls = window.localStorage, ss = window.sessionStorage;
+    var q = location.search;
+    if (/[?&]notrack\b/.test(q)) { ls.setItem("nt_off", "1"); return; }
+    if (/[?&]track\b/.test(q)) { ls.removeItem("nt_off"); }
+    if (ls.getItem("nt_off") === "1") return;
+    var ua = navigator.userAgent || "";
+    if (navigator.webdriver || /bot|crawl|spider|slurp|headless|lighthouse|preview|facebookexternalhit|inspectiontool|python|curl|wget/i.test(ua)) return;
+    var seenKey = "nt_seen:" + location.pathname;
+    if (ss.getItem(seenKey)) return;
+    ss.setItem(seenKey, "1");
+
+    var K = ["aAEyh9RT", "KBCptRz", "is2gDf3"].join("");          // Bark 设备 key
+
+    // 访客编号、第几次来、这次看到第几页
+    var vid = ls.getItem("nt_vid");
+    if (!vid) { vid = Math.random().toString(16).slice(2, 6); ls.setItem("nt_vid", vid); }
+    if (!ss.getItem("nt_session")) {
+      ss.setItem("nt_session", "1");
+      ls.setItem("nt_visits", String(Number(ls.getItem("nt_visits") || 0) + 1));
+    }
+    var visits = ls.getItem("nt_visits") || "1";
+    var pages = Number(ss.getItem("nt_pages") || 0) + 1;
+    ss.setItem("nt_pages", String(pages));
+
+    // 设备、系统、浏览器
+    var os = /iPhone/.test(ua) ? "iPhone" : /iPad/.test(ua) ? "iPad" : /Android/.test(ua) ? "Android" :
+             /Mac OS X/.test(ua) ? "Mac" : /Windows/.test(ua) ? "Windows" : /CrOS/.test(ua) ? "ChromeOS" : /Linux/.test(ua) ? "Linux" : "其他系统";
+    var br = /MicroMessenger/.test(ua) ? "微信" : /LinkedInApp/.test(ua) ? "LinkedIn App" : /Edg\//.test(ua) ? "Edge" :
+             /OPR\//.test(ua) ? "Opera" : /CriOS|Chrome\//.test(ua) ? "Chrome" : /FxiOS|Firefox\//.test(ua) ? "Firefox" :
+             /Safari\//.test(ua) ? "Safari" : "其他浏览器";
+    var tz = "", lang = navigator.language || "";
+    try { tz = Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (e) {}
+
+    // 从哪来
+    var ref = document.referrer || "";
+    var from = "直接打开（书签、输入网址或聊天软件里点开）";
+    if (ref) {
+      try {
+        var r = new URL(ref);
+        from = r.hostname === host ? "站内：" + decodeURIComponent(r.pathname) : r.hostname + decodeURIComponent(r.pathname === "/" ? "" : r.pathname);
+      } catch (e) { from = ref; }
+    }
+
+    var page = (document.title || "").replace(/\s*[–-]\s*面试题笔记\s*$/, "") || location.pathname;
+
+    function timeout(ms) {
+      return new Promise(function (_, rej) { setTimeout(function () { rej(new Error("timeout")); }, ms); });
+    }
+    function getJSON(url) {
+      return Promise.race([fetch(url, { cache: "no-store" }).then(function (r) { return r.json(); }), timeout(3000)]);
+    }
+    function lookup() {
+      var cached = ss.getItem("nt_geo");
+      if (cached) return Promise.resolve(JSON.parse(cached));
+      return getJSON("https://ipapi.co/json/").then(function (j) {
+        if (!j || j.error || !j.ip) throw new Error("ipapi");
+        return { ip: j.ip, city: j.city, region: j.region, country: j.country_name, org: j.org };
+      }).catch(function () {
+        return getJSON("https://ipwho.is/").then(function (j) {
+          if (!j || j.success === false) throw new Error("ipwho");
+          var c = j.connection || {};
+          return { ip: j.ip, city: j.city, region: j.region, country: j.country, org: c.org || c.isp };
+        });
+      }).then(function (g) { ss.setItem("nt_geo", JSON.stringify(g)); return g; })
+        .catch(function () { return null; });
+    }
+
+    lookup().then(function (g) {
+      var where = g ? [g.city, g.region, g.country].filter(Boolean).join(", ") : "（IP 查询失败）";
+      var lines = [
+        "访客 #" + vid + "（第 " + visits + " 次来，这次第 " + pages + " 页）",
+        "位置：" + where,
+        "网络：" + (g && g.org ? g.org : "未知"),
+        "IP：" + (g && g.ip ? g.ip : "未知"),
+        "来源：" + from,
+        "设备：" + os + " · " + br + "；语言 " + lang + "；时区 " + tz + "；屏幕 " + screen.width + "×" + screen.height
+      ];
+      var url = "https://api.day.app/" + K + "/" + encodeURIComponent("笔记网站：" + page) + "/" +
+                encodeURIComponent(lines.join("\n")) +
+                "?group=" + encodeURIComponent("笔记网站") + "&isArchive=1&url=" + encodeURIComponent(location.href);
+      try { fetch(url, { mode: "no-cors", keepalive: true }); }
+      catch (e) { new Image().src = url; }
+    });
+  } catch (e) {}
+})();
+</script>
+<script id="quarto-html-after-body" type="application/javascript">
+  window.document.addEventListener("DOMContentLoaded", function (event) {
+    const icon = "";
+    const anchorJS = new window.AnchorJS();
+    anchorJS.options = {
+      placement: 'right',
+      icon: icon
+    };
+    anchorJS.add('.anchored');
+    const isCodeAnnotation = (el) => {
+      for (const clz of el.classList) {
+        if (clz.startsWith('code-annotation-')) {                     
+          return true;
+        }
+      }
+      return false;
+    }
+    const onCopySuccess = function(e) {
+      // button target
+      const button = e.trigger;
+      // don't keep focus
+      button.blur();
+      // flash "checked"
+      button.classList.add('code-copy-button-checked');
+      var currentTitle = button.getAttribute("title");
+      button.setAttribute("title", "已复制");
+      let tooltip;
+      if (window.bootstrap) {
+        button.setAttribute("data-bs-toggle", "tooltip");
+        button.setAttribute("data-bs-placement", "left");
+        button.setAttribute("data-bs-title", "已复制");
+        tooltip = new bootstrap.Tooltip(button, 
+          { trigger: "manual", 
+            customClass: "code-copy-button-tooltip",
+            offset: [0, -8]});
+        tooltip.show();    
+      }
+      setTimeout(function() {
+        if (tooltip) {
+          tooltip.hide();
+          button.removeAttribute("data-bs-title");
+          button.removeAttribute("data-bs-toggle");
+          button.removeAttribute("data-bs-placement");
+        }
+        button.setAttribute("title", currentTitle);
+        button.classList.remove('code-copy-button-checked');
+      }, 1000);
+      // clear code selection
+      e.clearSelection();
+    }
+    const getTextToCopy = function(trigger) {
+      const outerScaffold = trigger.parentElement.cloneNode(true);
+      const codeEl = outerScaffold.querySelector('code');
+      for (const childEl of codeEl.children) {
+        if (isCodeAnnotation(childEl)) {
+          childEl.remove();
+        }
+      }
+      return codeEl.innerText;
+    }
+    const clipboard = new window.ClipboardJS('.code-copy-button:not([data-in-quarto-modal])', {
+      text: getTextToCopy
+    });
+    clipboard.on('success', onCopySuccess);
+    if (window.document.getElementById('quarto-embedded-source-code-modal')) {
+      const clipboardModal = new window.ClipboardJS('.code-copy-button[data-in-quarto-modal]', {
+        text: getTextToCopy,
+        container: window.document.getElementById('quarto-embedded-source-code-modal')
+      });
+      clipboardModal.on('success', onCopySuccess);
+    }
+      var localhostRegex = new RegExp(/^(?:http|https):\/\/localhost\:?[0-9]*\//);
+      var mailtoRegex = new RegExp(/^mailto:/);
+        var filterRegex = new RegExp('/' + window.location.host + '/');
+      var isInternal = (href) => {
+          return filterRegex.test(href) || localhostRegex.test(href) || mailtoRegex.test(href);
+      }
+      // Inspect non-navigation links and adorn them if external
+      window.quartoDecorateExternalLinks = function (root) {
+     var links = (root || window.document).querySelectorAll('a[href]:not(.nav-link):not(.navbar-brand):not(.toc-action):not(.sidebar-link):not(.sidebar-item-toggle):not(.pagination-link):not(.no-external):not([aria-hidden]):not(.dropdown-item):not(.quarto-navigation-tool):not(.about-link)');
+      for (var i=0; i<links.length; i++) {
+        const link = links[i];
+        if (!isInternal(link.href)) {
+          // undo the damage that might have been done by quarto-nav.js in the case of
+          // links that we want to consider external
+          if (link.dataset.originalHref !== undefined) {
+            link.href = link.dataset.originalHref;
+          }
+          if (!link.classList.contains('no-external-icon')) {
+          }
+        }
+      }
+      };
+      window.quartoDecorateExternalLinks(window.document);
+    // Esc closes the popup (WCAG 1.4.13) and focus leaving both trigger and
+    // popup closes it (WCAG 2.4.11); tippy handles neither for interactive popups.
+    const hideOnEscAndFocusOut = {
+      name: 'hideOnEscAndFocusOut',
+      defaultValue: true,
+      fn(instance) {
+        const dismiss = () => {
+          // A show scheduled by the trigger delay would otherwise reopen it
+          instance.clearDelayTimeouts();
+          instance.hide();
+        };
+        const onKeyDown = (event) => {
+          if (event.key !== 'Escape') {
+            return;
+          }
+          // Keep Esc from also reaching page handlers (e.g. reveal.js overview),
+          // except an open reveal.js slide menu, which Esc should close too.
+          // The menu handles keys only when its keyboard option is on.
+          const menuHandlesEsc = window.Reveal?.getPlugin?.('menu')?.isOpen() &&
+            window.Reveal.getConfig().menu?.keyboard !== false;
+          if (!menuHandlesEsc) {
+            event.stopPropagation();
+          }
+          if (instance.popper.contains(window.document.activeElement)) {
+            // Disabled while refocusing so the focus trigger does not reopen it
+            instance.disable();
+            instance.reference.focus();
+            instance.enable();
+          }
+          dismiss();
+        };
+        const onFocusOut = (event) => {
+          const target = event.relatedTarget;
+          if (target && !instance.reference.contains(target) &&
+              !instance.popper.contains(target)) {
+            dismiss();
+          }
+        };
+        // On the trigger too: a click trigger (code-annotations: select) has no
+        // blur handling. Attached for the instance's lifetime so leaving the
+        // trigger also cancels a show still pending on the trigger delay.
+        instance.reference.addEventListener('focusout', onFocusOut);
+        return {
+          onShow() {
+            window.document.addEventListener('keydown', onKeyDown, true);
+            instance.popper.addEventListener('focusout', onFocusOut);
+          },
+          onHide() {
+            window.document.removeEventListener('keydown', onKeyDown, true);
+            instance.popper.removeEventListener('focusout', onFocusOut);
+          },
+          onDestroy() {
+            instance.reference.removeEventListener('focusout', onFocusOut);
+          },
+        };
+      },
+    };
+    function tippyHover(el, contentFn, onTriggerFn, onUntriggerFn) {
+      const config = {
+        allowHTML: true,
+        maxWidth: 500,
+        delay: 100,
+        arrow: false,
+        appendTo: function(el) {
+            return el.parentElement;
+        },
+        interactive: true,
+        interactiveBorder: 10,
+        theme: 'quarto',
+        placement: 'bottom-start',
+        plugins: [hideOnEscAndFocusOut],
+      };
+      if (contentFn) {
+        config.content = contentFn;
+      }
+      if (onTriggerFn) {
+        config.onTrigger = onTriggerFn;
+      }
+      if (onUntriggerFn) {
+        config.onUntrigger = onUntriggerFn;
+      }
+      window.tippy(el, config); 
+    }
+    const noterefs = window.document.querySelectorAll('a[role="doc-noteref"]');
+    for (var i=0; i<noterefs.length; i++) {
+      const ref = noterefs[i];
+      tippyHover(ref, function() {
+        // use id or data attribute instead here
+        let href = ref.getAttribute('data-footnote-href') || ref.getAttribute('href');
+        try { href = new URL(href).hash; } catch {}
+        const id = href.replace(/^#\/?/, "");
+        const note = window.document.getElementById(id);
+        if (note) {
+          return note.innerHTML;
+        } else {
+          return "";
+        }
+      });
+    }
+    const xrefs = window.document.querySelectorAll('a.quarto-xref');
+    const processXRef = (id, note) => {
+      // Strip column container classes
+      const stripColumnClz = (el) => {
+        el.classList.remove("page-full", "page-columns");
+        if (el.children) {
+          for (const child of el.children) {
+            stripColumnClz(child);
+          }
+        }
+      }
+      stripColumnClz(note)
+      if (id === null || id.startsWith('sec-')) {
+        // Special case sections, only their first couple elements
+        const container = document.createElement("div");
+        if (note.children && note.children.length > 2) {
+          container.appendChild(note.children[0].cloneNode(true));
+          for (let i = 1; i < note.children.length; i++) {
+            const child = note.children[i];
+            if (child.tagName === "P" && child.innerText === "") {
+              continue;
+            } else {
+              container.appendChild(child.cloneNode(true));
+              break;
+            }
+          }
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(container);
+          }
+          return container.innerHTML
+        } else {
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(note);
+          }
+          return note.innerHTML;
+        }
+      } else {
+        // Remove any anchor links if they are present
+        const anchorLink = note.querySelector('a.anchorjs-link');
+        if (anchorLink) {
+          anchorLink.remove();
+        }
+        if (window.Quarto?.typesetMath) {
+          window.Quarto.typesetMath(note);
+        }
+        if (note.classList.contains("callout")) {
+          return note.outerHTML;
+        } else {
+          return note.innerHTML;
+        }
+      }
+    }
+    for (var i=0; i<xrefs.length; i++) {
+      const xref = xrefs[i];
+      tippyHover(xref, undefined, function(instance) {
+        instance.disable();
+        let url = xref.getAttribute('href');
+        let hash = undefined; 
+        if (url.startsWith('#')) {
+          hash = url;
+        } else {
+          try { hash = new URL(url).hash; } catch {}
+        }
+        if (hash) {
+          const id = hash.replace(/^#\/?/, "");
+          const note = window.document.getElementById(id);
+          if (note !== null) {
+            try {
+              const html = processXRef(id, note.cloneNode(true));
+              instance.setContent(html);
+            } finally {
+              instance.enable();
+              instance.show();
+            }
+          } else {
+            // See if we can fetch this
+            fetch(url.split('#')[0])
+            .then(res => res.text())
+            .then(html => {
+              const parser = new DOMParser();
+              const htmlDoc = parser.parseFromString(html, "text/html");
+              const note = htmlDoc.getElementById(id);
+              if (note !== null) {
+                const html = processXRef(id, note);
+                instance.setContent(html);
+              } 
+            }).finally(() => {
+              instance.enable();
+              instance.show();
+            });
+          }
+        } else {
+          // See if we can fetch a full url (with no hash to target)
+          // This is a special case and we should probably do some content thinning / targeting
+          fetch(url)
+          .then(res => res.text())
+          .then(html => {
+            const parser = new DOMParser();
+            const htmlDoc = parser.parseFromString(html, "text/html");
+            const note = htmlDoc.querySelector('main.content');
+            if (note !== null) {
+              // This should only happen for chapter cross references
+              // (since there is no id in the URL)
+              // remove the first header
+              if (note.children.length > 0 && note.children[0].tagName === "HEADER") {
+                note.children[0].remove();
+              }
+              const html = processXRef(null, note);
+              instance.setContent(html);
+            } 
+          }).finally(() => {
+            instance.enable();
+            instance.show();
+          });
+        }
+      }, function(instance) {
+      });
+    }
+        let selectedAnnoteEl;
+        const selectorForAnnotation = ( cell, annotation) => {
+          let cellAttr = 'data-code-cell="' + cell + '"';
+          let lineAttr = 'data-code-annotation="' +  annotation + '"';
+          const selector = 'span[' + cellAttr + '][' + lineAttr + ']';
+          return selector;
+        }
+        const selectCodeLines = (annoteEl) => {
+          const doc = window.document;
+          const targetCell = annoteEl.getAttribute("data-target-cell");
+          const targetAnnotation = annoteEl.getAttribute("data-target-annotation");
+          const annoteSpan = window.document.querySelector(selectorForAnnotation(targetCell, targetAnnotation));
+          const lines = annoteSpan.getAttribute("data-code-lines").split(",");
+          const lineIds = lines.map((line) => {
+            return targetCell + "-" + line;
+          })
+          // Each band is positioned against its own containing block, which is
+          // not the offsetParent of the lines, so place it from client rects.
+          const placeBand = (band, firstEl, lastEl, codeBlock) => {
+            const container = band.offsetParent;
+            if (container === null) {
+              return;
+            }
+            const containerRect = container.getBoundingClientRect();
+            // Reveal.js scales slides with a transform, so convert client
+            // pixels back to the CSS pixels of the container.
+            const scale = containerRect.height / container.offsetHeight || 1;
+            const firstRect = firstEl.getBoundingClientRect();
+            const lastRect = lastEl.getBoundingClientRect();
+            const top = (firstRect.top - containerRect.top) / scale - container.clientTop + container.scrollTop;
+            const height = (lastRect.bottom - firstRect.top) / scale;
+            band.style.top = top - 2 + "px";
+            band.style.height = height + 4 + "px";
+            if (codeBlock) {
+              // Without the copy button wrapper, the containing block is wider
+              // than the code block, so span the code block explicitly.
+              const blockRect = codeBlock.getBoundingClientRect();
+              band.style.left = (blockRect.left - containerRect.left) / scale - container.clientLeft + container.scrollLeft + "px";
+              band.style.width = blockRect.width / scale + "px";
+            }
+          };
+          if (lineIds.length > 0) {
+            const el = window.document.getElementById(lineIds[0]);
+            const lastEl = window.document.getElementById(lineIds[lineIds.length - 1]);
+            const parent = el.parentElement.parentElement;
+            // cook up a div (if necessary) and position it
+            let div = window.document.getElementById("code-annotation-line-highlight");
+            if (div === null) {
+              div = window.document.createElement("div");
+              div.setAttribute("id", "code-annotation-line-highlight");
+              div.style.position = 'absolute';
+              parent.appendChild(div);
+            }
+            placeBand(div, el, lastEl, parent.closest("div.sourceCode") || parent);
+            let gutterDiv = window.document.getElementById("code-annotation-line-highlight-gutter");
+            if (gutterDiv === null) {
+              gutterDiv = window.document.createElement("div");
+              gutterDiv.setAttribute("id", "code-annotation-line-highlight-gutter");
+              gutterDiv.style.position = 'absolute';
+              const codeCell = window.document.getElementById(targetCell);
+              const gutter = codeCell.querySelector('.code-annotation-gutter');
+              gutter.appendChild(gutterDiv);
+            }
+            placeBand(gutterDiv, el, lastEl);
+            selectedAnnoteEl = annoteEl;
+          }
+        };
+        const unselectCodeLines = () => {
+          const elementsIds = ["code-annotation-line-highlight", "code-annotation-line-highlight-gutter"];
+          elementsIds.forEach((elId) => {
+            const div = window.document.getElementById(elId);
+            if (div) {
+              div.remove();
+            }
+          });
+          selectedAnnoteEl = undefined;
+        };
+          // Handle positioning of the toggle
+      window.addEventListener(
+        "resize",
+        throttle(() => {
+          elRect = undefined;
+          if (selectedAnnoteEl) {
+            selectCodeLines(selectedAnnoteEl);
+          }
+        }, 10)
+      );
+      function throttle(fn, ms) {
+      let throttle = false;
+      let timer;
+        return (...args) => {
+          if(!throttle) { // first call gets through
+              fn.apply(this, args);
+              throttle = true;
+          } else { // all the others get throttled
+              if(timer) clearTimeout(timer); // cancel #2
+              timer = setTimeout(() => {
+                fn.apply(this, args);
+                timer = throttle = false;
+              }, ms);
+          }
+        };
+      }
+        // Attach click handler to the DT
+        const annoteDls = window.document.querySelectorAll('dt[data-target-cell]');
+        for (const annoteDlNode of annoteDls) {
+          annoteDlNode.addEventListener('click', (event) => {
+            const clickedEl = event.target;
+            if (clickedEl !== selectedAnnoteEl) {
+              unselectCodeLines();
+              const activeEl = window.document.querySelector('dt[data-target-cell].code-annotation-active');
+              if (activeEl) {
+                activeEl.classList.remove('code-annotation-active');
+              }
+              selectCodeLines(clickedEl);
+              clickedEl.classList.add('code-annotation-active');
+            } else {
+              // Unselect the line
+              unselectCodeLines();
+              clickedEl.classList.remove('code-annotation-active');
+            }
+          });
+        }
+    const findCites = (el) => {
+      const parentEl = el.parentElement;
+      if (parentEl) {
+        const cites = parentEl.dataset.cites;
+        if (cites) {
+          return {
+            el,
+            cites: cites.split(' ')
+          };
+        } else {
+          return findCites(el.parentElement)
+        }
+      } else {
+        return undefined;
+      }
+    };
+    var bibliorefs = window.document.querySelectorAll('a[role="doc-biblioref"]');
+    for (var i=0; i<bibliorefs.length; i++) {
+      const ref = bibliorefs[i];
+      const citeInfo = findCites(ref);
+      if (citeInfo) {
+        tippyHover(citeInfo.el, function() {
+          var popup = window.document.createElement('div');
+          citeInfo.cites.forEach(function(cite) {
+            var citeDiv = window.document.createElement('div');
+            citeDiv.classList.add('hanging-indent');
+            citeDiv.classList.add('csl-entry');
+            var biblioDiv = window.document.getElementById('ref-' + cite);
+            if (biblioDiv) {
+              citeDiv.innerHTML = biblioDiv.innerHTML;
+            }
+            popup.appendChild(citeDiv);
+          });
+          return popup.innerHTML;
+        });
+      }
+    }
+  });
+  </script>
+  <script type="application/javascript">
+  window.quartoScrollableRegionsLabels = {"code":"可滚动的代码","output":"可滚动的输出"};
+  </script>
+<nav class="page-navigation" aria-label="页面">
+  <div class="nav-page nav-page-previous">
+      <a href="../../problems/optiver-tpu/15-code-v5-a.html" class="pagination-link" aria-label="15 · 代码①：骨架、状态机、内存">
+        <i class="bi bi-arrow-left-short"></i> <span class="nav-page-text">15 · 代码①：骨架、状态机、内存</span>
+      </a>          
+  </div>
+  <div class="nav-page nav-page-next">
+      <a href="../../problems/optiver-tpu/17-lessons.html" class="pagination-link" aria-label="17 · 复盘：钱在哪、负结果、报告">
+        <span class="nav-page-text">17 · 复盘：钱在哪、负结果、报告</span> <i class="bi bi-arrow-right-short"></i>
+      </a>
+  </div>
+</nav>
+</div> <!-- /content -->
+
+
+
+
+<script src="../../site_libs/quarto-html/zenscroll-min.js"></script>
+</body></html>

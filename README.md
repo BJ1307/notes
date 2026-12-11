@@ -123,6 +123,7 @@ problems/
   parimutuel-bet-size/  第 102 题：押 1 美元赚、押 5 美元亏；池子深度（index，code/ tests/）
   parimutuel-optimal-bet/第 103 题：最优下注额；我加钱和你加钱（index，code/ tests/）
   parimutuel-two-markets/第 104 题：两个奖池的套利与金额（index，code/ tests/）
+  optiver-tpu/          第 105 题：Optiver TPU 笔试，拆成 18 页（index、01–17；code/project 是项目原文件，code/derived 是从模拟器导出的小数据，code/figs.py 画全部图，tests/）
   poly-reciprocal/      第 82 题：多项式在 1..100 上等于 1/n，求 p(101)（index，code/ tests/）
 docs/                  生成好的网站（不要手改）
 _freeze/               代码块的运行结果缓存（不要手改）
@@ -137,6 +138,7 @@ _freeze/               代码块的运行结果缓存（不要手改）
 | Three Red Partners | 4 订单簿 code test，5 TWAP 母单识别 |
 | Arrowstreet · on-site | 6 风险资产与现金，7 两项风险资产，8 自相关与反向回归，9 交互项与衰减偏差，30 两个 Sharpe 组合的最大 Sharpe |
 | HRT · 第一轮 | 10 岛屿与飞地，11 骰子游戏，12 判断正方形，13 交换恢复 a² = b |
+| Optiver | 105 TPU 笔试（低延迟交易芯片）：总览、基础三页、问题拆解、工具、四个实验、v1–v5、代码拆解两页、复盘 |
 | Five Rings | 奖池题：101 奖池怎么读、押哪边，102 押 1 美元赚、押 5 美元亏，103 最优金额与“我加钱和你加钱”，104 两个奖池的套利 |
 | 杂题 | 82 多项式 p(n) = 1/n 求 p(101) |
 

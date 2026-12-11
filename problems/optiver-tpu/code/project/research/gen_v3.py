@@ -1,0 +1,308 @@
+"""Strategy v3.
+
+What changed from v2 (see JOURNAL.md, "v3"):
+  * quote mids sit ~0.12 sigma BELOW theo for every symbol, so the buy side carries more edge than the sell side.
+    The slot is now any (symbol, side), chosen online by counterfactual PnL.
+  * buy decisions at the bid (ask unknown) use a threshold b < mean_b - kappa * mean_spread, with kappa picked online
+    as the best of a grid of counterfactual policies (each quote reveals what every threshold would have earned).
+  * Mode F (line free) can now also BUY any symbol at k = 7: the side field leaves at c0+5 (bid known) and the price
+    at c0+7 (ask known), so the limit theo - M protects us. On the slot symbol the decision is deferred until the
+    ask is seen: fire if good, otherwise stall and the partial order simply becomes the staged slot (no fee).
+  * optional OFF0: in Mode F speculate (6, order, SLOT) from the seq field -> k = 6 (never raced) on the slot
+    symbol, both sides fully informed, at the cost of the any-symbol free shot.
+
+States ("st"): free | hdr (header 6,order sent, decide at bid) | hdr0 (6,order,SLOT sent) | dfr / dfr0 (slot symbol,
+deciding at the ask) | fbuy (buy on any symbol, price at c0+7) | staged (slot waits for its price) | busy (sending).
+"""
+
+FEE = 25
+
+
+def infer_symbol(nsym, cut):
+    L = ['    put("csym", "?")', f'    put("cdist", {cut})', '    put("n", len(get("syms", [])))']
+    for i in range(nsym):
+        L += [f'    if get("n") > {i}:',
+              f'        put("s", get("syms")[{i}])',
+              '        put("d", abs(fieldvalue() - theo(get("s"))) / max(0.000001, get(str("spr", get("s")), 1)))',
+              '        if get("d") < get("cdist"):',
+              '            put("csym", get("s"))',
+              '            put("cdist", get("d"))']
+    return "\n".join(L)
+
+
+def choose_slot(ind, nsym, sides):
+    L = ['put("best", -1000000000)', 'put("n", len(get("syms", [])))']
+    for i in range(nsym):
+        L += [f'if get("n") > {i}:', f'    put("s", get("syms")[{i}])']
+        for side in sides:
+            key = "vs" if side == "ask" else "vb"
+            L += [f'    if get(str("{key}", get("s")), 0) > get("best"):',
+                  f'        put("best", get(str("{key}", get("s")), 0))',
+                  '        put("slot", get("s"))',
+                  f'        put("sside", "{side}")']
+    return "\n".join(ind + l for l in L)
+
+
+def gen(PW=0.88, Q=100, UMULT=1.0, KAPPAS=(0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 1.0, 1.2), M=0.0,
+        KDEF=0.4, WARM=30, FREE_SHOT=True, FBUY=True, DEFER=True, OFF0=False, CROSS=True, XMULT=1.0,
+        SIDES=("ask", "bid"), DR=1.3, DA=300, NSYM=6, CUT=8, VA=0.02, FB=0.0, KSHIFT=0.0, FBAUTO=False, FBMAX=20, FBA=0.002, XFB=True, LOG=False, DEFALL=False, KDA=0.0):
+    FEFF = 'get("feff")'
+    FIRE_DFR = FEFF
+    def LG(ind, tag, sym, side, seq):
+        return (ind + f'log("ORD", clock(), "{tag}", {sym}, "{side}", {seq})\n') if LOG else ''
+    B = lambda x: "true" if x else "false"
+    kap_cf = []
+    for j, k in enumerate(KAPPAS):
+        kap_cf += [
+            f'        if get("b7") < get(str("mb", get("s7"))) - {k} * get(str("spr", get("s7"))):',
+            '            if get("a7") <= 0 - ' + f'{M}:',
+            f'                put(str("cb{j}", get("s7")), get(str("cb{j}", get("s7")), 0) + {PW} * (0 - get("a7")) * min(get("ask_qty"), {Q}) - {FEFF})',
+            '            else:',
+            f'                put(str("cb{j}", get("s7")), get(str("cb{j}", get("s7")), 0) - {FEFF})',
+        ]
+    kap_best = ['        put("vbb", -1000000000)']
+    for j, k in enumerate(KAPPAS):
+        kap_best += [
+            f'        if get(str("cb{j}", get("s7")), 0) > get("vbb"):',
+            f'            put("vbb", get(str("cb{j}", get("s7")), 0))',
+            f'            put(str("kb", get("s7")), {k})',
+        ]
+    kap_best += ['        put(str("vb", get("s7")), get("vbb"))']
+
+    p = f'''# ---- PROSPECT v3 (generated) ----
+if fieldname() != "idle":
+    put(fieldname(), fieldvalue())
+put("off", fieldoffset())
+if {B(FBAUTO)}:
+    put("feff", {FEE} - max(0, min({FBMAX}, get("fbe", {FB}))))
+else:
+    put("feff", {FEE} - {FB})
+
+# ---- at the bid: which symbol is this, and is either side worth an order? -------------
+if get("off") == 3 and get("type", "quote") == "quote":
+{infer_symbol(NSYM, CUT)}
+    put("sellopp", false)
+    put("buyopp", false)
+    if get("csym") != "?":
+        put("th3", theo(get("csym")))
+        put("b", fieldvalue() - get("th3"))
+        put("u", {UMULT} * {FEFF} / ({PW} * max(1, get(str("sqb", get("csym")), 50) / max(1, get(str("nq", get("csym")), 1)))))
+        put("sellopp", get("b") > get("u"))
+        if get(str("nq", get("csym")), 0) >= {WARM} and get(str("vb", get("csym")), 0) > 0:
+            put("buyopp", get("b") < get(str("mb", get("csym"))) - (get(str("kb", get("csym")), {KDEF}) + {KSHIFT}) * get(str("spr", get("csym"))))
+
+# ---- end of quote: learn, and score every policy counterfactually ---------------------
+if get("off") == 7 and get("type", "quote") == "quote":
+    put("s7", fieldvalue())
+    if not get(str("known", get("s7")), false):
+        put(str("known", get("s7")), true)
+        put("syms", push(get("syms", []), get("s7")))
+    put("th7", theo(get("s7")))
+    put("b7", get("bid_price") - get("th7"))
+    put("a7", get("ask_price") - get("th7"))
+    put("n7", get(str("nq", get("s7")), 0))
+    if get("n7") > 0:
+        # sell policy: fire when b > break-even unit edge
+        if get("b7") > {UMULT} * {FEFF} / ({PW} * max(1, get(str("sqb", get("s7"))) / get("n7"))):
+            put(str("vs", get("s7")), get(str("vs", get("s7")), 0) + {PW} * get("b7") * min(get("bid_qty"), {Q}) - {FEFF})
+        # buy policies: fire when b < mean_b - kappa * spread; fill only if ask <= theo - M
+{chr(10).join(kap_cf)}
+{chr(10).join(kap_best)}
+        # theo variance per clock (between quotes of this symbol)
+        put("dt", clock() - get(str("lc", get("s7"))))
+        if get("dt") > 0:
+            put("inc", (get("th7") - get(str("lt", get("s7")))) * (get("th7") - get(str("lt", get("s7")))) / get("dt"))
+            if get("n7") == 1:
+                put(str("var", get("s7")), get("inc"))
+            else:
+                put(str("var", get("s7")), {1 - VA} * get(str("var", get("s7"))) + {VA} * get("inc"))
+    if get("n7") > 0 and get("slot", "?") != "?":
+        put("uu7", {UMULT} * get("feff") / ({PW} * max(1, get(str("sqb", get("s7"))) / get("n7"))))
+        put("sv7", {PW} * get("b7") * min(get("bid_qty"), {Q}) - get("feff"))
+        put("bv7", 0 - get("feff"))
+        if get("a7") <= 0 - {M}:
+            put("bv7", {PW} * (0 - get("a7")) * min(get("ask_qty"), {Q}) - get("feff"))
+        put("brule", get(str("vb", get("s7")), 0) > 0 and get("b7") < get(str("mb", get("s7"))) - get(str("kb", get("s7")), {KDEF}) * get(str("spr", get("s7"))))
+        put("vS", 0)
+        if get("s7") == get("slot") and get("sside") == "ask" and get("b7") > get("uu7"):
+            put("vS", get("sv7"))
+        if get("s7") == get("slot") and get("sside") == "bid" and get("brule"):
+            put("vS", get("bv7"))
+        put("vF", 0)
+        if get("b7") > get("uu7"):
+            put("vF", get("sv7"))
+        elif get("s7") == get("slot") and get("sside") == "bid":
+            put("vF", max(0, get("bv7")))
+        elif get("brule"):
+            put("vF", get("bv7"))
+        put("fbe", (1 - {FBA}) * get("fbe", {FB}) + {FBA} * (get("vF") - get("vS")))
+    put("n7", get("n7") + 1)
+    put(str("nq", get("s7")), get("n7"))
+    put(str("sqb", get("s7")), get(str("sqb", get("s7")), 0) + min(get("bid_qty"), {Q}))
+    put(str("sqa", get("s7")), get(str("sqa", get("s7")), 0) + min(get("ask_qty"), {Q}))
+    put(str("mb", get("s7")), get(str("mb", get("s7")), 0) + (get("b7") - get(str("mb", get("s7")), 0)) / get("n7"))
+    put(str("spr", get("s7")), get(str("spr", get("s7")), 0) + (get("ask_price") - get("bid_price") - get(str("spr", get("s7")), 0)) / get("n7"))
+    put(str("lc", get("s7")), clock())
+    put(str("lt", get("s7")), get("th7"))
+    # the resting quote; a side is still live only if it was not mispriced at arrival (else it was raced)
+    put(str("rb", get("s7")), get("bid_price"))
+    put(str("rs", get("s7")), get("seq"))
+    put(str("rq", get("s7")), get("bid_qty"))
+    put(str("rlb", get("s7")), get("b7") < 0)
+    put(str("ra", get("s7")), get("ask_price"))
+    put(str("raq", get("s7")), get("ask_qty"))
+    put(str("rla", get("s7")), get("a7") > 0)
+
+if get("slot", "?") == "?" and len(get("syms", [])) > 0:
+{choose_slot("    ", NSYM, SIDES)}
+
+# ---- line state -------------------------------------------------------------------------
+put("q", len(get("out", [])) == 0)
+if get("st", "free") == "busy" and get("q"):
+    put("st", "free")
+put("ready", get("st", "free") == "staged" and get("q"))
+
+# ---- Mode F: speculative header ------------------------------------------------------------
+if {B(FREE_SHOT)} and get("st", "free") == "free" and get("q") and get("slot", "?") != "?":
+    if {B(OFF0)} and get("off") == 0:
+        put("out", [6, "order", get("slot")])
+        put("st", "hdr0")
+    if not {B(OFF0)} and get("off") == 1:
+        put("out", [6, "order"])
+        put("st", "hdr")
+
+# hdr: (6, order) on the line; at the bid choose: sell any symbol | defer on slot | buy any symbol | stage slot
+if get("st", "free") == "hdr" and get("off") == 3:
+    if get("sellopp"):
+        put("out", [get("csym"), "ask", {Q}, fieldvalue()])
+        put("st", "busy")
+{LG('        ', 'Fsell', 'get("csym")', 'ask', 'get("seq")')}    elif {B(DEFER)} and get("csym") == get("slot") and get("sside") == "bid":
+        put("out", [get("slot")])
+        put("dsym", get("slot"))
+        put("st", "dfr")
+    elif {B(DEFALL)} and get("csym") != "?" and get(str("nq", get("csym")), 0) >= {WARM} and get("b") < get(str("mb", get("csym"))) - (get(str("kb", get("csym")), {KDEF}) + {KDA}) * get(str("spr", get("csym"))):
+        put("out", [get("csym")])
+        put("dsym", get("csym"))
+        put("st", "dfr")
+    elif {B(FBUY)} and get("buyopp"):
+        put("out", [get("csym"), "bid", {Q}])
+        put("st", "fbuy")
+    else:
+{choose_slot("        ", NSYM, SIDES)}
+        put("out", [get("slot"), get("sside"), {Q}])
+        put("st", "staged")
+
+if get("st", "free") == "dfr" and get("off") == 4:
+    put("out", ["bid", {Q}])
+if get("st", "free") == "dfr" and get("off") == 6:
+    if get("ask_price") <= theo(get("dsym")) - {M} and (theo(get("dsym")) - get("ask_price")) * min({Q}, fieldvalue()) > {FIRE_DFR}:
+        put("out", [theo(get("dsym")) - {M}])
+{LG('        ', 'Fdfr', 'get("dsym")', 'bid', 'get("seq")')}        put("st", "busy")
+    else:
+        put("slot", get("dsym"))
+        put("sside", "bid")
+        put("st", "staged")
+
+if get("st", "free") == "fbuy" and get("off") == 6:
+    put("out", [theo(get("csym")) - {M}])
+{LG('    ', 'Fbuy', 'get("csym")', 'bid', 'get("seq")')}    put("st", "busy")
+
+# hdr0: (6, order, SLOT) on the line; k = 6 if this is the slot symbol
+if get("st", "free") == "hdr0" and get("off") == 3:
+    if get("csym") == get("slot") and get("sellopp"):
+        put("out", ["ask", {Q}, fieldvalue()])
+        put("st", "busy")
+    elif get("csym") == get("slot") and get("sside") == "bid":
+        put("out", ["bid", {Q}])
+        put("st", "dfr0")
+    else:
+        put("out", [get("sside"), {Q}])
+        put("st", "staged")
+if get("st", "free") == "dfr0" and get("off") == 5:
+    if fieldvalue() <= theo(get("slot")) - {M} and (theo(get("slot")) - fieldvalue()) * get(str("sqa", get("slot"))) / max(1, get(str("nq", get("slot")))) > {FIRE_DFR}:
+        put("out", [theo(get("slot")) - {M}])
+        put("st", "busy")
+    else:
+        put("st", "staged")
+
+# ---- Mode S: the staged slot fires on an arriving quote of its symbol -----------------------
+if get("ready") and get("off") == 3 and get("csym") == get("slot"):
+    if get("sside") == "ask" and get("sellopp"):
+        put("out", [fieldvalue()])
+{LG('        ', 'Ssell', 'get("slot")', 'ask', 'get("seq")')}        put("st", "free")
+        put("ready", false)
+    elif get("sside") == "bid" and get("buyopp"):
+        put("out", [get("th3") - {M}])
+{LG('        ', 'Sbuy', 'get("slot")', 'bid', 'get("seq")')}        put("st", "free")
+        put("ready", false)
+
+# ---- theo crossing a live resting quote of the slot symbol (optimal stopping) ----------------
+put("cx", false)
+if {B(CROSS)} and get("off") < 0 and get("slot", "?") != "?" and (get("ready") or (get("st", "free") == "free" and get("q"))):
+    put("lam", max(0.000001, get(str("nq", get("slot")), 1) / max(1, clock())))
+    if get("sside") == "ask" and get(str("rlb", get("slot")), false):
+        put("xq", min({Q}, get(str("rq", get("slot")))))
+        put("e", (get(str("rb", get("slot"))) - theo(get("slot"))) * get("xq"))
+        put("xp", get(str("rb", get("slot"))))
+        put("cx", true)
+    if get("sside") == "bid" and get(str("rla", get("slot")), false):
+        put("xq", min({Q}, get(str("raq", get("slot")))))
+        put("e", (theo(get("slot")) - get(str("ra", get("slot")))) * get("xq"))
+        put("xp", get(str("ra", get("slot"))))
+        put("cx", true)
+    if get("cx"):
+        put("xf", {FEE})
+        if {B(XFB)}:
+            put("xf", get("feff"))
+        put("cx", get("e") > get("xf") and (get("e") - get("xf")) * (get("e") - get("xf")) > {XMULT} * {XMULT} * get(str("var", get("slot")), 0.01) * get("xq") * get("xq") / (2 * get("lam")))
+    if get("cx"):
+        if get("sside") == "ask":
+            put(str("rlb", get("slot")), false)
+        else:
+            put(str("rla", get("slot")), false)
+        if get("ready"):
+            put("out", [get("xp")])
+{LG('            ', 'Xs', 'get("slot")', 'x', 'get(str("rs", get("slot")))')}            put("st", "free")
+            put("ready", false)
+        else:
+            put("out", [6, "order", get("slot"), get("sside"), {Q}, get("xp")])
+{LG('            ', 'Xf', 'get("slot")', 'x', 'get(str("rs", get("slot")))')}            put("st", "busy")
+
+# ---- slot re-evaluation while staged: dump (one fee) if another (symbol, side) is clearly better ----
+if get("ready") and get("off") < 0:
+    put("keep", get("slot"))
+    put("keeps", get("sside"))
+    put("vkeep", get(str("vs", get("slot")), 0))
+    if get("sside") == "bid":
+        put("vkeep", get(str("vb", get("slot")), 0))
+{choose_slot("    ", NSYM, SIDES)}
+    if (get("slot") != get("keep") or get("sside") != get("keeps")) and get("best") > {DR} * get("vkeep") + {DA}:
+        if get("keeps") == "ask":
+            put("out", [100 * theo(get("keep")) + 1000])
+        else:
+            put("out", [0.01 * theo(get("keep"))])
+{LG('        ', 'dump', 'get("keep")', 'x', '0')}        put("st", "free")
+        put("ready", false)
+    else:
+        put("slot", get("keep"))
+        put("sside", get("keeps"))
+
+# ---- without the free shot: stage the slot directly when the line is free ----------------------
+if not {B(FREE_SHOT)} and get("st", "free") == "free" and len(get("out", [])) == 0 and get("off") < 0 and get("slot", "?") != "?":
+{choose_slot("    ", NSYM, SIDES)}
+    put("out", [6, "order", get("slot"), get("sside"), {Q}])
+    put("st", "staged")
+
+# ---- output -----------------------------------------------------------------------------
+if len(get("out", [])) > 0:
+    put("v", get("out")[0])
+    put("out", pop(get("out")))
+    data(get("v"))
+else:
+    idle
+'''
+    return p
+
+
+if __name__ == "__main__":
+    print(gen())

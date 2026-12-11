@@ -1,0 +1,29 @@
+# Take the quote when theo crosses
+#
+# Three statements run every clock. The first two only update memory; the
+# last one's value is what goes on the output line.
+
+# 1. Store the quote fields to memory as they arrive,
+#    e.g. when ask_price arrives this is put("ask_price", 101).
+if fieldname() != "idle":
+    put(fieldname(), fieldvalue())
+
+# 2. When we finish reading the quote (symbol is the last field), pick the better side, build the order, and log it.
+if fieldname() == "symbol":
+    put("bid_edge", (theo(get("symbol")) - get("ask_price")) * get("ask_qty"))
+    put("ask_edge", (get("bid_price") - theo(get("symbol"))) * get("bid_qty"))
+    if max(get("bid_edge"), get("ask_edge")) > 25:  # worth more than the $25 fee
+        if get("bid_edge") > get("ask_edge"):
+            put("order", [6, "order", get("symbol"), "bid", get("ask_qty"), get("ask_price")])
+        else:
+            put("order", [6, "order", get("symbol"), "ask", get("bid_qty"), get("bid_price")])
+        log("sending order at clock", str(clock(), " and seq ", get("seq"), ": ", get("order")[2], ",", get("order")[3], ",",
+                get("order")[4], ",", get("order")[5]))
+
+# 3. Send the order one value per clock until the list is empty.
+if len(get("order", [])) > 0:
+    put("next", get("order")[0])
+    put("order", pop(get("order")))
+    data(get("next"))
+else:
+    idle

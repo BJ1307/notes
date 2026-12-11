@@ -1,0 +1,683 @@
+# ---- PROSPECT v4 (generated) ----
+if fieldname() != "idle":
+    put(fieldname(), fieldvalue())
+put("off", fieldoffset())
+if true:
+    put("feff", 25 - max(0, min(20, get("fbe", 10))))
+else:
+    put("feff", 25 - 10)
+
+# ---- at the bid: which symbol is this, and is either side worth an order? -------------
+if get("off") == 3 and get("type", "quote") == "quote":
+    put("csym", "?")
+    put("cdist", 8)
+    put("n", len(get("syms", [])))
+    if get("n") > 0:
+        put("s", get("syms")[0])
+        put("d", abs(fieldvalue() - theo(get("s"))) / max(0.000001, get(str("spr", get("s")), 1)))
+        if get("d") < get("cdist"):
+            put("csym", get("s"))
+            put("cdist", get("d"))
+    if get("n") > 1:
+        put("s", get("syms")[1])
+        put("d", abs(fieldvalue() - theo(get("s"))) / max(0.000001, get(str("spr", get("s")), 1)))
+        if get("d") < get("cdist"):
+            put("csym", get("s"))
+            put("cdist", get("d"))
+    if get("n") > 2:
+        put("s", get("syms")[2])
+        put("d", abs(fieldvalue() - theo(get("s"))) / max(0.000001, get(str("spr", get("s")), 1)))
+        if get("d") < get("cdist"):
+            put("csym", get("s"))
+            put("cdist", get("d"))
+    if get("n") > 3:
+        put("s", get("syms")[3])
+        put("d", abs(fieldvalue() - theo(get("s"))) / max(0.000001, get(str("spr", get("s")), 1)))
+        if get("d") < get("cdist"):
+            put("csym", get("s"))
+            put("cdist", get("d"))
+    if get("n") > 4:
+        put("s", get("syms")[4])
+        put("d", abs(fieldvalue() - theo(get("s"))) / max(0.000001, get(str("spr", get("s")), 1)))
+        if get("d") < get("cdist"):
+            put("csym", get("s"))
+            put("cdist", get("d"))
+    if get("n") > 5:
+        put("s", get("syms")[5])
+        put("d", abs(fieldvalue() - theo(get("s"))) / max(0.000001, get(str("spr", get("s")), 1)))
+        if get("d") < get("cdist"):
+            put("csym", get("s"))
+            put("cdist", get("d"))
+    put("sellopp", false)
+    put("buyopp", false)
+    if get("csym") != "?":
+        put("th3", theo(get("csym")))
+        put("b", fieldvalue() - get("th3"))
+        put("u", 1.0 * get("feff") / (0.88 * max(1, get(str("sqb", get("csym")), 50) / max(1, get(str("nq", get("csym")), 1)))))
+        put("sellopp", get("b") > get("u"))
+        if get(str("nq", get("csym")), 0) >= 30 and get(str("vb", get("csym")), 0) > 0:
+            put("buyopp", get("b") < get(str("mb", get("csym"))) - (get(str("kb", get("csym")), 0.4) + 0.0) * get(str("spr", get("csym"))))
+
+# ---- end of quote: learn, and score every policy counterfactually ---------------------
+if get("off") == 7 and get("type", "quote") == "quote":
+    put("s7", fieldvalue())
+    if not get(str("known", get("s7")), false):
+        put(str("known", get("s7")), true)
+        put("syms", push(get("syms", []), get("s7")))
+    put("th7", theo(get("s7")))
+    put("b7", get("bid_price") - get("th7"))
+    put("a7", get("ask_price") - get("th7"))
+    put("n7", get(str("nq", get("s7")), 0))
+    if get("n7") > 0:
+        # sell policy: fire when b > break-even unit edge
+        if get("b7") > 1.0 * get("feff") / (0.88 * max(1, get(str("sqb", get("s7"))) / get("n7"))):
+            put(str("vs", get("s7")), get(str("vs", get("s7")), 0) + 0.88 * get("b7") * min(get("bid_qty"), 100000) - get("feff"))
+        # second chance (buy at the ask, k = 9) for a staged buy slot that did not fire at the bid
+        put("scv", 0)
+        if true and get("a7") <= 0 - 0.0 and 0.8 * (0 - get("a7")) * get(str("sqa", get("s7"))) / get("n7") > 1.0 * get("feff"):
+            put("scv", 0 - get("feff"))
+            if (0 - get("a7")) * min(get("ask_qty"), 100000) < 40.0 * get(str("spr", get("s7"))):
+                put("scv", 0.8 * (0 - get("a7")) * min(get("ask_qty"), 100000) - get("feff"))
+        # capped chase of a sell from a staged buy slot (dump + contiguous order, k = 10)
+        put("chv", 0)
+        put("es7", get("b7") * get(str("sqb", get("s7"))) / get("n7"))
+        if true and get("b7") > 0 and 0.9 * get("es7") > 25 + get("feff") and get("es7") < 16.0 * get(str("spr", get("s7"))):
+            put("chv", 0 - get("feff"))
+            put("e7", get("b7") * min(get("bid_qty"), 100000))
+            if get("e7") < 16.0 * get(str("spr", get("s7"))) and (get("e7") > 30.0 or not true):
+                put("chv", get("chv") + 0.9 * get("e7") - 25)
+        # buy policies: fire when b < mean_b - kappa * spread; fill only if ask <= theo - M; otherwise second chance
+        if get("b7") < get(str("mb", get("s7"))) - 0.0 * get(str("spr", get("s7"))):
+            if get("a7") <= 0 - 0.0:
+                put(str("cb0", get("s7")), get(str("cb0", get("s7")), 0) + 0.88 * (0 - get("a7")) * min(get("ask_qty"), 100000) - get("feff"))
+            else:
+                put(str("cb0", get("s7")), get(str("cb0", get("s7")), 0) - get("feff"))
+        else:
+            put(str("cb0", get("s7")), get(str("cb0", get("s7")), 0) + get("scv") + get("chv"))
+        if get("b7") < get(str("mb", get("s7"))) - 0.1 * get(str("spr", get("s7"))):
+            if get("a7") <= 0 - 0.0:
+                put(str("cb1", get("s7")), get(str("cb1", get("s7")), 0) + 0.88 * (0 - get("a7")) * min(get("ask_qty"), 100000) - get("feff"))
+            else:
+                put(str("cb1", get("s7")), get(str("cb1", get("s7")), 0) - get("feff"))
+        else:
+            put(str("cb1", get("s7")), get(str("cb1", get("s7")), 0) + get("scv") + get("chv"))
+        if get("b7") < get(str("mb", get("s7"))) - 0.2 * get(str("spr", get("s7"))):
+            if get("a7") <= 0 - 0.0:
+                put(str("cb2", get("s7")), get(str("cb2", get("s7")), 0) + 0.88 * (0 - get("a7")) * min(get("ask_qty"), 100000) - get("feff"))
+            else:
+                put(str("cb2", get("s7")), get(str("cb2", get("s7")), 0) - get("feff"))
+        else:
+            put(str("cb2", get("s7")), get(str("cb2", get("s7")), 0) + get("scv") + get("chv"))
+        if get("b7") < get(str("mb", get("s7"))) - 0.3 * get(str("spr", get("s7"))):
+            if get("a7") <= 0 - 0.0:
+                put(str("cb3", get("s7")), get(str("cb3", get("s7")), 0) + 0.88 * (0 - get("a7")) * min(get("ask_qty"), 100000) - get("feff"))
+            else:
+                put(str("cb3", get("s7")), get(str("cb3", get("s7")), 0) - get("feff"))
+        else:
+            put(str("cb3", get("s7")), get(str("cb3", get("s7")), 0) + get("scv") + get("chv"))
+        if get("b7") < get(str("mb", get("s7"))) - 0.4 * get(str("spr", get("s7"))):
+            if get("a7") <= 0 - 0.0:
+                put(str("cb4", get("s7")), get(str("cb4", get("s7")), 0) + 0.88 * (0 - get("a7")) * min(get("ask_qty"), 100000) - get("feff"))
+            else:
+                put(str("cb4", get("s7")), get(str("cb4", get("s7")), 0) - get("feff"))
+        else:
+            put(str("cb4", get("s7")), get(str("cb4", get("s7")), 0) + get("scv") + get("chv"))
+        if get("b7") < get(str("mb", get("s7"))) - 0.5 * get(str("spr", get("s7"))):
+            if get("a7") <= 0 - 0.0:
+                put(str("cb5", get("s7")), get(str("cb5", get("s7")), 0) + 0.88 * (0 - get("a7")) * min(get("ask_qty"), 100000) - get("feff"))
+            else:
+                put(str("cb5", get("s7")), get(str("cb5", get("s7")), 0) - get("feff"))
+        else:
+            put(str("cb5", get("s7")), get(str("cb5", get("s7")), 0) + get("scv") + get("chv"))
+        if get("b7") < get(str("mb", get("s7"))) - 0.6 * get(str("spr", get("s7"))):
+            if get("a7") <= 0 - 0.0:
+                put(str("cb6", get("s7")), get(str("cb6", get("s7")), 0) + 0.88 * (0 - get("a7")) * min(get("ask_qty"), 100000) - get("feff"))
+            else:
+                put(str("cb6", get("s7")), get(str("cb6", get("s7")), 0) - get("feff"))
+        else:
+            put(str("cb6", get("s7")), get(str("cb6", get("s7")), 0) + get("scv") + get("chv"))
+        if get("b7") < get(str("mb", get("s7"))) - 0.7 * get(str("spr", get("s7"))):
+            if get("a7") <= 0 - 0.0:
+                put(str("cb7", get("s7")), get(str("cb7", get("s7")), 0) + 0.88 * (0 - get("a7")) * min(get("ask_qty"), 100000) - get("feff"))
+            else:
+                put(str("cb7", get("s7")), get(str("cb7", get("s7")), 0) - get("feff"))
+        else:
+            put(str("cb7", get("s7")), get(str("cb7", get("s7")), 0) + get("scv") + get("chv"))
+        if get("b7") < get(str("mb", get("s7"))) - 0.8 * get(str("spr", get("s7"))):
+            if get("a7") <= 0 - 0.0:
+                put(str("cb8", get("s7")), get(str("cb8", get("s7")), 0) + 0.88 * (0 - get("a7")) * min(get("ask_qty"), 100000) - get("feff"))
+            else:
+                put(str("cb8", get("s7")), get(str("cb8", get("s7")), 0) - get("feff"))
+        else:
+            put(str("cb8", get("s7")), get(str("cb8", get("s7")), 0) + get("scv") + get("chv"))
+        if get("b7") < get(str("mb", get("s7"))) - 1.0 * get(str("spr", get("s7"))):
+            if get("a7") <= 0 - 0.0:
+                put(str("cb9", get("s7")), get(str("cb9", get("s7")), 0) + 0.88 * (0 - get("a7")) * min(get("ask_qty"), 100000) - get("feff"))
+            else:
+                put(str("cb9", get("s7")), get(str("cb9", get("s7")), 0) - get("feff"))
+        else:
+            put(str("cb9", get("s7")), get(str("cb9", get("s7")), 0) + get("scv") + get("chv"))
+        if get("b7") < get(str("mb", get("s7"))) - 1.2 * get(str("spr", get("s7"))):
+            if get("a7") <= 0 - 0.0:
+                put(str("cb10", get("s7")), get(str("cb10", get("s7")), 0) + 0.88 * (0 - get("a7")) * min(get("ask_qty"), 100000) - get("feff"))
+            else:
+                put(str("cb10", get("s7")), get(str("cb10", get("s7")), 0) - get("feff"))
+        else:
+            put(str("cb10", get("s7")), get(str("cb10", get("s7")), 0) + get("scv") + get("chv"))
+        put("vbb", -1000000000)
+        if get(str("cb0", get("s7")), 0) > get("vbb"):
+            put("vbb", get(str("cb0", get("s7")), 0))
+            put(str("kb", get("s7")), 0.0)
+        if get(str("cb1", get("s7")), 0) > get("vbb"):
+            put("vbb", get(str("cb1", get("s7")), 0))
+            put(str("kb", get("s7")), 0.1)
+        if get(str("cb2", get("s7")), 0) > get("vbb"):
+            put("vbb", get(str("cb2", get("s7")), 0))
+            put(str("kb", get("s7")), 0.2)
+        if get(str("cb3", get("s7")), 0) > get("vbb"):
+            put("vbb", get(str("cb3", get("s7")), 0))
+            put(str("kb", get("s7")), 0.3)
+        if get(str("cb4", get("s7")), 0) > get("vbb"):
+            put("vbb", get(str("cb4", get("s7")), 0))
+            put(str("kb", get("s7")), 0.4)
+        if get(str("cb5", get("s7")), 0) > get("vbb"):
+            put("vbb", get(str("cb5", get("s7")), 0))
+            put(str("kb", get("s7")), 0.5)
+        if get(str("cb6", get("s7")), 0) > get("vbb"):
+            put("vbb", get(str("cb6", get("s7")), 0))
+            put(str("kb", get("s7")), 0.6)
+        if get(str("cb7", get("s7")), 0) > get("vbb"):
+            put("vbb", get(str("cb7", get("s7")), 0))
+            put(str("kb", get("s7")), 0.7)
+        if get(str("cb8", get("s7")), 0) > get("vbb"):
+            put("vbb", get(str("cb8", get("s7")), 0))
+            put(str("kb", get("s7")), 0.8)
+        if get(str("cb9", get("s7")), 0) > get("vbb"):
+            put("vbb", get(str("cb9", get("s7")), 0))
+            put(str("kb", get("s7")), 1.0)
+        if get(str("cb10", get("s7")), 0) > get("vbb"):
+            put("vbb", get(str("cb10", get("s7")), 0))
+            put(str("kb", get("s7")), 1.2)
+        put(str("vb", get("s7")), get("vbb"))
+        # theo variance per clock (between quotes of this symbol)
+        put("dt", clock() - get(str("lc", get("s7"))))
+        if get("dt") > 0:
+            put("inc", (get("th7") - get(str("lt", get("s7")))) * (get("th7") - get(str("lt", get("s7")))) / get("dt"))
+            if get("n7") == 1:
+                put(str("var", get("s7")), get("inc"))
+            else:
+                put(str("var", get("s7")), 0.98 * get(str("var", get("s7"))) + 0.02 * get("inc"))
+    if get("n7") > 0 and get("slot", "?") != "?":
+        put("uu7", 1.0 * get("feff") / (0.88 * max(1, get(str("sqb", get("s7"))) / get("n7"))))
+        put("sv7", 0.88 * get("b7") * min(get("bid_qty"), 100000) - get("feff"))
+        put("bv7", 0 - get("feff"))
+        if get("a7") <= 0 - 0.0:
+            put("bv7", 0.88 * (0 - get("a7")) * min(get("ask_qty"), 100000) - get("feff"))
+        put("brule", get(str("vb", get("s7")), 0) > 0 and get("b7") < get(str("mb", get("s7"))) - get(str("kb", get("s7")), 0.4) * get(str("spr", get("s7"))))
+        put("vS", 0)
+        if get("s7") == get("slot") and get("sside") == "ask" and get("b7") > get("uu7"):
+            put("vS", get("sv7"))
+        if get("s7") == get("slot") and get("sside") == "bid":
+            if get("brule"):
+                put("vS", get("bv7"))
+            else:
+                put("vS", get("scv") + get("chv"))
+        put("vF", 0)
+        if get("b7") > get("uu7"):
+            put("vF", get("sv7"))
+        elif get("s7") == get("slot") and get("sside") == "bid":
+            put("vF", max(0, get("bv7")))
+        elif get("brule"):
+            put("vF", get("bv7"))
+        put("fbe", (1 - 0.002) * get("fbe", 10) + 0.002 * (get("vF") - get("vS")))
+    put("n7", get("n7") + 1)
+    put(str("nq", get("s7")), get("n7"))
+    put(str("sqb", get("s7")), get(str("sqb", get("s7")), 0) + min(get("bid_qty"), 100000))
+    put(str("sqa", get("s7")), get(str("sqa", get("s7")), 0) + min(get("ask_qty"), 100000))
+    put(str("mb", get("s7")), get(str("mb", get("s7")), 0) + (get("b7") - get(str("mb", get("s7")), 0)) / get("n7"))
+    put(str("spr", get("s7")), get(str("spr", get("s7")), 0) + (get("ask_price") - get("bid_price") - get(str("spr", get("s7")), 0)) / get("n7"))
+    put(str("lc", get("s7")), clock())
+    put(str("lt", get("s7")), get("th7"))
+    # the resting quote; a side is still live only if it was not mispriced at arrival (else it was raced)
+    put(str("rb", get("s7")), get("bid_price"))
+    put(str("rs", get("s7")), get("seq"))
+    put(str("rq", get("s7")), get("bid_qty"))
+    put(str("rlb", get("s7")), get("b7") < 0)
+    put(str("ra", get("s7")), get("ask_price"))
+    put(str("raq", get("s7")), get("ask_qty"))
+    put(str("rla", get("s7")), get("a7") > 0)
+
+if get("slot", "?") == "?" and len(get("syms", [])) > 0:
+    put("best", -1000000000)
+    put("n", len(get("syms", [])))
+    if get("n") > 0:
+        put("s", get("syms")[0])
+        if get(str("vs", get("s")), 0) > get("best"):
+            put("best", get(str("vs", get("s")), 0))
+            put("slot", get("s"))
+            put("sside", "ask")
+        if get(str("vb", get("s")), 0) > get("best"):
+            put("best", get(str("vb", get("s")), 0))
+            put("slot", get("s"))
+            put("sside", "bid")
+    if get("n") > 1:
+        put("s", get("syms")[1])
+        if get(str("vs", get("s")), 0) > get("best"):
+            put("best", get(str("vs", get("s")), 0))
+            put("slot", get("s"))
+            put("sside", "ask")
+        if get(str("vb", get("s")), 0) > get("best"):
+            put("best", get(str("vb", get("s")), 0))
+            put("slot", get("s"))
+            put("sside", "bid")
+    if get("n") > 2:
+        put("s", get("syms")[2])
+        if get(str("vs", get("s")), 0) > get("best"):
+            put("best", get(str("vs", get("s")), 0))
+            put("slot", get("s"))
+            put("sside", "ask")
+        if get(str("vb", get("s")), 0) > get("best"):
+            put("best", get(str("vb", get("s")), 0))
+            put("slot", get("s"))
+            put("sside", "bid")
+    if get("n") > 3:
+        put("s", get("syms")[3])
+        if get(str("vs", get("s")), 0) > get("best"):
+            put("best", get(str("vs", get("s")), 0))
+            put("slot", get("s"))
+            put("sside", "ask")
+        if get(str("vb", get("s")), 0) > get("best"):
+            put("best", get(str("vb", get("s")), 0))
+            put("slot", get("s"))
+            put("sside", "bid")
+    if get("n") > 4:
+        put("s", get("syms")[4])
+        if get(str("vs", get("s")), 0) > get("best"):
+            put("best", get(str("vs", get("s")), 0))
+            put("slot", get("s"))
+            put("sside", "ask")
+        if get(str("vb", get("s")), 0) > get("best"):
+            put("best", get(str("vb", get("s")), 0))
+            put("slot", get("s"))
+            put("sside", "bid")
+    if get("n") > 5:
+        put("s", get("syms")[5])
+        if get(str("vs", get("s")), 0) > get("best"):
+            put("best", get(str("vs", get("s")), 0))
+            put("slot", get("s"))
+            put("sside", "ask")
+        if get(str("vb", get("s")), 0) > get("best"):
+            put("best", get(str("vb", get("s")), 0))
+            put("slot", get("s"))
+            put("sside", "bid")
+
+# ---- line state -------------------------------------------------------------------------
+put("q", len(get("out", [])) == 0)
+if get("st", "free") == "busy" and get("q"):
+    put("st", "free")
+put("ready", get("st", "free") == "staged" and get("q"))
+
+
+# ---- Mode F: speculative header ------------------------------------------------------------
+if true and get("st", "free") == "free" and get("q") and get("slot", "?") != "?":
+    if false and get("off") == 0:
+        put("out", [6, "order", get("slot")])
+        put("st", "hdr0")
+    if not false and get("off") == 1:
+        put("out", [6, "order"])
+        put("st", "hdr")
+
+# hdr: (6, order) on the line; at the bid choose: sell any symbol | defer on slot | buy any symbol | stage slot
+if get("st", "free") == "hdr" and get("off") == 3:
+    if get("sellopp"):
+        put("out", [get("csym"), "ask", 100000, fieldvalue()])
+        put("st", "busy")
+    elif true and get("csym") == get("slot") and get("sside") == "bid":
+        put("out", [get("slot")])
+        put("dsym", get("slot"))
+        put("st", "dfr")
+    elif false and get("csym") != "?" and get(str("nq", get("csym")), 0) >= 30 and get("b") < get(str("mb", get("csym"))) - (get(str("kb", get("csym")), 0.4) + 0.0) * get(str("spr", get("csym"))):
+        put("out", [get("csym")])
+        put("dsym", get("csym"))
+        put("st", "dfr")
+    elif true and get("buyopp"):
+        put("out", [get("csym"), "bid", 100000])
+        put("st", "fbuy")
+    else:
+        put("best", -1000000000)
+        put("n", len(get("syms", [])))
+        if get("n") > 0:
+            put("s", get("syms")[0])
+            if get(str("vs", get("s")), 0) > get("best"):
+                put("best", get(str("vs", get("s")), 0))
+                put("slot", get("s"))
+                put("sside", "ask")
+            if get(str("vb", get("s")), 0) > get("best"):
+                put("best", get(str("vb", get("s")), 0))
+                put("slot", get("s"))
+                put("sside", "bid")
+        if get("n") > 1:
+            put("s", get("syms")[1])
+            if get(str("vs", get("s")), 0) > get("best"):
+                put("best", get(str("vs", get("s")), 0))
+                put("slot", get("s"))
+                put("sside", "ask")
+            if get(str("vb", get("s")), 0) > get("best"):
+                put("best", get(str("vb", get("s")), 0))
+                put("slot", get("s"))
+                put("sside", "bid")
+        if get("n") > 2:
+            put("s", get("syms")[2])
+            if get(str("vs", get("s")), 0) > get("best"):
+                put("best", get(str("vs", get("s")), 0))
+                put("slot", get("s"))
+                put("sside", "ask")
+            if get(str("vb", get("s")), 0) > get("best"):
+                put("best", get(str("vb", get("s")), 0))
+                put("slot", get("s"))
+                put("sside", "bid")
+        if get("n") > 3:
+            put("s", get("syms")[3])
+            if get(str("vs", get("s")), 0) > get("best"):
+                put("best", get(str("vs", get("s")), 0))
+                put("slot", get("s"))
+                put("sside", "ask")
+            if get(str("vb", get("s")), 0) > get("best"):
+                put("best", get(str("vb", get("s")), 0))
+                put("slot", get("s"))
+                put("sside", "bid")
+        if get("n") > 4:
+            put("s", get("syms")[4])
+            if get(str("vs", get("s")), 0) > get("best"):
+                put("best", get(str("vs", get("s")), 0))
+                put("slot", get("s"))
+                put("sside", "ask")
+            if get(str("vb", get("s")), 0) > get("best"):
+                put("best", get(str("vb", get("s")), 0))
+                put("slot", get("s"))
+                put("sside", "bid")
+        if get("n") > 5:
+            put("s", get("syms")[5])
+            if get(str("vs", get("s")), 0) > get("best"):
+                put("best", get(str("vs", get("s")), 0))
+                put("slot", get("s"))
+                put("sside", "ask")
+            if get(str("vb", get("s")), 0) > get("best"):
+                put("best", get(str("vb", get("s")), 0))
+                put("slot", get("s"))
+                put("sside", "bid")
+        put("out", [get("slot"), get("sside"), 100000])
+        put("st", "staged")
+
+if get("st", "free") == "dfr" and get("off") == 4:
+    put("out", ["bid", 100000])
+if get("st", "free") == "dfr" and get("off") == 6:
+    if get("ask_price") <= theo(get("dsym")) - 0.0 and (theo(get("dsym")) - get("ask_price")) * min(100000, fieldvalue()) > get("feff"):
+        put("out", [theo(get("dsym")) - 0.0])
+        put("st", "busy")
+    else:
+        put("slot", get("dsym"))
+        put("sside", "bid")
+        put("st", "staged")
+
+if get("st", "free") == "fbuy" and get("off") == 6:
+    put("out", [theo(get("csym")) - 0.0])
+    put("st", "busy")
+
+# hdr0: (6, order, SLOT) on the line; k = 6 if this is the slot symbol
+if get("st", "free") == "hdr0" and get("off") == 3:
+    if get("csym") == get("slot") and get("sellopp"):
+        put("out", ["ask", 100000, fieldvalue()])
+        put("st", "busy")
+    elif get("csym") == get("slot") and get("sside") == "bid":
+        put("out", ["bid", 100000])
+        put("st", "dfr0")
+    else:
+        put("out", [get("sside"), 100000])
+        put("st", "staged")
+if get("st", "free") == "dfr0" and get("off") == 5:
+    if fieldvalue() <= theo(get("slot")) - 0.0 and (theo(get("slot")) - fieldvalue()) * get(str("sqa", get("slot"))) / max(1, get(str("nq", get("slot")))) > get("feff"):
+        put("out", [theo(get("slot")) - 0.0])
+        put("st", "busy")
+    else:
+        put("st", "staged")
+
+# ---- Mode S: the staged slot fires on an arriving quote of its symbol -----------------------
+if get("ready") and get("off") == 3 and get("csym") == get("slot"):
+    if get("sside") == "ask" and get("sellopp"):
+        put("out", [fieldvalue()])
+        put("st", "free")
+        put("ready", false)
+    elif get("sside") == "bid" and get("buyopp"):
+        put("out", [get("th3") - 0.0])
+        put("st", "free")
+        put("ready", false)
+    elif true and get("sside") == "bid" and get("b") > 0:
+        # capped chase: a sell on the slot symbol that the slow competitor only reaches late.
+        # dump the buy slot now (one fee, line free again); one clock later bid_qty shows the true edge:
+        # send the sell contiguously (k = 10) only if the edge is inside the band the competitor leaves us.
+        put("es", get("b") * get(str("sqb", get("csym")), 50) / max(1, get(str("nq", get("csym")), 1)))
+        if 0.9 * get("es") > 25 + get("feff") and get("es") < 16.0 * get(str("spr", get("csym"))):
+            put("ready", false)
+            if true:
+                put("out", [0.01 * get("th3")])
+                put("st", "chs")
+            else:
+                put("out", [0.01 * get("th3"), 6, "order", get("csym"), "ask", 100000, fieldvalue()])
+                put("st", "busy")
+if get("st", "free") == "chs" and get("off") == 4:
+    put("e4", get("b") * min(fieldvalue(), 100000))
+    if get("e4") > 30.0 and get("e4") < 16.0 * get(str("spr", get("csym"))):
+        put("out", [6, "order", get("csym"), "ask", 100000, get("bid_price")])
+        put("st", "busy")
+    else:
+        put("st", "free")
+if get("off") == 3:
+    put("scq", true and get("ready") and get("csym") == get("slot") and get("sside") == "bid")
+if get("off") == 5 and get("scq", false):
+    put("scq", false)
+    if get("ready") and fieldvalue() <= theo(get("slot")) - 0.0 and 0.8 * (theo(get("slot")) - fieldvalue()) * get(str("sqa", get("slot"))) / max(1, get(str("nq", get("slot")))) > 1.0 * get("feff"):
+        put("out", [theo(get("slot")) - 0.0])
+        put("st", "free")
+        put("ready", false)
+
+# ---- theo crossing a live resting quote of the slot symbol (optimal stopping) ----------------
+put("cx", false)
+if true and get("off") < 0 and get("slot", "?") != "?" and (get("ready") or (get("st", "free") == "free" and get("q"))):
+    put("lam", max(0.000001, get(str("nq", get("slot")), 1) / max(1, clock())))
+    if not get("cx") and get(str("rlb", get("slot")), false) and (get("sside") == "ask" or not get("ready") or true):
+        put("xq", min(100000, get(str("rq", get("slot")))))
+        put("e", (get(str("rb", get("slot"))) - theo(get("slot"))) * get("xq"))
+        put("xf", 25)
+        if true:
+            put("xf", get("feff"))
+        if get("ready") and get("sside") != "ask":
+            put("xf", get("xf") + 25)
+        if get("e") > get("xf") and (get("e") - get("xf")) * (get("e") - get("xf")) > 1.0 * 1.0 * get(str("var", get("slot")), 0.01) * get("xq") * get("xq") / (2 * get("lam")):
+            put("cx", true)
+            put("xs", "ask")
+            put("xp", get(str("rb", get("slot"))))
+            put(str("rlb", get("slot")), false)
+    if not get("cx") and get(str("rla", get("slot")), false) and (get("sside") == "bid" or not get("ready") or true):
+        put("xq", min(100000, get(str("raq", get("slot")))))
+        put("e", (theo(get("slot")) - get(str("ra", get("slot")))) * get("xq"))
+        put("xf", 25)
+        if true:
+            put("xf", get("feff"))
+        if get("ready") and get("sside") != "bid":
+            put("xf", get("xf") + 25)
+        if get("e") > get("xf") and (get("e") - get("xf")) * (get("e") - get("xf")) > 1.0 * 1.0 * get(str("var", get("slot")), 0.01) * get("xq") * get("xq") / (2 * get("lam")):
+            put("cx", true)
+            put("xs", "bid")
+            put("xp", get(str("ra", get("slot"))))
+            put(str("rla", get("slot")), false)
+    if get("cx"):
+        if get("ready") and get("sside") == get("xs"):
+            put("out", [get("xp")])
+            put("st", "free")
+        elif get("ready") and get("sside") == "bid":
+            put("out", [0.01 * theo(get("slot")), 6, "order", get("slot"), get("xs"), 100000, get("xp")])
+            put("st", "busy")
+        elif get("ready"):
+            put("out", [100 * theo(get("slot")) + 1000, 6, "order", get("slot"), get("xs"), 100000, get("xp")])
+            put("st", "busy")
+        else:
+            put("out", [6, "order", get("slot"), get("xs"), 100000, get("xp")])
+            put("st", "busy")
+        put("ready", false)
+
+# ---- slot re-evaluation while staged: dump (one fee) if another (symbol, side) is clearly better ----
+if get("ready") and get("off") < 0:
+    put("keep", get("slot"))
+    put("keeps", get("sside"))
+    put("vkeep", get(str("vs", get("slot")), 0))
+    if get("sside") == "bid":
+        put("vkeep", get(str("vb", get("slot")), 0))
+    put("best", -1000000000)
+    put("n", len(get("syms", [])))
+    if get("n") > 0:
+        put("s", get("syms")[0])
+        if get(str("vs", get("s")), 0) > get("best"):
+            put("best", get(str("vs", get("s")), 0))
+            put("slot", get("s"))
+            put("sside", "ask")
+        if get(str("vb", get("s")), 0) > get("best"):
+            put("best", get(str("vb", get("s")), 0))
+            put("slot", get("s"))
+            put("sside", "bid")
+    if get("n") > 1:
+        put("s", get("syms")[1])
+        if get(str("vs", get("s")), 0) > get("best"):
+            put("best", get(str("vs", get("s")), 0))
+            put("slot", get("s"))
+            put("sside", "ask")
+        if get(str("vb", get("s")), 0) > get("best"):
+            put("best", get(str("vb", get("s")), 0))
+            put("slot", get("s"))
+            put("sside", "bid")
+    if get("n") > 2:
+        put("s", get("syms")[2])
+        if get(str("vs", get("s")), 0) > get("best"):
+            put("best", get(str("vs", get("s")), 0))
+            put("slot", get("s"))
+            put("sside", "ask")
+        if get(str("vb", get("s")), 0) > get("best"):
+            put("best", get(str("vb", get("s")), 0))
+            put("slot", get("s"))
+            put("sside", "bid")
+    if get("n") > 3:
+        put("s", get("syms")[3])
+        if get(str("vs", get("s")), 0) > get("best"):
+            put("best", get(str("vs", get("s")), 0))
+            put("slot", get("s"))
+            put("sside", "ask")
+        if get(str("vb", get("s")), 0) > get("best"):
+            put("best", get(str("vb", get("s")), 0))
+            put("slot", get("s"))
+            put("sside", "bid")
+    if get("n") > 4:
+        put("s", get("syms")[4])
+        if get(str("vs", get("s")), 0) > get("best"):
+            put("best", get(str("vs", get("s")), 0))
+            put("slot", get("s"))
+            put("sside", "ask")
+        if get(str("vb", get("s")), 0) > get("best"):
+            put("best", get(str("vb", get("s")), 0))
+            put("slot", get("s"))
+            put("sside", "bid")
+    if get("n") > 5:
+        put("s", get("syms")[5])
+        if get(str("vs", get("s")), 0) > get("best"):
+            put("best", get(str("vs", get("s")), 0))
+            put("slot", get("s"))
+            put("sside", "ask")
+        if get(str("vb", get("s")), 0) > get("best"):
+            put("best", get(str("vb", get("s")), 0))
+            put("slot", get("s"))
+            put("sside", "bid")
+    if (get("slot") != get("keep") or get("sside") != get("keeps")) and get("best") > 1.3 * get("vkeep") + 300:
+        if get("keeps") == "ask":
+            put("out", [100 * theo(get("keep")) + 1000])
+        else:
+            put("out", [0.01 * theo(get("keep"))])
+        put("st", "free")
+        put("ready", false)
+    else:
+        put("slot", get("keep"))
+        put("sside", get("keeps"))
+
+# ---- without the free shot: stage the slot directly when the line is free ----------------------
+if not true and get("st", "free") == "free" and len(get("out", [])) == 0 and get("off") < 0 and get("slot", "?") != "?":
+    put("best", -1000000000)
+    put("n", len(get("syms", [])))
+    if get("n") > 0:
+        put("s", get("syms")[0])
+        if get(str("vs", get("s")), 0) > get("best"):
+            put("best", get(str("vs", get("s")), 0))
+            put("slot", get("s"))
+            put("sside", "ask")
+        if get(str("vb", get("s")), 0) > get("best"):
+            put("best", get(str("vb", get("s")), 0))
+            put("slot", get("s"))
+            put("sside", "bid")
+    if get("n") > 1:
+        put("s", get("syms")[1])
+        if get(str("vs", get("s")), 0) > get("best"):
+            put("best", get(str("vs", get("s")), 0))
+            put("slot", get("s"))
+            put("sside", "ask")
+        if get(str("vb", get("s")), 0) > get("best"):
+            put("best", get(str("vb", get("s")), 0))
+            put("slot", get("s"))
+            put("sside", "bid")
+    if get("n") > 2:
+        put("s", get("syms")[2])
+        if get(str("vs", get("s")), 0) > get("best"):
+            put("best", get(str("vs", get("s")), 0))
+            put("slot", get("s"))
+            put("sside", "ask")
+        if get(str("vb", get("s")), 0) > get("best"):
+            put("best", get(str("vb", get("s")), 0))
+            put("slot", get("s"))
+            put("sside", "bid")
+    if get("n") > 3:
+        put("s", get("syms")[3])
+        if get(str("vs", get("s")), 0) > get("best"):
+            put("best", get(str("vs", get("s")), 0))
+            put("slot", get("s"))
+            put("sside", "ask")
+        if get(str("vb", get("s")), 0) > get("best"):
+            put("best", get(str("vb", get("s")), 0))
+            put("slot", get("s"))
+            put("sside", "bid")
+    if get("n") > 4:
+        put("s", get("syms")[4])
+        if get(str("vs", get("s")), 0) > get("best"):
+            put("best", get(str("vs", get("s")), 0))
+            put("slot", get("s"))
+            put("sside", "ask")
+        if get(str("vb", get("s")), 0) > get("best"):
+            put("best", get(str("vb", get("s")), 0))
+            put("slot", get("s"))
+            put("sside", "bid")
+    if get("n") > 5:
+        put("s", get("syms")[5])
+        if get(str("vs", get("s")), 0) > get("best"):
+            put("best", get(str("vs", get("s")), 0))
+            put("slot", get("s"))
+            put("sside", "ask")
+        if get(str("vb", get("s")), 0) > get("best"):
+            put("best", get(str("vb", get("s")), 0))
+            put("slot", get("s"))
+            put("sside", "bid")
+    put("out", [6, "order", get("slot"), get("sside"), 100000])
+    put("st", "staged")
+
+
+# ---- output -----------------------------------------------------------------------------
+if len(get("out", [])) > 0:
+    put("v", get("out")[0])
+    put("out", pop(get("out")))
+    data(get("v"))
+else:
+    idle
