@@ -1,0 +1,448 @@
+---
+title: "Zany dice：20 个面数不同的骰子掷 1000 次，先试面少的、再按“后验均值 + 探索奖励”挑"
+subtitle: '每个面是 1 到 10 的均匀整数，所以 $n$ 个面的骰子，均值的先验是均值 5.5、方差 $\frac{8.25}{n}$：3 个面的骰子标准差 1.66，有 22% 的机会均值不低于 7；1000 个面的骰子标准差只有 0.09，几乎一定是 5.5。贝叶斯后验写成“$n$ 次平均 5.5 的虚拟观测”：$m = \frac{5.5n + S}{n + k}$，$v = \frac{8.25}{n + k}$。策略：每次掷 $m + 0.8\sqrt{v\,\ln(\text{剩余次数})}$ 最大的骰子。模拟里平均约 6900 分（面数按对数均匀），离“事先知道哪个最好”的约 7030 分只差 1.7%；轮流掷是 5500，只看样本均值的贪心约 6630。'
+categories: [Jane Street, onsite]
+---
+
+```{python}
+#| include: false
+import sys
+import subprocess
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+from math import sqrt
+import plotstyle as ps
+import nb
+import cpprun
+import zany as Z
+
+EXE = cpprun.compile_cpp("code/zany.cpp")
+G = 2000
+STRATS = [("轮流掷", Z.round_robin), ("每个掷 5 次再选", Z.explore_then_commit(5)), ("样本均值贪心", Z.sample_mean_greedy),
+          ("后验均值贪心", Z.bayes_greedy), ("汤普森抽样", Z.thompson), ("后验均值 + 探索奖励（c = 0.8）", Z.make_ucb(0.8))]
+RES = {}
+for dist in ("loguniform", "uniform"):
+    n_, faces_, mu_ = Z.draw_faces(np.random.default_rng(10), G, dist)
+    RES[dist] = {"事先知道哪个最好": mu_.max(1) * 1000}
+    for name, s in STRATS:
+        RES[dist][name] = Z.play(s, n_, faces_, np.random.default_rng(11))
+# 一局的例子
+n1, f1, mu1 = Z.draw_faces(np.random.default_rng(2002), 1, "loguniform")
+TRACE, K1, S1 = Z.trace(Z.make_ucb(0.8), n1[0], f1[0], np.random.default_rng(5))
+```
+
+## 0 题目
+
+这是 Jane Street onsite 的一道 Jupyter 编程题：给你骨架代码和一个简单的起始策略，你要想出更好的策略并写出来。
+
+> You have 20 dice. Each die comes from the zany dice factory, which has a zany process for making dice: first, the number of faces is randomized. It will be some number between 3 and 1000, and the exact distribution is explained later. Then, on each face, an integer between 1 and 10 is written, chosen uniformly at random and independently of all other random choices.
+>
+> You are given 20 dice. You can see how many faces each has, but not what is written on them. You have 1000 rolls. On each roll, you pick one of the dice, roll it, and find out the number you rolled. You still can't see what is on the other faces. Your goal is to maximize the sum of your 1000 rolls.
+>
+> Skeleton code is provided for playing a game, along with a simple starting strategy. Your goal is to come up with a strategy for this game and code it out.
+
+中文：你有 20 个骰子，都来自一家“古怪骰子厂”。造一个骰子分两步：先随机决定面数，是 3 到 1000 之间的某个数（具体分布之后再说）；再在每个面上写一个 1 到 10 的整数，均匀随机，和其他所有随机选择都独立。你看得到每个骰子有几个面，但看不到面上写了什么。你一共能掷 1000 次，每次选一个骰子掷，看到掷出的数（仍然看不到其他面）。目标是 1000 次的总和最大。题目给了玩一局的骨架代码和一个简单的起始策略，要你想出策略并写成代码。
+
+**最可能的完整题意。**两处需要补全。第一，面数的分布“之后再说”：我们不知道，所以用两种假设来检验，一种是面数在对数尺度上均匀（小骰子常见），一种是在 3 到 1000 上均匀（小骰子很少）。好在最优策略只用到你看得见的面数，不需要知道面数的分布；分布只影响平均能拿多少分。第二，骨架代码最可能长这样：一个游戏对象，告诉你 20 个面数，提供 `roll(i)` 返回掷出的数；起始策略最可能是“每个骰子先掷一次，然后一直掷平均值最高的那个”，我们把它叫作样本均值贪心。
+
+**先问清楚的问题。**面数的分布到底是什么（如果给了，就用它来做模拟评估）？最后是按一局的分数还是很多局的平均来评判（按平均，所以要用期望来设计策略）？掷出的数能不能全部记录下来（能）？
+
+**答案。**
+
+| 策略 | 面数对数均匀 | 面数均匀 | 说明 |
+|---|---|---|---|
+| 事先知道哪个最好（上限） | `{python} f"{RES['loguniform']['事先知道哪个最好'].mean():.0f}"` | `{python} f"{RES['uniform']['事先知道哪个最好'].mean():.0f}"` | 一直掷均值最高的骰子 |
+| 后验均值 + 探索奖励（推荐） | `{python} f"{RES['loguniform']['后验均值 + 探索奖励（c = 0.8）'].mean():.0f}"` | `{python} f"{RES['uniform']['后验均值 + 探索奖励（c = 0.8）'].mean():.0f}"` | 每次掷 $m + 0.8\sqrt{v\ln(\text{剩余次数})}$ 最大的 |
+| 样本均值贪心（起始策略） | `{python} f"{RES['loguniform']['样本均值贪心'].mean():.0f}"` | `{python} f"{RES['uniform']['样本均值贪心'].mean():.0f}"` | 每个先掷一次，再一直掷样本均值最高的 |
+| 轮流掷 | `{python} f"{RES['loguniform']['轮流掷'].mean():.0f}"` | `{python} f"{RES['uniform']['轮流掷'].mean():.0f}"` | 每次 5.5 |
+
+推荐策略的核心只有两行：后验均值 $m = \frac{5.5n + S}{n + k}$，后验方差 $v = \frac{8.25}{n + k}$（$k$ 是这个骰子掷过的次数，$S$ 是掷出的总和）；每次掷“$m$ 加上探索奖励”最大的骰子。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：面少的骰子“个性”强，可能特别好也可能特别差；面多的骰子几乎一定是平均 5.5。所以只值得去试面少的骰子，试几次就能看出好坏，然后一直掷最好的那个
+
+**先想一个生活里的场景。**你要在一条街上连吃 1000 顿饭，街上有 20 家店。有的店只会做 3 道菜，有的店有 1000 道菜，每道菜随机地好吃或难吃。菜多的店，每次随便点一道，平均下来就是“一般般”，不会有惊喜；菜少的店风格鲜明：如果那 3 道菜碰巧都好吃，这家店就是宝藏，如果都难吃就再也别去。你会怎么做？先去几家菜少的店各吃几顿，找到宝藏就天天去；菜多的店根本不用试。
+
+**手算“个性”有多强。**一个面上的数是 1 到 10 的均匀整数，平均 5.5，方差是 8.25（第 2.1 节）。$n$ 个面的平均值，方差要除以 $n$，标准差是 $\sqrt{8.25/n}$。3 个面时约 1.66，10 个面时约 0.91，100 个面时约 0.29，1000 个面时只有 0.09。直接数一数：3 个面的骰子，三个数加起来不少于 21（平均不低于 7）的组合占 22%，平均不低于 8 的占 8.4%。所以 20 个骰子里只要有几个面少的，很可能就有一个平均 7 以上的，而 1000 次全掷它比全掷平均骰子多出 1500 分以上。
+
+**怎么从掷出的数判断好坏。**一个 3 面骰掷了 6 次，平均 8，它真的平均是 8 吗？不一定，可能是运气。正确的估计要把“先验”算进去：面数 $n$ 的骰子，相当于你事先已经看过 $n$ 次平均 5.5 的结果。所以估计值是
+
+$$
+\frac{3 \times 5.5 + 6 \times 8}{3 + 6} = \frac{16.5 + 48}{9} \approx 7.17 .
+$$
+
+如果是 500 个面的骰子掷了 6 次、平均 8，估计值只有 $\frac{500 \times 5.5 + 48}{506} \approx 5.53$：面那么多，6 次的好运气说明不了什么。
+
+**什么时候继续试、什么时候停。**每个骰子都有一个“估计值”和一个“不确定程度”。只按估计值挑（贪心），会因为一次坏运气永远放弃一个好骰子；所以在估计值上加一点“探索奖励”，不确定得越多奖励越大，鼓励你去试还没看清楚的骰子。奖励还要随剩余次数变小：还剩 900 次时，发现一个好骰子能用很久，值得多试；只剩 20 次时，试错的代价收不回来，就该专心掷当前最好的。
+
+**这和题目有什么关系。**这就是“多臂老虎机”问题：每个骰子是一台老虎机，你要在“试新的”（探索）和“用已知最好的”（利用）之间权衡。本题的特别之处是先验是有结构的：面数告诉你每个骰子能有多“极端”。用好这个结构，探索就会自动集中在面少的骰子上。
+
+**要小心的地方。**只看样本均值的贪心（起始策略）有两个毛病：一个 1000 面的骰子第一次掷出 10，会被误认为最好；一个好的 3 面骰第一次掷出 2，会被永远放弃。轮流掷完全不利用信息。每个骰子都先掷固定次数，则浪费在大骰子上的次数太多。
+
+**记住这一句。**面数就是先验的强度；估计值等于“$n$ 个虚拟的 5.5 加上真实掷出的数”的平均，再加上随剩余次数缩小的探索奖励。
+:::
+
+```{python}
+#| fig-cap: "左：面数为 3、10、100、1000 的骰子，均值的先验分布（正态近似，均值 5.5，方差 8.25/n）。面越少，分布越宽，越有可能是一个平均 7、8 的“好骰子”；1000 个面的骰子几乎一定在 5.5 附近。右：同样是“掷了 k 次、样本平均 8”，估计值（后验均值）随 k 的变化。3 个面的骰子很快相信数据，500 个面的骰子几乎不动。"
+fig, axs = plt.subplots(1, 2, figsize=(9.4, 3.4), layout="constrained")
+ax = axs[0]
+xs = np.linspace(1, 10, 500)
+for nn, c in ((3, ps.ORANGE), (10, ps.VIOLET), (100, ps.BLUE), (1000, ps.AQUA)):
+    sd = sqrt(8.25 / nn)
+    dens = np.exp(-(xs - 5.5) ** 2 / (2 * sd * sd)) / (sd * sqrt(2 * np.pi))
+    ax.plot(xs, dens, color=c, lw=1.7, label=f"{nn} 个面：标准差 {sd:.2f}")
+ax.set_ylim(0, 1.3); ax.set_xlabel("骰子的真实均值 μ"); ax.set_ylabel("先验密度"); ax.legend(frameon=False, fontsize=8)
+ax = axs[1]
+ks = np.arange(0, 61)
+for nn, c in ((3, ps.ORANGE), (20, ps.VIOLET), (100, ps.BLUE), (500, ps.AQUA)):
+    ax.plot(ks, (5.5 * nn + 8 * ks) / (nn + ks), color=c, lw=1.7, label=f"{nn} 个面")
+ax.axhline(8, color=ps.TEXT2, lw=0.8, ls=":"); ax.text(1, 8.08, "样本平均 8", fontsize=8, color=ps.TEXT2)
+ax.set_xlabel("已经掷了几次 k"); ax.set_ylabel("后验均值 m"); ax.set_ylim(5.3, 8.4); ax.legend(frameon=False, fontsize=8, loc="lower right")
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 一个面的均值和方差
+
+一个面上的数 $F$ 是 1 到 10 的均匀整数，每个概率 $\frac{1}{10}$。均值：
+
+$$
+\mathbb E[F] = \frac{1 + 2 + \dots + 10}{10} = \frac{55}{10} = 5.5 .
+$$
+
+方差用“平方的平均减平均的平方”：
+
+$$
+\mathbb E[F^2] = \frac{1 + 4 + \dots + 100}{10} = \frac{385}{10} = 38.5 ,
+$$
+
+$$
+\mathrm{Var}(F) = 38.5 - 5.5^2 = 38.5 - 30.25 = 8.25 .
+$$
+
+### 2.2 一个骰子的均值
+
+骰子的均值 $\mu$ 是它 $n$ 个面上的数的平均。$n$ 个独立的数平均起来，均值不变，方差除以 $n$：
+
+$$
+\mathbb E[\mu] = 5.5, \qquad \mathrm{Var}(\mu) = \frac{8.25}{n}.
+$$
+
+$n$ 不太小时，$\mu$ 近似服从正态分布（中心极限定理）。掷这个骰子一次，就是从它的 $n$ 个面里随机挑一个：掷出的数的平均是 $\mu$，波动大约是一个面的方差 8.25。
+
+### 2.3 贝叶斯更新：先验和数据加权平均
+
+**先验**是看数据之前对 $\mu$ 的看法：均值 5.5，方差 $\frac{8.25}{n}$。**后验**是看了数据以后的看法。先验是正态、每次观测的误差也近似正态时，后验还是正态，而且有一个很好记的形式：把先验看成“已经观测过 $n_0$ 次、平均 5.5”，其中 $n_0$ 满足“$n_0$ 次观测的平均的方差等于先验方差”：
+
+$$
+\frac{8.25}{n_0} = \frac{8.25}{n} \quad\Rightarrow\quad n_0 = n .
+$$
+
+于是掷了 $k$ 次、总和 $S$ 以后：
+
+$$
+m = \frac{5.5\,n + S}{n + k}, \qquad v = \frac{8.25}{n + k}.
+$$
+
+$m$ 是后验均值（估计值），$v$ 是后验方差（不确定程度）。面数 $n$ 就是先验的“分量”：面越多，越难被几次掷骰改变看法。第 5.2 节一步一步推导这个公式。
+
+### 2.4 探索和利用：几种策略
+
+这类问题叫**多臂老虎机**（multi-armed bandit）。好坏用**遗憾**（regret）来量：和“事先知道哪个最好、一直掷它”相比，平均少拿多少分。几种常见策略：
+
+**贪心**：每次都掷估计值最高的。缺点是可能因为早期的坏运气，永远放弃真正最好的骰子。
+
+**先探索后利用**（explore then commit）：每个骰子先掷固定次数，再一直掷估计值最高的。缺点是探索次数和骰子无关，大骰子上浪费很多次。
+
+**汤普森抽样**（Thompson sampling）：每次从每个骰子的后验里随机抽一个“可能的均值”，掷抽到的最大的那个。不确定的骰子抽到大数的机会多，所以会被试；它没有需要调的参数。
+
+**置信上界**（UCB）：每次掷“估计值 + 探索奖励”最大的骰子，奖励是后验标准差乘一个系数。本页用的奖励是
+
+$$
+c\,\sqrt{v\,\ln R},
+$$
+
+其中 $R$ 是剩余次数，$c$ 是需要调的系数。它有两个参数：$c$ 越大越爱探索（第 3.4 节用模拟调出 $c \approx 0.8$）；$R$ 让探索随时间减少，最后几十次几乎只利用。
+
+### 2.5 为什么奖励里有剩余次数
+
+发现一个比当前最好的骰子更好的骰子，好处是“均值的差 × 之后还能掷多少次”。剩余次数越多，同样的发现越值钱，越值得花几次去试。奖励里的 $\ln R$ 就是把“还能用多久”放进来，取对数是因为“需要多大的把握才值得放弃当前最好的”随剩余次数只是缓慢增长（第 5.4 节）。
+
+## 3 一步一步
+
+### 3.1 一局的 20 个骰子
+
+下面是模拟出来的一局（面数按对数均匀）。我们看得到面数，看不到真实均值；真实均值只是为了事后检查。
+
+```{python}
+#| output: asis
+order = np.argsort(n1[0])
+rows = [[int(i), int(n1[0][i]), f"{sqrt(8.25 / n1[0][i]):.2f}", f"{mu1[0][i]:.2f}", int(K1[i])] for i in order]
+nb.table(["骰子编号", "面数 n", "先验标准差", "真实均值（看不到）", "1000 次里掷了几次"], rows)
+```
+
+### 3.2 前 40 次掷骰：策略在做什么
+
+每一行是一次掷骰：选了哪个骰子、它的面数、掷之前的后验均值 $m$ 和标准差 $\sqrt v$、这次掷出的数。
+
+```{python}
+#| output: asis
+rows = []
+for t, c, nn, y, m, v in TRACE[:40]:
+    idx = m + 0.8 * sqrt(v * np.log(max(1000 - t, 2)))
+    rows.append([t + 1, c, nn, f"{m:.2f}", f"{sqrt(v):.2f}", f"{idx:.2f}", int(y)])
+nb.table(["第几次", "选的骰子", "面数", "掷之前的 m", "掷之前的 √v", "指标 m + 奖励", "掷出"], rows)
+```
+
+开局所有骰子的估计值都是 5.5，奖励最大的是面数最少的骰子，所以先试它。掷出小数，它的估计值下降、不确定程度也下降，指标掉下去，就轮到下一个面少的骰子。掷出大数的骰子会被反复选，直到它的估计值稳定下来。
+
+```{python}
+#| fig-cap: "这一局 1000 次掷骰的选择。每个点是一次掷骰，纵轴是被选中的骰子（按面数从少到多排列，旁边标了面数），颜色是掷出的数。前几十次在几个面少的骰子之间试来试去，之后几乎全部集中在真实均值最高的那个骰子上；面多的骰子一次都没碰。"
+order = np.argsort(n1[0]); rank = {int(d): r for r, d in enumerate(order)}
+fig, ax = plt.subplots(figsize=(8.6, 3.8), layout="constrained")
+ts = np.array([r[0] for r in TRACE]); cs = np.array([rank[r[1]] for r in TRACE]); ys = np.array([r[3] for r in TRACE])
+sc = ax.scatter(ts + 1, cs, c=ys, cmap="viridis", s=6, vmin=1, vmax=10)
+ax.set_yticks(range(20), [f"n={n1[0][d]}" for d in order], fontsize=7)
+ax.set_xscale("log"); ax.set_xlabel("第几次掷骰（对数刻度）"); ax.set_ylabel("选中的骰子")
+cb = fig.colorbar(sc, ax=ax, pad=0.01); cb.set_label("掷出的数")
+best = int(np.argmax(mu1[0])); ax.axhline(rank[best], color=ps.ORANGE, lw=0.8, ls=":"); ax.text(1.1, rank[best] + 0.4, f"真实均值最高（{mu1[0][best]:.2f}）", fontsize=8, color=ps.ORANGE)
+plt.show()
+```
+
+这一局推荐策略拿了 `{python} f"{sum(r[3] for r in TRACE):.0f}"` 分，事先知道答案的上限是 `{python} f"{mu1[0].max() * 1000:.0f}"` 分。
+
+### 3.3 很多局的平均：各种策略比较
+
+每种策略在同样的 `{python} G` 局上比较（同一组骰子），表里是平均总分和它的标准误。
+
+```{python}
+#| output: asis
+rows = []
+for name in ["事先知道哪个最好"] + [s[0] for s in STRATS]:
+    a, b = RES["loguniform"][name], RES["uniform"][name]
+    oa, ob = RES["loguniform"]["事先知道哪个最好"].mean(), RES["uniform"]["事先知道哪个最好"].mean()
+    rows.append([name, f"{a.mean():.0f} ± {a.std() / sqrt(G):.0f}", f"{oa - a.mean():.0f}", f"{b.mean():.0f} ± {b.std() / sqrt(G):.0f}", f"{ob - b.mean():.0f}"])
+nb.table(["策略", "对数均匀：平均总分", "对数均匀：遗憾", "均匀：平均总分", "均匀：遗憾"], rows)
+```
+
+两种面数分布下，推荐策略都是最好的，遗憾都是大约 120 分，也就是每次掷骰平均只比上限少约 0.12。汤普森抽样在这里略差，因为它到最后几十次仍然在随机探索；后验均值贪心比样本均值贪心还差（面数对数均匀时）：它不先把每个骰子试一次，一旦某个骰子的估计值超过 5.5 就一直掷它，再也不去试别的骰子。
+
+```{python}
+#| fig-cap: "各种策略的平均总分（误差线是 2 倍标准误）。虚线是事先知道哪个骰子最好时的上限。左：面数对数均匀，小骰子常见，好策略能拿到 6900 以上。右：面数均匀，小骰子很少，所有策略都接近 5500 到 6000。"
+fig, axs = plt.subplots(1, 2, figsize=(9.6, 3.6), layout="constrained")
+names = [s[0] for s in STRATS]
+for ax, dist, title in ((axs[0], "loguniform", "面数对数均匀"), (axs[1], "uniform", "面数均匀")):
+    means = [RES[dist][nm].mean() for nm in names]; ses = [2 * RES[dist][nm].std() / sqrt(G) for nm in names]
+    ax.barh(range(len(names)), means, xerr=ses, color=[ps.AQUA if "探索" in nm else ps.BLUE for nm in names], height=0.6, error_kw=dict(ecolor=ps.TEXT, lw=1.2, capsize=3))
+    ax.axvline(RES[dist]["事先知道哪个最好"].mean(), color=ps.ORANGE, ls="--", lw=1)
+    ax.set_yticks(range(len(names)), names if dist == "loguniform" else [""] * len(names), fontsize=8)
+    lo = min(means) - 150; ax.set_xlim(lo, RES[dist]["事先知道哪个最好"].mean() + 100)
+    ax.set_title(title, fontsize=9.5, color=ps.TEXT); ax.set_xlabel("1000 次的平均总分")
+plt.show()
+```
+
+### 3.4 探索系数 $c$ 怎么选
+
+在 Jupyter 里最实际的办法是模拟：固定一大批局，扫一遍 $c$，看平均总分。
+
+```{python}
+#| output: asis
+n_, faces_, mu_ = Z.draw_faces(np.random.default_rng(20), 1500, "loguniform")
+CS = [0.0, 0.3, 0.5, 0.65, 0.8, 1.0, 1.3, 1.6, 2.0]
+TUNE = [Z.play(Z.make_ucb(c), n_, faces_, np.random.default_rng(21)).mean() for c in CS]
+nb.table(["c", "平均总分"], [[c, f"{v:.0f}"] for c, v in zip(CS, TUNE)])
+```
+
+$c = 0$ 就是后验均值贪心（只差一个打破平局的方式），探索太少；$c$ 太大又会把太多次花在试骰子上。$c$ 在 0.5 到 1 之间都差不多，取 0.8。
+
+## 4 考场上怎么想：用简单的数学现场想清楚
+
+**第一步，先判断哪些骰子值得试。**一个面的方差是 8.25，$n$ 个面平均以后标准差是 $\sqrt{8.25/n}$。现场算三个数就够：3 个面约 1.7，10 个面约 0.9，100 个面约 0.3。100 面以上的骰子，均值几乎一定在 5.2 到 5.8 之间，试它们没有意义。
+
+**第二步，估计好骰子有多值钱。**3 个面的骰子有大约五分之一的机会平均不低于 7。如果找到一个均值 7 的骰子，剩下约 950 次全掷它，比掷一个平均骰子多 $950 \times 1.5 \approx 1400$ 分。试一个 3 面骰几次，代价最多十几分。所以值得试，而且应该先试面最少的。
+
+**第三步，写出估计值。**掷了 $k$ 次、总和 $S$：估计值是“$n$ 个虚拟的 5.5 加上 $k$ 个真实的数”的平均，$\frac{5.5n + S}{n + k}$。不确定程度是 $\frac{8.25}{n + k}$。这两个公式背下来就能写代码。
+
+**第四步，加上探索奖励。**每次掷“估计值 + $c$ 倍标准差”最大的骰子，$c$ 随剩余次数慢慢变小。面试时可以先说“最简单的版本是 $c$ 固定为 1”，再说“更好的是乘上 $\sqrt{\ln(\text{剩余次数})}$，然后在 notebook 里模拟一下调 $c$”。
+
+**第五步，和面试官对一下基准。**轮流掷是 5500 分；起始策略（每个掷一次再贪心）大约 6630；我的策略大约 6900；上限大约 7030。能说出“我离上限只差 1.7%”，比单说“我的分数更高”有说服力得多。
+
+## 5 严格推导和证明
+
+### 5.1 先验的均值和方差
+
+骰子的均值是 $\mu = \frac1n\sum_{j=1}^{n} F_j$，$F_j$ 独立同分布。期望可以拆开：
+
+$$
+\mathbb E[\mu] = \frac1n\sum_{j=1}^{n}\mathbb E[F_j] = \frac1n \times n \times 5.5 = 5.5 .
+$$
+
+独立变量的和的方差等于方差的和：
+
+$$
+\mathrm{Var}(\mu) = \frac{1}{n^2}\sum_{j=1}^{n}\mathrm{Var}(F_j) = \frac{1}{n^2}\times n \times 8.25 = \frac{8.25}{n}.
+$$
+
+### 5.2 正态先验 + 正态观测 = 正态后验
+
+先验是正态分布，均值 5.5，方差记作 $\tau^2$：
+
+$$
+\mu \sim N(5.5,\ \tau^2), \qquad \tau^2 = \frac{8.25}{n}.
+$$
+
+$k$ 次观测 $y_1, \dots, y_k$，每次近似是均值 $\mu$、方差 $\sigma^2 = 8.25$ 的正态分布。后验密度正比于先验密度乘以似然：
+
+$$
+p(\mu \mid y) \propto \exp\Big(-\frac{(\mu - 5.5)^2}{2\tau^2}\Big)\prod_{i=1}^{k}\exp\Big(-\frac{(y_i - \mu)^2}{2\sigma^2}\Big).
+$$
+
+指数里是 $\mu$ 的二次函数。只看含 $\mu$ 的项：$\mu^2$ 的系数是
+
+$$
+-\frac12\Big(\frac{1}{\tau^2} + \frac{k}{\sigma^2}\Big),
+$$
+
+$\mu$ 的系数是
+
+$$
+\frac{5.5}{\tau^2} + \frac{S}{\sigma^2}, \qquad S = \sum_i y_i .
+$$
+
+一个正态分布 $N(m, v)$ 的对数密度是 $-\frac{\mu^2}{2v} + \frac{m\,\mu}{v} + \text{常数}$。对照系数：
+
+$$
+\frac1v = \frac{1}{\tau^2} + \frac{k}{\sigma^2}, \qquad \frac{m}{v} = \frac{5.5}{\tau^2} + \frac{S}{\sigma^2}.
+$$
+
+代入 $\frac{1}{\tau^2} = \frac{n}{8.25}$、$\frac{1}{\sigma^2} = \frac{1}{8.25}$：
+
+$$
+\frac1v = \frac{n + k}{8.25} \quad\Rightarrow\quad v = \frac{8.25}{n + k},
+$$
+
+$$
+m = v\Big(\frac{5.5\,n}{8.25} + \frac{S}{8.25}\Big) = \frac{5.5\,n + S}{n + k}.
+$$
+
+### 5.3 近似在哪里不精确
+
+两处近似。第一，掷出的数是从这个骰子自己的 $n$ 个面里挑，它的波动是这 $n$ 个面的方差，平均是 $8.25 \cdot \frac{n-1}{n}$，而不是 8.25。第二，面少时同一个面会被反复掷到，观测之间不完全独立。精确的贝叶斯后验要跟踪“哪些观测来自同一个面”，非常麻烦。我在模拟里把观测方差换成 $8.25\cdot\frac{n-1}{n}$（先验分量相应变成 $n - 1$），平均总分的变化在 2 分以内，没有统计上的差别。所以考场上用最简单的形式就够了。
+
+### 5.4 探索奖励的来源
+
+对一个骰子，后验认为“真实均值比 $m + c\sqrt{v\ln R}$ 还大”的概率是正态分布的尾部：
+
+$$
+P\big(\mu > m + c\sqrt{v\ln R}\big) = P\big(Z > c\sqrt{\ln R}\big) \le e^{-c^2\ln R / 2} = R^{-c^2/2}.
+$$
+
+（$Z$ 是标准正态，最后一步用了尾部不等式 $P(Z > z) \le e^{-z^2/2}$。）也就是说，奖励保证“漏掉一个好骰子”的概率随剩余次数按幂次下降：剩余次数多时，漏掉的代价大，所以要求更大的把握（更宽的上界）；剩余次数少时，可以放宽。这正是 UCB 一类方法的思路（Auer 等 2002）；把“剩余次数”而不是“已经过去的次数”放进对数，是有限期限下更合理的选择（和 MOSS 的思路一致）。系数 $c$ 的理论值不一定最好，实践中用模拟来调。
+
+### 5.5 为什么贪心会失败
+
+假设骰子 A 真实均值 7.5，第一次掷出 2；骰子 B 是 1000 面的平均骰子。样本均值贪心看到 A 的平均是 2，以后再也不会掷 A，损失约 2000 分。只要“最好的骰子第一次掷出小数”的概率是正的，贪心的期望遗憾就和总次数成正比。加上探索奖励以后，A 的不确定程度仍然很大，它的指标会在之后重新超过 B，所以会被再试。
+
+## 6 文献和博客里的说法
+
+- **多臂老虎机**：Thompson (1933) 最早提出用后验抽样来分配试验；Lai 和 Robbins (1985) 证明了遗憾至少按 $\ln T$ 增长，并给出达到下界的规则；Auer、Cesa-Bianchi 和 Fischer (2002) 的 UCB1 给出了有限次数下的遗憾保证。
+- **贝叶斯 UCB**：Kaufmann、Cappé 和 Garivier (2012) 提出用后验分布的分位数作为上界，和本页“后验均值 + 后验标准差的倍数”是同一个想法。
+- **有限期限**：Gittins (1979) 的指数在折现的问题里是最优的；有限期限下，把剩余次数放进探索项是常用的近似。Lattimore 和 Szepesvári 的教科书《Bandit Algorithms》对这些方法有完整的讲解。
+- **结构化先验**：本题的关键是面数给出了每个骰子先验的强度，相当于每个老虎机有自己的先验方差。这类“先验强度不同”的问题，用贝叶斯方法比不看先验的 UCB1 好得多：UCB1 会把每个骰子都当成同样未知，浪费大量次数在 1000 面的骰子上。
+- **网上对这道题的做法**：我没有找到这道题的公开题解。它是 Jane Street 的 Jupyter 编程题，面经只记录了题目；本页的结论来自上面的理论和本页的模拟。
+
+## 7 在高频交易和量化研究里的应用
+
+- **研究资源分配**：同时有很多个信号可以研究，每个信号能用的历史数据长短不一（相当于面数）。短历史的信号不确定性大，可能很好也可能很差；长历史的信号已经被看清楚了。把研究时间分配给“估计值 + 不确定性”最高的方向，就是本题的策略。
+- **收缩估计**：后验均值 $\frac{5.5n + S}{n + k}$ 就是把样本均值往全体平均收缩，收缩力度由先验强度决定。比较不同策略的夏普比率、不同交易员的业绩时，都应该先收缩，否则样本少的那个最容易“看起来最好”。
+- **在线调参和路由**：把订单发到哪个交易所、做市报价用多宽的价差，都可以看成老虎机：一边用一边学，探索的力度随剩余时间减少。
+- **用模拟调参数**：$c$ 这种参数没有闭式最优值，最好的办法是在模拟环境里扫一遍；关键是用同一组随机局比较不同的 $c$（配对比较），这样差别才看得清。
+
+## 8 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/zany.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `n = np.floor(3 * (1000 / 3) ** rng.random((games, N_DICE))).astype(int)` | 面数在对数尺度上均匀：$3 \times (1000/3)^U$ |
+| `faces = rng.integers(1, 11, size=(games, N_DICE, 1000), dtype=np.int8)` | 每个面上的数，只用前 n 个 |
+| `mu = (faces * mask).sum(-1) / n` | 每个骰子真实的均值（只用来评估） |
+| `j = np.floor(rng.random(len(choice)) * n[g, choice]).astype(int)` | 掷骰：随机挑一个面 |
+| `return (MU0 * n + S) / (n + k), SIG2 / (n + k)` | 后验均值和方差 |
+| `bonus = c * np.sqrt(v * np.log(max(left, 2)))` | 探索奖励：标准差乘以 $\sqrt{\ln(\text{剩余次数})}$ |
+| `return np.argmax(m + bonus + 1e-9 * rng.random(m.shape), axis=1)` | 每局选指标最大的骰子（加一点点随机数打破平局） |
+| `k[g, c] += 1` | 记录每个骰子掷了几次 |
+| `S[g, c] += y` | 记录每个骰子掷出的总和 |
+
+## 9 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/zany.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `n[i] = (int)std::floor(3 * std::pow(1000.0 / 3, U(rng)));` | 面数对数均匀 |
+| `mu[i] = s / n[i];` | 真实均值，用来算上限 |
+| `double m = (5.5 * n[i] + S[i]) / (n[i] + k[i]);` | 后验均值 |
+| `double v = 8.25 / (n[i] + k[i]);` | 后验方差 |
+| `double idx = m + c * std::sqrt(v * lg);` | 指标 |
+
+运行 3000 局：
+
+```{python}
+print(subprocess.run([str(EXE), "3000", "0.8"], capture_output=True, text=True, check=True).stdout)
+```
+
+## 10 考场上最简洁的写法
+
+Jupyter 里要交的就是一个“选骰子”的函数，加上一个玩一局的循环：
+
+```{python}
+#| output: asis
+nb.show_code("code/exam.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `m = (5.5 * n + s) / (n + k)` | 估计值：n 个虚拟的 5.5 加上真实的数 |
+| `v = 8.25 / (n + k)` | 不确定程度 |
+| `return int(np.argmax(m + c * np.sqrt(v * np.log(max(T - t, 2)))))` | 估计值加探索奖励，取最大 |
+| `k[i] += 1; s[i] += y; total += y` | 掷完更新这个骰子的次数和总和 |
+
+边界情况：开局所有估计值相等，奖励让面数最少的骰子先被试；$T - t$ 很小时 $\ln$ 接近 0，取 `max(T - t, 2)` 防止对数为 0 或负；`n + k` 永远至少是 3，不会除以 0。复杂度：每次掷骰 $O(20)$，一局 $O(20\,000)$。
+
+## 11 追问
+
+- **如果告诉你面数的分布？**策略不用改（它只用到看得见的面数）；分布只用来做模拟评估、调 $c$。
+- **如果有 200 个骰子、还是 1000 次？**每个骰子都试一次就要 200 次，探索更贵。指标策略会自动只试面少的骰子；$c$ 应该在模拟里重新调，一般会更小。
+- **如果是 10 万次？**探索更值得，后验估计也更准，遗憾占总分的比例会更小；用同样的公式即可。
+- **如果面上的数不是均匀的（比如偏向大数）？**先验的均值和方差要换成新分布的值；公式结构不变。
+- **能不能用汤普森抽样？**能，而且实现更简单；本题的有限期限让它在最后阶段过度探索，比调好的指标策略少几十分。如果没有时间调参，汤普森抽样是一个稳妥的选择。
+- **如果中途可以“偷看”一个骰子的某个面（要花钱）？**那是“花钱买信息”：值不值取决于这个信息能改变多少决策。面少的骰子更值得偷看，因为每个面占的分量大。
+
+## 12 面试时一分钟
+
+::: {.oneliner}
+每个面是 1 到 10 的均匀数，平均 5.5、方差 8.25，所以 n 个面的骰子，均值的先验是平均 5.5、方差 8.25 除以 n。3 个面的骰子标准差约 1.7，有五分之一的机会平均 7 以上；1000 个面的骰子标准差不到 0.1，几乎一定是 5.5。所以只值得试面少的骰子。估计每个骰子时，把面数当成先验的分量：估计值是“n 个虚拟的 5.5 加上我真实掷出的 k 个数”的平均，不确定程度是 8.25 除以 n 加 k。每次我掷“估计值加探索奖励”最大的那个，奖励是 c 倍的后验标准差，再乘上剩余次数取对数的平方根，这样一开始愿意试，最后几十次只掷最好的。我在 notebook 里模拟调了 c，大约 0.8 最好。模拟结果：轮流掷 5500 分，起始策略大约 6630，我的策略大约 6900，而事先知道哪个最好的上限大约 7030，只差 1.7%。
+:::
+
+**English version:** “Each face is uniform on 1 to 10, mean 5.5, variance 8.25, so an n-faced die has a prior mean of 5.5 with variance 8.25 over n. A 3-faced die has a standard deviation of about 1.7 and roughly a one-in-five chance of averaging 7 or more; a 1000-faced die is within 0.1 of 5.5. So only the small dice are worth exploring. I treat the face count as the weight of the prior: the estimate is the average of n imaginary 5.5s plus my k actual rolls, and the uncertainty is 8.25 over n plus k. Each turn I roll the die with the highest estimate plus an exploration bonus — c times the posterior standard deviation times the square root of the log of the rolls remaining — so I explore early and only exploit at the end. I tuned c by simulation in the notebook; about 0.8 is best. In simulation: round-robin scores 5500, the starter strategy about 6630, mine about 6900, against an oracle of about 7030 — within 1.7%.”
+
+## 参考资料
+
+- W. R. Thompson (1933), *On the Likelihood that One Unknown Probability Exceeds Another in View of the Evidence of Two Samples*, Biometrika 25(3/4), 285–294. <https://doi.org/10.2307/2332286>
+- T. L. Lai, H. Robbins (1985), *Asymptotically Efficient Adaptive Allocation Rules*, Advances in Applied Mathematics 6(1), 4–22. <https://doi.org/10.1016/0196-8858(85)90002-8>
+- P. Auer, N. Cesa-Bianchi, P. Fischer (2002), *Finite-time Analysis of the Multiarmed Bandit Problem*, Machine Learning 47, 235–256. <https://doi.org/10.1023/A:1013689704352>
+- E. Kaufmann, O. Cappé, A. Garivier (2012), *On Bayesian Upper Confidence Bounds for Bandit Problems*, AISTATS 2012, PMLR 22, 592–600. <https://proceedings.mlr.press/v22/kaufmann12.html>
+- J. C. Gittins (1979), *Bandit Processes and Dynamic Allocation Indices*, Journal of the Royal Statistical Society B 41(2), 148–177. <https://doi.org/10.1111/j.2517-6161.1979.tb01068.x>
+- T. Lattimore, C. Szepesvári (2020), *Bandit Algorithms*, Cambridge University Press. <https://tor-lattimore.com/downloads/book/book.pdf>
+- 本站：[第 106 题：d9 做市、对冲和重掷](../d9-hedge-reroll/index.qmd)。
