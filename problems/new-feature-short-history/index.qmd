@@ -1,0 +1,362 @@
+---
+title: "来了一个历史很短的新特征，怎么加进已有的模型；加了以后最近没变好怎么办"
+subtitle: '不要用短的那段历史重估整个模型。老模型照旧用长历史估计，新特征先对老特征回归取残差 $Z^{\perp}$（只留下新信息），再只估计一个数：老模型的残差对 $Z^{\perp}$ 的系数——这就是新特征的增量。“缺失填 0 + 指示列”在线性模型里会有偏：老特征替新特征说话，新特征的系数被压成 $\gamma(1-\rho^2)$。最近没变好时，先算检验力：真实改善只有 0.006 的 IC 时，60 天里有 12% 的概率看起来没变好，要 350 天左右才有八成把握看出来；再查实现、冗余和状态，最后按事先定好的标准决定。'
+categories: [Headlands, 第一轮]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import newfeat as F
+
+EXE = cpprun.compile_cpp("code/newfeat.cpp")
+P = F.make_panel()
+RES, G = F.all_methods(P)
+REC = {W: F.recent_improvement(W=W) for W in (20, 60, 120, 250)}
+```
+
+## 0 题目
+
+> You trained a model on your existing features. Now you suddenly have a new feature with a short available history. What would you do? If, after adding the new feature, recent performance does not improve, what would you do?
+
+中文：你在已有的特征上训练了一个模型，现在突然有了一个新特征，但它只有很短的历史。你会怎么做？如果加上这个新特征之后，最近的表现没有提升，你又怎么办？
+
+这一问不在之前那段 GPT 对话里（那段对话只有 on-site 的 1–6 题），放在 Headlands · 第一轮。
+
+**答案（第一问：怎么加）：**
+
+1. **先查数据本身。**它是“当时就能拿到”的数据（point-in-time），还是供应商事后补出来的历史（回填）？回填的历史常常有偷看未来、幸存者偏差。覆盖了哪些股票、哪些时间，缺失有没有规律。
+2. **不要用短历史重估整个模型。**只用新特征有值的那一小段，把所有特征一起回归，老特征的系数也只剩那一小段数据可用，估计噪声大，新特征带来的好处被抵消掉（本页实测：完全没提升）。
+3. **推荐：老模型不动，只估计新特征的增量。**老模型继续用长历史估计；在重叠的那段里，先把新特征对老特征回归取残差 $Z^{\perp}$——新特征里老特征解释不了的部分；再把老模型的残差对 $Z^{\perp}$ 回归，只估一个系数。短历史只用来估计一个数，而不是几十个数。本页实测，这样几乎达到了“知道真实参数”的水平。
+4. **其他做法和它们的问题。**缺失填 0 + “是否缺失”的指示列：线性模型里，如果新特征和老特征相关，会有偏（第 4 节）；树模型（LightGBM、XGBoost）能原生处理缺失，但同样要小心“老特征在缺失期替新特征说话”。给新特征的系数加一个向 0 收缩的先验（岭回归）；在横截面上把很多股票合起来增加样本；用相关的数据重建历史（小心偷看未来）。
+5. **慢慢加权重**：先给一个小权重上线，随着证据积累再提高。
+
+**答案（第二问：最近没变好怎么办）：**
+
+1. **先算检验力，别急着下结论。**新特征的真实增量常常很小，“最近一段时间”的噪声比它大得多：本页模拟里新特征确实有用（IC 提升约 0.006），但只看最近 20 天有约四分之一的概率看起来没变好，60 天也有约 12%，要 350 天左右才有八成把握看出来。用**配对比较**（同一天、同一批股票，新模型减老模型）把噪声降下来。
+2. **再排查**：实现是否一致（时间戳、可用时间、缺失、标准化方式在训练和线上是否相同）；模型到底有没有用它（系数、重要性）；它是不是和老特征重复（看正交化后的增量，[第 37 题](../added-predictor-corr/index.qmd)）；是不是只在某些状态、某些股票上有用；加了它之后是不是把其他系数也改坏了（新旧模型在同一段时间上逐日对比）。
+3. **最后决定**：有经济逻辑、实现无误、只是证据不够——保留一个收缩后的小权重，继续观察，事先定好“观察多久、什么标准算有用”；确实冗余或者成本大于收益——去掉，模型越简单越好。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：新来的同事只干了两个月——不要按这两个月重新评估整个团队，只问“他做了哪些老同事做不了的事”；他两个月没出成绩，也可能只是运气
+
+**先想一个生活里的场景。** 你带一个销售团队，十个老销售有五年的业绩记录，你对每个人的能力心里有数。这个月来了一个新人，只有两个月的数据。
+
+- **错误的做法一**：只看最近两个月，把十一个人的能力全部重新评一遍。两个月的数据太少，老销售的评价会被这两个月的运气带偏——你原本五年的了解全扔了。
+- **错误的做法二**：假装新人以前也在，把他过去五年的业绩“记成 0”，再和大家一起评。如果新人跑的客户和某个老销售重叠，过去五年里那个老销售替新人拿下了这些客户，他的评价会被抬高；新人一来，客户被分走，你却还按原来的评价分配资源。
+- **对的做法**：老销售的评价照旧；只问“新人带来了哪些老销售覆盖不到的客户”，用这两个月估计这一部分有多大。
+
+**为什么两个月没出成绩不能说明他没用？** 一个好销售每个月比平均多签 5% 的单，但每个月的业绩波动有 30%。两个月的平均业绩，标准差还有约 21%，5% 的真实优势完全淹没在里面。要看出来，需要几十个月。
+
+**用本页的模拟手算一遍。** 新特征让每天的横截面 IC 平均提高约 0.006，但每天的“新减旧”波动约 0.039（同一天比较，噪声已经抵消了一大半）。
+
+- 看 60 天：平均改善的标准误 $= 0.039/\sqrt{60} \approx 0.005$，$t\approx0.006/0.005 = 1.2$；正态分布下 $t$ 的实际值 $\le 0$ 的概率约 12%。
+- 要以 80% 的把握在 5% 水平上看出来：天数 $\approx\big(\frac{(1.96 + 0.84)\times0.039}{0.006}\big)^2\approx 330$ 天，一年多。
+
+**这和题目有什么关系？** 题目两问分别考“怎么用短历史”和“怎么判断有没有用”。第一问的关键是**只用短历史估计尽量少的东西**；第二问的关键是**区分“没有证据”和“证明没用”**。
+
+**要小心的地方。** 供应商常常会“补”出很长的历史，但补出来的历史可能用了当时还不存在的信息；新特征和老特征相关时，“它有没有用”要看它带来的**新信息**，而不是它本身的预测力。
+
+**记住这一句：** 老的不动，新的只估增量；短窗口看不出来时先算检验力，再查实现和冗余，按事先定好的标准决定。
+:::
+
+```{python}
+#| fig-cap: "左：检验期 250 天里，各种做法比“只用老特征”多出的平均横截面 IC（同一天配对相减，误差线是差值的一个标准误）。只用重叠的 60 天重估整个模型，等于没加新特征；两步法几乎达到“知道真实参数”的水平；“填 0 + 指示列”只拿到一半左右（有偏）。右：新特征确实有用时，在“最近 W 天”上观察到的平均 IC 改善的分布（400 次模拟）。竖线是 0：W = 20 天时约四分之一的情况看起来没变好，250 天时几乎总能看出来。"
+fig, axs = plt.subplots(1, 2, figsize=(8.6, 3.5), layout="constrained", gridspec_kw={"width_ratios": [1.05, 1]})
+ax = axs[0]
+base = RES["只用老特征（2000 天）"][3]                      # 只用老特征时每天的 IC
+keys = list(RES.keys())[1:]
+labels = ["重叠 60 天\n全部重估", "两步法", "填 0 +\n指示列", "真实参数"]
+diffs = [RES[k][3] - base for k in keys]                    # 同一天的配对差
+vals = [d.mean() for d in diffs]; errs = [d.std(ddof=1) / np.sqrt(len(d)) for d in diffs]
+cols = [ps.ORANGE, ps.BLUE, ps.VIOLET, ps.MUTED]
+ax.bar(range(4), vals, yerr=errs, color=cols, width=0.62, capsize=4, error_kw=dict(ecolor=ps.TEXT2, lw=1))
+ax.axhline(0, color=ps.TEXT, lw=1)
+ax.set_xticks(range(4)); ax.set_xticklabels(labels, fontsize=8); ax.set_ylabel("比“只用老特征”多出的平均 IC")
+ax = axs[1]
+bins = np.linspace(-0.03, 0.03, 49)
+for W, c in [(20, ps.ORANGE), (60, ps.VIOLET), (250, ps.BLUE)]:
+    d = REC[W][0]
+    ax.hist(d, bins=bins, histtype="step", lw=1.8, color=c, density=True, label=f"W = {W} 天：{(d <= 0).mean():.0%} ≤ 0")
+ax.axvline(0, color=ps.TEXT, lw=1)
+ax.set_xlabel("最近 W 天的平均 IC 改善（新 − 老）"); ax.set_ylabel("密度")
+ax.legend(frameon=False, fontsize=8, loc="upper left")
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 横截面 IC
+
+每天在所有股票上算一次“预测值和第二天收益”的相关系数，就是当天的 IC；对很多天取平均，标准误 $=$ 每天 IC 的标准差 $/\sqrt{\text{天数}}$（[第 25 题](../validate-predictor/index.qmd)）。
+
+### 2.2 遗漏变量：老特征替新特征说话
+
+真实关系 $y = \beta X + \gamma Z + \varepsilon$，而 $Z$ 和 $X_1$ 相关：$Z = \rho X_1 + \sqrt{1-\rho^2}\,V$。如果模型里没有 $Z$，$X_1$ 的系数会变成 $\beta_1 + \gamma\rho$：它把 $Z$ 里和自己相关的那部分“认领”了（遗漏变量偏差）。这不是错——没有 $Z$ 的时候，这就是最好的预测。但一旦有了 $Z$，$X_1$ 的系数要退回 $\beta_1$。
+
+### 2.3 残差化（Frisch–Waugh–Lovell 定理）
+
+在多元回归里，$Z$ 的系数等于“把 $y$ 和 $Z$ 都先对其他变量回归、取残差，再用残差对残差回归”的系数。所以要估计 $Z$ 的增量，只需要：$Z^{\perp} = Z - (\text{$Z$ 对 $X$ 的回归预测})$，以及 $y$ 对 $X$ 回归的残差，两个残差之间做一元回归。这正是两步法——而且第一步（$y$ 对 $X$）可以用长历史估计，只有第二步需要短历史。
+
+### 2.4 缺失值的几种处理
+
+- **删掉**：只用都有值的行（就是“只用重叠的那段”）。
+- **填一个值 + 指示列**：缺失填 0（或均值），再加一列“是否缺失”。线性模型里有偏（第 4 节）；如果再让老特征和“是否缺失”做交互（老特征在两段时期有不同的系数），偏差就没了，但老特征在重叠期的系数又只能用短历史估计。
+- **树模型的原生处理**：LightGBM 默认开启缺失值处理，每次分裂时为缺失值学一个“默认方向”；`use_missing=false` 关掉它，`zero_as_missing=true` 会把 0 也当作缺失。XGBoost、scikit-learn 的 `HistGradientBoostingRegressor` 也类似。
+
+### 2.5 收缩先验（岭回归）
+
+估计 $\gamma$ 时在分母上加一个 $\lambda$：$\hat\gamma = \frac{\sum Z^{\perp}e}{\sum (Z^{\perp})^2 + \lambda}$，等价于给 $\gamma$ 一个均值为 0 的正态先验。短历史估出来的 $\gamma$ 噪声大，先向 0 收缩一些更稳（[第 59 题](../regularization/index.qmd)）。
+
+### 2.6 配对比较和检验力
+
+同一天、同一批股票上，新模型的 IC 减老模型的 IC，市场整体的好坏在相减时抵消了，差值的波动比两个 IC 各自的波动小得多（[第 61 题](../convince-improvement/index.qmd)）。**检验力**是“效应真的存在时，检验能看出来的概率”。要以 80% 的检验力、5% 的显著性看出平均差 $\mu$，需要的天数约为 $\big(\frac{(1.96+0.84)\sigma}{\mu}\big)^2$，$\sigma$ 是每天差值的标准差（第 88 题专门讲检验力）。
+
+### 2.7 本页的模拟
+
+100 只股票、2250 天。10 个老特征 $X_1..X_{10}$（系数 0.03、0.024、0.019……逐个乘 0.8），从第 0 天就有；新特征 $Z = 0.7X_1 + \sqrt{1-0.49}\,V$，系数 $\gamma = 0.04$，只有第 1940 天以后才有（训练期里只有最后 60 天）；第二天的收益 $y = \beta X + \gamma Z + \varepsilon$。训练期是前 2000 天，检验期是后 250 天。
+
+## 3 一步一步
+
+**第一步：数据长什么样。**每一行是“某一天的某只股票”。新特征在第 1940 天之前是缺失的：
+
+```{python}
+#| output: asis
+rows = []
+for r in [0, 1, 2, 1939 * F.N, 1940 * F.N, 1940 * F.N + 1]:
+    z = "缺失" if P["t"][r] < F.T_NEW else f"{P['Z'][r]:+.3f}"
+    rows.append([P["t"][r], P["i"][r], f"{P['X'][r, 0]:+.3f}", f"{P['X'][r, 1]:+.3f}", "…", f"{P['X'][r, 9]:+.3f}", z, f"{P['y'][r]:+.3f}"])
+nb.table(["第几天", "第几只股票", "X1", "X2", "…", "X10", "新特征 Z", "第二天收益 y"], rows)
+print(f"\n训练期 {F.T_TRAIN} 天 × {F.N} 只 = {F.T_TRAIN * F.N:,} 行；新特征有值的只有 {(F.T_TRAIN - F.T_NEW) * F.N:,} 行。\n")
+```
+
+**第二步：四种做法各自估出来的关键系数**（真实值：$X_1$ 的系数 0.03，$Z$ 的系数 0.04；没有 $Z$ 时 $X_1$ 的最优系数是 $0.03 + 0.04\times0.7 = 0.058$）：
+
+```{python}
+#| output: asis
+m_all = P["t"] < F.T_TRAIN
+m_ov = (P["t"] >= F.T_NEW) & m_all
+a0, b0 = F.ols(P["X"][m_all], P["y"][m_all])
+a1, b1 = F.ols(np.column_stack([P["X"][m_ov], P["Z"][m_ov]]), P["y"][m_ov])
+c, d = F.ols(P["X"][m_ov], P["Z"][m_ov])
+ic = F.impute_coefs(P)
+nb.table(["做法", "X1 的系数", "Z 的系数", "说明"], [
+    ["只用老特征（2000 天）", f"{b0[0]:.4f}", "—", "X1 替 Z 说话：≈ 0.058"],
+    ["只用重叠的 60 天、全部重估", f"{b1[0]:.4f}", f"{b1[-1]:.4f}", f"11 个系数只用 {(F.T_TRAIN - F.T_NEW) * F.N:,} 行估计，噪声大"],
+    ["两步法", f"{b0[0]:.4f} − γ·{d[0]:.3f} = {b0[0] - G * d[0]:.4f}", f"{G:.4f}", "老系数用 2000 天，只用 60 天估计一个数"],
+    ["填 0 + 指示列", f"{ic['X1 系数'][0]:.4f}", f"{ic['Z 系数'][0]:.4f}", f"有偏：理论上会偏到 {ic['X1 系数'][1]:.3f} 和 {ic['Z 系数'][1]:.4f}"],
+])
+```
+
+两步法的最终预测是 $\hat a_0 + X\hat\beta_0 + \hat\gamma(Z - \hat c - X\hat d)$，展开后 $X_1$ 的系数是 $\hat\beta_{0,1} - \hat\gamma\hat d_1$：老模型里 $X_1$ “替 $Z$ 认领”的那部分（$\hat d_1\approx0.7$），在有了 $Z$ 之后自动退还。
+
+**第三步：在检验期（后 250 天）比较**：
+
+```{python}
+#| output: asis
+nb.table(["做法", "平均 IC", "标准误", "合并 R²"], [[k, f"{v[0]:.4f}", f"{v[1]:.4f}", f"{v[2]:.5f}"] for k, v in RES.items()])
+```
+
+**第四步：“最近没变好”有多常见。**新特征确实有用时，在“最近 W 天”上观察平均 IC 的改善（400 次独立模拟）：
+
+```{python}
+#| output: asis
+rows = []
+for W, (d, sd) in REC.items():
+    rows.append([W, f"{d.mean():.4f}", f"{d.std():.4f}", f"{d.mean() / d.std():.2f}", f"{(d <= 0).mean():.1%}"])
+nb.table(["W（天）", "平均改善", "改善的标准差", "均值 / 标准差", "看起来没变好（≤ 0）的比例"], rows)
+d250, sd250 = REC[250]
+print(f"\n每天“新 − 老”的 IC 差，标准差约 {sd250:.4f}。要以 80% 的把握在 5% 水平上看出 {d250.mean():.4f} 的改善，需要约 {F.days_needed(d250.mean(), sd250):.0f} 天。\n")
+```
+
+## 4 推导和证明
+
+**两步法是无偏的。**设 $Z = c + Xd + Z^{\perp}$（$Z^{\perp}$ 和 $X$ 不相关），代入真实关系：
+$$y = X\beta + \gamma Z + \varepsilon = \gamma c + X(\beta + \gamma d) + \gamma Z^{\perp} + \varepsilon.$$
+老模型（只用 $X$，长历史）估计的是 $\beta_0 = \beta + \gamma d$——因为 $Z^{\perp}$ 和 $X$ 不相关，它不影响 $X$ 的系数。老模型的残差 $e = \gamma Z^{\perp} + \varepsilon$（加常数），对 $Z^{\perp}$ 回归得到 $\gamma$。最终预测 $X\beta_0 + \gamma(Z - c - Xd) = X\beta + \gamma Z - \gamma c$，就是真实关系（截距差一个常数）。整个过程中只有 $d$（$Z$ 对 $X$ 的回归，$K$ 个数）和 $\gamma$（一个数）用到了短历史；而 $d$ 只描述特征之间的关系，不涉及收益，噪声小得多。$\blacksquare$
+
+**“填 0 + 指示列”的偏差。**缺失期（1940 天）里，回归能用的只有 $X$，$X_1$ 的最优系数是 $\beta_1 + \gamma\rho$。$X_1$ 的系数在两段时期共用，而缺失期的样本是重叠期的 32 倍，所以估计值几乎就是 $\beta_1 + \gamma\rho$。在重叠期，扣掉 $(\beta_1 + \gamma\rho)X_1$ 之后，剩下的是 $\gamma Z - \gamma\rho X_1 = \gamma\sqrt{1-\rho^2}V$，它对 $Z$ 回归的系数是 $\frac{\mathrm{Cov}(\gamma\sqrt{1-\rho^2}V, Z)}{\mathrm{Var}(Z)} = \gamma(1-\rho^2)$。于是线上的预测是 $(\beta_1 + \gamma\rho)X_1 + \gamma(1-\rho^2)Z$，而不是最优的 $\beta_1X_1 + \gamma Z$。本页 $\rho = 0.7$：$Z$ 的系数被压到真实值的 51%。$\blacksquare$
+
+**只用重叠期为什么不行。**重叠期 6000 行，每个系数的标准误约 $1/\sqrt{6000}\approx0.013$，和系数本身（0.01–0.04）同一个量级。11 个系数一起带着这么大的噪声，预测的误差就把 $Z$ 的贡献吃掉了。两步法只在重叠期估计 $\gamma$ 一个和收益有关的数。$\blacksquare$
+
+**看出改善需要的天数。**每天的差 $D_t$ 独立、均值 $\mu$、标准差 $\sigma$，$W$ 天的平均 $\bar D \approx N(\mu, \sigma^2/W)$。$P(\bar D\le0) = \Phi(-\mu\sqrt W/\sigma)$：$\mu = 0.0057$、$\sigma = 0.039$、$W = 60$ 时 $\Phi(-1.13)\approx13\%$。要求 $P(\bar D/(\sigma/\sqrt W) > 1.96) = 80\%$，即 $\mu\sqrt W/\sigma = 1.96 + 0.84$，得 $W = \big(2.8\sigma/\mu\big)^2$。$\blacksquare$
+
+## 5 最近没变好：排查清单
+
+| 先问 | 怎么查 | 如果是这样 |
+|:---|:---|:---|
+| 窗口够不够长 | 算配对差的均值、标准误、需要的天数 | 窗口不够：继续观察，不下结论 |
+| 实现是否一致 | 线上和回测里新特征的分布、缺失率、时间戳、标准化方式逐项对比 | 修实现，重跑对比 |
+| 模型有没有用它 | 系数 / 重要性；把它打乱后表现变化多少 | 没用上：检查缩放、正则化强度 |
+| 是不是冗余 | 新特征对老特征回归的 $R^2$；正交化后的增量 IC | 冗余：去掉，或只保留正交部分 |
+| 是不是只在部分情况下有用 | 按行业、市值、波动状态、时间段分组看增量 | 改成交互项，只在有用的地方用 |
+| 加它是否改坏了别的 | 新旧模型在同一段时间逐日对比；老特征的系数变了多少 | 改用两步法，不重估老系数 |
+| 是不是衰减了 | 增量随时间的滚动曲线 | 被别人用了：降权或停用 |
+
+## 6 文献和博客里的说法
+
+- **短历史是另类数据最常见的抱怨。**Risk.net 的一篇报道说，量化投资者普遍认为来自社交媒体、卫星、消费交易的新数据有缺口、历史太短，单独使用的价值存疑；一些公司转而用它来**辅助**已有的策略，比如用新数据来择时、或者给传统信号调整权重——这正是“老模型不动、新特征只做增量”的思路。
+- **需要多长的历史。**BMLL 的 CEO 在一篇文章里说，量化研究员通常希望至少有五年的历史，才能做足够深入和细致的回测；调查中资产规模较大的机构大多认为另类数据的回测是最大的难点。这和第 4 节“一年多才能看出 0.006 的 IC 改善”是一致的。
+- **树模型的缺失处理。**LightGBM 的文档说明，缺失值处理默认开启，可以用 `use_missing=false` 关闭；`zero_as_missing=true` 时 0 也会被当作缺失。这很方便，但不改变第 4 节的问题：缺失期里，老特征仍然会替新特征说话。
+
+## 7 在高频交易和量化研究里的应用
+
+- **接入新的数据源**：新的另类数据、新的交易所行情字段（比如新增的订单类型）、新的盘口深度——历史都很短。标准流程就是两步法：老模型冻结，新特征正交化后估计增量，小权重上线。
+- **新上市的股票、新合约**：一只刚上市的股票只有几个月的数据，它的 beta、波动率、信号系数都向同行业的老股票收缩（同样是“长历史做先验、短历史做增量”）。
+- **交易所规则改变之后**：例如最小价位、费率改了，改之前的历史对某些特征不再适用，相当于“新特征只有改之后的短历史”。
+- **上线评估**：新信号上线后的第一个季度没有赚钱，是否下线——用本页的检验力计算决定观察期，事先写好标准，避免因为短期噪声频繁加减特征（那会变成另一种过拟合）。
+- **模型更新的风险控制**：只更新增量部分，老模型的行为可以预期，出了问题容易回滚。
+
+## 8 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/newfeat.py")
+```
+
+**`make_panel`：**
+
+| 代码 | 意思 |
+|---|---|
+| `rows = n * days` | 一共多少行：100 只 × 2250 天 |
+| `z = normals(seed, (k + 2) * rows).reshape(rows, k + 2)` | 一次生成所有随机数，排成每行 $K + 2$ 个：前 $K$ 个是老特征，第 $K+1$ 个用来构造新特征，最后一个是收益的噪声 |
+| `X = z[:, :k]` | 老特征：前 $K$ 列 |
+| `Z = rho * X[:, 0] + np.sqrt(1 - rho * rho) * z[:, k]` | 新特征和 $X_1$ 的相关系数是 $\rho$，方差仍然是 1 |
+| `y = X @ beta + gamma * Z + z[:, k + 1]` | 第二天的收益：`@` 是矩阵乘向量，每行得到 $\sum_k\beta_kX_k$ |
+| `t = np.repeat(np.arange(days), n)` | 每行属于第几天：`[0,0,…,0,1,1,…]`，每个数重复 $n$ 次 |
+| `i = np.tile(np.arange(n), days)` | 每行是第几只股票：`[0,1,…,99,0,1,…]`，整段重复 |
+
+**`ols`：**
+
+| 代码 | 意思 |
+|---|---|
+| `D = np.column_stack([np.ones(len(y)), A])` | 在自变量前面加一列 1，用来估计截距 |
+| `b = np.linalg.lstsq(D, y, rcond=None)[0]` | 最小二乘解；`rcond=None` 用默认的数值阈值 |
+| `return b[0], b[1:]` | 截距和其余系数分开返回 |
+
+**`fit_residual`（两步法）：**
+
+| 代码 | 意思 |
+|---|---|
+| `full = p["t"] < train_end` | 训练期的全部 2000 天 |
+| `a0, b0 = ols(p["X"][full], p["y"][full])` | 第一步：老模型，长历史 |
+| `m = (p["t"] >= t_new) & (p["t"] < train_end)` | 重叠期：新特征有值的那 60 天 |
+| `c, d = ols(p["X"][m], p["Z"][m])` | 新特征对老特征回归：$Z\approx c + Xd$ |
+| `zp = p["Z"][m] - c - p["X"][m] @ d` | $Z^{\perp}$：新特征里老特征解释不了的部分 |
+| `res = p["y"][m] - a0 - p["X"][m] @ b0` | 老模型在重叠期的残差 |
+| `g = zp @ res / (zp @ zp + shrink)` | 第二步：残差对 $Z^{\perp}$ 的一元回归；`shrink` 是岭回归的 $\lambda$，默认 0 |
+| `lambda X, Z: a0 + X @ b0 + g * (Z - c - X @ d)` | 线上的预测：老模型 + 增量 |
+
+**`fit_impute_indicator`、`impute_coefs`：**
+
+| 代码 | 意思 |
+|---|---|
+| `miss = (p["t"][m] < t_new).astype(float)` | 是否缺失：缺失期为 1，之后为 0 |
+| `Zf = np.where(miss == 1, 0.0, p["Z"][m])` | 缺失的地方填 0 |
+| `ols(np.column_stack([p["X"][m], Zf, miss]), …)` | 老特征、填过的新特征、指示列一起回归 |
+| `return lambda X, Z: a + X @ b[:k] + Z * b[k]` | 检验期没有缺失，指示列是 0，不进入预测 |
+| `BETA[0] + GAMMA * RHO`、`GAMMA * (1 - RHO ** 2)` | 第 4 节推出的两个有偏的极限 |
+
+**`daily_ic`、`evaluate`：**
+
+| 代码 | 意思 |
+|---|---|
+| `for k, d in enumerate(np.unique(t)):` | 逐天 |
+| `m = t == d` | 这一天的所有股票 |
+| `np.corrcoef(pred[m], y[m])[0, 1]` | 这一天的横截面 IC |
+| `ic.std(ddof=1) / np.sqrt(len(ic))` | 平均 IC 的标准误 |
+| `r2 = 1 - Σ(y − pred)² / Σ(y − ȳ)²` | 合并的样本外 $R^2$ |
+
+**`row_corr`、`recent_improvement`、`days_needed`：**
+
+| 代码 | 意思 |
+|---|---|
+| `a = a - a.mean(axis=1, keepdims=True)` | 每一行（每一天）减去自己的均值；`keepdims` 让结果还是一列，方便广播相减 |
+| `(a * b).sum(1) / np.sqrt((a * a).sum(1) * (b * b).sum(1))` | 每一行的相关系数，一次算完所有天 |
+| `X = rng.standard_normal((W, N, K))` | 一段“最近 W 天”的老特征：天 × 股票 × 特征 |
+| `old = X @ (BETA + GAMMA * RHO * e1)` | 没有新特征时最好的老模型（$X_1$ 的系数加上 $\gamma\rho$） |
+| `new = X @ BETA + GAMMA * Z` | 加了新特征的模型 |
+| `d = row_corr(new, y) - row_corr(old, y)` | 每天的 IC 差（配对） |
+| `((z_alpha + z_beta) * sd_daily_diff / mean_diff) ** 2` | 需要的天数（第 4 节最后一段） |
+
+## 9 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/newfeat.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `struct Row { double x[K]; double z, y; int t; };` | 一行数据：老特征、新特征、收益、第几天 |
+| `w.t = static_cast<int>(r / N);` | 行号除以股票数就是第几天（先按天、再按股票） |
+| `ols(p, use, design, m, target)` | 通用的最小二乘：`use` 决定用哪些行，`design` 填自变量，`target` 给因变量；用 `std::function` 传进来，四种做法共用一个函数 |
+| `A[i*q+j] += d[i] * d[j]; b[i] += d[i] * y;` | 累加正规方程 $D^\top D$ 和 $D^\top y$，不需要把整个设计矩阵存下来 |
+| `int piv = c; … std::swap(…)` | 列主元：选这一列绝对值最大的行做主元，数值更稳 |
+| `A[r*q+j] -= f * A[c*q+j];` | 消去：把下面各行的这一列变成 0 |
+| `x[i] = s / A[i*q+i];` | 回代：从最后一个未知数往前解 |
+| `const double zp = r.z - lin(dz, r);` | $Z^{\perp}$ |
+| `num += zp * (r.y - lin(b0, r)); den += zp * zp;` | 两步法第二步的一元回归 |
+| `d[K] = miss ? 0.0 : r.z; d[K + 1] = miss ? 1.0 : 0.0;` | 填 0 + 指示列 |
+| `ic_sum += spy / std::sqrt(spp * syy_d);` | 每天的横截面 IC 累加，最后除以天数 |
+
+```{python}
+print("$ echo 1 | ./newfeat")
+print(cpprun.run(EXE, "1\n"))
+print("Python：", {k: round(v[0], 10) for k, v in list(RES.items())[:4]}, " γ⊥ =", round(G, 10))
+```
+
+C++ 和 Python 的四个 IC、$R^2$、$\gamma^{\perp}$ 逐位一致。
+
+## 10 考场上最简洁的写法
+
+```python
+import numpy as np
+# 老模型：长历史
+b_old = np.linalg.lstsq(np.c_[np.ones(len(X)), X], y, rcond=None)[0]
+# 重叠期：新特征正交化 + 增量
+Xo, Zo, yo = X[ov], Z[ov], y[ov]
+d = np.linalg.lstsq(np.c_[np.ones(len(Xo)), Xo], Zo, rcond=None)[0]
+z_perp = Zo - np.c_[np.ones(len(Xo)), Xo] @ d
+resid = yo - np.c_[np.ones(len(Xo)), Xo] @ b_old
+gamma = z_perp @ resid / (z_perp @ z_perp + lam)            # lam > 0：向 0 收缩
+pred = lambda X, Z: np.c_[np.ones(len(X)), X] @ b_old + gamma * (Z - np.c_[np.ones(len(X)), X] @ d)
+# 最近没变好：配对差的 t 值和需要的天数
+diff = ic_new_daily - ic_old_daily
+t = diff.mean() / (diff.std(ddof=1) / np.sqrt(len(diff)))
+need = ((1.96 + 0.84) * diff.std(ddof=1) / diff.mean()) ** 2
+```
+
+## 11 追问
+
+- **新特征和老特征几乎不相关时，两步法和“填 0 + 指示列”还有区别吗？**$\rho = 0$ 时偏差 $\gamma\rho$ 和 $\gamma\rho^2$ 都消失，两者几乎一样；相关越强，偏差越大。
+- **用树模型（梯度提升）怎么做两步法？**第一步老模型照旧；第二步用一个很浅的模型（甚至线性）拟合老模型的残差，输入是新特征和少数几个老特征——这就是 boosting 的思路：后面的模型只学前面没学到的东西。
+- **供应商给了十年的回填历史，能直接用吗？**先问回填是怎么做的：用的是当时能拿到的数据吗？覆盖范围是现在的股票还是当时的股票（幸存者偏差）？可以用“真实采集期”和“回填期”分别评估，如果回填期明显更好，多半有问题。
+- **能不能在更多股票上加速积累证据？**可以：横截面越宽，每天的 IC 噪声越小（约 $1/\sqrt{\text{股票数}}$），需要的天数越少（第 25 题）。
+- **什么时候应该直接放弃？**正交化后的增量接近 0（冗余），或者扣掉成本、复杂度之后的期望收益不值得；事先写好“观察多少天、IC 增量低于多少就停”，到期严格执行。
+- **反复“加了没用就删、过一阵再加”有什么问题？**这本身是一种在样本上挑选的过程，会过拟合到最近的噪声上（第 15 题）；要么按预先定好的规则，要么把这种选择过程本身放进回测里评估。
+
+## 12 面试时一分钟
+
+::: {.oneliner}
+第一问，我会先查这个新特征是不是当时就能拿到的数据，供应商回填的历史常常偷看未来，再看覆盖和缺失的规律。然后我不会用那段短历史重估整个模型，因为老特征的系数也只剩那一小段数据，噪声会把新特征的好处吃掉。我的做法是老模型不动，继续用长历史估计；在重叠的那段里，先把新特征对老特征回归取残差，只保留它带来的新信息，再把老模型的残差对这个残差回归，只估计一个系数，也就是新特征的增量，必要时再向零收缩。这样短历史只用来估一个数。如果用缺失填零加指示列，在线性模型里会有偏：缺失期里老特征替新特征说话，系数被抬高，新特征的系数被压成伽马乘一减 rho 平方。上线时先给小权重，证据积累后再加。第二问，最近没变好，我先算检验力：新特征的真实增量往往很小，我模拟过 IC 提升零点零零六的情况，六十天里有百分之十几的概率看起来没变好，要一年多才有八成把握看出来，所以要用同一天的新旧模型配对比较。再排查实现是否一致、模型有没有用上它、是不是和老特征重复、是不是只在某些状态下有用、有没有把别的系数改坏。最后按事先定好的观察期和标准决定保留、降权还是去掉。
+:::
+
+**English version:** “For the first question, I'd check whether the feature is point-in-time — vendor backfills often look ahead — and look at coverage and missingness patterns. Then I wouldn't refit the whole model on the short history, because the old features' coefficients would also be estimated on that sliver of data and the noise would eat the new feature's benefit. Instead I keep the old model, estimated on the long history; in the overlap period I regress the new feature on the old ones and take the residual, keeping only its new information, then regress the old model's residuals on it to estimate a single coefficient — the feature's increment — shrunk toward zero if needed. The short history then estimates just one number. Filling missing values with zero plus an indicator is biased in a linear model: during the missing period old features speak for the new one, inflating their coefficients and attenuating the new feature's to gamma times one minus rho squared. I'd go live with a small weight and raise it as evidence accumulates. For the second question, I'd first compute power: true increments are usually small — in a simulation with a 0.006 IC gain, sixty days showed no improvement more than ten percent of the time, and it took over a year for 80% power — so compare old and new models pairwise on the same days. Then check implementation consistency, whether the model actually uses the feature, redundancy with old features, regime dependence, and whether other coefficients got worse. Finally decide — keep, down-weight or drop — by a pre-specified observation period and criterion.”
+
+## 参考资料
+
+- Risk.net, *Making the alternative a reality*（另类数据有缺口、历史太短；一些公司用它来择时或给传统信号调权重）. <https://www.risk.net/our-take/5374301/making-the-alternative-a-reality>
+- P. Humphrey (BMLL), *Challenges of backtesting alternative data*, The TRADE（量化研究员通常希望至少五年的历史）. <https://www.thetradenews.com/thought-leadership/challenges-of-backtesting-alternative-data>
+- LightGBM 文档，*Advanced Topics: Missing Value Handle*（`use_missing`、`zero_as_missing`）. <https://lightgbm.readthedocs.io/en/stable/Advanced-Topics.html>
+- Wikipedia, *Frisch–Waugh–Lovell theorem*（残差化和多元回归系数）. <https://en.wikipedia.org/wiki/Frisch%E2%80%93Waugh%E2%80%93Lovell_theorem>
+- Wikipedia, *Omitted-variable bias*（老特征替新特征说话）. <https://en.wikipedia.org/wiki/Omitted-variable_bias>
+- 相关的题：第 15 题（反复挑选的过拟合）、第 25 题（需要多少数据）、第 37 题（新自变量带来的变化）、第 59 题（正则化）、第 61 题（配对比较）、第 88 题（显著性和检验力）。

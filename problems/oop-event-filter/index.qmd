@@ -1,0 +1,419 @@
+---
+title: "C++ OOP：设计订单的事件过滤器（看到 5 个价格 ≥ 100 的订单后，输出接下来 3 个买单）"
+subtitle: '把规则拆成可以组合的小类：无状态的“条件”（Predicate）、有状态的“阶段”（WaitFor 计数、TakeNext 取数、Sequence 串起来），再把输入输出也写成基类（OrderSource、OrderSink），生产版和测试版各继承一个、override 虚函数；引擎只依赖基类。每个订单 $O(1)$。每个代码一份状态时只查一次哈希表：find 一次拿迭代器，或者入口处把代码换成整数编号——实测比反复 find 五次快 3 倍和 30 倍。'
+categories: [Headlands, 第一轮]
+---
+
+```{python}
+#| include: false
+import sys, subprocess
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+from matplotlib.patches import FancyBboxPatch
+import plotstyle as ps
+import nb
+import cpprun
+import eventfilter as E
+
+EXE = cpprun.compile_cpp("code/eventfilter.cpp")
+PX = [101, 99, 100, 102, 98, 103, 104, 97, 95, 99, 101, 100]
+SIDE = "SBSBBSBBSBBB"
+HAND = [E.Order(i + 1, "AAPL", SIDE[i], float(PX[i]), 100, 1000 + i) for i in range(12)]
+```
+
+## 0 题目
+
+这是同一家公司 on-site 的另一轮 HackerRank（C++，要现场编译），两份面经说的是同一道题：
+
+> One round gives you an `Order` struct and asks you to design an OOP interface and implement an event filter, e.g. “after seeing five orders with trade price ≥ 100, output the next 3 buy orders”.
+
+> (Another candidate) The key point of the OOP question is to define virtual functions in a base class, and have a production class and a test class each inherit from the base class and override them. I couldn't answer it at all; the interviewer revealed the answer at the end. When analysing the runtime I also failed to notice that I called `map.find(string)` five times; the interviewer said I could use an iterator to reduce the number of finds, or hash in advance. They clearly said they want people with industry experience, and not knowing OOP showed I only knew LeetCode-style code.
+
+中文：给一个 `Order` 结构，设计一个面向对象的接口，实现一个“事件过滤”功能，比如“看到 5 个成交价 ≥ 100 的订单之后，输出接下来 3 个买单”。另一位面试者的经验：关键是在基类里定义虚函数，生产用的类和测试用的类分别继承基类、各自 override；分析运行时间时要注意同一个字符串 `map.find` 了五次，应该用迭代器减少查找，或者提前哈希。面试官明确说希望招有工业经验的人。
+
+这一问不在之前那段 GPT 对话里（那段对话只有 on-site 的 1–6 题），放在 Headlands · 第一轮。同一轮的 C++ 一般性问题见[第 81 题](../cpp17-constructors/index.qmd)，另一轮代码题见[第 80 题](../asof-join/index.qmd)，“把代码提前换成整数”见[第 84 题](../ticker-hash/index.qmd)。
+
+**先问清楚**（面试时要问出来）：
+
+- 触发的那个订单（第 5 个价格 ≥ 100 的订单）如果本身是买单，算不算“接下来”的？本页的回答是**不算**。
+- 输出 3 个之后：规则结束，还是重新开始数？（本页两种都支持。）
+- 计数是全市场一起数，还是每个代码（symbol）各数各的？
+- 订单是不是按时间顺序到来？以后会不会要别的规则（“5 秒内 5 个”、“价格 ≥ 100 的卖单”）？
+
+**答案（设计）：**
+
+| 角色 | 基类（虚函数） | 子类 |
+|:---|:---|:---|
+| 条件（无状态） | `Predicate::test(order)` | `PriceAtLeast`、`SideIs`、`AllOf`…… |
+| 阶段（有状态） | `Stage::on_order(order)`、`done()`、`reset()` | `WaitFor(条件, n)`、`TakeNext(条件, k)`、`Sequence`、`PerSymbol` |
+| 订单从哪来 | `OrderSource::next()` | 生产：`StreamSource`（解析行情流）；测试：`VectorSource`（内存） |
+| 结果到哪去 | `OrderSink::emit(order)` | 生产：`PrintSink`（发出去）；测试：`RecordingSink`（记下来断言） |
+
+题目的规则就是 `Sequence{ WaitFor(价格 ≥ 100, 5), TakeNext(买单, 3) }`。引擎 `run(source, stage, sink)` 只认基类，所以同一份引擎代码，线上接真实行情和下单接口，测试时接内存数据和记录器——这就是第二位面试者说的“生产类和测试类分别继承、override”。每个订单 $O(1)$；每个代码一份状态时，哈希表只查一次。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：规则 = 一串“关卡”；每个关卡只管自己的事，引擎只管把订单一个个递过去——换数据源、换规则、换测试，都不用改引擎
+
+**先想一个生活里的场景。** 夜店门口有个门卫，老板的规矩是：“先数到 5 位 VIP 进场，之后放接下来 3 位买了票的人进来，然后关门。”门卫不需要知道人是从哪条街走来的（输入），也不需要知道放进去的人去了哪个包厢（输出），他只管两件事：一个计数器、一个“现在在第几关”。换一个规矩（“先数到 3 位穿红衣服的”），只要换关卡，不用换门卫；训练新门卫时，可以让演员排队走一遍（测试数据），而不必等到周六晚上。
+
+**用 12 个订单手算一遍。**
+
+```{python}
+#| output: asis
+rows, count, taken, phase = [], 0, 0, "等待"
+for o in HAND:
+    note = ""
+    if phase == "等待":
+        if o.price >= 100:
+            count += 1
+            note = f"价格 ≥ 100，计数 {count}"
+            if count == 5:
+                phase, note = "取买单", note + "，触发（这个订单本身不算）"
+    elif phase == "取买单":
+        if o.side == "B":
+            taken += 1
+            note = f"**输出**（第 {taken} 个买单）"
+            if taken == 3:
+                phase = "结束"
+        else:
+            note = "卖单，跳过"
+    else:
+        note = "规则已结束"
+    rows.append([o.id, f"{o.price:.0f}", "买" if o.side == "B" else "卖", note])
+nb.table(["订单", "价格", "方向", "发生了什么"], rows)
+```
+
+结果是订单 8、10、11。订单 7 是第 5 个价格 ≥ 100 的订单、而且是买单，但它是“触发者”，不是“接下来”的；订单 12 来的时候规则已经结束。
+
+**为什么要拆成这么多类，不直接写一个函数？** 直接写一个带三个计数器的函数，十行就够——面试官要看的不是这个。线上的规则会不断变：换阈值、换方向、加时间窗口、每个代码分开数、几个规则同时跑。拆成“条件 + 阶段 + 组合”之后，新规则是“拼”出来的；输入输出抽象成基类之后，同一份引擎代码既能接交易所，也能接单元测试。
+
+**再用同一个例子看“基类”到底换了什么。** 上面这张表是同一个 `run(source, stage, sink)` 跑出来的。如果把 `ListSource`（订单在内存里）换成 `StreamSource`（从交易所的文本流里逐行解析），把 `RecordingSink`（把输出记在列表里）换成 `PrintSink`（真的发出去），`run` 一个字都不用改，输出还是 8、10、11——因为 `run` 只认识基类规定的两个动作：“给我下一个订单”和“把这个订单发出去”。这就是“生产类和测试类分别继承基类、各自 override”的意思：测试时塞进去的是演员，上线时塞进去的是真人，门卫（引擎）不变。
+
+**再看面试里那个“`map.find` 查了五次”。** 假设每个代码有自己的计数器，放在一张以代码字符串为键的哈希表里。处理一个订单时，写成“先 `find` 看有没有、再 `find` 拿出来加一、再 `find` 看到 5 没有、再 `find` 改状态、再 `find` 读状态”，同一个键就被哈希了五次、比较了五次字符串。这像门卫每放一个人都去翻五遍花名册：翻一遍、用手指按住那一行（迭代器或引用），后面的事都在这一行上做就够了。更进一步，在订单进门时就把 `"AAPL"` 换成整数编号 0（第 84 题），之后直接用数组下标，连哈希都省了。本页第 5 节实测：200 万个订单，查五次约 280 毫秒，查一次约 90 毫秒，整数编号约 8 毫秒。
+
+**这和题目有什么关系？** 面试官说“我们要有工业经验的人”，指的就是这种结构：接口（虚函数）、可替换的实现（生产 / 测试）、可组合、可测试，并且知道每个订单花了多少次哈希查找。
+
+**要小心的地方。** 基类要有虚析构函数（否则通过基类指针删除子类对象是未定义行为）；“触发者算不算”要说清楚；同一个 key 不要反复 `find`。
+
+**记住这一句：** 条件无状态、阶段有状态、组合出规则；引擎只依赖基类，生产和测试各写一个子类。
+:::
+
+```{python}
+#| fig-cap: "手算例子的时间线。横轴是订单顺序，纵轴是价格，▲ 是买单、▼ 是卖单，虚线是 100。前半段（灰底）在数“价格 ≥ 100”的订单（上面的数字是计数），第 5 个（订单 7）触发；后半段（蓝底）取接下来的买单，橙色圈是输出的 3 个订单；之后规则结束。"
+fig, ax = plt.subplots(figsize=(8.6, 3.4), layout="constrained")
+x = np.arange(1, 13)
+ax.axvspan(0.5, 7.5, color=ps.MUTED, alpha=0.12)
+ax.axvspan(7.5, 11.5, color=ps.BLUE, alpha=0.12)
+ax.axhline(100, color=ps.TEXT2, lw=1, ls="--")
+for o in HAND:
+    ax.scatter([o.id], [o.price], marker="^" if o.side == "B" else "v", s=90, color=ps.BLUE if o.side == "B" else ps.MUTED, zorder=3, edgecolor=ps.BG)
+c = 0
+for o in HAND[:7]:
+    if o.price >= 100:
+        c += 1
+        ax.text(o.id, o.price + 0.9, str(c), ha="center", fontsize=9, color=ps.TEXT)
+for i in (8, 10, 11):
+    ax.scatter([i], [PX[i - 1]], s=320, facecolor="none", edgecolor=ps.ORANGE, lw=2.2, zorder=4)
+ax.text(4, 106.3, "等待：数价格 ≥ 100 的订单", ha="center", fontsize=9, color=ps.TEXT2)
+ax.text(9.5, 106.3, "取接下来 3 个买单", ha="center", fontsize=9, color=ps.BLUE)
+ax.text(12, 106.3, "结束", ha="center", fontsize=9, color=ps.TEXT2)
+ax.set_xticks(x); ax.set_ylim(93.5, 107.5); ax.set_xlim(0.5, 12.5)
+ax.set_xlabel("订单"); ax.set_ylabel("成交价")
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 类、继承、虚函数
+
+- **类**把数据和操作数据的函数放在一起；**对象**是类的一个实例。
+- **继承**：`class PriceAtLeast : public Predicate` 表示 `PriceAtLeast` “是一种” `Predicate`，可以在任何需要 `Predicate` 的地方使用。
+- **虚函数**：基类里写 `virtual bool test(const Order&) const = 0;`。通过基类的引用或指针调用 `p->test(o)` 时，实际执行的是**对象真实类型**的那个版本（动态分派）。`= 0` 表示**纯虚函数**：基类不提供实现，含有纯虚函数的类是**抽象类**，不能直接创建对象，只能当接口用。
+- **`override`**：子类里写上它，编译器会检查确实覆盖了基类的虚函数（拼错名字或参数时报错）；**`final`** 表示不能再被继承。
+- **虚析构函数**：基类有虚函数时，析构函数也要是虚的。否则 `std::unique_ptr<Stage> p = std::make_unique<Sequence>(...)` 释放时只调用基类的析构函数，子类的成员不会被释放。
+
+### 2.2 虚函数是怎么实现的
+
+每个有虚函数的类有一张**虚函数表**（vtable），每个对象里藏着一个指向它的指针。调用虚函数 = 取对象里的表指针 → 查表 → 间接跳转。代价是一次间接调用（几纳秒），而且编译器一般不能内联。在高频交易的最热路径上，有时会改用模板（CRTP）或 `std::variant` 在编译期决定类型（第 10 节）。
+
+### 2.3 组合优于继承
+
+`Sequence` 不是继承 `WaitFor` 和 `TakeNext`，而是**拥有**它们（`std::vector<std::unique_ptr<Stage>>`）。继承表达“是一种”，组合表达“由……组成”。规则由小阶段拼成，用组合；新加一种条件只需要再写一个 `Predicate` 子类，不用改任何已有代码（开闭原则：对扩展开放，对修改封闭）。
+
+### 2.4 依赖注入：生产类和测试类
+
+引擎 `run(OrderSource&, Stage&, OrderSink&)` 只依赖抽象的基类。谁来提供具体的对象，由调用者决定（“注入”）：
+
+- 线上：`StreamSource` 从交易所的行情流解析订单，`PrintSink`（真实系统里是下单接口）把结果发出去；
+- 测试：`VectorSource` 从内存里给出事先写好的订单，`RecordingSink` 把输出记下来，测试代码再断言“输出的是 8、10、11”。
+
+这样测试不需要网络、交易所和真实时间，跑得快、可以重复。时钟、随机数、下单网关也常这样抽象出来（Google Test 的 gMock 就是自动生成这种“测试子类”的工具）。
+
+### 2.5 所有权：`unique_ptr` 和 `shared_ptr`
+
+阶段有状态，每个只属于一个序列，用 `unique_ptr` 独占；条件没有状态，可以被多个阶段共享，用 `shared_ptr<const Predicate>`。细节见[第 64 题](../cpp-smart-pointers/index.qmd)。
+
+### 2.6 哈希表只查一次
+
+`std::unordered_map::find(key)` 每次都要对字符串算哈希、找桶、比较字符串。拿到迭代器 `it` 之后，`it->second` 就是值的引用，后面直接用它；“没有就插入”用 `try_emplace`（只有键不存在时才构造值）或者 `find` + `emplace`。更进一步，在入口处把代码字符串一次性换成整数编号，之后用数组下标访问（第 84 题）。
+
+```{python}
+#| fig-cap: "类的结构。上面一行是基类（接口，斜体），下面是各自的子类。引擎 run() 只认识四个基类：换一个数据源、换一个输出、换一条规则，或者把生产用的子类换成测试用的子类，引擎都不用改。"
+fig, ax = plt.subplots(figsize=(8.6, 3.5), layout="constrained")
+ax.set_xlim(0, 10); ax.set_ylim(0.45, 6); ax.axis("off")
+def box(x, y, w, h, t, fc, style="normal", fs=8.5):
+    ax.add_patch(FancyBboxPatch((x - w / 2, y - h / 2), w, h, boxstyle="round,pad=0.05,rounding_size=0.12", fc=fc, ec=ps.EDGE, lw=1.1))
+    ax.text(x, y, t, ha="center", va="center", fontsize=fs, color=ps.TEXT, style=style)
+bases = [(1.3, "OrderSource\nnext()"), (3.8, "Predicate\ntest()"), (6.3, "Stage\non_order() done() reset()"), (8.7, "OrderSink\nemit()")]
+kids = {1.3: ["StreamSource（生产）", "VectorSource（测试）"], 3.8: ["PriceAtLeast", "SideIs", "AllOf"],
+        6.3: ["WaitFor", "TakeNext", "Sequence", "PerSymbol"], 8.7: ["PrintSink（生产）", "RecordingSink（测试）"]}
+for x, t in bases:
+    box(x, 4.6, 2.2, 0.8, t, ps.FILL, style="italic", fs=8)
+    ks = kids[x]
+    for j, k in enumerate(ks):
+        y = 3.3 - j * 0.62
+        box(x, y, 2.0, 0.48, k, ps.FILL_SOFT, fs=7.6)
+    ax.annotate("", xy=(x, 4.18), xytext=(x, 3.56), arrowprops=dict(arrowstyle="-|>", color=ps.MUTED, lw=1))   # 子类 → 基类（继承）
+box(5.0, 5.6, 3.6, 0.6, "引擎 run(source, stage, sink)：只依赖基类", ps.FILL, fs=8.5)
+for x, _ in bases:
+    ax.plot([5.0, x], [5.3, 5.0], color=ps.MUTED, lw=0.8, ls=":")
+ax.text(5.05, 0.75, "Sequence 拥有若干 Stage（组合）；WaitFor / TakeNext 共享 Predicate", ha="center", fontsize=8, color=ps.TEXT2)
+plt.show()
+```
+
+## 3 一步一步
+
+**第一步：组合出题目的规则，在手算的 12 个订单上跑，每个订单之后打印对象内部的状态。**`cur` 是 `Sequence` 当前在第几个阶段（0 = 等待，1 = 取买单，2 = 结束），`count` 是 `WaitFor` 的计数，`taken` 是 `TakeNext` 已经输出的个数：
+
+```{python}
+#| output: asis
+def trace(rule, orders):
+    rows = []
+    for o in orders:
+        out = rule.on_order(o)
+        w, t = rule.stages
+        rows.append([o.id, f"{o.price:.0f}", "买" if o.side == "B" else "卖", rule.cur, w.count, t.taken, "**输出**" if out else ""])
+    return rows
+nb.table(["订单", "价格", "方向", "cur（之后）", "count", "taken", "输出"], trace(E.the_rule(), HAND))
+sink = E.RecordingSink()                                       # 测试用的输出：记下来
+E.run(E.ListSource(HAND), E.the_rule(), sink)                  # 测试用的输入：内存里的列表
+print(f"\n通过 `run` + `RecordingSink` 得到的输出：{[o.id for o in sink.out]}，和参照实现 `reference` 的 {E.reference(HAND)} 一致。\n")
+```
+
+注意订单 7 那一行：`count` 变成 5 的同时 `cur` 从 0 变成 1，但这个订单已经交给过 `WaitFor` 了，不会再交给 `TakeNext`。
+
+**第二步：循环模式**（输出 3 个后重置，重新数）。同样打印状态：
+
+```{python}
+#| output: asis
+nb.table(["订单", "价格", "方向", "cur（之后）", "count", "taken", "输出"], trace(E.the_rule(repeat=True), HAND))
+```
+
+订单 11 输出后，`TakeNext` 完成，`cur` 到 2，因为是循环模式立刻 `reset()`，所以表里看到的是 `cur = 0`、计数清零；订单 12 的价格是 100，重新开始计数。
+
+**第三步：同样的引擎，换一条规则**（看到 2 个卖单之后，输出接下来 2 个价格 ≥ 100 的买单）——只是换了零件，引擎和输入输出都没动：
+
+```{python}
+rule = E.Sequence([E.WaitFor(E.SideIs("S"), 2), E.TakeNext(E.AllOf(E.SideIs("B"), E.PriceAtLeast(100)), 2)])
+s = E.RecordingSink()
+E.run(E.ListSource(HAND), rule, s)
+print([o.id for o in s.out])
+```
+
+**第四步：每个代码分开数**（`PerSymbol` 给每个代码造一份独立的规则），并和直接按题意写的参照实现对拍。先看前 12 个订单里，每个代码自己的状态怎么变：
+
+```{python}
+#| output: asis
+big = E.random_orders(3000, 99, 5)
+ps_rule = E.PerSymbol(lambda: E.the_rule(repeat=True))
+rows = []
+for o in big[:12]:
+    out = ps_rule.on_order(o)
+    st = ps_rule.by_symbol[o.symbol]
+    rows.append([o.id, o.symbol, f"{o.price:.2f}", "买" if o.side == "B" else "卖", st.cur, st.stages[0].count, st.stages[1].taken, "**输出**" if out else ""])
+nb.table(["订单", "代码", "价格", "方向", "该代码的 cur", "count", "taken", "输出"], rows)
+print()
+s = E.RecordingSink()
+E.run(E.ListSource(big), E.PerSymbol(lambda: E.the_rule(repeat=True)), s)
+ref = sorted(sum((E.reference([o for o in big if o.symbol == sym], repeat=True) for sym in E.SYMBOLS[:5]), []))
+print(f"全部 3000 个订单、5 个代码：输出 {len(s.out)} 个，和参照实现一致：{sorted(o.id for o in s.out) == ref}。生产版的输入是这样的文本行：\n")
+print("```")
+for line in E.to_lines(big[:5]):
+    print(line)
+print("```")
+```
+
+## 4 为什么是对的
+
+**`Sequence` 的不变量。**任何时刻，`cur` 指向第一个没有完成的阶段，之前的阶段都已完成；每个订单只交给 `cur` 指向的那一个阶段。`WaitFor(p, n)` 在看到第 $n$ 个满足 $p$ 的订单时完成，并且不输出；`TakeNext(q, k)` 对之后每个满足 $q$ 的订单输出，直到输出 $k$ 个。完成某阶段的那个订单处理完后才把 `cur` 加一，所以它不会被下一个阶段看到——这正是“触发者不算接下来的”。于是输出的恰好是“第 $n$ 个满足 $p$ 的订单之后、前 $k$ 个满足 $q$ 的订单”。循环模式下，最后一个阶段完成时把所有阶段 `reset` 并回到第一个，下一个订单重新开始计数。随机的 20 组订单流上和参照实现逐个一致（测试文件）。$\blacksquare$
+
+**复杂度。**每个订单：`Sequence` 调用一个阶段，阶段调用一个条件，$O(1)$（`AllOf` 是条件个数的线性）；`PerSymbol` 多一次哈希查找，平均 $O(\text{代码长度})$。内存：每个代码一份几个整数的状态。
+
+## 5 实测：同一个 key 查五次 vs 查一次 vs 整数编号
+
+200 万个订单、500 个代码，每个订单更新该代码的计数状态。三种写法（C++，`-O2`）：
+
+```{python}
+#| output: asis
+out = cpprun.run(EXE, "bench 2000000\n").split()
+d = dict(zip(out[0::2], out[1::2]))
+f5, f1, fi = float(d["ms_find5"]), float(d["ms_find1"]), float(d["ms_intid"])
+nb.table(["写法", "毫秒", "相对最慢"], [
+    ["每个订单 `m.find(sym)` 五次（面经里的写法）", f"{f5:.1f}", "1×"],
+    ["`try_emplace` 一次，之后用引用", f"{f1:.1f}", f"{f5 / f1:.1f}× 快"],
+    ["入口处换成整数编号，`vector` 下标", f"{fi:.1f}", f"{f5 / fi:.0f}× 快"],
+])
+print(f"\n三种写法的结果一致：{'是' if d['same'] == '1' else '否'}。具体毫秒数和机器有关，生成网站时现跑。\n")
+```
+
+五次查找的版本大约慢三倍，因为每次 `find` 都要对字符串重新算哈希、比较；换成整数编号之后连哈希都省了，只剩一次数组访问。
+
+## 6 在高频交易和量化研究里的应用
+
+- **策略的触发规则**：“价差连续 5 次收窄后，接下来 3 个机会入场”、“看到大单成交后，取接下来 N 笔成交算冲击”——都是“计数阶段 + 取数阶段”的组合，可以从配置文件读出来拼装，不用每次改代码重新上线。
+- **风控规则**：例如“1 秒内被拒 5 次就停止下单”、“连续 3 笔亏损后降低仓位”。用同样的阶段结构写，加上时间窗口（见追问）。
+- **回测和实盘共用一份策略代码**：策略只依赖 `OrderSource` / `OrderSink`（以及时钟）这样的接口；实盘接交易所网关，回测接回放引擎和模拟撮合，测试接手写的订单列表。这是避免“回测和实盘行为不一样”（第 43 题）的关键工程手段。
+- **市场监控**：识别“挂大单 → 对面成交 → 撤大单”这类操纵模式，就是事件序列上的状态机（复杂事件处理，CEP）。
+- **热路径上的查找**：行情处理器入口处把代码映射成整数编号，之后所有状态都放在按编号索引的数组里，是低延迟系统的标准做法（第 84 题）。
+
+## 7 Python 代码（逐行注释）
+
+Python 用 `abc.ABC` 和 `@abstractmethod` 表达“基类 + 必须实现的方法”：
+
+```{python}
+#| output: asis
+nb.show_code("code/eventfilter.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `from abc import ABC, abstractmethod` | Python 表达“抽象基类”的工具：继承 `ABC`、用 `@abstractmethod` 标记的方法，子类不实现就不能创建对象 |
+| `@dataclass(frozen=True)` `class Order:` | 自动生成构造函数和比较；`frozen=True` 让订单不可修改，各个阶段可以放心共享同一个对象 |
+| `class Predicate(ABC):` `def test(self, o) -> bool: ...` | 条件的接口：只有一个方法，给一个订单回答是或否，不记任何状态 |
+| `return o.price >= self.px` | `PriceAtLeast` 的实现：题目里的“价格 ≥ 100” |
+| `return all(p.test(o) for p in self.ps)` | `AllOf`：所有子条件都成立才成立；`all` 遇到第一个假就停（短路） |
+| `class Stage(ABC):` `on_order` / `done` / `reset` | 阶段的接口：处理一个订单并回答“要不要输出它”、“我完成了吗”、“回到初始状态” |
+| `if self.count < self.n and self.pred.test(o): self.count += 1` | `WaitFor`：满足条件就计数，数满 `n` 个就不再数 |
+| `return False` | `WaitFor` 从不输出——它只负责“等” |
+| `if self.taken < self.k and self.pred.test(o): self.taken += 1; return True` | `TakeNext`：满足条件的订单输出，直到输出了 `k` 个 |
+| `if self.cur == len(self.stages): return False` | `Sequence`：所有阶段都跑完了（一次性的规则），之后的订单一律不管 |
+| `out = self.stages[self.cur].on_order(o)` | 把订单交给**当前**阶段 |
+| `if self.stages[self.cur].done(): self.cur += 1` | 当前阶段完成了，就切到下一个；触发切换的这个订单不再交给下一个阶段——所以订单 7 不会被输出 |
+| `if self.cur == len(self.stages) and self.repeat: self.reset()` | 循环模式：最后一个阶段完成后，全部重置，从第一个阶段重新开始 |
+| `st = self.by_symbol.get(o.symbol)` | `PerSymbol`：每个订单只查一次字典，拿到这个代码自己的阶段对象 |
+| `st = self.by_symbol[o.symbol] = self.factory()` | 第一次见到这个代码时，用工厂函数造一份新的规则 |
+| `class StreamSource(OrderSource):` … `yield Order(...)` | 生产用的输入：逐行解析文本；`yield` 让它成为生成器，一次只解析一行 |
+| `class RecordingSink(OrderSink):` `self.out.append(o)` | 测试用的输出：只是记下来，测试再检查记下来的内容 |
+| `def run(source, stage, sink):` | 引擎：只调用基类规定的方法，所以任何子类都能塞进来 |
+| `return Sequence([WaitFor(PriceAtLeast(px), n), TakeNext(SideIs("B"), k)], repeat=repeat)` | 题目的规则就是两个阶段串起来：先等 5 个价格 ≥ 100，再取 3 个买单 |
+| `def reference(orders, ...)` | 不用任何类、按题意直接写的版本，用来和类的版本对拍 |
+| `z = (z ^ (z >> 30)) * C1` … | splitmix64 随机数，和 C++ 用完全一样的算法，保证两边生成同样的订单 |
+
+## 8 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/eventfilter.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `enum class Side : char { Buy = 'B', Sell = 'S' };` | 强类型枚举：方向只能是这两个值，底层用一个字节存，值正好是文本里的字符 |
+| `virtual ~Predicate() = default;` | 虚析构函数：通过基类指针删除子类对象时，才会调用子类的析构函数；有虚函数的基类都要有它 |
+| `virtual bool test(const Order& o) const = 0;` | 纯虚函数（`= 0`）：基类不实现，子类必须实现；`const` 表示不修改条件对象本身 |
+| `using PredPtr = std::shared_ptr<const Predicate>;` | 条件不可变，可以被多个阶段共享，用共享指针管理生命周期 |
+| `class PriceAtLeast final : public Predicate` | `final`：不能再被继承，编译器可以据此省掉一部分虚调用 |
+| `bool test(const Order& o) const override` | `override`：声明这是在覆盖基类的虚函数，签名写错时编译器会报错 |
+| `explicit PriceAtLeast(double px)` | `explicit`：禁止把一个 `double` 隐式转换成条件对象 |
+| `if (count_ < n_ && p_->test(o)) ++count_;` | `WaitFor` 计数；`p_->test(o)` 是一次虚函数调用，运行时根据对象的实际类型决定调哪个 |
+| `std::vector<std::unique_ptr<Stage>> stages_;` | 序列独占它的阶段：阶段有状态，不能被别的规则共享 |
+| `if (cur_ == stages_.size() && repeat_) reset();` | 循环模式下跑完一轮就重置 |
+| `auto it = by_symbol_.find(o.symbol);` | 每个订单只查一次哈希表 |
+| `it = by_symbol_.emplace(o.symbol, factory_()).first;` | 没找到就插入一份新的规则；`emplace` 返回 (迭代器, 是否插入)，取 `.first` |
+| `return it->second->on_order(o);` | 之后都通过迭代器访问，不再 `find` |
+| `virtual std::optional<Order> next() = 0;` | 输入的接口：返回下一个订单，没有了就返回空的 `optional` |
+| `return Order{std::stoull(f[0]), f[1], static_cast<Side>(f[2][0]), ...};` | 生产版：把一行 `id,symbol,side,price,qty,ts` 解析成订单 |
+| `if (i_ == v_.size()) return std::nullopt; return v_[i_++];` | 测试版：从内存里的 `vector` 依次取 |
+| `size_t run(OrderSource& src, Stage& stage, OrderSink& sink)` | 引擎的参数都是基类引用：传进来的是哪个子类，运行时才知道 |
+| `while (auto o = src.next())` | `optional` 可以当布尔值用：有订单时为真 |
+| `if (m1.find(k) == m1.end()) m1[k] = State{};` … `m1.find(k)->second...` | 面试里那种写法：一个订单对同一个键查了五次 |
+| `auto [it, inserted] = m2.try_emplace(syms[pick[i]]);` `State& st = it->second;` | 只查一次：没有就插入，有就返回已有的；之后都通过引用 `st` 访问 |
+| `State& st = v3[pick[i]];` | 入口处已经把代码换成整数编号，直接用下标，不用哈希 |
+| `const std::vector<uint64_t> expect{8, 10, 11};` | 单元测试：手算的答案 |
+
+```{python}
+print("$ echo selftest | ./eventfilter     # 用测试版的 VectorSource + RecordingSink")
+r = subprocess.run([EXE], input="selftest\n", capture_output=True, text=True)
+print(r.stdout.strip(), f"(exit {r.returncode})")
+orders = E.random_orders(30, 1, 1)
+print("\n$ ./eventfilter < orders.csv          # 生产版：StreamSource 解析文本流，第一行是模式 once")
+print(cpprun.run(EXE, "once\n" + "\n".join(E.to_lines(orders)) + "\n").strip())
+sink = E.RecordingSink()
+E.run(E.ListSource(orders), E.the_rule(), sink)
+print("Python：", [o.id for o in sink.out])
+```
+
+## 9 考场上最简洁的写法
+
+时间紧时，至少写出“基类 + 两个子类 + 只依赖基类的引擎”：
+
+```cpp
+struct Order { long id; std::string sym; char side; double px; long qty; };
+
+class Filter {                                   // 规则的接口
+public:
+    virtual ~Filter() = default;
+    virtual bool onOrder(const Order& o) = 0;    // 返回 true 表示输出这个订单
+};
+
+class CountThenTake : public Filter {            // 看到 n 个 px >= th 后，取接下来 k 个买单
+    double th; int n, k, seen = 0, taken = 0;
+public:
+    CountThenTake(double th, int n, int k) : th(th), n(n), k(k) {}
+    bool onOrder(const Order& o) override {
+        if (seen < n) { if (o.px >= th) ++seen; return false; }   // 触发者自己不算
+        if (taken < k && o.side == 'B') { ++taken; return true; }
+        return false;
+    }
+};
+
+class Sink { public: virtual ~Sink() = default; virtual void emit(const Order&) = 0; };
+class LiveSink : public Sink { public: void emit(const Order& o) override { /* 下单 / 发消息 */ } };
+class TestSink : public Sink { public: std::vector<long> ids; void emit(const Order& o) override { ids.push_back(o.id); } };
+
+void process(const std::vector<Order>& in, Filter& f, Sink& s) {
+    for (const auto& o : in) if (f.onOrder(o)) s.emit(o);
+}
+```
+
+每个代码一份状态时：`auto [it, ok] = states.try_emplace(o.sym); auto& st = it->second;`——只查一次。
+
+## 10 追问
+
+- **虚函数在热路径上太慢怎么办？**一次间接调用几纳秒，而且阻止内联。规则在编译期已知时，可以用模板组合（`Sequence<WaitFor<PriceAtLeast>, TakeNext<SideIs>>`）或 CRTP 让编译器内联；类型集合固定时用 `std::variant` + `std::visit`（第 81 题）。先测再优化。
+- **“5 秒内看到 5 个”怎么做？**`WaitFor` 里用一个 `std::deque` 存满足条件的时间戳，新来一个就把超过 5 秒的从前面弹出，长度到 5 就触发——仍然是摊销 $O(1)$。
+- **很多条规则同时跑？**一个 `std::vector<std::unique_ptr<Stage>>`，每个订单依次交给每条规则；规则很多时按代码或条件建索引，只把订单交给可能相关的规则。
+- **为什么不把 `PriceAtLeast` 写成 lambda？**也可以：`std::function<bool(const Order&)>` 就是一种类型擦除的接口；类的好处是有名字、能带配置、能打印和序列化，便于从配置文件构造。
+- **测试怎么写？**每个阶段单独测（边界：正好第 $n$ 个、触发者是买单、没有足够的买单）；组合后的规则用手写的订单列表和随机订单流对拍参照实现；生产版的 `StreamSource` 另外测解析（空行、坏行）。
+- **多线程？**一条规则的状态只在一个线程里更新最简单；行情线程通过无锁队列（第 68 题）把订单交给规则线程。
+- **为什么要虚析构函数？**通过基类指针删除子类对象时，没有虚析构就只调用基类的析构，子类的成员（例如 `Sequence` 里的 vector）不会被释放，是未定义行为。
+
+## 11 面试时一分钟
+
+::: {.oneliner}
+我会先问清楚：触发的那个订单本身是买单算不算、输出三个之后是结束还是重新开始、是全市场一起数还是每个代码各数各的。设计上我把规则拆成可以组合的小块：一个无状态的条件基类，比如价格不低于一百、方向是买；一个有状态的阶段基类，有处理订单、是否完成、重置三个虚函数，子类有只计数不输出的 WaitFor、输出接下来 k 个的 TakeNext，再用 Sequence 把它们串起来，完成某阶段的那个订单不交给下一阶段。题目的规则就是先等五个价格不低于一百的订单，再取三个买单。输入和输出也抽象成基类，生产版从行情流解析订单、把结果发出去，测试版从内存给订单、把输出记下来断言；引擎只依赖基类，所以同一份代码既能上线也能单元测试，新规则只要加子类、不改引擎。每个订单是常数时间。每个代码各一份状态时，哈希表只查一次，find 一次拿到迭代器或者用 try_emplace，后面都用引用；更好的是在入口处把代码字符串换成整数编号，用数组下标访问。我实测过，同一个 key 查五次比查一次慢大约三倍，比整数编号慢几十倍。基类记得写虚析构函数；如果虚函数调用成了热点，可以换成模板或者 variant 在编译期决定类型。
+:::
+
+**English version:** “I'd first clarify: does the triggering order count if it's a buy, does the rule end or restart after three outputs, and is counting global or per symbol. I'd split the rule into composable pieces: a stateless predicate base class — price at least 100, side is buy — and a stateful stage base class with virtual on_order, done and reset; subclasses are WaitFor, which only counts, and TakeNext, which emits the next k matches, chained by a Sequence where the order that completes a stage isn't passed to the next. The question's rule is wait for five orders priced at least 100, then take three buys. Input and output are base classes too: the production source parses the market data stream and the production sink sends results out; the test source serves orders from memory and the test sink records them for assertions. The engine depends only on the base classes, so the same code runs live and in unit tests, and a new rule is a new subclass, not an engine change. Each order is constant time. With per-symbol state, look up the hash map once — find once and keep the iterator, or try_emplace — then use the reference; better still, map symbol strings to integer ids at the entry point and index an array. In my measurement, five finds per order is about three times slower than one, and tens of times slower than integer ids. Remember the virtual destructor, and if virtual dispatch shows up on the hot path, switch to templates or a variant to resolve types at compile time.”
+
+## 参考资料
+
+- isocpp.org，*C++ FAQ: Inheritance — virtual functions*（虚函数、纯虚函数、虚析构函数）. <https://isocpp.org/wiki/faq/virtual-functions>
+- cppreference，*virtual function specifier*（`override`、`final`、动态分派）. <https://en.cppreference.com/w/cpp/language/virtual>
+- Martin Fowler，*Mocks Aren't Stubs*（测试替身：stub、mock、fake 的区别和用法）. <https://martinfowler.com/articles/mocksArentStubs.html>
+- GoogleTest 文档，*gMock for Dummies*（为接口生成测试子类）. <https://google.github.io/googletest/gmock_for_dummies.html>
+- cppreference，*std::unordered_map::try_emplace*（只查一次的“没有就插入”）. <https://en.cppreference.com/w/cpp/container/unordered_map/try_emplace>
+- 相关的题：第 43 题（回测和实盘）、第 64 题（智能指针）、第 80 题（as-of join）、第 81 题（C++17 和构造函数）、第 84 题（代码换成整数）。

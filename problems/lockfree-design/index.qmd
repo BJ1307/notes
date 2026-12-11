@@ -59,6 +59,8 @@ RING, LOCKED = float(fs[2]), float(fs[6])
 
 **ABA：看起来没变，其实变过。** 你离开前看到桌上是一个红杯子，回来还是一个红杯子，就以为没人动过——其实有人拿走红杯子、拿走蓝杯子、又把红杯子放回来了，蓝杯子已经不在下面了。CAS 只比较“是不是同一个值”，被骗了。解决办法是给杯子贴一个“被动过几次”的计数：回来一看次数变了，就知道要重新检查。
 
+**还有一个看不见的“排队”：伪共享。** CPU 不是按单个变量、而是按 64 字节一条的**缓存行**在核之间搬数据。如果 `head`（客人改）和 `tail`（厨师改）挨着放在同一条缓存行里，厨师每改一次 `tail`，客人那个核里的整条缓存行就作废，要重新从厨师的核那里搬过来；客人改 `head` 时又反过来。两个人明明各改各的数，硬件上却在抢同一条缓存行，就像两个人的储物柜共用一把锁。办法是让它们各占一条缓存行（C++ 里 `alignas(64)`）。生产者再顺手记住一份“上次看到的 `head`”，只有看起来满了才去读真实的 `head`，又省掉大部分跨核读取。
+
 **这和题目有什么关系？** 交易系统里线程之间的消息传递（行情线程 → 策略线程 → 下单线程）就是这些结构。锁在争抢时会让线程睡眠、被操作系统调度，延迟从几十纳秒变成几十微秒；无锁结构让最坏情况也可控。
 
 **要小心的地方。** 无锁代码的错误往往在百万次里才出现一次，测试很难覆盖。能用 SPSC 就不要用更复杂的；能让一个线程独占数据就不要共享。
@@ -135,17 +137,51 @@ CPU 缓存以 64 字节的缓存行为单位。两个线程各自频繁写的变
 
 **满和空**：计数器只增不减，$0\le\text{tail}-\text{head}\le N$。生产者只在 $\text{tail}-\text{head}<N$ 时写，消费者只在 $\text{tail}-\text{head}>0$ 时读。生产者看到的 `head` 可能是旧的（偏小），只会让它更保守地认为满了，不会出错；消费者看到的 `tail` 偏小，只会认为数据更少，也不会出错。这就是可以缓存对方计数器的原因：缓存值只会“偏保守”。
 
+**把手算的例子跑一遍。**容量 8，`buf` 一栏是 8 个格子里现在放的东西（· 表示从来没写过；被读走以后内容其实还在，但已经可以覆盖）：
+
+```{python}
+#| output: asis
+N = 8
+buf, head, tail, rows = ["·"] * N, 0, 0, []
+def ring_row(op, note=""):
+    rows.append([op, head, tail, tail - head, " ".join(buf), note])
+ring_row("开始")
+for k in range(5):
+    buf[tail & (N - 1)] = f"s{tail}"; tail += 1
+ring_row("厨师放 5 份", "写格子 0–4，最后 release 写 tail")
+got = []
+for k in range(3):
+    got.append(buf[head & (N - 1)]); head += 1
+ring_row("客人拿 3 份", f"读到 {' '.join(got)}，最后 release 写 head")
+for k in range(6):
+    buf[tail & (N - 1)] = f"s{tail}"; tail += 1
+ring_row("厨师放 6 份", "写格子 5 6 7 0 1 2，转了一圈")
+ring_row("厨师想再放 1 份", f"tail − head = {tail - head} = N：满了，push 返回 false")
+got = []
+for k in range(8):
+    got.append(buf[head & (N - 1)]); head += 1
+ring_row("客人拿 8 份", f"按顺序读到 {' '.join(got)}")
+ring_row("客人想再拿", "tail − head = 0：空了，pop 返回 false")
+nb.table(["操作", "head", "tail", "tail − head", "buf[0..7]", "说明"], rows)
+```
+
+`tail − head` 始终在 0 到 8 之间；格子编号是 `计数器 & 7`，计数器本身一直往上加。
+
 ## 4 一步一步：无锁栈和 ABA
 
 把两个线程的执行顺序一步步排出来（Python 模拟，见第 8 节）：
 
 ```{python}
+#| output: asis
 for tagged in (False, True):
-    print("== 带版本号" if tagged else "== 不带版本号（只比较下标）")
     log, bad = aba.aba_scenario(tagged)
-    print("\n".join(log))
-    print("结果：", "栈被破坏" if bad else "正确")
-    print()
+    rows = []
+    for k, line in enumerate(log):
+        who, _, what = line.partition("：")
+        rows.append([k, who, what])
+    print(f"\n**{'带版本号' if tagged else '不带版本号（只比较下标）'}：**\n")
+    nb.table(["步骤", "谁", "做了什么、栈和栈顶的样子"], rows)
+    print(f"\n结果：{'栈被破坏' if bad else '正确'}。\n")
 ```
 
 不带版本号时，线程 1 的 CAS 只检查“栈顶是不是 A”，被骗成功，把正在被线程 2 使用的 B 重新放回栈里——两个人会拿到同一个节点。带版本号时，栈顶从（A, 3）变成了（A, 6），CAS 失败，线程 1 重读后正常弹出。
@@ -192,12 +228,52 @@ CPython 有 GIL（第 63 题），同一时刻只有一个线程执行字节码�
 nb.show_code("code/aba.py")
 ```
 
+| 代码 | 意思 |
+|---|---|
+| `self.nxt = {}` | 每个节点下面是哪个节点：用字典模拟节点里的 `next` 指针 |
+| `self.top = (None, 0) if tagged else None` | 栈顶：不带版本号时只是节点；带版本号时是 (节点, 版本号) |
+| `for x in reversed(items): self.push(x)` | 倒着压入，这样 `items[0]` 在栈顶 |
+| `def cas(self, expect, new):` | 比较并交换：只有当前栈顶等于期望值时才改，返回是否成功。真实 CPU 上这是一条原子指令 |
+| `return (x, old[1] + 1) if self.tagged else x` | 新的栈顶值：带版本号时版本号加一 |
+| `self.nxt[x] = self.node(old)` | 压入：新节点指向旧栈顶 |
+| `assert self.cas(old, self.make(old, x))` | 再用 CAS 把栈顶换成新节点；单线程时不会有人插队，一定成功 |
+| `assert self.cas(old, self.make(old, self.nxt[x]))` | 弹出：把栈顶换成它下面的节点 |
+| `t1_old = s.top` `t1_next = s.nxt[s.node(t1_old)]` | 线程 1 读到栈顶 A 和 A 的下一个 B，然后被暂停 |
+| `a = s.pop(); b = s.pop()` `s.push(a)` | 线程 2 在这期间弹出 A、B，再把 A 压回去：栈顶又是 A，但下面已经是 C |
+| `ok = s.cas(t1_old, s.make(t1_old, t1_next))` | 线程 1 恢复：用旧的期望值做 CAS。不带版本号时“栈顶还是 A”成立，错误地把栈顶改成了 B |
+| `if not ok: x = s.pop()` | 带版本号时版本号已经变了，CAS 失败，按正常流程重读栈顶再弹出 |
+| `corrupted = b in s.as_list()` | B 正被线程 2 使用，如果它又出现在栈里，就是栈被破坏了 |
+
 ## 9 C++ 代码（逐行注释）
 
 ```{python}
 #| output: asis
 nb.show_code("code/lockfree.cpp")
 ```
+
+| 代码 | 意思 |
+|---|---|
+| `constexpr size_t kCacheLine = 64;` | 一条缓存行 64 字节 |
+| `static_assert((N & (N - 1)) == 0, ...)` | 编译时检查容量是 2 的幂：2 的幂减一是低位全 1，和原数按位与为 0 |
+| `alignas(kCacheLine) std::atomic<size_t> head_{0};` | `head_` 独占一条缓存行，和 `tail_` 分开，避免伪共享 |
+| `size_t tail_cache_ = 0;` | 消费者自己缓存的 `tail`：只有看起来空了才去读真实的 `tail_` |
+| `const size_t t = tail_.load(std::memory_order_relaxed);` | 生产者读自己写的计数器，不需要同步，用最弱的 relaxed |
+| `if (t - head_cache_ == N)` | 按缓存的 `head` 看起来满了，才重新读一次真实的 `head` |
+| `head_cache_ = head_.load(std::memory_order_acquire);` | acquire：和消费者写 `head` 时的 release 配对，保证消费者已经读完那个格子 |
+| `buf_[t & (N - 1)] = v;` | 先写数据；`& (N − 1)` 等于对 N 取模 |
+| `tail_.store(t + 1, std::memory_order_release);` | 再发布：release 保证这之前的写（数据）对 acquire 读到新 `tail` 的线程可见 |
+| `v = buf_[h & (N - 1)];` `head_.store(h + 1, std::memory_order_release);` | 消费者读数据，再发布新的 `head`，告诉生产者这个格子可以覆盖了 |
+| `std::lock_guard<std::mutex> g(m_);` | 对照组：加锁，离开作用域自动解锁 |
+| `while (!q.push(i)) {}` | 满了就原地重试（忙等），不睡眠 |
+| `if (v != expect) ok = false;` | 检查顺序：必须按放入的顺序取出、一个不丢 |
+| `static uint64_t pack(uint32_t tag, uint32_t idx)` | 把版本号放在高 32 位、节点下标放在低 32 位，拼成一个 64 位整数，一次 CAS 同时比较两者 |
+| `nodes_[i].next.store(static_cast<uint32_t>(old), ...);` | 压入：新节点的 `next` 指向旧栈顶（取 `old` 的低 32 位） |
+| `const uint64_t neu = pack(static_cast<uint32_t>(old >> 32) + 1, i);` | 新栈顶：版本号加一，下标是新节点 |
+| `if (top_.compare_exchange_weak(old, neu, ...)) return;` | CAS 成功就结束；失败时 `old` 被自动更新成当前真实的栈顶，循环重试。`weak` 版本允许偶尔“假失败”，在循环里用更快 |
+| `const uint32_t nxt = nodes_[idx].next.load(...);` | 弹出：读栈顶节点的下一个。节点在固定数组里、从不归还，所以即使它刚被别人弹走，读它也不会访问已释放的内存 |
+| `std::memory_order_acq_rel` | 弹出成功时既要看到压入者写的 `next`（acquire），也要让自己之后的操作有序（release） |
+| `if (st.node(i).owner.exchange(k) != 0) conflicts.fetch_add(1);` | 测试：原子地把节点标记为“线程 k 拿着”，如果原来已经有人拿着，就是两个线程同时拿到了同一个节点 |
+| `std::atomic<uint64_t>::is_always_lock_free` | 编译期常量：这台机器上 64 位原子操作是否是真正的硬件指令 |
 
 ```{python}
 print("$ echo 'spsc 20000000' | ./lockfree")

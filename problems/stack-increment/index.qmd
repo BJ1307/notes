@@ -69,6 +69,8 @@ EXE = cpprun.compile_cpp("code/stack_inc.cpp")
 
 **为什么只能“往下传”？** 因为栈只能从顶上拿。一个元素被拿走之前，它上面的元素都已经被拿走了，所有覆盖到它的便利贴都已经传到它身上了。
 
+**便利贴到底记的是什么？换一种说法再算一遍。** 位置 $i$ 的真实值 = 原始值 + 位置 $i$ 和它**上面**所有位置的便利贴之和。比如栈里 5 个元素，原始值 $[10, 20, 30, 40, 50]$，先 inc(4, 1)、再 inc(2, 10)，便利贴是 $[0, 10, 0, 1, 0]$。从栈顶往下累加便利贴：位置 4 欠 0，位置 3 欠 $0 + 1 = 1$，位置 2 欠 $1 + 0 = 1$，位置 1 欠 $1 + 10 = 11$，位置 0 欠 $11 + 0 = 11$。真实值 $[21, 31, 31, 41, 50]$——正好是“底下 4 个加 1、底下 2 个加 10”。所以便利贴就是一个“从上往下的差分数组”：一次区间加法只改一个数，而真实值是从栈顶开始的累加和。pop 时把便利贴往下转，就是把这个累加和一步步带下去。
+
 **这和题目有什么关系？** 这是“懒标记”（lazy propagation）最简单的形式：区间修改先记在一个代表位置上，等到真正要用这个值时再算。线段树的区间加法、订单簿整体平移，都是同一个思想。
 
 **要小心的地方。** 便利贴必须在 pop 时传下去，不能直接扔掉；`inc` 数组要和栈同步 push / pop，长度始终一样。
@@ -124,6 +126,8 @@ plt.show()
 
 ## 3 一步一步：LeetCode 的例子
 
+**第一步：每个操作之后，原始值、便利贴和真实值。**
+
 ```{python}
 #| output: asis
 s = S.CustomStack(3)
@@ -135,6 +139,32 @@ for op in seq:
     name = "pop()" if op[0] == "pop" else (f"push({op[1]})" if op[0] == "push" else f"inc({op[1]}, {op[2]})")
     rows.append([name, r[0] if r else "", str(s.st), str(s.inc), str(s.peek_all())])
 nb.table(["操作", "返回", "原始值", "便利贴 inc", "真实值"], rows, ["l", "r", "l", "l", "l"])
+```
+
+**第二步：更大一点的例子，看“从栈顶往下累加便利贴”怎么得到真实值。**
+
+```{python}
+#| output: asis
+t = S.CustomStack(5)
+for x in (10, 20, 30, 40, 50):
+    t.push(x)
+t.increment(4, 1); t.increment(2, 10)
+rows, carry = [], 0
+for i in range(4, -1, -1):
+    carry += t.inc[i]
+    rows.append([i, t.st[i], t.inc[i], carry, t.st[i] + carry])
+nb.table(["位置（从栈顶往下）", "原始值", "便利贴 inc[i]", "累加的欠账", "真实值"], rows)
+print(f"\n依次 pop 五次：{[t.pop() for _ in range(5)]}\n")
+```
+
+**第三步：随机 5000 个操作，和逐个加的朴素版本对拍。**
+
+```{python}
+ops = S.random_ops(5000, 50, 7)
+a, b = S.run(S.CustomStack(50), ops), S.run(S.NaiveStack(50), ops)
+print(f"5000 个随机操作（容量 50）：pop 了 {len(a)} 次，两种实现的结果完全一致：{a == b}")
+print("前 8 个操作：", ops[:8])
+print("前 8 次 pop 的结果：", a[:8])
 ```
 
 ## 4 正确性证明
@@ -162,6 +192,20 @@ nb.table(["操作", "返回", "原始值", "便利贴 inc", "真实值"], rows, 
 nb.show_code("code/stack_inc.py")
 ```
 
+| 代码 | 意思 |
+|---|---|
+| `self.st = []` | 元素的原始值（push 进来的值，从不修改） |
+| `self.inc = []` | 便利贴：和 `st` 一样长，`inc[i]` 表示位置 0..i 都还要加这么多 |
+| `if len(self.st) < self.cap:` | 满了就忽略（题目要求） |
+| `self.inc.append(0)` | 新元素没有欠账；两个数组始终同步增长 |
+| `if not self.st: return -1` | 空栈返回 −1 |
+| `if i > 0: self.inc[i - 1] += self.inc[i]` | 欠账往下传：它下面那个元素也欠着这一笔 |
+| `return self.st.pop() + self.inc.pop()` | 弹出的值 = 原始值 + 它身上的便利贴；两个数组一起弹 |
+| `i = min(k, len(self.st)) - 1` | 受影响的最高位置：`k` 比栈大时，就是整个栈 |
+| `self.inc[i] += val` | 只在这一个位置记一笔，O(1) |
+| `for i in range(len(self.st) - 1, -1, -1): carry += self.inc[i]` | 调试用：从栈顶往下累加便利贴，得到每个位置的真实值 |
+| `for i in range(min(k, len(self.st))): self.st[i] += val` | 朴素版本：逐个加，O(k) |
+
 ```{python}
 bad = 0
 for seed in range(200):
@@ -177,6 +221,18 @@ print("200 组随机操作，和逐个加的做法不一致的组数:", bad)
 #| output: asis
 nb.show_code("code/stack_inc.cpp")
 ```
+
+| 代码 | 意思 |
+|---|---|
+| `std::vector<long long> st_, inc_;` | 原始值和便利贴两个数组 |
+| `st_.reserve(max_size); inc_.reserve(max_size);` | 一次预留好容量，之后 push 不会再分配内存 |
+| `if (i > 0) inc_[i - 1] += inc_[i];` | 欠账往下传 |
+| `const long long v = st_[i] + inc_[i];` | 弹出的真实值 |
+| `st_.pop_back(); inc_.pop_back();` | 两个数组一起缩短 |
+| `const size_t m = std::min(k, st_.size()); if (m > 0) inc_[m - 1] += val;` | increment：只改一个数；`m > 0` 的判断避免空栈时 `m − 1` 变成一个巨大的无符号数 |
+| `template <class S> double bench_one(...)` | 模板：同一段测速代码分别测两种栈 |
+| `for (size_t r = 0; r < n; ++r) s.increment(k, 1);` | 做 `n` 次 increment：懒标记是 O(n)，朴素版本是 O(nk) |
+| `check += s.pop();` | 把所有弹出值加起来，两种实现必须一样 |
 
 ```{python}
 print("$ printf '3\\npush 1\\npush 2\\npop\\npush 2\\npush 3\\npush 4\\ninc 5 100\\ninc 2 100\\npop\\npop\\npop\\npop\\n' | ./stack_inc")

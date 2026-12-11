@@ -1,0 +1,416 @@
+---
+title: "更新频率和预测周期差很多的特征，怎么放进同一个预测"
+subtitle: '先对齐：每个时刻只用“那一刻已经公布”的最新值（as-of）。再对周期：快特征的预测力 $\propto\beta\frac{1-\phi^h}{1-\phi}$，几秒后就饱和；慢特征的预测力 $\propto\kappa\frac{h}{T}$，随周期线性增长，所以两者的信息系数在某个周期 $h^*$ 交叉。做法：各自在自己的频率上估计，再按决策周期把预测叠加（或者把快特征按多个窗口聚合成 HAR/MIDAS 式的特征）；慢特征的有效样本数是“天数”而不是“秒数”，标准误要按天聚类；实盘里常常是慢信号定仓位、快信号定下单时机。'
+categories: [Headlands, 第一轮]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import multifreq as M
+
+EXE = cpprun.compile_cpp("code/multifreq.cpp")
+SIM = M.simulate()                         # 250 天：和真实研究的样本量相当
+BIG = M.simulate(seed=3, days=2000)        # 2000 天：只用来把 IC 曲线画准
+HS = [1, 3, 10, 30, 60, 120, 300, 600, 1000]
+CURVE = M.ic_curve(BIG, HS)
+```
+
+## 0 题目
+
+> When making predictions, how do you combine features with very different update frequencies and prediction horizons? For example, one feature updates every second and another updates once a day.
+
+中文：做预测的时候，更新频率和预测周期差别很大的特征怎么结合？比如两个特征，一个每秒更新，一个每天更新一次。
+
+这一问不在之前那段 GPT 对话里（那段对话只有 on-site 的 1–6 题），放在 Headlands · 第一轮。面经里说这一轮的开放题“大多跟策略研究相关”，这是作者挑出来的比较一般、有代表性的一道。
+
+**答案（按回答的顺序）：**
+
+1. **先对齐，不能偷看未来。**模型在时刻 $t$ 只能用 $t$ 之前**已经公布**的值：每秒的特征取最近一个，每天的特征取“最近一次公布的那个”（看公布时间，不是数据所属的日期）。这就是 as-of join（[第 80 题](../asof-join/index.qmd)）。必要时加一个“这个值已经多旧了”的特征。
+2. **再看预测周期。**每个特征的预测力随周期 $h$ 变化（“alpha 的期限结构”）：快特征（比如订单流失衡）只管接下来几秒到几分钟，周期再长它的贡献就被噪声淹没；慢特征（比如价值、动量、财报）每秒只贡献一点点漂移，但随周期线性累积。两者的信息系数在某个周期**交叉**。所以先问清楚：**我们的决策周期是多少？**
+3. **组合的方法**（从简单到复杂）：
+   - **各自建模、按周期叠加**：快特征用逐秒数据估计“影响多大、衰减多快”，慢特征用日数据估计“每天贡献多少”；需要预测 $h$ 秒时，把两者换算到 $h$ 秒再相加。这是最干净的做法，本页实测它和直接把两个特征放进一个回归一样好。
+   - **把快特征聚合成多个周期的版本**：例如过去 1 秒、1 分钟、1 小时、1 天的平均，作为同一频率上的特征（HAR 模型的思路）；预测低频目标时用高频数据的加权滞后（MIDAS 回归）。
+   - **让慢特征调节快特征**：慢特征当“状态”，例如用日波动率给快信号标准化，或者加交互项。
+   - **分层执行**：慢信号决定目标仓位，快信号决定什么时候、用什么方式下单（Gârleanu–Pedersen：衰减越慢的信号权重越大，快信号只在足够强时才值得交易）。
+4. **估计和评估要小心**：慢特征一天只有一个值，它的**有效样本数是天数**，不能因为数据按秒存就当成几百万个独立样本——标准误要按天聚类；评估时在决策周期上看样本外的表现，并且分别看每个特征的贡献。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：快特征是“导航说前面 200 米右转”，慢特征是“这条路整体往北”——先看你要预测多远，再把两种消息换算到同一段距离上相加
+
+**先想一个生活里的场景。** 你开车去机场。手机导航每秒都在更新：“前方 200 米右转”“前面 50 米堵车”——这些消息对接下来十几秒非常有用，过一分钟就没意义了。另一边，你早上出门前看过天气预报：“今天下午有暴雨，整体会慢 30 分钟”——这条消息一天只更新一次，对接下来十秒几乎没用（十秒里能慢多少？），但对“几点到机场”影响最大。问“下一个路口该怎么走”，听导航；问“几点能到”，主要听天气。好的司机不会把两种消息混成一锅，而是**先想清楚自己要预测多远**，再把两种消息各自换算成“对这段路的影响”加起来。
+
+**用本页模拟的数字手算一遍。**一天 2000 秒。
+
+- 慢特征 $S$：今天 $S = 1$，它让今天每秒多涨 $4.5/2000 = 0.00225$（单位是每秒噪声的标准差）。
+- 快特征 $F$：现在 $F = 1$，它让下一秒多涨 $0.05$，之后每秒衰减到原来的 0.9 倍：第二秒 $0.045$，第三秒 $0.0405$……
+
+| 预测周期 $h$ | 快特征贡献 $0.05\cdot\frac{1-0.9^h}{1-0.9}$ | 慢特征贡献 $0.00225\,h$ | 谁大 |
+|:---|:---|:---|:---|
+| 1 秒 | 0.050 | 0.002 | 快特征大 20 倍 |
+| 10 秒 | 0.326 | 0.023 | 快特征大 14 倍 |
+| 60 秒 | 0.499 | 0.135 | 快特征大约 4 倍 |
+| 300 秒 | 0.500 | 0.675 | 慢特征开始占优 |
+| 一整天（2000 秒） | 0.500 | 4.500 | 慢特征大 9 倍 |
+
+快特征的贡献最多到 $0.05/(1-0.9) = 0.5$ 就封顶了（它的信息几秒内就用完），慢特征的贡献随周期一直线性增长。
+
+**为什么不能直接把两个特征丢进一个模型？**可以丢，但要想清楚三件事。第一，**目标的周期**：用 1 秒收益当目标，慢特征的系数小到几乎估不出来；用日收益当目标，快特征早就没用了。第二，**样本数**：慢特征一年只有 250 个不同的值，按秒存成 50 万行并不会多出信息。第三，**对齐**：日频数据常常是“收盘后才算出来、第二天才能用”，按日期直接拼接就会偷看未来。
+
+**这和题目有什么关系？**面试官想听到的是：对齐（as-of、公布时间）→ 期限结构（每个特征在哪个周期有用）→ 组合（各自估计再叠加、多尺度特征、分层执行）→ 统计上的有效样本数。本页把这些都在一个能跑的模拟里演示一遍。
+
+**要小心的地方。**快特征的预测力衰减得快，交易成本又固定，所以它单独往往只够用来决定“什么时候下单”，不一定够付一次完整的买卖价差；慢特征的估计噪声大，样本外经常不如样本内。
+
+**记住这一句：**先问预测多远；每个特征按自己的频率估计、按决策周期换算后再相加；慢特征的样本数按天算。
+:::
+
+```{python}
+#| fig-cap: "左：同一个模拟市场里，两个特征和“往后 h 秒收益”的信息系数（相关系数）随周期 h 的变化（点是 2000 天模拟的实测值，线是理论公式）。快特征在 10 秒左右最强，之后按 1/√h 衰减；慢特征随 √h 增长，到一整天时约 0.095。两条线在 150–200 秒附近交叉。右：两天的时间线。慢特征（橙色）每天开盘前公布一次、整天不变；快特征（蓝色）每秒都在变。"
+fig, axs = plt.subplots(1, 2, figsize=(8.6, 3.4), layout="constrained")
+ax = axs[0]
+hs = np.array([c[0] for c in CURVE])
+ax.scatter(hs, [c[1] for c in CURVE], color=ps.BLUE, s=30, zorder=3, label="快特征（实测）")
+ax.scatter(hs, [c[2] for c in CURVE], color=ps.ORANGE, s=30, zorder=3, label="慢特征（实测）")
+g = np.unique(np.round(np.logspace(0, np.log10(1999), 60)).astype(int))
+th = np.array([M.theory_ic(int(h)) for h in g])
+ax.plot(g, th[:, 0], color=ps.BLUE, lw=1.6)
+ax.plot(g, th[:, 1], color=ps.ORANGE, lw=1.6)
+ax.set_xscale("log"); ax.set_xlabel("预测周期 h（秒，对数坐标）"); ax.set_ylabel("信息系数")
+ax.legend(frameon=False, fontsize=8, loc="upper center", bbox_to_anchor=(0.66, 1.0))
+ax = axs[1]
+t = np.arange(2 * M.T)
+ax.plot(t, BIG["F"][:2 * M.T], color=ps.BLUE, lw=0.5, alpha=0.8, label="快特征 F（每秒）")
+ax.step([0, M.T, 2 * M.T], [BIG["S"][0], BIG["S"][1], BIG["S"][1]], where="post", color=ps.ORANGE, lw=2.2, label="慢特征 S（每天）")
+ax.axvline(M.T, color=ps.MUTED, lw=1, ls="--")
+ax.text(M.T * 0.5, 3.6, "第 1 天", ha="center", fontsize=8.5, color=ps.TEXT2); ax.text(M.T * 1.5, 3.6, "第 2 天", ha="center", fontsize=8.5, color=ps.TEXT2)
+ax.set_ylim(-4, 4.2); ax.set_xlabel("秒"); ax.set_ylabel("特征的值")
+ax.legend(frameon=False, fontsize=8, loc="lower left", ncol=2)
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 预测周期和“往后 $h$ 秒的收益”
+
+在时刻 $t$ 做预测，目标是 $R_t^{(h)} = r_{t+1} + r_{t+2} + \dots + r_{t+h}$：从现在起往后 $h$ 秒的累计收益。$h$ 就是**预测周期**。用前缀和 $c_k = r_0 + \dots + r_{k-1}$，$R_t^{(h)} = c_{t+h+1} - c_{t+1}$，一次减法就能算出来。本页只做日内预测，跨夜的 $t$ 不用（隔夜有另外的信息）。
+
+### 2.2 信息系数（IC）
+
+特征 $x_t$ 和目标 $R_t^{(h)}$ 的相关系数。它没有单位，可以跨特征、跨周期比较：0.05 在高频里已经很强。IC 的平方大约是“这个特征能解释的方差比例”（$R^2$）。
+
+### 2.3 as-of 对齐和公布时间
+
+每个特征有两个时间：**数据描述的时间**（“3 月 5 日的收盘价”）和**数据可以被用的时间**（“3 月 5 日 16:00 之后”“财报 3 月 6 日盘前公布”）。模型在 $t$ 时刻只能用“可以被用的时间 ≤ $t$”的最新一条——这就是 as-of join（第 80 题）。按日期直接合并会把收盘后才知道的数据用到当天，回测会好得离谱，实盘却做不到（第 43 题）。
+
+### 2.4 AR(1) 过程和几何级数
+
+快特征 $F_t = \phi F_{t-1} + \sqrt{1-\phi^2}\,e_t$，$e_t$ 是独立的标准正态。$\phi$ 越接近 1，记忆越长；“半衰期” $\ln 0.5/\ln\phi$，$\phi = 0.9$ 时约 6.6 秒。乘 $\sqrt{1-\phi^2}$ 是为了让 $F$ 的方差保持为 1。给定 $F_t$，往后第 $k$ 秒的期望值是 $\phi^kF_t$；把 $h$ 秒加起来是几何级数 $\sum_{k=0}^{h-1}\phi^k = \frac{1-\phi^h}{1-\phi}$，最多 $\frac1{1-\phi}$。
+
+### 2.5 alpha 的期限结构（衰减曲线）
+
+把“给定特征，往后 $h$ 秒的期望收益”画成 $h$ 的函数，就是这个特征的期限结构。快特征很快饱和，慢特征线性增长。不同特征在同一个周期上的期望收益可以直接相加——期望是线性的。
+
+### 2.6 有效样本数和按天聚类的标准误
+
+普通 OLS 的标准误假设每一行都是独立的样本。慢特征在一天里 2000 秒取同一个值，而且同一天的收益还共享当天的共同冲击 $U_d$，这 2000 行远不是独立的。**按天聚类**的标准误先把每一天的“特征 × 残差”加起来，再把天当作独立样本：$\widehat{\mathrm{Var}}(\hat b) = \frac{\sum_d(\sum_{t\in d}x_te_t)^2}{(\sum_tx_t^2)^2}$。直观地说：慢特征的信息量由**天数**决定。
+
+### 2.7 HAR 和 MIDAS：把不同频率放进同一个回归
+
+- **HAR**（Corsi 2009）：预测明天的已实现波动率时，用过去 1 天、过去 1 周的平均、过去 1 个月的平均三个分量做回归。同一个变量按不同长度的窗口聚合，就变成了“快”“中”“慢”三个特征。参数就是三个系数加一个截距，用 OLS 估计。
+- **MIDAS**（Ghysels、Santa-Clara、Valkanov）：目标是低频的（比如月度），解释变量是高频的（比如日度）。不把高频数据简单平均，而是用一个只有少数几个参数的权重函数给过去的 $K$ 个高频观测加权，例如指数 Almon 权重 $w_k\propto e^{\theta_1k + \theta_2k^2}$。参数：滞后的个数 $K$、权重函数的形状参数 $\theta_1, \theta_2$、整体系数 $\beta$，用非线性最小二乘估计。
+
+### 2.8 本页的模拟
+
+一天 $T = 2000$ 秒，共 250 天（画 IC 曲线时用 2000 天减小噪声）。每秒收益
+$$r_t = \frac{\kappa_S S_d + \kappa_U U_d}{T} + \beta_F F_{t-1} + \varepsilon_t,$$
+$S_d$ 是开盘前公布的慢特征，$U_d$ 是当天看不见的共同冲击，$F_t$ 是每秒更新的快特征，$\varepsilon_t$ 是噪声。参数 $\kappa_S = 4.5$（日 IC 约 0.095）、$\kappa_U = 15$、$\beta_F = 0.05$（1 秒 IC 约 0.05）、$\phi = 0.9$。
+
+## 3 一步一步
+
+**第一步：看数据长什么样。**前 6 秒（都在第 0 天），以及每一秒对应的“往后 60 秒收益”：
+
+```{python}
+#| output: asis
+R60 = M.forward_return(SIM["r"], 60, M.T)
+rows = []
+for t in range(6):
+    rows.append([t, SIM["day"][t], f"{SIM['S'][SIM['day'][t]]:+.3f}", f"{SIM['F'][t]:+.3f}", f"{SIM['r'][t]:+.3f}", f"{R60[t]:+.3f}"])
+nb.table(["秒 t", "第几天", "慢特征 S（当天不变）", "快特征 F", "这一秒的收益 r", "往后 60 秒收益"], rows)
+print(f"\n一共 {len(SIM['r']):,} 秒、{M.D} 天。慢特征只有 {M.D} 个不同的值，快特征有 {len(SIM['F']):,} 个。\n")
+```
+
+**第二步：每个周期上，两个特征各自的 IC**（2000 天的模拟和理论值；理论见第 4 节）：
+
+```{python}
+#| output: asis
+rows = []
+for h, icf, ics in CURVE:
+    tf, ts = M.theory_ic(h)
+    rows.append([h, f"{icf:.4f}", f"{tf:.4f}", f"{ics:.4f}", f"{ts:.4f}", "快" if icf > ics else "慢"])
+nb.table(["周期 h（秒）", "快 IC 实测", "快 IC 理论", "慢 IC 实测", "慢 IC 理论", "谁更强"], rows)
+```
+
+**第三步：各自在自己的频率上估计参数**（只用前 200 天）。快特征：把下一秒收益对 $F_t$ 回归得到 $\hat\beta_F$，把 $F_t$ 对 $F_{t-1}$ 回归得到 $\hat\phi$；慢特征：把每天的总收益对 $S_d$ 回归，只有 200 个点。
+
+```{python}
+#| output: asis
+P = M.fit_components(SIM, 200)
+nb.table(["参数", "真实值", "估计值", "用了多少个样本"], [
+    ["β_F（快特征的系数）", M.BETA_F, f"{P['beta_f']:.4f}", f"{200 * M.T - 1:,} 秒"],
+    ["φ（快特征的持续性）", M.PHI, f"{P['phi']:.4f}", f"{200 * M.T - 1:,} 秒"],
+    ["κ_S（慢特征每天的贡献）", M.KAPPA_S, f"{P['kappa_s']:.2f}（标准误 {P['se_kappa_daily']:.2f}）", "200 天"],
+])
+```
+
+快特征的两个参数估得非常准（几十万个样本）；慢特征只有 200 个样本，估计值离真实值差了一个多标准误——这不是代码有问题，而是慢特征本来就只有这么多信息。
+
+**第四步：按决策周期叠加。**决策周期 60 秒，预测 $= \hat\beta_F F_t\frac{1-\hat\phi^{60}}{1-\hat\phi} + \hat\kappa_S S_d\frac{60}{T}$。前 5 秒的数字：
+
+```{python}
+#| output: asis
+rows = []
+for t in range(5):
+    fast = P["beta_f"] * SIM["F"][t] * (1 - P["phi"] ** 60) / (1 - P["phi"])
+    slow = P["kappa_s"] * SIM["S"][0] * 60 / M.T
+    rows.append([t, f"{SIM['F'][t]:+.3f}", f"{fast:+.4f}", f"{slow:+.4f}", f"{fast + slow:+.4f}", f"{R60[t]:+.3f}"])
+nb.table(["秒 t", "F", "快分量", "慢分量", "合起来的预测", "实际往后 60 秒"], rows)
+```
+
+**第五步：样本外比较几种组合方式**（后 50 天，每 60 秒取一个不重叠的样本）：
+
+```{python}
+#| output: asis
+RES, _ = M.compare_at_horizon(SIM, 60)
+nb.table(["方法", "样本外 R²"], [[k, f"{v:.4f}"] for k, v in RES.items()])
+```
+
+两个特征合在一起明显好于任何一个单独用；“各自估计、按周期叠加”和“把两个特征放进一个回归”几乎一样好——前者的好处是每个参数都在最合适的频率上估计、可以随时换算到任何周期，而不必为每个周期重新回归。真实参数的那一行也只有 0.8% 左右，提醒我们这类预测的 $R^2$ 本来就小（第 45 题）。
+
+**第六步：慢特征的系数到底有多准。**同一个系数，用 50 万秒的逐秒数据估计和用 250 天的日数据估计：
+
+```{python}
+#| output: asis
+prec = M.slow_coef_precision(SIM)
+nb.table(["估计方式", "κ_S 的估计值", "标准误", "t 值"], [[k, f"{b:.2f}", f"{se:.2f}", f"{b / se:.2f}"] for k, (b, se) in prec.items()])
+```
+
+点估计完全一样（数学上就是同一个数，第 4 节），但普通 OLS 的标准误偏小，因为它把同一天的 2000 秒当成了独立样本；按天聚类之后，和只用 250 个日数据得到的标准误几乎一样。**按秒存数据，不会让慢特征多出信息。**
+
+**第七步：慢信号定仓位、快信号定时机。**假设慢信号已经决定今天要买，问题只剩“在哪些秒买”。比较买入后 60 秒的价格变化（越大越好，说明买在了涨之前）：
+
+```{python}
+#| output: asis
+mk = M.timing_markout(SIM)
+nb.table(["买入方式", "买入后 60 秒的平均价格变化"], [
+    ["均匀地买（每秒都买一点）", f"{mk['均匀买']:+.3f}"],
+    ["只在快特征位于前 25% 的秒买", f"{mk['按快信号挑时刻']:+.3f}"],
+    ["差（实测）", f"{mk['按快信号挑时刻'] - mk['均匀买']:+.3f}"],
+    ["差（理论：β·E[F | 前 25%]·(1−φ⁶⁰)/(1−φ)）", f"{mk['差（理论）']:+.3f}"],
+])
+```
+
+同样的买入数量，用快信号挑时刻，每次买入平均“赚”到约 0.6–0.7 个单位（每秒噪声的标准差）的短期价格变化。快信号单独做交易可能不够付成本，但用来决定“什么时候执行慢信号的交易”几乎是免费的改进。
+
+## 4 推导和证明
+
+**快特征的期限结构。**给定 $F_t$，$\mathbb E[F_{t+k}\mid F_t] = \phi^kF_t$。往后 $h$ 秒收益里和 $F$ 有关的部分是 $\beta_F(F_t + F_{t+1} + \dots + F_{t+h-1})$，所以
+$$\mathbb E\big[R_t^{(h)}\mid F_t\big]_{\text{快}} = \beta_F F_t\sum_{k=0}^{h-1}\phi^k = \beta_FF_t\frac{1-\phi^h}{1-\phi}.$$
+
+**慢特征的期限结构。**$S_d$ 在当天每秒贡献 $\kappa_SS_d/T$，$h$ 秒（不跨天）贡献 $\kappa_SS_d\,h/T$。两部分相互独立，期望相加：$\mathbb E[R_t^{(h)}\mid F_t, S_d] = \beta_FF_t\frac{1-\phi^h}{1-\phi} + \kappa_SS_d\frac hT$。这就是“按周期叠加”的公式。
+
+**IC 的公式。**$\mathrm{Cov}(F_t, R_t^{(h)}) = \beta_F\frac{1-\phi^h}{1-\phi}$，$\mathrm{Cov}(S_d, R_t^{(h)}) = \kappa_S\frac hT$（两个特征方差都是 1）。$R_t^{(h)}$ 的方差 $= h$（噪声）$+ (\kappa_S^2 + \kappa_U^2)(h/T)^2$（日内漂移）$+ \beta_F^2\,\mathrm{Var}(F_t + \dots + F_{t+h-1})$，最后一项 $= \beta_F^2\big[h + 2\sum_{k=1}^{h-1}(h-k)\phi^k\big]$。IC = 协方差 / $\sqrt{\text{方差}}$。周期很长时，快 IC $\approx \frac{\beta_F/(1-\phi)}{\sqrt h}$，慢 IC $\approx \frac{\kappa_S\sqrt h}{T}$，令两者相等得交叉点 $h^*\approx\frac{\beta_FT}{(1-\phi)\kappa_S} = \frac{0.05\times2000}{0.1\times4.5}\approx222$ 秒（考虑了其他方差项之后实测在 150–200 秒）。
+
+**慢特征的点估计相同。**逐秒回归 $r_t$ 对 $S_{d(t)}$ 的斜率 $= \frac{\sum_t(S_{d(t)}-\bar S)(r_t-\bar r)}{\sum_t(S_{d(t)}-\bar S)^2}$。同一天的 $S$ 相同，分子按天合并成 $\sum_d(S_d - \bar S)\big(\sum_{t\in d}r_t - T\bar r\big)$，分母是 $T\sum_d(S_d-\bar S)^2$。所以斜率 $\times T$ 恰好等于“日收益对 $S_d$ 的斜率”——同一个数。$\blacksquare$
+
+**为什么标准误要按天聚类。**$\hat b - b = \frac{\sum_tx_te_t}{\sum_tx_t^2}$。普通标准误假设各个 $x_te_t$ 不相关，方差是 $\sum_tx_t^2e_t^2$ 量级。同一天里 $x_t$ 相同、$e_t$ 共享 $U_d$，$x_te_t$ 之间正相关，真正的方差是 $\sum_d\big(\sum_{t\in d}x_te_t\big)^2$，更大。按天把它们先加起来，就是聚类标准误。$\blacksquare$
+
+**用快信号挑时刻的收益。**买入后 $H$ 秒的价格变化的期望是 $\beta_F F_t\frac{1-\phi^H}{1-\phi}$ + 和 $F$ 无关的部分。只在 $F_t > c$ 时买，比均匀买多出 $\beta_F\frac{1-\phi^H}{1-\phi}\big(\mathbb E[F\mid F>c] - \mathbb E[F]\big)$。$F$ 是标准正态、取前 25% 时 $\mathbb E[F\mid F > c]\approx1.27$，所以多出约 $0.05\times10\times1.27\approx0.64$。$\blacksquare$
+
+## 5 实际怎么做：一张清单
+
+| 步骤 | 要做的事 | 常见的错 |
+|:---|:---|:---|
+| 1 对齐 | 每个特征记录“可用时间”；as-of 对齐到决策时刻；加“已经多旧”的特征 | 按日期合并，用到了收盘后才知道的值 |
+| 2 定周期 | 决策周期 = 持仓时间 / 下单频率；画每个特征的 IC 期限结构 | 用 1 秒收益评价日频特征（看起来没用） |
+| 3 变换 | 快特征按多个窗口聚合（HAR 式）；慢特征用作状态或标准化因子 | 不同尺度的特征不标准化就放在一起 |
+| 4 建模 | 各自估计再按周期叠加；或者在决策周期上一个模型；或者分层（慢定仓位、快定执行） | 一个模型同时预测所有周期 |
+| 5 统计 | 慢特征的标准误按天聚类；重叠的目标用 Newey–West（第 8 题 A） | 把几百万行当独立样本 |
+| 6 评估 | 在决策周期上看样本外；分别看每个特征的增量（第 37 题） | 只看合并的 $R^2$，被快特征主导 |
+
+## 6 文献和博客里的说法
+
+- **多尺度的分量（HAR）。**Corsi（2009）把未来的已实现波动率写成过去一天、一周、一个月三个窗口的波动率的线性组合，理由是市场上有投资期限不同的参与者，各自对不同时间尺度的波动做出反应。这个简单的 AR 型模型能重现波动率很慢的自相关衰减。把一个高频变量聚合成几个不同窗口的特征，正是“不同周期放进同一个模型”的标准做法。
+- **混频回归（MIDAS）。**Ghysels、Santa-Clara、Valkanov 提出 MIDAS 回归：目标按低频采样，解释变量按高频采样，用一个参数很少的权重函数给高频的滞后项加权，而不是先简单平均成低频。圣路易斯联储的一篇综述比较了常见的混频处理方法：有时直接平均高频数据也没有明显损失，有时显式建模高频数据的流动更有利。
+- **信号的衰减速度和组合权重。**Gârleanu 和 Pedersen（2013）在有交易成本的情况下推导出最优的动态组合：每次只向一个“瞄准的组合”部分地调整，而瞄准的组合是当前和未来各期最优组合的加权平均；**衰减越慢的预测信号在瞄准组合里的权重越大**。这说明在有成本的情况下，快信号和慢信号不能简单按 IC 相加，衰减速度本身决定了它值多少。
+
+## 7 在高频交易和量化研究里的应用
+
+- **做市**：报价的中心用快信号（订单簿失衡、成交流，第 76 题）；报价的宽度和库存上限用慢信号（日内波动率、当天的新闻、隔夜的大盘），慢信号也决定库存往哪边偏。
+- **执行算法**：母单（今天要买多少）由慢信号决定，子单在什么时候、以主动还是被动的方式下，由快信号决定——第 3 节第七步就是最简单的版本。
+- **中频选股**：日频的因子（价值、动量、分析师预期）决定横截面上的目标权重，日内的特征（开盘后的订单流、新闻）用来决定当天调仓的时机和幅度。
+- **风险模型**：慢的协方差矩阵（按日估计）和快的波动率调整（按分钟更新）分层组合，就是“慢定结构、快定尺度”。
+- **研究流程**：每个新特征都先画 IC 期限结构，判断它该放进哪一层的模型，避免把日频特征扔进秒级模型里“看起来没用”。
+
+## 8 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/multifreq.py")
+```
+
+**`simulate`：**
+
+| 代码 | 意思 |
+|---|---|
+| `n = days * t_day` | 总秒数：250 天 × 2000 秒 = 50 万 |
+| `z = normals(seed, 2 * days + 2 * n)` | 一次生成所有需要的标准正态数：每天两个（$S_d$、$U_d$），每秒两个（$e_t$、$\varepsilon_t$）。先生成再切分，保证和 C++ 用到的是同一串数 |
+| `S, U = z[:days], z[days:2 * days]` | 前 `days` 个是慢特征，接下来 `days` 个是看不见的日冲击 |
+| `e, eps = z[2*days:2*days+n], z[2*days+n:]` | 再往后 `n` 个是快特征的创新，最后 `n` 个是每秒的噪声 |
+| `a = np.sqrt(1 - phi * phi)` | 创新的系数：保证 $F$ 的方差是 1 |
+| `F = lfilter([a], [1.0, -phi], e, zi=[e[0] * (1 - a)])[0]` | `lfilter(b, a, x)` 计算递推 $y_t = b_0x_t - a_1y_{t-1}$，这里就是 $F_t = a\,e_t + \phi F_{t-1}$。`zi` 是初始状态：$F_0 = a\,e_0 + \text{zi} = e_0$，让序列从平稳分布开始。返回值是 `(y, 最终状态)`，取 `[0]` |
+| `day = np.repeat(np.arange(days), t_day)` | `[0,0,…,0,1,1,…]`：每一秒属于第几天 |
+| `drift = (kappa_s * S + kappa_u * U)[day] / t_day` | 先算每天的总漂移，再用 `[day]` 展开到每一秒，除以 $T$ 均匀地摊到每秒 |
+| `r = drift + eps` | 漂移加噪声 |
+| `r[1:] += beta_f * F[:-1]` | 第 $t$ 秒的收益加上 $\beta_FF_{t-1}$：`r[1:]` 是第 1 秒起，`F[:-1]` 是到倒数第二秒，两者错开一位对齐 |
+
+**`forward_return`：**
+
+| 代码 | 意思 |
+|---|---|
+| `c = np.concatenate([[0.0], np.cumsum(r)])` | 前缀和，前面补一个 0：`c[k]` 是前 $k$ 秒的收益之和 |
+| `R[t] = c[t + h + 1] - c[t + 1]` | $r_{t+1} + \dots + r_{t+h}$：两个前缀和相减。`t` 是一个数组，一次算完所有时刻 |
+| `pos = np.arange(n) % t_day` | 这一秒是当天的第几秒（`%` 是取余） |
+| `R[pos + h >= t_day] = np.nan` | 往后 $h$ 秒会跨到第二天的时刻，标成缺失（`nan`），之后不用 |
+
+**`ic_curve`：**
+
+| 代码 | 意思 |
+|---|---|
+| `S_sec = sim["S"][sim["day"]]` | 把每天的慢特征展开到每一秒 |
+| `if h >= sim["T"]:` | 周期是一整天时：直接用“当天总收益”和 $S_d$ 算相关 |
+| `daily = sim["r"].reshape(D, T).sum(1)` | 把 50 万秒排成 250 行 × 2000 列，每行求和就是每天的收益 |
+| `stride = max(1, h // 10)` | 周期越长，相邻样本重叠越多，每隔 `h // 10` 个取一个就够了 |
+| `idx = np.flatnonzero(~np.isnan(R))[::stride]` | 不缺失的位置，再每隔 `stride` 个取一个。`~` 是逻辑非，`[::stride]` 是步长切片 |
+| `np.corrcoef(x, y)[0, 1]` | 相关系数矩阵的右上角就是两者的相关系数 |
+
+**`fit_components`、`term_structure`：**
+
+| 代码 | 意思 |
+|---|---|
+| `x, y = F[:-1] - F[:-1].mean(), r[1:] - r[1:].mean()` | 自变量是 $F_t$，因变量是下一秒的 $r_{t+1}$，都先减去均值 |
+| `beta_f = x @ y / (x @ x)` | 一元回归的斜率 $\frac{\sum xy}{\sum x^2}$，`@` 是点积 |
+| `phi = …` | 同样的公式，$F_t$ 对 $F_{t-1}$ 回归：AR(1) 的系数 |
+| `daily = sim["r"][:n].reshape(train_days, T).sum(1)` | 训练期每天的收益 |
+| `kappa_s = …` | 日收益对 $S_d$ 回归的斜率：慢特征每天贡献多少 |
+| `se_kappa = std(残差) / sqrt(Σ(s − s̄)²)` | 一元回归斜率的标准误 |
+| `p["beta_f"] * F * (1 - p["phi"] ** h) / (1 - p["phi"])` | 快分量：系数 × 当前值 × 几何级数（第 4 节） |
+| `p["kappa_s"] * S_sec * h / t_day` | 慢分量：每天的贡献 × 周期占一天的比例 |
+
+**`slow_coef_precision`：**
+
+| 代码 | 意思 |
+|---|---|
+| `b = x @ y / (x @ x)` | 逐秒回归的斜率（是“每秒”的系数，最后乘 $T$ 换成每天） |
+| `se_naive = sqrt(e @ e / (n − 2) / (x @ x))` | 普通 OLS 的标准误：残差方差 / $\sum x^2$ |
+| `g = np.bincount(day, weights=x * e)` | 按天把 $x_te_t$ 加起来：`bincount` 对每个天数编号累加权重 |
+| `se_cluster = sqrt(g @ g) / (x @ x)` | 按天聚类的标准误：第 2.6 节的公式 |
+
+**`timing_markout`：**
+
+| 代码 | 意思 |
+|---|---|
+| `ok = (pos + H < T) & (day 在测试期)` | 买入后 $H$ 秒不跨天、并且在测试的 50 天里 |
+| `mark = c[t + H + 1] - c[t + 1]` | 在第 $t$ 秒末买入后 $H$ 秒的价格变化 |
+| `thr = np.quantile(F[ok], 1 - buy_frac)` | 快特征的 75% 分位数：只在比它大的秒买 |
+| `timed = mean(mark[ok & (F > thr)])` | 按快信号挑出来的那些秒的平均价格变化 |
+| `theory = BETA_F * (1 - PHI**H) / (1 - PHI) * mean(F | F > thr)` | 第 4 节最后一段的公式 |
+
+## 9 C++ 代码（逐行注释）
+
+线上系统里，快特征每秒更新一次预测，慢特征每天读一次；预测就是两行算术：
+
+```{python}
+#| output: asis
+nb.show_code("code/multifreq.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `constexpr int T = 2000;` | 编译期常量：一天的秒数 |
+| `s.F[t] = PHI * s.F[t - 1] + a * e[t];` | AR(1) 的递推，和 Python 的 `lfilter` 做的是同一件事 |
+| `const size_t d = t / T;` | 整数除法：第几天 |
+| `s.r[t] = (KAPPA_S * s.S[d] + KAPPA_U * s.U[d]) / T + eps[t];` | 每秒的漂移加噪声 |
+| `if (t > 0) s.r[t] += BETA_F * s.F[t - 1];` | 上一秒的快特征影响这一秒 |
+| `c[t + 1] = c[t] + s.r[t];` | 前缀和 |
+| `if (static_cast<int>(t % T) + h >= T) continue;` | 跨天的时刻跳过 |
+| `if (valid++ % stride) continue;` | 每 `stride` 个合法样本只取第一个：`valid++` 先用后加，`% stride` 不为 0 就跳过 |
+| `R.push_back(c[t + h + 1] - c[t + 1]);` | 往后 $h$ 秒的收益 |
+| `auto slope = [](…) {…};` | 一个 lambda：一元回归的斜率，用来估计 β_F、φ、κ_S |
+| `daily[t / T] += s.r[t];` | 把每秒的收益加到它所在的那一天 |
+| `beta_f * F * (1 - pow(phi, h)) / (1 - phi) + kappa_s * S * h / T` | 按周期叠加的预测 |
+
+```{python}
+print("$ echo '1 250 1 10 60 300 1000' | ./multifreq")
+print(cpprun.run(EXE, "1 250 1 10 60 300 1000\n"))
+p = M.fit_components(SIM, 200)
+print("Python：", [(h, round(a, 10), round(b, 10)) for h, a, b in M.ic_curve(SIM, [1, 10, 60, 300, 1000])])
+print("Python：beta_f %.10f phi %.10f kappa_s %.10f" % (p["beta_f"], p["phi"], p["kappa_s"]))
+```
+
+C++ 和 Python 的 IC、参数估计、预测值逐位一致（250 天的样本；周期 1000 秒的 IC 只有 2500 个样本，噪声很大）。
+
+## 10 考场上最简洁的写法
+
+口头框架（按顺序说）：
+
+1. **对齐**：as-of，按公布时间，不偷看未来；必要时加“数据年龄”。
+2. **周期**：问清决策周期；画每个特征的 IC 期限结构。
+3. **组合**：各自估计、按周期换算后相加；或多窗口聚合（HAR/MIDAS）；或分层（慢定仓位、快定执行）；慢特征也可以当状态调节快特征。
+4. **统计**：慢特征的有效样本数是天数，聚类标准误；样本外在决策周期上评估。
+
+代码（pandas）：
+
+```python
+import pandas as pd
+fast = fast.sort_values("ts"); slow = slow.sort_values("available_ts")    # 慢特征按"可用时间"排序
+df = pd.merge_asof(fast, slow, left_on="ts", right_on="available_ts", direction="backward")
+df["age"] = df["ts"] - df["available_ts"]                                 # 慢特征已经多旧
+df["y"] = df["mid"].shift(-h) - df["mid"]                                  # 往后 h 步的收益
+for w in (1, 60, 3600):                                                    # HAR 式的多窗口聚合
+    df[f"fast_{w}"] = df["fast"].rolling(w).mean()
+# 慢特征的标准误按天聚类：statsmodels 的 cov_type="cluster", cov_kwds={"groups": df["date"]}
+```
+
+## 11 追问
+
+- **慢特征在一天之内的预测力是不是均匀的？**不一定。财报、宏观数据公布后的几分钟里慢信息被快速消化，之后才是缓慢的漂移；可以给慢特征加“距离公布时间”的交互项。
+- **快特征要不要标准化？**要。快特征的波动有很强的日内季节性（开盘、收盘大），用同一时段的历史波动标准化，或者用慢的波动率预测去除尺度，否则模型主要在学“现在是几点”。
+- **两个特征相关怎么办？**先看增量：把快特征对慢特征（或反过来）回归取残差，看残差有没有预测力（第 37 题）；组合时用多元回归而不是分别估计后简单相加。
+- **用一个模型（比如梯度提升树）直接吃所有特征可以吗？**可以，但目标要选在决策周期上，慢特征要用 as-of 对齐，交叉验证要按天分块（避免同一天同时出现在训练和验证里），并且要检查模型是不是靠“慢特征 + 时间”记住了某几天。
+- **决策周期不止一个（做市既要秒级也要分钟级）？**用期限结构公式，同一组参数可以换算到任何周期；或者训练多个周期的模型，在不同的层使用。
+- **如果慢特征的公布时间不确定（比如另类数据有延迟）？**用保守的可用时间，并在回测里加上随机延迟，检查结果对延迟是否敏感（第 60 题）。
+
+## 12 面试时一分钟
+
+::: {.oneliner}
+我会分四步。第一是对齐：每个时刻只能用那一刻已经公布的值，快特征取最近一个，日频特征按公布时间而不是数据日期做 as-of 对齐，必要时加一个数据已经多旧的特征，否则会偷看未来。第二是看预测周期：每个特征的预测力随周期变化，快特征比如订单流，只管接下来几秒到几分钟，贡献很快饱和，周期再长就被噪声淹没；慢特征每秒只贡献一点漂移，但随周期线性累积，所以两者的 IC 会在某个周期交叉，我会先问清楚决策周期，再画每个特征的 IC 期限结构。第三是组合：最干净的是各自在自己的频率上估计，快特征用逐秒数据估计系数和衰减速度，慢特征用日数据估计每天的贡献，然后按决策周期换算后相加；也可以把快特征按一秒、一分钟、一小时、一天几个窗口聚合，像 HAR 那样放进同一个回归，或者用 MIDAS 给高频滞后加权；实盘里常常是分层的，慢信号决定目标仓位，快信号决定什么时候、怎么下单，有交易成本时衰减慢的信号应该给更大的权重。第四是统计：慢特征一天只有一个值，有效样本数是天数而不是秒数，标准误要按天聚类，评估要在决策周期上看样本外，分别看每个特征的增量。我做过一个模拟，按周期叠加和直接放进一个回归一样好，而用快信号挑买入的时刻，每笔都能改善短期价格。
+:::
+
+**English version:** “I'd do four things. First, alignment: at each time use only values already published — the latest fast value, and the daily feature as-of its publication time rather than its data date, possibly with a staleness feature — otherwise you look ahead. Second, horizon: each feature's predictive power depends on the horizon. A fast feature like order flow matters for the next seconds to minutes and saturates quickly, then drowns in noise; a slow feature adds a tiny per-second drift that accumulates linearly, so their ICs cross at some horizon. I'd pin down the decision horizon and plot each feature's IC term structure. Third, combination: the cleanest is to estimate each at its natural frequency — the fast one's coefficient and decay from second-level data, the slow one's daily contribution from daily data — then convert both to the decision horizon and add. Alternatively aggregate the fast feature over one second, one minute, one hour and one day windows, HAR-style, or use MIDAS weights on high-frequency lags. In practice it's often layered: the slow signal sets the target position and the fast signal decides when and how to trade, and with costs, slower-decaying signals deserve more weight. Fourth, statistics: the slow feature has one value per day, so its effective sample size is the number of days, not seconds — cluster standard errors by day, and evaluate out of sample at the decision horizon, checking each feature's increment. In a simulation I built, adding horizon-scaled components matched a joint regression, and using the fast signal to time purchases improved short-term markouts on every trade.”
+
+## 参考资料
+
+- F. Corsi (2009), *A Simple Approximate Long-Memory Model of Realized Volatility*, Journal of Financial Econometrics 7(2)（HAR 模型：不同时间尺度的波动率分量）. <https://doi.org/10.1093/jjfinec/nbp001>
+- E. Ghysels, P. Santa-Clara, R. Valkanov (2004), *The MIDAS Touch: Mixed Data Sampling Regression Models*. <https://escholarship.org/uc/item/9mf223rs>
+- E. Ghysels, A. Sinko, R. Valkanov (2006), *MIDAS Regressions: Further Results and New Directions*. <https://rady.ucsd.edu/_files/faculty-research/valkanov/midas-regressions.pdf>
+- M. T. Armesto, K. M. Engemann, M. T. Owyang (2010), *Forecasting with Mixed Frequencies*, Federal Reserve Bank of St. Louis Review（几种混频方法的比较）. <https://files.stlouisfed.org/research/publications/review/10/11/Armesto.pdf>
+- N. Gârleanu, L. H. Pedersen (2013), *Dynamic Trading with Predictable Returns and Transaction Costs*, Journal of Finance 68(6)（衰减越慢的信号权重越大）. <https://www.nber.org/papers/w15205>
+- 相关的题：第 8 题 A（重叠收益）、第 37 题（新特征的增量）、第 45 题（回归的置信度）、第 60 题（数据延迟）、第 76 题（微观结构信号）、第 80 题（as-of join）。

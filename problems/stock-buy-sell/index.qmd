@@ -57,6 +57,8 @@ I 的答案是 5（第 1 天买、第 4 天卖）；II 的答案是 $4 + 3 = 7$�
 
 **为什么 II 可以“每天都算”？** 从第 1 天持有到第 4 天的利润 $6 - 1 = 5$，正好等于每天涨跌的和 $(5-1) + (3-5) + (6-3) = 4 - 2 + 3$。中间那个 $-2$ 是亏的，如果能在第 2 天卖、第 3 天再买回来，就能把它避开，利润变成 7。所以最优做法是“只在上涨的那天持有”。
 
+**加上手续费，为什么就不能“每段上坡都吃”了？** 看 LeetCode 714 的例子：价格 $[1, 3, 2, 8, 4, 9]$，每笔交易手续费 2。不加手续费时，三段上坡 $1 \to 3$、$2 \to 8$、$4 \to 9$ 一共赚 $2 + 6 + 5 = 13$。加手续费后，第一段 $3 - 1 - 2 = 0$，白干；更好的是“1 买、8 卖”赚 $7 - 2 = 5$，“4 买、9 卖”赚 $5 - 2 = 3$，一共 8。中间那次“3 卖、2 买”省下的 1 块钱，抵不过多交的 2 块手续费。所以要判断的不再是“明天涨不涨”，而是“现在空仓和持仓，哪种状态手里的钱更多”——这就是两个状态的动态规划：每天只记两个数，空仓时最多有多少现金（cash）、持仓时最多有多少现金（hold）。
+
 **这和题目有什么关系？** 这是“完全知道未来”时的利润上限。量化研究里经常要回答：我的信号赚的钱，离“完全预知”还差多远？同一个扫描方法倒过来（记住最高点、看跌了多少），就是衡量风险的**最大回撤**。
 
 **要小心的地方。** II 的“上限”在没有交易成本时会随着数据变密而无限变大（第 5 节），所以它只有加上成本才有意义；I 要注意“先买后卖”，不能用之后的最低价。
@@ -109,6 +111,8 @@ $p_j - p_i = (p_{i+1} - p_i) + (p_{i+2} - p_{i+1}) + \dots + (p_j - p_{j-1})$：
 
 ## 3 一步一步
 
+**第一步：题目的例子，I 和 II 每天的中间量。**
+
 ```{python}
 #| output: asis
 p0 = [7, 1, 5, 3, 6, 4]
@@ -119,6 +123,49 @@ for i, x in enumerate(p0):
     rows.append([i, x, lo, x - lo, "" if i == 0 else max(0, x - p0[i - 1]), f"{cash:g}", f"{hold:g}"])
 nb.table(["天", "价格", "最低价（I）", "今天卖的利润（I）", "上涨幅度（II）", "cash（II 的 DP）", "hold（II 的 DP）"], rows)
 print(f"\nI = {S.one_transaction(p0)[0]}；II = {S.unlimited(p0)[0]}（DP 的最后一个 cash 也是 {cash:g}）；交易：{S.unlimited(p0)[1]}。\n")
+```
+
+**第二步：带手续费的动态规划，每天的两个状态。**LeetCode 714 的例子，手续费 2（买入时付）：
+
+```{python}
+#| output: asis
+pf, fee = [1, 3, 2, 8, 4, 9], 2
+cash, hold, rows = 0.0, -float("inf"), []
+for i, x in enumerate(pf):
+    c2, h2 = max(cash, hold + x), max(hold, cash - x - fee)
+    why_c = "昨天就空仓" if c2 == cash else f"今天卖：{hold:g} + {x} = {hold + x:g}"
+    why_h = "昨天就持仓" if h2 == hold else f"今天买：{cash:g} − {x} − {fee} = {cash - x - fee:g}"
+    cash, hold = c2, h2
+    rows.append([i, x, f"{cash:g}", why_c, f"{hold:g}", why_h])
+nb.table(["天", "价格", "cash", "cash 从哪来", "hold", "hold 从哪来"], rows)
+print(f"\n答案 = 最后的 cash = {cash:g}，和 `with_fee` 的 {S.with_fee(pf, fee):g} 一致；不加手续费时是 {S.unlimited(pf)[0]}。\n")
+```
+
+**第三步：最大回撤，和 I 对称——记住之前的最高点。**
+
+```{python}
+#| output: asis
+v = [100, 104, 101, 107, 99, 95, 102, 110, 103]
+peak, best, rows = -float("inf"), 0, []
+for t, x in enumerate(v):
+    peak = max(peak, x)
+    best = max(best, peak - x)
+    rows.append([t, x, peak, peak - x, best])
+nb.table(["天", "净值", "之前的最高点", "今天的回撤", "最大回撤"], rows)
+print(f"\n最大回撤 = {S.max_drawdown(v)}：(回撤, 高点日, 低点日)。\n")
+```
+
+**第四步：和暴力枚举对拍。**
+
+```{python}
+import random
+rng = random.Random(3)
+ok1 = ok2 = True
+for _ in range(300):
+    p = [rng.randint(1, 20) for _ in range(rng.randint(1, 12))]
+    ok1 &= S.one_transaction(p)[0] == S.one_transaction_brute(p)
+    ok2 &= S.unlimited(p)[0] == S.unlimited_brute(p)
+print(f"300 组随机价格（长度 1–12）：I 和枚举所有 (买, 卖) 对一致：{ok1}；II 和枚举所有 2^(n−1) 种持仓方案一致：{ok2}")
 ```
 
 ## 4 证明
@@ -177,6 +224,22 @@ plt.show()
 nb.show_code("code/stock.py")
 ```
 
+| 代码 | 意思 |
+|---|---|
+| `lo, lo_day = float("inf"), None` | 到目前为止的最低价和它是哪天；一开始是正无穷，第一天一定会更新 |
+| `if x < lo: lo, lo_day = x, t` | 今天更便宜：以后的卖出日都应该在今天买 |
+| `elif x - lo > best:` | 否则看今天卖出能不能刷新最大利润（今天的价格不比最低价低，才可能赚钱） |
+| `for i in range(len(p)): for j in range(i + 1, len(p)):` | 暴力对照：所有 (买, 卖) 对，O(n²) |
+| `sum(max(0, b - a) for a, b in zip(p, p[1:]))` | II：相邻两天配对，只加上涨的部分 |
+| `while t < n - 1 and p[t + 1] <= p[t]: t += 1` | 找交易：先往下走到谷底（买点） |
+| `while t < n - 1 and p[t + 1] > p[t]: t += 1` | 再往上走到峰顶（卖点） |
+| `for mask in range(1 << max(n - 1, 0)):` | 暴力对照：每一天持仓或空仓，用二进制的每一位表示，共 2^(n−1) 种 |
+| `cash, hold = 0.0, -float("inf")` | 第 0 天之前：空仓现金 0；持仓不可能，记负无穷 |
+| `cash, hold = max(cash, hold + x), max(hold, cash - x - fee)` | 状态转移：右边用的都是昨天的值（Python 先算完右边再赋值） |
+| `if x > peak: peak, peak_day = x, t` | 最大回撤：新高，更新最高点 |
+| `elif peak - x > best:` | 否则看从最高点跌了多少 |
+| `start + np.cumsum(rng.normal(0, step, n))` | 随机游走：每天的涨跌是正态分布，累加起来就是价格 |
+
 ```{python}
 import random
 r = random.Random(0)
@@ -195,6 +258,17 @@ print("500 组随机价格，和暴力枚举不一致的次数:", bad)
 #| output: asis
 nb.show_code("code/stock.cpp")
 ```
+
+| 代码 | 意思 |
+|---|---|
+| `double lo = std::numeric_limits<double>::infinity(), best = 0;` | 最低价从正无穷开始；利润从 0 开始（可以不交易） |
+| `lo = std::min(lo, x); best = std::max(best, x - lo);` | 先更新最低价再算利润：同一天买卖利润是 0，不影响答案 |
+| `s += std::max(0.0, p[t] - p[t - 1]);` | II：只加上涨 |
+| `const double c2 = std::max(cash, hold + x);` | 今天空仓：昨天就空仓，或者今天卖掉 |
+| `const double h2 = std::max(hold, cash - x - fee);` | 今天持仓：昨天就持仓，或者今天买入并付手续费 |
+| `cash = c2; hold = h2;` | 先用临时变量算出两个新值再一起赋值，避免用到今天已经更新过的值 |
+| `peak = std::max(peak, x); best = std::max(best, peak - x);` | 最大回撤：和 I 完全对称 |
+| `if (!(std::cin >> n >> fee)) return 1;` | 读入失败就退出 |
 
 ```{python}
 print("$ printf '6 0\\n7 1 5 3 6 4\\n' | ./stock")

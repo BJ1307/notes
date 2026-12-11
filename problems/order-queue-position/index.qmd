@@ -61,6 +61,8 @@ EXE = cpprun.compile_cpp("code/orderq.cpp")
 3. Modify(3,1)：“数量”变成 $[1,0,1,4]$。
 4. Query(4)：4 号前面是座位 1–3，“有没有人”加起来 $1+0+1=2$，“数量”加起来 $1+0+1=2$。答案 $(2, 2)$。
 
+**“前 7 个座位 = 7 号 + 5–6 号 + 1–4 号”是怎么算出来的？** 把 7 写成二进制 111。每个节点 $i$ 负责的长度，是 $i$ 的二进制里**最低位的那个 1** 代表的数，叫 $\text{lowbit}(i)$：7 = 111，最低位的 1 是 1，所以节点 7 只管座位 7；减掉它得到 6 = 110，最低位的 1 是 2，节点 6 管座位 5–6；再减 2 得到 4 = 100，最低位的 1 是 4，节点 4 管座位 1–4；再减 4 得到 0，停。每走一步，二进制里就少一个 1，而一个数最多有 $\log_2 n$ 个 1，所以最多加 $\log_2 n$ 次。反过来，修改座位 3 时，要改所有“覆盖 3 号”的节点：3 = 011，加上最低位的 1 得 4 = 100，再加得 8 = 1000……每一步最低位的 1 都往高处挪，同样最多 $\log_2 n$ 步。所以“分段记账”的规则只有一句话：**节点 $i$ 管从 $i$ 往前数 $\text{lowbit}(i)$ 个座位。**
+
 **为什么 id 是随机字符串很重要？** 如果 id 本身就是 1、2、3……，可以直接拿来当座位号。随机字符串没有顺序，所以需要哈希表把它翻译成座位号。哈希表只负责“你是谁”，树状数组负责“你前面有多少”。
 
 **这和题目有什么关系？** 这就是交易所里一个价位上的排队：同一个价格的限价单按时间先后排队，先来的先成交。你挂了一笔单，最想知道的就是“我前面还有多少量”——前面的量被吃完或撤掉，才轮到你成交。
@@ -126,6 +128,8 @@ $\text{lowbit}(i)$ 是 $i$ 的二进制里最低的那个 1 代表的数：$\tex
 
 ## 3 一步一步：题目的例子
 
+**第一步：题目的例子，每个操作之后各个数据结构的样子。**
+
 ```{python}
 #| output: asis
 q = O.OrderQueue()
@@ -141,6 +145,41 @@ print(f"\nQuery(4) = {q.query('4')}：前缀和取到座位 3。\n")
 ```
 
 最后一列是“数量”那棵树状数组的 4 个节点：节点 1 存座位 1，节点 2 存座位 1–2，节点 3 存座位 3，节点 4 存座位 1–4。Query(4) 要座位 1–3 的和 = 节点 3 + 节点 2 = $1 + 1 = 2$。
+
+**第二步：在一个 8 个座位的队伍上，看前缀和与修改各走了哪些节点。**8 笔订单的数量依次是 5、3、7、2、4、6、1、8：
+
+```{python}
+#| output: asis
+F = O.Fenwick()
+vals = [5, 3, 7, 2, 4, 6, 1, 8]
+for v in vals:
+    F.append(v)
+nb.table(["节点 i", "二进制", "lowbit(i)", "负责的座位", "存的和"],
+         [[i, f"{i:04b}", i & -i, f"{i - (i & -i) + 1}–{i}" if (i & -i) > 1 else str(i), F.tree[i]] for i in range(1, 9)])
+print()
+rows, i, acc = [], 7, 0
+while i > 0:
+    acc += F.tree[i]
+    rows.append([i, f"{i:04b}", f"{i - (i & -i) + 1}–{i}" if (i & -i) > 1 else str(i), F.tree[i], acc, i - (i & -i)])
+    i -= i & -i
+nb.table(["当前 i", "二进制", "这个节点管的座位", "节点的值", "累加", "下一个 i = i − lowbit(i)"], rows)
+print(f"\n前 7 个座位的和 = {acc}，直接加 = {sum(vals[:7])}。\n")
+rows, i = [], 3
+while i <= 8:
+    rows.append([i, f"{i:04b}", f"{F.tree[i]} → {F.tree[i] - 6}", i + (i & -i)])
+    i += i & -i
+nb.table(["当前 i", "二进制", "把座位 3 从 7 改成 1：节点的值", "下一个 i = i + lowbit(i)"], rows)
+```
+
+**第三步：随机操作，和从头数的朴素版本对拍。**
+
+```{python}
+ops = O.random_ops(3000, 5)
+fast, naive = O.run_ops(O.OrderQueue(), ops), O.run_ops(O.NaiveQueue(), ops)
+print(f"3000 个随机操作（id 是 8 位随机字符串），其中 {len(fast)} 次查询，两种实现的结果完全一致：{fast == naive}")
+print("前 5 个操作：", ops[:5])
+print("前 5 次查询的结果 (前面的笔数, 前面的数量)：", fast[:5])
+```
 
 ## 4 推导和证明
 
@@ -210,6 +249,28 @@ print("\n")
 nb.show_code("code/orderq.py")
 ```
 
+| 代码 | 意思 |
+|---|---|
+| `self.tree = [0]` | 树状数组的节点；下标 0 不用，从 1 开始，这样 lowbit 的公式才成立 |
+| `s += self.tree[i]` `i -= i & -i` | 求前缀和：加上当前节点，再去掉 `i` 最低位的 1，跳到前一段 |
+| `i & -i` | lowbit：负数是“取反加一”，和原数按位与以后，只剩最低位的那个 1 |
+| `self.tree[i] += delta` `i += i & -i` | 修改：当前节点加上变化量，再加上最低位的 1，跳到覆盖它的更大的那一段 |
+| `i = len(self.tree)` | 新座位号就是现在的节点数（因为下标 0 占了一个位置） |
+| `value + self.prefix(i - 1) - self.prefix(i - (i & -i))` | 新节点 `i` 管 `(i − lowbit, i]`，它的值 = 新元素 + 这一段里已有元素的和；后者用两个前缀和相减得到 |
+| `self.slot = {}` | 哈希表：订单 id（随机字符串）→ 座位号 |
+| `self.qty = []` | 每个座位当前的数量，删除的座位是 0；修改时需要知道旧值才能算变化量 |
+| `self.cnt_tree = Fenwick()` | 第一棵树：每个座位活着记 1、删了记 0，前缀和就是前面有几笔 |
+| `self.qty_tree = Fenwick()` | 第二棵树：每个座位的数量，前缀和就是前面有多少量 |
+| `self.slot[oid] = len(self.qty)` | 新订单的座位号 = 目前的座位总数（刚追加了一个） |
+| `if q is None or q >= cur:` | 没给数量、或者要撤的不少于剩余的，就整笔删除 |
+| `self.qty_tree.add(i, -cur)` `self.cnt_tree.add(i, -1)` | 整笔删除：两棵树在这个座位上都清零；座位本身不收回，别人的座位号不变 |
+| `self.qty_tree.add(i, -q)` | 部分撤单：只减数量，“活着”那棵树不动，排队位置不变 |
+| `self.qty_tree.add(i, q - self.qty[i - 1])` | 修改数量：树状数组只支持“加一个数”，所以加上新旧之差 |
+| `return self.cnt_tree.prefix(i - 1), self.qty_tree.prefix(i - 1)` | 查询：它前面是座位 1 到 `i − 1`，两个前缀和 |
+| `class NaiveQueue:` | 对照组：普通列表，删除和查询都要从头扫，O(n) |
+| `return k, sum(q for _, q in self.items[:k])` | 朴素查询：前面有 `k` 笔，把它们的数量加起来 |
+| `def random_ops(n, seed, id_len=8):` | 生成随机但合法的操作序列：自己记着哪些订单还活着、各有多少量 |
+
 ```{python}
 q = O.OrderQueue()
 for i, n_ in [("1", 1), ("2", 2), ("3", 3), ("4", 4)]:
@@ -229,6 +290,22 @@ print("20 组随机操作（每组 1500 个，随机字符串 id），和从头�
 #| output: asis
 nb.show_code("code/orderq.cpp")
 ```
+
+| 代码 | 意思 |
+|---|---|
+| `std::vector<long long> tree_{0};` | 树状数组的节点，先放一个不用的 `tree_[0]` |
+| `for (; i > 0; i -= i & (~i + 1)) s += tree_[i];` | 前缀和；`~i + 1` 就是 `−i`（补码），对无符号数这样写避免编译器警告 |
+| `for (; i < tree_.size(); i += i & (~i + 1)) tree_[i] += d;` | 单点修改：沿着覆盖它的节点往上加 |
+| `tree_.push_back(v + prefix(i - 1) - prefix(i - low));` | 在末尾追加一个元素，O(log n)，不用重建整棵树 |
+| `std::unordered_map<std::string, size_t> slot_;` | id → 座位号 |
+| `if (!slot_.emplace(id, qty_.size() + 1).second)` | 插入 id → 新座位号；`emplace` 返回的 `.second` 为假说明 id 已经存在，只查一次哈希表 |
+| `auto it = slot_.find(id);` | 删除时只查一次，后面用迭代器 `it` 删除，不再查 |
+| `long long& cur = qty_[i - 1];` | 引用：后面改 `cur` 就是改数组里的值 |
+| `slot_.erase(it);` | 用迭代器删除，不需要再算一次哈希 |
+| `const size_t i = slot_.at(id);` | `at` 找不到时抛异常，不会像 `operator[]` 那样悄悄插入一个新元素 |
+| `return {cnt_.prefix(i - 1), sum_.prefix(i - 1)};` | 查询：返回一对数（前面的笔数，前面的数量） |
+| `alive[j] = std::move(alive.back()); alive.pop_back();` | 测速里从“活着的 id 列表”随机删一个：和最后一个交换再删末尾，O(1) |
+| `in >> x;` | 第三个字段可以没有：读不到时 `x` 保持 -1，表示整笔删除 |
 
 ```{python}
 print("$ printf 'PUT 1 1\\nPUT 2 2\\nPUT 3 3\\nPUT 4 4\\nDEL 2\\nMOD 3 1\\nQRY 4\\n' | ./orderq")

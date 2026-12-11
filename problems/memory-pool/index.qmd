@@ -70,6 +70,10 @@ B = parse_bench(BENCH)
 
 每一步都只改链表头和一个格子里的纸条，和池子有多大无关。
 
+**换成真的内存，地址是怎么算的？** 一个 `Order` 对象 32 字节。内存池一次向系统要一块 $8 \times 32 = 256$ 字节的连续内存，起始地址假设是 1000，那么 8 个格子的地址就是 1000、1032、1064、……、1224——格子 $i$ 的地址 = 起始地址 + $32i$，不需要任何查找。空着的格子里，前 8 个字节存“下一个空格子的地址”（一个指针正好 8 字节，所以格子至少要有 8 字节大）。一开始 1000 号格子里写着 1032，1032 号里写着 1064……最后一个写着“没有了”。链表头指向 1000。分配：把 1000 交出去，链表头改成 1000 号格子里写的 1032；释放 1000：在 1000 号格子里写上当前的链表头，再把链表头改回 1000。每次只读写一个格子的 8 个字节和链表头。
+
+**池子满了怎么办？** 链表头变成“没有了”时，再向系统要一整块（比如 4096 个格子），把它们串起来挂到链表上。这件事很慢，但每 4096 次分配才发生一次；交易系统通常在开盘前就把池子“预热”到足够大，开盘后一次也不发生。
+
 **这和题目有什么关系？** 交易系统里每秒要创建、销毁大量同样大小的小对象：订单、行情消息、事件。系统的 `new` / `delete` 平均已经很快，但它偶尔会加锁、整理内存、甚至向操作系统要新的内存页，造成延迟尖峰。内存池把这些不确定的事全部挪到启动的时候做，交易过程中每次分配都只是几条指令。
 
 **要小心的地方。** 内存池不检查你有没有把同一个格子还两次（重复释放），也不阻止你在还掉以后继续用它（悬空指针）——这两个错误会让两个对象共用一个格子，数据被悄悄改坏。调试模式要专门检查。
@@ -135,24 +139,60 @@ CPU 访问 8 字节的数时，地址最好是 8 的倍数，否则会变慢甚�
 
 ## 3 一步一步：运行演示
 
+**第一步：C++ 版的演示。**
+
 ```{python}
 print(cpprun.run(EXE, "demo\n"))
 ```
 
 C++ 版每块 8 个格子，打印的是格子编号。和第 1 节手算的一样：释放的格子马上被下一次分配复用；释放 a、c 后再分配，先拿到最后还回来的 c（格子 2），然后是 a（格子 0）。
 
-Python 的模型（用数组下标代替指针）把空闲链表打印出来：
+**第二步：用 Python 的模型（数组下标代替指针）把每一步之后的内部状态全部打印出来。**`next[i]` 是格子 `i` 里那张“下一个空格子”的纸条（被占用的格子，纸条的内容无意义，用 · 表示），`head` 是链表头：
 
 ```{python}
-p = P.IndexPool(4)
-a, b, c = p.alloc(), p.alloc(), p.alloc()
-print("分配 a b c:", (a, b, c), " 空闲链表:", p.free_list())
-p.free(b); print("释放 b 后空闲链表:", p.free_list())
-print("再分配得到:", p.alloc(), " 空闲链表:", p.free_list())
+#| output: asis
+p = P.IndexPool(4, grow=False)
+rows = []
+def snap(op, got=""):
+    nxt = " ".join(str(p.next[i]) if not p.used[i] else "·" for i in range(len(p.next)))
+    rows.append([op, got, p.head, nxt, " ".join("占" if u else "空" for u in p.used), " → ".join(map(str, p.free_list())) or "（空）"])
+snap("开始")
+a = p.alloc(); snap("分配 a", a)
+b = p.alloc(); snap("分配 b", b)
+c = p.alloc(); snap("分配 c", c)
+p.free(b); snap("释放 b")
+d = p.alloc(); snap("分配 d", d)
+p.free(a); snap("释放 a")
+p.free(c); snap("释放 c")
+e = p.alloc(); snap("分配 e", e)
+nb.table(["操作", "拿到的格子", "head", "next[0..3]", "占用情况", "空闲链表"], rows)
 try:
-    p.free(3)
-except RuntimeError as e:
-    print("调试模式抓到错误:", e)
+    p.free(1); p.free(1)
+except RuntimeError as err:
+    print(f"\n调试模式抓到错误：{err}\n")
+```
+
+每一步只改了 `head` 和一个格子的 `next`，和池子大小无关——这就是 $O(1)$。
+
+**第三步：池子满了自动扩容。**容量 2 的池子连续分配 5 次：
+
+```{python}
+#| output: asis
+p = P.IndexPool(2)
+rows = []
+for k in range(5):
+    got = p.alloc()
+    rows.append([k + 1, got, len(p.next), p.head, " → ".join(map(str, p.free_list())) or "（空）"])
+nb.table(["第几次分配", "拿到的格子", "容量", "head", "空闲链表"], rows)
+```
+
+容量按 2、4、8 翻倍；扩容时新格子串成一条链挂到链表上。
+
+**第四步：随机分配、释放 2 万次，检查不变量。**
+
+```{python}
+p = P.random_trace(20000, 16, 3)
+print(f"随机 2 万次操作后：容量 {len(p.next)}，活着 {p.live} 个，空闲 {len(p.free_list())} 个，活着 + 空闲 = 容量：{p.live + len(p.free_list()) == len(p.next)}")
 ```
 
 ## 4 正确性和复杂度
@@ -215,12 +255,49 @@ glibc 的 `malloc` 对小对象有线程缓存，平均已经不慢；内存池�
 nb.show_code("code/pool.py")
 ```
 
+| 代码 | 意思 |
+|---|---|
+| `self.next = list(range(1, capacity)) + [-1]` | 一开始所有格子都空，串成 0 → 1 → … → capacity−1；−1 表示链表结束 |
+| `self.head = 0 if capacity > 0 else -1` | 链表头：第一个空格子 |
+| `self.used = [False] * capacity` | 调试用：记录每个格子是否被占用，真正的内存池不需要它 |
+| `self.next += list(range(old + 1, old + new)) + [-1]` | 扩容：新格子 old … 2·old−1 串成一条链 |
+| `self.head = old` | 扩容只在链表空时发生，所以新链直接成为整个空闲链表 |
+| `i = self.head` | 分配：拿链表头 |
+| `self.head = self.next[i]` | 链表头往后挪一格：读出被拿走那个格子里的纸条 |
+| `if self.debug and not self.used[i]: raise RuntimeError(...)` | 释放没有被占用的格子：重复释放或者释放了野指针 |
+| `self.next[i] = self.head` | 释放：在格子里写上当前的链表头 |
+| `self.head = i` | 再让链表头指向它：后进先出，刚还的格子下次最先被用 |
+| `while i != -1: out.append(i); i = self.next[i]` | 沿着链表走一遍，列出所有空格子（只在演示和检查时用） |
+| `owner = {}` | 随机测试：格子 → 当前占用它的是第几次操作 |
+| `assert i not in owner` | 分配到的格子不能正被别人占着 |
+| `assert len(owner) + len(p.free_list()) == len(p.next)` | 不变量：活着的 + 空闲的 = 容量，没有格子丢失或重复 |
+
 ## 9 C++ 代码（逐行注释）
 
 ```{python}
 #| output: asis
 nb.show_code("code/pool.cpp")
 ```
+
+| 代码 | 意思 |
+|---|---|
+| `template <class T, size_t SlotsPerChunk = 4096>` | 模板：给什么类型 `T` 都能建一个池子；每次向系统要 4096 个格子 |
+| `union Slot { Slot* next; alignas(T) unsigned char storage[sizeof(T)]; };` | 联合体：同一块内存，空着时当“下一个空格子”的指针用，被占用时当 `T` 的存储用；`alignas(T)` 保证对齐满足 `T` 的要求 |
+| `std::vector<std::unique_ptr<Slot[]>> chunks_;` | 向系统要来的大块；池子析构时 `unique_ptr` 自动归还 |
+| `Slot* free_ = nullptr;` | 空闲链表的头 |
+| `chunks_.emplace_back(new Slot[SlotsPerChunk]);` | 扩容：一次要一大块 |
+| `for (size_t i = 0; i + 1 < SlotsPerChunk; ++i) c[i].next = &c[i + 1];` | 把新块里的格子依次串起来 |
+| `c[SlotsPerChunk - 1].next = free_; free_ = c;` | 新链的尾巴接上原来的链表，链表头指向新块的第一个格子 |
+| `FixedPool(const FixedPool&) = delete;` | 禁止复制：两个池子管同一块内存会重复归还 |
+| `Slot* s = free_; free_ = s->next;` | 分配：取链表头，链表头后移 |
+| `return s->storage;` | 返回这个格子的存储区，调用者在上面构造对象 |
+| `s->next = free_; free_ = s;` | 释放：挂回链表头；`noexcept` 表示不会抛异常 |
+| `return new (allocate()) T(std::forward<Args>(args)...);` | placement new：不分配内存，只在给定的地址上调用构造函数；`std::forward` 把参数原样转发 |
+| `p->~T(); deallocate(p);` | 先显式调用析构函数，再归还格子 |
+| `uint64_t check;` | 测试用：等于 `id * 31`；如果两个对象共用一个格子，这个值会被改坏 |
+| `if (o->check != o->id * 31) ++bad;` | 释放前检查对象有没有被别人改过 |
+| `release(ring[j]); ring[j] = alloc(k);` | 测速：始终保持固定数量的活对象，每轮随机释放一个、分配一个，量这一对操作的耗时 |
+| `auto q = [&s](double p) { return s[...]; };` | 排好序以后取分位数：p50 是中位数，p99、p999 看尾部延迟 |
 
 ```{python}
 print("$ echo 'bench 1000000 100000' | ./pool")
