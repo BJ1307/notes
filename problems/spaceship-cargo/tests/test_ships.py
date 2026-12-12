@@ -1,0 +1,76 @@
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+
+CODE = Path(__file__).resolve().parent.parent / "code"
+sys.path.insert(0, str(CODE))
+import ships as S  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def csv():
+    return S.survivors_csv(S.SEED_CSV)
+
+
+def test_csv_matches_the_notes(csv):
+    s, full = csv
+    assert len(full) == 1000 and len(s) == 212 and (s.asteroids == 0).all()
+    pd.testing.assert_frame_equal(s, pd.read_csv(CODE / "data" / "survivors.csv"), check_dtype=False)
+
+
+def test_junk_truncation_and_pirate_residuals(csv):
+    s, _ = csv
+    t = S.junk_per_hit(s)["mean"]
+    assert abs(t[1] - 34) < 1.5 and t[3] < t[1] - 3                     # 3 次碎片被截断
+    r = S.pirate_residual(s, t[1])["mean"]
+    assert 57 < r[0] < 63 and 35 < r[1] < 45 and 18 < r[2] < 28         # 约 60、40、20 多
+
+
+def test_pirate_rate_correction(csv):
+    s, _ = csv
+    q = S.q_survive_given_k(S.TRUE)
+    assert abs(q[1] - 0.455) < 0.01
+    b, naive = S.fit_pirate_rate(s, q)
+    assert naive < 0.006 and 0.008 < b < 0.015
+
+
+def test_trials_recover_parameters():
+    import make_grids as M
+    obs, est = M.run_experiments()
+    assert len(obs["E1"]) > 9900 and est["pirates_empty"] == 0
+    assert abs(est["lam_a"] - 0.85) < 0.03 and abs(est["lam_j"] - 1.5) < 0.04 and abs(est["mu_j"] - 34) < 0.5
+    assert est["b2_naive"] < 0.0085 and abs(est["b"] - 0.01) < 0.0008
+    assert abs(est["cannon_factor_4"] - 0.9 ** 4) < 0.02 and est["kept_values"] == [0.3, 0.7]
+
+
+def test_cached_grids():
+    g = {n: pd.read_csv(CODE / "data" / f"grid_{n}.csv") for n in ("true", "final", "base100")}
+    best = g["true"].iloc[0]
+    assert (int(best.ast), int(best.cannons), int(best.hp), int(best.cargo), bool(best.junk_shield)) == (2, 3, 145, 100, False)
+    for n in ("final", "base100"):
+        r = g[n].iloc[0]
+        assert (r.ast, r.cannons, r.hp, r.cargo) == (best.ast, best.cannons, best.hp, best.cargo)
+    e, _ = S.expected_delivery(100, 145, 3, False, 2)                    # 缓存和现场模拟一致
+    assert abs(e - best.delivered) < 1e-6
+
+
+def test_simple_variant():
+    b = S.simple_best().iloc[0]
+    assert (b.hp, b.cargo, b.thrusters, b.cannons, b.forcefield) == (33, 267, 0, 0, 0)
+    assert abs(b.survive - 0.97 * 0.98) < 1e-12
+
+
+@pytest.mark.skipif(shutil.which("g++") is None, reason="no g++")
+def test_cpp_grid_agrees(tmp_path):
+    exe = tmp_path / "g"
+    subprocess.run(["g++", "-O2", "-std=c++17", str(CODE.parent / "cpp" / "ships_grid.cpp"), "-o", str(exe)], check=True)
+    out = subprocess.run([str(exe), "0.85", "1.5", "34", "8", "0.01", "20", "100", "4000"], capture_output=True, text=True).stdout
+    from io import StringIO
+    top = pd.read_csv(StringIO(out))
+    assert (top.forcefield == 0).all() and (top.ast == 2).all()
+    assert abs(top.delivered.iloc[0] - 51.4) < 1.5
