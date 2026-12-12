@@ -1,0 +1,498 @@
+---
+title: "蛇梯棋做市（二）：两个骰子的乘积走 100 格，你只看到一个骰子，机器人看到两个——写程序定公平价、报价中心和数量"
+subtitle: '每回合掷两个骰子，走两者乘积那么多格，到 100 格结束。每回合你只看到一个骰子，就要对“还剩几回合”报一个 2 wide 的 market；机器人看到两个骰子，报价对它不利时也必须至少成交 1 份（之后每多 1 份的概率按 0.9 递减），对它有利时成交满你给的数量。手算：每回合平均走 3.5² = 12.25 格，越过终点平均约 8.9 格，从 0 出发约 (100 + 8.9)/12.25 ≈ 8.89 回合（精确 8.8886）。看到自己的骰子 a，另一个骰子让机器人的估值落在大约 5a/12.25 回合宽的范围里：a 不超过 4 时 2 wide 能全部盖住，没有逆向选择，数量越大越好；a 是 5、6 时盖不住，数量要压。按位置、按看到的骰子优化中心和数量，一局的期望从 15（只看位置）、21（看自己的骰子）提高到 45。'
+categories: [Jane Street, onsite, market making, coding]
+---
+
+```{python}
+#| include: false
+import sys, subprocess
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import product as PR
+
+V = PR.V
+VP = PR.visit_probs()
+POL = {"只看位置：中心 V(x)、5 份": PR.policy_naive, "看自己的骰子：中心放条件期望、5 份": PR.policy_cond,
+       "中心最优、5 份": PR.policy_centre_only(5), "中心和数量都最优（最多 10 份）": PR.policy_best_s(10),
+       "中心和数量都最优（最多 20 份）": PR.policy_best_s(20)}
+EV = {k: PR.per_game_ev(f) for k, f in POL.items()}
+B20 = POL["中心和数量都最优（最多 20 份）"]
+SIM = {k: PR.simulate(POL[k], games=20000, seed=7)[0] for k in ("只看位置：中心 V(x)、5 份", "看自己的骰子：中心放条件期望、5 份", "中心和数量都最优（最多 20 份）")}
+TT = PR.trade_table(B20)
+f1 = lambda x: f"{x:.1f}"
+f2 = lambda x: f"{x:.2f}"
+```
+
+## 0 题目
+
+面经原文（英文）：
+
+> You are writing code for a game where a player must move 100 steps to finish. On each turn, two fair six-sided dice are rolled, and the player moves forward by the product of the two dice values. For example, rolling a 3 and 4 moves the player 12 steps. At each current position, you need to make a market on the total number of turns remaining to finish the 100-step path.
+>
+> However: you only see one of the two dice values. The bots know both dice values. If you make a market that is 2-wide, the bot is forced to trade with you. If your market is favorable to you, the bot trades at least 1 unit, with additional units decreasing by probability: 90%, 81%, 72%, etc., up to your max size. If your market is favorable to the bot, the bot trades the maximum size you allow.
+>
+> Task: write code to calculate fair values and make markets at each current position. Then improve your strategy by analyzing: 1. fair value by position; 2. fair value conditional on the dice value you observe; 3. market width and size selection; 4. best and worst trades produced by the program; 5. graphs or simulations that help improve the strategy.
+
+中文：一局要走 100 格。每回合掷两个公平骰子，走两者乘积那么多格（掷出 3 和 4 就走 12 格）。在每个位置，你要对“还要几回合才走完”做市。但你只看到两个骰子中的一个，机器人看到两个。只要你报 2 wide，机器人就必须和你成交：报价对你有利时，它至少成交 1 份，之后每多 1 份的概率依次是 90%、81%、72%……直到你给的最大数量；报价对它有利时，它成交满你给的数量。要你写程序算公平价、在每个位置报价，再从五个角度改进。
+
+**和第一页的关系。**第一页的机器人 B“知道下一次掷几点”，这里的机器人知道两个骰子，结构一样：对手比你多知道这一步的结果。不同的是这里机器人被强制成交，所以你有机会赚钱，难点在“中心放哪、给多少数量”。
+
+**本页的读法。**
+
+1. 从第 0 格出发，走到或越过第 100 格就结束，不需要正好停在 100。
+2. 每回合掷完、移动之前报价：你看到一个骰子 a，标的 T = 包括这一回合在内还要几回合。
+3. 机器人的估值是它的条件期望：这一回合算 1，再加上从移动后的格子出发的期望回合数。
+4. “对你有利”指机器人的估值落在你的买价和卖价之间（不管它买还是卖都亏）；它挑亏得少的那一边。“90%、81%、72%”按 0.9 的幂算：第 k 份（k ≥ 2）成交的概率是 0.9 的 k − 1 次方。
+5. 每一笔都按一局结束时的真实回合数结算。
+
+**先问清楚的问题。**要不要正好停在 100？成交的份数是你给的最大数量还是另有上限？“对你有利”是按机器人的估值还是按真实结果判断？你看到的是哪个骰子（随机一个，还是固定第一个）？能不能报比 2 更窄或更宽？
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：平均每回合走 12.25 格，所以“还剩几回合”约等于“还剩的格数加越过的部分，除以 12.25”；你看到的骰子告诉你这一步大概走多远，另一个骰子让机器人的估值在一个 5a/12.25 回合宽的范围里摆动——范围小于 2 时你稳赚，大于 2 时要少给数量
+
+**几个数先记住。**
+
+- 两个骰子独立，乘积的平均是 3.5 × 3.5 = 12.25 格。
+- 从第 0 格出发平均约 8.89 回合。
+- 看到 1 比平均多约 0.71 回合，看到 6 少约 0.71 回合。
+- 机器人在 2 wide 里面时，你每份平均赚“它离较近的报价有多远”，最多 1。
+- 对你有利时平均成交的份数：最多 5 份时约 4.1 份，最多 20 份时约 8.8 份，上限 10 份。
+
+**五个任务的答案。**
+
+```{python}
+#| echo: false
+#| output: asis
+nb.table(["报价规则", "一局的期望盈亏"], [[k, f1(v)] for k, v in EV.items()])
+```
+:::
+
+## 2 工具箱：从零讲起
+
+### 2.1 从后往前算期望回合数
+
+记 V(x) 为从第 x 格出发还要的回合数的期望，x ≥ 100 时为 0。走一回合以后到 x + ab，所以
+
+$$
+V(x) = 1 + \frac{1}{36} \sum_{a=1}^{6} \sum_{b=1}^{6} V(x + ab) .
+$$
+
+从 x = 99 往回算到 0，每一步只用到后面已经算好的值。
+
+### 2.2 不用电脑的估计：步长的均值和越过终点的部分
+
+每回合平均走 $\mu = 3.5^2 = 12.25$ 格。一局结束时一共走了 100 + R 格，R 是越过终点的部分。按 Wald 等式，
+
+$$
+E[T] = \frac{100 + E[R]}{\mu} .
+$$
+
+越过终点的部分，远离起点时近似是
+
+$$
+E[R] \approx \frac{E[X^2] - E[X]}{2E[X]} = \frac{230.0 - 12.25}{24.5} \approx 8.9 ,
+$$
+
+其中 $E[X^2] = E[a^2] \, E[b^2] = (91/6)^2 \approx 230$。合起来约 8.89 回合。
+
+### 2.3 机器人的估值和你的估值
+
+机器人知道 a 和 b：
+
+$$
+v_{机器人} = 1 + V(x + ab) .
+$$
+
+你只知道 a，对 b 平均：
+
+$$
+E[T \mid x, a] = 1 + \frac16 \sum_{b=1}^{6} V(x + ab) .
+$$
+
+### 2.4 一笔 2 wide 报价的期望
+
+报 c − 1 买、c + 1 卖，最大数量 S。机器人的估值是 v：
+
+- v 在 [c − 1, c + 1] 里：它挑亏得少的一边，你每份赚 $\min(c + 1 - v, \; v - c + 1)$，平均成交
+
+$$
+1 + 0.9 + 0.9^2 + \cdots + 0.9^{S-1} = 10\,(1 - 0.9^{S})
+$$
+
+份；
+- v 在外面：你每份亏 v 到最近报价的距离，成交 S 份。
+
+对 b 的 6 种取值平均，就是这一回合的期望。
+
+## 3 一步一步：五个任务
+
+### 3.1 任务一：按位置的公平价
+
+#### 完整的问题
+
+写程序算每个位置 x 的公平价 V(x)，也就是不看任何骰子时还要几回合。
+
+#### 面试官可能怎么变
+
+- **要正好停在 100：**越过就退回或者不动，V 会大很多，结构一样（递推里把越过的情形换掉）。
+- **改成三个骰子的乘积：**每回合平均 42.9 格，三回合左右就结束，越过的部分占比更大。
+- **改成两个骰子的和：**每回合 7 格，约 (100 + 越过)/7 回合。
+
+#### 对话
+
+**面试官：**“从第 0 格出发，还要几回合？”
+
+**你：**“每回合平均走 12.25 格，100 格约 8.2 回合，但最后一步一般会越过终点：步长的平方的平均约 230，越过的部分约 (230 − 12.25)/24.5 ≈ 8.9 格，所以约
+
+$$
+\frac{100 + 8.9}{12.25} \approx 8.89 .
+$$
+
+程序从后往前算，精确值 `{python} f"{V[0]:.4f}"`。”
+
+**面试官：**“那第 88 格呢？”
+
+**你：**“还剩 12 格，正好是一回合的平均步长，但不能用 12/12.25 + 1：只要乘积至少 12 就一回合结束，36 种里乘积 ≥ 12 的有 17 种（比如 2×6、3×4、6×6），概率约 47%；否则还要再走。程序给的是 `{python} f2(V[88])`。离终点越近，‘一次走完’的概率越大，V 越接近 1。”
+
+```{python}
+#| fig-cap: "左：从每个格子出发还要的回合数的期望 V(x)（黑），以及看到自己的骰子是 1 到 6 时的条件期望 E[T | x, a]（从浅到深）。远离终点时几条线大致平行，相差约 0.29 回合一档；到 70 格以后，看到大的骰子时会一次走完，线变成台阶。右：每个格子在一局里被停留到的概率，加起来就是 8.89。"
+fig, axs = plt.subplots(1, 2, figsize=(10, 3.4), layout="constrained")
+xs = np.arange(100)
+cols = plt.cm.Blues(np.linspace(0.35, 1, 6))
+for a in range(1, 7):
+    axs[0].plot(xs, [PR.cond_value(x, a) for x in xs], color=cols[a - 1], lw=1.2, label=f"看到 {a}")
+axs[0].plot(xs, V[:100], color=ps.ORANGE, lw=1.8, label="V(x)")
+axs[0].set_xlabel("现在的格子 x"); axs[0].set_ylabel("还要的回合数"); axs[0].legend(frameon=False, fontsize=7, ncol=2)
+axs[1].bar(xs, VP, color=ps.BLUE, width=1.0)
+axs[1].set_xlabel("格子 x"); axs[1].set_ylabel("一局里停在这里的概率")
+plt.show()
+```
+
+#### 这一问的得分点
+
+- 用“平均步长 + 越过终点的部分”手算出 8.9，再用程序的递推核对。
+- 说明离终点近时不能线性外推。
+
+### 3.2 任务二：看到一个骰子以后的公平价
+
+#### 完整的问题
+
+你看到一个骰子 a，算 E[T | x, a]；并说明它和机器人的估值差多少。
+
+#### 面试官可能怎么变
+
+- **你看到的是两个骰子的和：**和是 s 时，乘积有几种可能（比如和 7：1×6、2×5、3×4），对这几种平均。
+- **你看到的是较大的那个骰子：**另一个骰子不再是均匀的（它不超过你看到的数），要按条件分布平均。
+
+#### 对话
+
+**面试官：**“你看到骰子是 6，在第 0 格，报多少？”
+
+**你：**“另一个骰子平均 3.5，这一步平均走 6 × 3.5 = 21 格，比平均 12.25 多 8.75 格，约少
+
+$$
+\frac{8.75}{12.25} \approx 0.71
+$$
+
+回合，所以约 8.89 − 0.71 ≈ 8.18。程序给 `{python} f2(PR.cond_value(0, 6))`。看到 1 时这一步平均只走 3.5 格，多约 0.71 回合，`{python} f2(PR.cond_value(0, 1))`。”
+
+**面试官：**“机器人知道两个骰子，它和你差多少？”
+
+**你：**“另一个骰子从 1 到 6，让这一步从 a 格变到 6a 格，差 5a 格，约 5a/12.25 回合。看到 1 时只差 0.41 回合；看到 6 时差 2.45 回合。在第 0 格看到 6 时，机器人的估值是：”
+
+```{python}
+#| echo: false
+#| output: asis
+nb.table(["另一个骰子 b"] + [str(b) for b in range(1, 7)], [["机器人的估值"] + [f2(PR.bot_value(0, 6, b)) for b in range(1, 7)], ["看到 1 时"] + [f2(PR.bot_value(0, 1, b)) for b in range(1, 7)]])
+```
+
+**你：**“看到 1 时 6 个数挤在 9.40 到 9.81 之间，2 wide 能全部盖住；看到 6 时从 6.95 到 9.40，宽 2.45，盖不住。这就是后面定数量的关键。”
+
+#### 这一问的得分点
+
+- 看到 a，这一步平均走 3.5a 格，和平均差 (3.5a − 12.25)/12.25 回合。
+- 机器人估值的范围约 5a/12.25 回合，决定 2 wide 能不能盖住。
+
+### 3.3 任务三：宽度和数量
+
+#### 完整的问题
+
+宽度：只有 2 wide 能强制成交，要不要报别的宽度？数量：每个位置给多少？中心：放在 E[T | x, a] 还是别处？
+
+#### 面试官可能怎么变
+
+- **数量上限是 10：**盖得住时用满 10；盖不住时按下面的账算。
+- **机器人对你有利时不再“至少 1 份”：**那就完全没有强制成交，只剩逆向选择，最好不报。
+- **0.9 改成 0.5：**对你有利时平均最多 2 份，数量的好处小很多，盖不住时更要少给。
+
+#### 对话
+
+**面试官：**“宽度你怎么选？”
+
+**你：**“只能是 2。更宽的话机器人不必成交，它只在对它有利时成交，我只剩逆向选择，期望是负的，等于不报。2 wide 时它在对我有利的情况下也被迫成交，这是我赚钱的来源。如果允许报更窄、也强制成交，更窄只会让每份的利润变小、被挑到外面的概率变大，所以 2 最好。”
+
+**面试官：**“中心放在哪？”
+
+**你：**“不一定是 E[T | x, a]。我的期望是‘在报价里面的那些情形，每份赚它离近的那条边的距离；在外面的情形，每份亏它离近的那条边的距离’。看到 1 时，6 个估值都在 0.4 的范围里，中心放在它们中间，6 种都在里面，每份平均赚约 0.9。看到 6 时盖不住，要选一个中心盖住尽量多的情形：第 0 格看到 6，中心放在 `{python} f2(B20(0, 6)[0])`，盖住 b = 2 到 6，只有 b = 1（9.40）在外面；如果按条件期望 8.17 放，b = 1 和 b = 6 两头都在外面。”
+
+**面试官：**“数量呢？”
+
+**你：**“看两种情形：
+
+- **全部盖住（a 不超过 4，离终点不太近时）：**没有任何情形会亏，数量越大越好。对你有利时平均成交 10(1 − 0.9^S) 份，S = 5 是 4.1 份，S = 10 是 6.5 份，S = 20 是 8.8 份，最多 10 份。我会给到允许的上限。
+- **盖不住（a 是 5、6，或者离终点近、一次走完和走不完差很多）：**外面的情形要亏 S 份，里面的情形只赚到 10(1 − 0.9^S) 份，S 大了亏损线性增长、收益却封顶。在第 0 格看到 6：”
+
+```{python}
+#| echo: false
+#| output: asis
+Ss = [1, 3, 5, 10, 15, 20, 30]
+rows = []
+for x, a in ((0, 1), (0, 6), (88, 6)):
+    grid = np.arange(0, 12, 0.05)
+    rows.append([f"第 {x} 格，看到 {a}"] + [f2(max(PR.market_ev(x, a, c, S) for c in grid)) for S in Ss])
+nb.table(["情形（中心各自最优）"] + [f"S = {S}" for S in Ss], rows)
+```
+
+**你：**“第 0 格看到 1：越大越好；看到 6：S 到 15 左右最好（1.57），再大反而变少。”
+
+```{python}
+#| fig-cap: "按位置（横轴）和看到的骰子（纵轴），期望最优的最大数量 S（左，最多 20）和这一回合的期望盈亏（右）。看到 1 到 4 时几乎处处给满 20；看到 5、6 时，在离终点较远的地方压到 13 到 16。离终点很近时，大多数情形都是“一次走完、估值正好是 1”，把中心放在 1，又可以给满。"
+fig, axs = plt.subplots(1, 2, figsize=(10.5, 3.0), layout="constrained")
+Sm = np.array([[B20(x, a)[1] for x in range(100)] for a in range(1, 7)])
+Em = np.array([[PR.market_ev(x, a, *B20(x, a)) for x in range(100)] for a in range(1, 7)])
+for ax, M, title in ((axs[0], Sm, "最优的最大数量 S"), (axs[1], Em, "这一回合的期望盈亏")):
+    im = ax.imshow(M, aspect="auto", cmap=ps.SEQ, origin="lower", extent=[-0.5, 99.5, 0.5, 6.5])
+    ax.set_xlabel("格子 x"); ax.set_ylabel("你看到的骰子 a"); ax.set_title(title, fontsize=10)
+    fig.colorbar(im, ax=ax, shrink=0.85)
+plt.show()
+```
+
+#### 这一问的得分点
+
+- 宽度只能是 2：更宽就只剩逆向选择。
+- 中心要盖住尽量多的情形，不一定是条件期望。
+- 盖得住时数量越大越好；盖不住时在收益封顶和亏损线性之间找平衡。
+
+### 3.4 任务四：程序做出的最好和最差的交易
+
+#### 完整的问题
+
+让程序按最优规则跑，列出期望最好和最差的几笔交易，解释它们为什么好、为什么差，以及要不要改规则。
+
+#### 面试官可能怎么变
+
+- **问“哪一种交易让你一局亏得最多”：**看“期望亏损 × 出现概率”，而不是单笔最差。
+- **问“最差的交易能不能避免”：**能避免就改中心或数量；避免不了就说明它是为了别的情形付的代价。
+
+#### 对话
+
+**面试官：**“你的程序里最差的交易是哪些？”
+
+**你：**“单笔最差的都在 82 到 88 格、看到 6、另一个骰子是 1 的时候：”
+
+```{python}
+#| echo: false
+#| output: asis
+arr = sorted(TT, key=lambda r: r[6])
+rows = [[str(x), str(a), str(b), f2(c), str(S), f2(v), f"{e:+.2f}"] for x, a, b, c, S, v, e, p in arr[:5]]
+nb.table(["格子", "你看到", "另一个", "中心", "最大数量", "机器人的估值", "这一笔的期望"], rows)
+```
+
+**你：**“原因是：看到 6 时，另一个骰子只要不是 1，乘积至少 12，一次就走完（估值正好是 1）。所以我把中心放在 1 附近，赚那 5/6 的情形每份接近 1 的利润；剩下 1/6 的情形（b = 1，只走 6 格）估值是 2.5 左右，在报价外面，亏 S 份。这笔亏损是为了另外五种情形付的代价，整体仍然很赚。”
+
+**面试官：**“那一局里亏得最多的是哪种？”
+
+**你：**“要乘上出现的概率。第 0 格每局都会经过，所以第 0 格看到 6、另一个是 1 的那笔虽然单笔只亏 6.8，乘上 1/36 以后是最大的一项：”
+
+```{python}
+#| echo: false
+#| output: asis
+arr = sorted(TT, key=lambda r: r[6] * r[7])
+rows = [[str(x), str(a), str(b), f2(c), str(S), f2(v), f"{e:+.2f}", f"{p:.4f}", f"{e * p:+.3f}"] for x, a, b, c, S, v, e, p in arr[:5]]
+nb.table(["格子", "你看到", "另一个", "中心", "S", "估值", "这一笔", "出现概率", "乘积"], rows)
+neg = sum(r[6] * r[7] for r in TT if r[6] < 0); pos = sum(r[6] * r[7] for r in TT if r[6] > 0)
+pout = sum(r[7] for r in TT if r[6] < 0)
+print(f"\n一局里平均有 {pout:.2f} 笔交易落在报价外面，合计期望 {neg:+.2f}；落在里面的合计 {pos:+.2f}。\n")
+```
+
+**面试官：**“最好的交易呢？”
+
+**你：**“离终点很近（95 格以后）时，大部分情形一次走完，估值正好是 1，我把中心放在 1、给满数量，机器人每份亏 1，平均成交 8.8 份，一笔约赚 8.8。这是规则送的钱：机器人知道一定一次走完，也必须在 0 和 2 中间选一边成交。”
+
+#### 这一问的得分点
+
+- 区分“单笔最差”和“乘上出现概率以后最差”。
+- 能解释最差的交易是为另外几种情形付的代价。
+
+### 3.5 任务五：用图和模拟改进策略
+
+#### 完整的问题
+
+用模拟比较几种规则，看期望、波动和亏钱的概率，决定最后用哪一种。
+
+#### 对话
+
+**面试官：**“你怎么知道改进是真的？”
+
+**你：**“两种检查：解析算的每局期望（按每个格子被停留的概率加权），和模拟两万局的平均，应该一致。然后看波动：”
+
+```{python}
+#| echo: false
+#| output: asis
+rows = []
+for k, s in SIM.items():
+    rows.append([k, f1(EV[k]), f1(s.mean()), f1(s.std()), f"{(s < 0).mean():.1%}", f2(s.mean() / s.std())])
+nb.table(["规则", "解析的期望", "模拟的平均（2 万局）", "标准差", "亏钱的局", "平均 ÷ 标准差"], rows)
+```
+
+```{python}
+#| fig-cap: "三种规则各模拟两万局的盈亏分布。看自己的骰子把整个分布往右挪；数量放大到 20 以后，期望翻倍，但分布也变宽，亏钱的局数没怎么变。"
+fig, ax = plt.subplots(figsize=(8.5, 3.2), layout="constrained")
+bins = np.arange(-120, 260, 5)
+for (k, s), col in zip(SIM.items(), (ps.MUTED, ps.ORANGE, ps.BLUE)):
+    ax.hist(s, bins=bins, histtype="step", lw=1.5, color=col, density=True, label=k)
+ax.set_xlabel("一局的盈亏"); ax.set_ylabel("密度"); ax.legend(frameon=False, fontsize=8)
+plt.show()
+```
+
+**你：**“看自己的骰子（从 15 到 21）是没有任何代价的改进：同样的数量，期望更高、波动更小。把数量放大到 20 让期望翻倍，但标准差也翻倍，平均 ÷ 标准差反而略低。如果面试官看重稳定，我会把盖得住的情形给满、盖不住的情形少给，或者把上限定在 10（期望 `{python} f1(EV['中心和数量都最优（最多 10 份）'])`）。”
+
+#### 这一问的得分点
+
+- 解析和模拟互相核对。
+- 比较期望和波动，说出在什么目标下选哪种规则。
+
+## 4 考场上怎么想：一张纸写完
+
+| 任务 | 先说什么 | 关键数字 |
+|---|---|---|
+| 按位置 | 平均步长 12.25，越过约 8.9 格 | V(0) ≈ (100 + 8.9)/12.25 ≈ 8.89 |
+| 看到一个骰子 | 这一步平均走 3.5a 格 | 看到 1 多 0.71 回合、看到 6 少 0.71 |
+| 机器人和你差多少 | 另一个骰子让估值摆动 5a/12.25 回合 | a ≤ 4 盖得住，a = 5、6 盖不住 |
+| 宽度 | 只能 2：更宽就只剩逆向选择 | — |
+| 中心 | 盖住尽量多的情形 | 第 0 格看到 6：7.95，不是 8.17 |
+| 数量 | 盖得住给满；盖不住收益封顶、亏损线性 | 10(1 − 0.9^S)；第 0 格看到 6 时 S ≈ 15 |
+| 最差的交易 | 看到 6、另一个是 1、离终点 82 到 88 格 | 单笔约 −10，为另外 5/6 的情形付的代价 |
+| 改进 | 解析和模拟核对，看期望和波动 | 15 → 21 → 45 |
+
+## 5 严格推导
+
+### 5.1 期望回合数的递推
+
+T 是从 x 出发的回合数。第一回合以后到 x + ab，剩下的回合数在 x + ab 处重新开始（骰子独立），所以 $E[T \mid x] = 1 + E[V(x + ab)]$，即第 2.1 节的递推。
+
+### 5.2 停留概率之和等于期望回合数
+
+$T = \sum_{x < 100} \mathbf 1\{\text{停在 } x\}$（每停一次就掷一回合），取期望得
+
+$$
+E[T] = \sum_{x < 100} P(\text{停在 } x) .
+$$
+
+所以一局的期望盈亏是每个格子的期望乘上停在那里的概率，再加起来。
+
+### 5.3 对你有利时的平均份数
+
+第 1 份一定成交，第 k 份以概率 $0.9^{k-1}$ 成交：
+
+$$
+\sum_{k=1}^{S} 0.9^{k-1} = \frac{1 - 0.9^S}{1 - 0.9} = 10\,(1 - 0.9^S) .
+$$
+
+### 5.4 盖不住时数量的最优
+
+设报价里面的情形占 q、平均每份赚 e，外面的情形占 1 − q、平均每份亏 l。期望
+
+$$
+f(S) = q\, e \cdot 10\,(1 - 0.9^S) - (1 - q)\, l\, S .
+$$
+
+f 是凹的。对 S 求导，令边际收益等于边际亏损：
+
+$$
+q\, e \cdot 10 \ln\tfrac{1}{0.9} \cdot 0.9^{S} = (1 - q)\, l \quad\Longrightarrow\quad 0.9^{S} = \frac{(1 - q)\, l}{1.05\, q\, e} .
+$$
+
+第 0 格看到 6、中心 7.95：里面的五种情形每份分别赚 0.04、0.53、0.98、0.49、0，平均 e ≈ 0.41；外面的一种亏 l = 9.40 − 8.95 = 0.45；q = 5/6。右边约
+
+$$
+\frac{0.45 / 6}{1.05 \times 0.41 \times 5/6} \approx 0.21 ,
+$$
+
+S = ln 0.21 / ln 0.9 ≈ 15，和程序的结果一样。
+
+## 6 文献和博客里的说法
+
+- **更新过程和越过终点的部分**：Wald 等式和更新理论里的“剩余寿命”（Feller 第二卷）。
+- **逆向选择和强制成交**：Glosten–Milgrom 模型里，做市商面对知情的对手要放宽价差；这里规则强制对手成交，把逆向选择变成了收益来源。
+- **面经**：任务要求从公平价、条件公平价、宽度和数量、最好和最差的交易、模拟五个角度改进，本页按这个顺序。
+
+## 7 在量化研究里的应用
+
+- **对手比你多知道一点时**：报价中心要盖住对手可能的估值，而不只是你自己的期望。
+- **数量的边际收益递减**：成交量对报价不敏感时，数量的收益封顶、风险线性增长，最优数量由两者的比值决定。
+- **用解析结果核对模拟**：任何策略回测，都应该先有一个可以解析计算的基准。
+
+## 8 Python 代码
+
+```{python}
+#| output: asis
+nb.show_code("code/product.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `fair_values` | 从后往前算 V(x) |
+| `cond_value(x, a)` | 看到 a 时的公平价 |
+| `market_ev(x, a, centre, S)` | 一回合的期望盈亏（第 2.4 节） |
+| `best_market` | 在中心网格和 S 上找最优 |
+| `simulate` | 真的玩很多局，按真实回合数结算 |
+| `visit_probs`、`per_game_ev` | 停留概率和一局的期望（第 5.2 节） |
+| `trade_table` | 每种情形的期望，用来找最好和最差的交易 |
+
+## 9 C++ 代码
+
+```{python}
+#| output: asis
+nb.show_code("cpp/product.cpp")
+```
+
+C++ 和 Python 用同一个网格，600 个（格子，骰子）组合的最优期望逐个一致（测试里检查）。
+
+## 10 考场上最简洁的写法
+
+```{python}
+#| output: asis
+nb.show_code("code/exam_product.py")
+```
+
+```{python}
+print(subprocess.run([sys.executable, "code/exam_product.py"], capture_output=True, text=True).stdout)
+```
+
+## 11 追问
+
+- **“你看到的是哪个骰子由机器人决定”：**它会给你看对它有利的那个（比如让你以为走得少），你的条件期望要按“它挑过的”分布算，或者干脆按看不到处理。
+- **“机器人只有一半时间知道两个骰子”：**里面的情形赚得一样多，外面的情形只有一半时间亏，数量可以更大。
+- **“标的改成走完时越过终点的格数”：**同样的递推，把每回合加 1 换成最后一步加越过的格数。
+- **“一局里的仓位怎么管理”：**每一笔都在同一个标的上（还剩几回合），仓位会累积。本页按期望最大化；如果要控制风险，可以在仓位已经很大时把中心往减仓的方向挪，代价是少赚一点。
+
+## 12 面试时一分钟
+
+::: {.oneliner}
+每回合平均走 3.5 乘 3.5 等于 12.25 格，越过终点平均约 8.9 格，所以从 0 出发约 108.9 除以 12.25，8.89 回合，程序从后往前递推得到 8.8886。看到自己的骰子 a，这一步平均走 3.5a 格，看到 1 多 0.71 回合，看到 6 少 0.71 回合。机器人知道另一个骰子，它的估值在约 5a/12.25 回合的范围里：a 不超过 4 时 2 wide 能全部盖住，它被迫成交，我每份赚它离近的那条边的距离，数量越大越好，平均成交最多 10 份；a 是 5、6 时盖不住，外面的情形要亏满数量，收益却封顶，所以数量压到 15 左右，中心放在盖住最多情形的地方，而不是条件期望。宽度只能是 2，更宽它就不用成交。最差的交易是离终点 82 到 88 格、看到 6、另一个是 1，那是为另外五种一次走完的情形付的代价。解析和模拟核对：只看位置一局赚 15，看自己的骰子 21，中心和数量都优化 45，但波动也翻倍。
+:::
+
+**English version:** “Each turn moves 3.5 × 3.5 = 12.25 steps on average and the last move overshoots by about 8.9, so from zero it takes about 108.9 / 12.25 ≈ 8.89 turns; the backward recursion gives 8.8886. Seeing my die a, this move averages 3.5a steps: a 1 adds about 0.71 turns, a 6 removes about 0.71. The bot knows the other die, so its value ranges over about 5a/12.25 turns: for a up to 4 a 2-wide market covers every case, the bot is forced to trade, I earn its distance to the nearer edge on every unit, and more size is always better, with at most 10 units expected; for a = 5 or 6 I can't cover everything, outside cases cost full size while the upside is capped, so I cut size to about 15 and center to cover the most cases rather than at my conditional mean. Width must be 2, because a wider market lets the bot walk away. The worst trades are at 82 to 88 with a 6 showing and a 1 hidden, the price paid for the five cases that finish in one move. Analytic values match simulation: quoting on position alone makes 15 a game, using my die 21, optimizing center and size 45, with twice the variance.”
+
+## 参考资料
+
+- W. Feller (1971), *An Introduction to Probability Theory and Its Applications*, Vol. II, Wiley（更新理论、剩余寿命）。
+- L. R. Glosten, P. R. Milgrom (1985), *Bid, Ask and Transaction Prices in a Specialist Market with Heterogeneously Informed Traders*, Journal of Financial Economics 14(1), 71–100. <https://doi.org/10.1016/0304-405X(85)90044-3>
+- 本站：[第一页：蛇梯棋做市、随机机器人和知道下一次点数的机器人](index.qmd)；[Jane Street onsite 总结](../js-onsite-summary/index.qmd)。
