@@ -1,0 +1,661 @@
+---
+title: "抽 3 留 1 的卡牌游戏：给得分做市、估技能卡、猜每张牌被选几次"
+subtitle: '第 1 问：每轮抽出的 3 张不管留哪张都会离开牌堆，选择不影响以后，所以留最大的就是最优。得分就是 5 次“随机 3 张里的最大值”之和，期望 150/7 ≈ 21.43，报 19.4 买、23.4 卖。第 2 问加了技能卡，选择开始影响以后。完全不管技能是 28.5 分；近似最优的策略（在启发式上做两层蒙特卡洛前瞻）约 50.6 分；“事先知道全部顺序”的上界约 54.8 分。两张没记录的技能卡按已知技能卡的平均价值再加约 3 分，报 49.5 买、57.5 卖。第 3 问：每张牌被选次数的期望是 10 × 被留下的概率，高于 4 就买、低于 3 就卖：红色数字牌、“每张红 +4”、“集齐数字 1–5”、“取两张”买；蓝绿 1–4、“集齐蓝 1–5”、“没有 4”、“2 多于 4”卖；未知技能卡不碰。第 4 问：按近似最优的玩家算，总盈亏期望约 +31 到 +33，标准差约 8；但很依赖“玩家有多接近最优”（玩家弱一些时只有 +20），中心放在 31，报 28.5 买、33.5 卖。'
+categories: [Jane Street, onsite]
+---
+
+```{python}
+#| include: false
+import sys
+import subprocess
+from fractions import Fraction as Fr
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import cards as C
+
+EXE = cpprun.compile_cpp("code/cards.cpp")
+D = np.load("code/sim.npz")
+pct = lambda v: f"{100 * v:.1f}%"
+
+# 第 1 问
+Q1 = C.q1_distribution()
+Q1_MEAN = sum(s * p for s, p in Q1.items())
+Q1_SD = float(sum(s * s * p for s, p in Q1.items()) - Q1_MEAN ** 2) ** 0.5
+Q1_BID, Q1_ASK = float(Q1_MEAN) - 2, float(Q1_MEAN) + 2
+
+# 第 2 问
+BASE_NUM = C.numbers_only_baseline()
+S = {m: D[m + "_s"].astype(float) for m in ("heur", "roll", "roll2", "roll3", "clair")}
+N3 = len(S["roll3"])
+PAIR = {"roll − heur": S["roll"] - S["heur"][:3000], "roll2 − roll": S["roll2"] - S["roll"],
+        "roll3 − roll2": S["roll3"] - S["roll2"][:N3], "clair − roll2": S["clair"] - S["roll2"]}
+SK = list(range(15, 22))
+MV2 = {sk: (D["mv2_base_s"] - D[f"mv2_{sk}_s"]).astype(float) for sk in SK}
+MVC = {sk: (D["mvc_base_s"] - D[f"mvc_{sk}_s"]).astype(float) for sk in SK}
+ALL_SKILLS = D["mv2_base_s"].mean() - D["mv2_none_s"].mean()
+UNK = 2 * np.mean([MV2[sk].mean() for sk in SK])
+Q2_CENTER = round(2 * (S["roll2"].mean() + max(0.0, PAIR["roll3 − roll2"].mean()) + UNK)) / 2
+Q2_BID, Q2_ASK = Q2_CENTER - 4, Q2_CENTER + 4
+
+# 第 3 问
+KM = {m: C.kept(D[m + "_m"]) for m in ("heur", "roll", "roll2", "roll3")}
+P = {m: k.mean(axis=0) for m, k in KM.items()}
+SIDE = C.decide(P["roll2"], margin=0.3)
+SIDE[[C.UNK_A, C.UNK_B]] = 0
+WORD = {1: "买", -1: "卖", 0: "不做"}
+
+# 第 4 问
+PNL = {m: C.pnl_samples(KM[m], SIDE, seed=1) for m in ("roll2", "roll3", "roll", "heur")}
+Q4_CENTER = round(np.mean([PNL["roll2"].mean(), PNL["roll3"].mean()]) * 2) / 2 - 1.0
+Q4_BID, Q4_ASK = Q4_CENTER - 2.5, Q4_CENTER + 2.5
+
+TR = C.trace(EXE, "roll2", 5)
+```
+
+## 0 题目
+
+这是 Jane Street onsite 的一道口头做市题。原题（中文笔记）：
+
+> 第 1 问：有红、蓝、绿三种颜色，每色各有数字 1 至 5，共 15 张牌。共玩 5 轮，每轮从剩余牌中随机抽 3 张，选 1 张保留，其余 2 张永久丢弃，不放回。最终得分为所保留 5 张牌的数字和。假设按最优策略玩，请对最终得分报一组买卖价，价差为 4，数量为 1。
+>
+> 第 2 问：在数字牌外加入 9 张技能卡，共 24 张牌。改为 8 轮，仍每轮抽 3 选 1，其余丢弃；特定技能允许之后某轮取 2 张，最终可能保留 9 张。请对最优策略下的最终得分报一组买卖价，价差为 8，数量为 1。已知 7 张技能卡的效果为：集齐蓝色 1 至 5 加 25 分；集齐数字 1 至 5（颜色不限）加 20 分；每张红色数字牌加 4 分；所持每种颜色的最小数字翻倍；没有数字 4 加 10 分；数字 2 的张数多于数字 4 加 10 分；未来任选一轮可从三张中取两张。另两张技能卡的规则未记录。
+>
+> 第 3 问：一名可近似认为按最优策略玩的玩家，已完成上述带技能的游戏 10 局。对每张具体牌，统计其在 10 局中被选择的次数，取值为 0 至 10，但你看不到该次数。交易员逐张报买价 3、卖价 4，数量为 1。你必须逐张决定买入、卖出或不交易。
+>
+> 第 4 问：完成上述若干笔交易后，请对自己的最终总盈亏报一组买卖价，价差为 5。
+
+English (my translation): (1) 15 cards: red, blue and green, each numbered 1–5. Five rounds: draw 3 of the remaining cards, keep 1, discard the other 2 for good. The score is the sum of the 5 kept numbers. Under optimal play, make a market on the score, width 4, size 1. (2) Add 9 skill cards (24 cards, 8 rounds, still draw 3 keep 1; one skill lets you keep 2 in a later round, so up to 9 kept cards). Make a market, width 8. Seven skills are known (listed above); two were not recorded. (3) A near-optimal player played the skill game 10 times. For each card, the number of games in which it was kept (0–10) is hidden. A trader quotes 3 bid / 4 offer on each card's count; you buy, sell or pass on each. (4) Make a market, width 5, on your total P&L from those trades.
+
+面经总结里提到还有一个英文版（“deck of 15 cards”），技能卡的列表略有不同，没有第 3、4 问。
+
+**最可能的完整题意。**
+
+- 第 1 问：5 轮 × 3 张 = 15 张，牌正好用完。“最优策略”指让期望得分最大。
+- 第 2 问：8 轮 × 3 张 = 24 张，所有牌也都会被抽到，每张技能卡都会出现在某一轮。技能卡本身不算分，只在最后结算时按你手里的牌生效。
+- “所持每种颜色的最小数字翻倍”：对你手里出现过的每种颜色，把这种颜色里最小的那个数字再加一遍。比如手里有红 1、红 5、蓝 3，就加 1 + 3 = 4 分。
+- “未来任选一轮取两张”：拿到这张卡以后（不含当轮），任选一轮从 3 张里留 2 张，整局只能用一次。
+- 第 3 问：“被选择”指那张牌最后在玩家手里。每张牌的次数是一个 0 到 10 的数，相当于一份“付这个次数”的合约，交易员对每份都报 3 买 4 卖。
+- 两张没记录的技能卡：我们不知道它们的效果。本页把它们当成“没有效果的空白牌”来算下界，再按已知技能卡的平均价值做调整。
+
+**先问清楚的问题。**技能卡本身算不算分（不算）？“取两张”能不能在拿到它的那一轮就用（不能，题目说“未来”）？第 3 问的交易员知不知道真实次数？玩家是追求期望得分最大吗？
+
+**答案。**
+
+| 问题 | 关键数字 | 报价 |
+|---|---|---|
+| 第 1 问 | 留最大就是最优；期望 `{python} f"{Q1_MEAN} ≈ {float(Q1_MEAN):.2f}"`，标准差 `{python} f"{Q1_SD:.2f}"`，范围 15 到 23 | `{python} f"{Q1_BID:.2f}"` 买，`{python} f"{Q1_ASK:.2f}"` 卖 |
+| 第 2 问 | 不管技能 `{python} f"{float(BASE_NUM):.2f}"`；近似最优约 `{python} f"{S['roll2'].mean():.1f}"`；上界约 `{python} f"{S['clair'].mean():.1f}"`；未知技能约 +`{python} f"{UNK:.1f}"` | `{python} f"{Q2_BID:.1f}"` 买，`{python} f"{Q2_ASK:.1f}"` 卖 |
+| 第 3 问 | 每张牌次数的期望 = 10 × 被留下的概率 | 买 `{python} f"{(SIDE == 1).sum()}"` 张，卖 `{python} f"{(SIDE == -1).sum()}"` 张，其余不做（第 3.6 节） |
+| 第 4 问 | 近似最优的玩家下期望约 `{python} f"{PNL['roll2'].mean():.0f}"`，标准差约 `{python} f"{PNL['roll2'].std():.0f}"`；玩家水平差一些时会低很多 | `{python} f"{Q4_BID:.1f}"` 买，`{python} f"{Q4_ASK:.1f}"` 卖 |
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：第 1 问里三张牌不管留哪张都会离开牌堆，所以选择不影响以后，留最大的就行；第 2 问技能卡让选择影响以后，要估每张技能卡值多少；第 3 问每张牌的“次数”的期望是 10 × 被留下的概率，和 3、4 比就知道买还是卖
+
+**先想一个生活里的场景。**自助餐每轮端上来 3 道菜，你只能吃 1 道，另外 2 道撤走。如果菜单是固定的、只是顺序随机，那么不管你这轮吃哪道，撤走的都是这 3 道，后面会端上什么不受影响。所以每轮挑最好吃的就行，没有任何“为以后留余地”的必要。第 1 问就是这样。
+
+**手算第 1 问。**每轮的得分是 3 张牌里最大的那张。求最大值的期望，最方便的是“尾部公式”：最大值至少是 1，超过 1、超过 2、超过 3、超过 4 各多算 1 分，所以
+
+$$
+\begin{aligned}
+\mathbb E[\max] = 1 &+ P(\max > 1) + P(\max > 2) \\
+&+ P(\max > 3) + P(\max > 4) .
+\end{aligned}
+$$
+
+“最大值不超过 k”就是 3 张都从“数字不超过 k”的 3k 张里抽。15 张里抽 3 张有
+
+$$
+\binom{15}{3} = 455
+$$
+
+种。数字不超过 4 的有 12 张，抽 3 张有 220 种，所以
+
+$$
+P(\max > 4) = 1 - \frac{220}{455} = \frac{235}{455} .
+$$
+
+同样地，不超过 3、2、1 的分别有 84、20、1 种：
+
+$$
+\mathbb E[\max] = 1 + \frac{454}{455} + \frac{435}{455} + \frac{371}{455} + \frac{235}{455} .
+$$
+
+四个分子加起来是 1495：
+
+$$
+\mathbb E[\max] = 1 + \frac{1495}{455} = 1 + \frac{23}{7} = \frac{30}{7} \approx 4.286 .
+$$
+
+5 轮的 15 张牌是一个随机的分组，每一组单独看都是“随机 3 张”，期望可以直接相加：
+
+$$
+5 \times \frac{30}{7} = \frac{150}{7} \approx 21.43 .
+$$
+
+价差 4，中心放在期望，报 19.43 买、23.43 卖。注意最高分只有 23（三张 5 加两张 4），所以卖价 23.43 不会被买走，这个报价几乎没有风险。
+
+**第 2 问为什么难。**技能卡本身不算分，拿它就要放弃这一轮的数字牌（平均约 3.6 分）。值不值，要看它以后能带来多少：拿到“每张红 +4”以后，红色牌都多值 4 分；拿到“集齐数字 1 到 5”，就要专门去留 1 和 2。所以现在的选择影响以后，不能再一轮一轮地贪心。
+
+**手算第 2 问的骨架。**先算完全不管技能的基准：24 张里有 9 张技能卡，相当于 9 张 0 分的牌，同样用尾部公式，8 轮约 28.5 分。所有 9 张技能卡都会出现，问题只是值不值得拿。模拟出来，近似最优的玩家平均约 50.6 分：技能合起来贡献了约 22 分，其中最值钱的是“每张红 +4”和“集齐数字 1 到 5”。
+
+**第 3 问的直觉。**每局留下 8 或 9 张牌，24 张牌平均每张被留下的概率约 0.35，10 局的平均次数约 3.5，正好在 3 和 4 中间。所以交易员的报价对“平均的一张牌”是公平的，你的优势只来自知道哪些牌比平均更常被选、哪些更少。红色牌（因为“每张红 +4”）和好的技能卡被选得多，就买；蓝绿的小数字和没用的技能卡被选得少，就卖。
+
+**要小心的地方。**第 3、4 问的答案依赖“玩家有多接近最优”。玩家风格不同，每张牌被选的概率可能差很多（第 3.6 节），所以只在估计很明确的牌上交易，第 4 问的中心也要往下打一点折。
+
+**记住这一句。**选择不影响以后就贪心；影响以后就估“这一步带来的未来价值”；次数合约的公平价是 10 × 概率。
+:::
+
+```{python}
+#| fig-cap: "左：第 1 问得分的精确分布（每轮留最大的那张），虚线是报价 19.43 买、23.43 卖。分布集中在 20 到 23 之间，最高 23 分，所以卖价没有风险。右：第 2 问近似最优策略（两层前瞻）的得分分布（模拟 3000 局，两张未记录的技能卡当成空白），虚线是报价。第 2 问的分布宽得多（标准差约 5.6），价差 8 只能覆盖中间一段。"
+fig, axs = plt.subplots(1, 2, figsize=(10, 3.6), layout="constrained")
+ax = axs[0]
+xs = list(Q1); ys = [float(Q1[x]) for x in xs]
+ax.bar(xs, ys, color=ps.BLUE, width=0.7)
+for v in (Q1_BID, Q1_ASK):
+    ax.axvline(v, color=ps.ORANGE, lw=1.2, ls="--")
+ax.set_xlabel("第 1 问的得分"); ax.set_ylabel("概率"); ax.set_xticks(range(15, 24))
+ax = axs[1]
+vals, cnt = np.unique(S["roll2"].astype(int), return_counts=True)
+ax.bar(vals, cnt / cnt.sum(), color=ps.AQUA, width=0.8)
+for v in (Q2_BID, Q2_ASK):
+    ax.axvline(v, color=ps.ORANGE, lw=1.2, ls="--")
+ax.set_xlabel("第 2 问的得分（近似最优策略）"); ax.set_ylabel("比例")
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 第 1 问：为什么留最大就是最优
+
+一局游戏可以看成：15 张牌先被随机排好顺序，第 1 轮翻开第 1 到 3 张，第 2 轮翻开第 4 到 6 张，依此类推。你的选择只决定“这 3 张里留哪张”，不会改变后面翻开什么，因为这 3 张不管留哪张都离开了牌堆。
+
+所以总得分是 5 轮各自得分之和，每一轮的得分只受这一轮的选择影响，各轮之间互不影响。要让和最大，只要让每一项最大：每轮留最大的那张。这种“选择不影响以后”的结构叫作可分离，贪心就是最优。
+
+### 2.2 最大值的期望：尾部公式
+
+非负整数 $M$ 的期望可以写成“超过 0、超过 1、超过 2……的概率之和”：
+
+$$
+\mathbb E[M] = \sum_{k \ge 0} P(M > k) .
+$$
+
+最简单的例子：$M$ 一定等于 2。那么“超过 0”和“超过 1”的概率都是 1，“超过 2”及以后都是 0：
+
+$$
+P(M > 0) + P(M > 1) + P(M > 2) + \dots = 1 + 1 + 0 + \dots = 2 .
+$$
+
+一般的理由是：$M$ 取值 $m$ 时，从 $k = 0$ 到 $k = m - 1$ 这 $m$ 项各贡献 1，加起来正好是 $m$；再对 $M$ 的分布取平均，就得到上面的公式。
+
+对“3 张里的最大值”，$P(M > k) = 1 - P(M \le k)$，而“最大值不超过 k”就是 3 张都来自“不超过 k”的那些牌，用组合数一算就出来了。
+
+### 2.3 第 2 问：选择开始影响以后
+
+加了技能卡以后，牌堆的变化仍然和选择无关（3 张照样都离开），但手牌会影响以后每张牌值多少。例如手里有“每张红 +4”时，红 3 值 7 分；手里有“没有 4 加 10”时，拿一张 4 等于亏 10 分。所以“这一轮留哪张”要看以后能拿到什么，这是一个序贯决策问题。
+
+精确地解需要遍历“还没出现的牌的所有顺序”和“手牌的所有可能”，状态太多，算不了。实际可行的办法是三步：
+
+1. **启发式**：给每种手牌一个“现在的得分 + 技能将来大概能带来多少”的估值，每轮选让估值最大的那张。快，但只看一步。
+2. **前瞻（rollout）**：每轮对每个选项，把剩下的牌随机排很多次，每次用启发式打完，取平均分最高的选项。这一步不会比启发式差（第 5.4 节），通常好很多。
+3. **多层前瞻**：模拟里的后续决策也用前瞻。层数越多越接近最优，提升越来越小时就说明接近最优了。
+
+再加一个**上界**：如果事先知道全部抽牌顺序，最优的选法用搜索就能算出来。真实玩家不可能比它好，所以真正的最优分数夹在“最好的前瞻策略”和“上界”之间。
+
+### 2.4 一张技能卡值多少
+
+把这张技能卡换成“没有效果的空白牌”，其余完全不变，再用同一个策略、同一批牌局玩一遍，平均分少了多少，就是它的价值。“同一批牌局”很重要：两次的差别只来自这张卡，随机性互相抵消，误差小得多（配对比较）。
+
+最优玩家总可以不拿某张技能卡，所以它的价值一定不小于 0。如果算出负数，说明用来模拟的策略在这张卡上犯了错。
+
+### 2.5 第 3 问：次数合约的公平价
+
+一张牌在一局里被留下的概率记作 $p$。10 局互相独立，所以次数 $N$ 服从二项分布，期望是
+
+$$
+\mathbb E[N] = 10\,p .
+$$
+
+交易员报 3 买、4 卖。你买入（付 4），期望赚 $10p - 4$；卖出（收 3），期望赚 $3 - 10p$。所以
+
+$$
+10p > 4 \ \Rightarrow\ \text{买}, \qquad 10p < 3 \ \Rightarrow\ \text{卖}, \qquad \text{否则不做}.
+$$
+
+$p$ 本身是估计出来的，玩家的风格也不一定和我们模拟的一样，所以只在 $10p$ 离 3 或 4 有一段距离（本页取 0.3）时才交易。
+
+### 2.6 做市：中心放在期望
+
+报一组买卖价、价差固定，最自然的是把中心放在你认为的期望值上：对手不管买还是卖，平均都赚不到你的钱。然后看分布：价差覆盖了多少概率，最坏会亏多少。第 1 问的分布很窄，价差 4 几乎覆盖了全部；第 2、4 问分布宽，价差只覆盖中间一段，中心放准更重要。
+
+## 3 一步一步
+
+### 3.1 第 1 问：精确分布
+
+```{python}
+#| echo: false
+#| output: asis
+rows = [[str(s), f"{float(p):.4f}", f"{float(sum(q for t, q in Q1.items() if t <= s)):.4f}"] for s, p in Q1.items() if p > 0]
+nb.table(["得分", "概率", "累计概率"], rows)
+```
+
+用动态规划精确算出来（第 5.3 节）：期望 `{python} f"{float(Q1_MEAN):.4f}"`，标准差 `{python} f"{Q1_SD:.3f}"`。得分低于买价 19.43（也就是不超过 19）的概率只有 `{python} pct(float(sum(p for s, p in Q1.items() if s <= 19)))`，高于卖价的概率是 0。
+
+### 3.2 第 2 问：先看一局
+
+近似最优策略（两层前瞻）打的一局：
+
+```{python}
+#| echo: false
+#| output: asis
+rows, prev = [], 0
+for r, tri, h in TR:
+    new = [C.NAMES[c] for c in range(24) if (h >> c) & 1 and not (prev >> c) & 1]
+    rows.append([str(r), "、".join(C.NAMES[c] for c in tri), "、".join(new), str(C.score(h))])
+    prev = h
+nb.table(["轮", "抽到的 3 张", "留下", "到这一轮为止的得分"], rows)
+```
+
+前 3 轮它全拿技能卡（取两张、最小翻倍、每张红 +4），得分还是 0；之后拿红色牌和每种颜色的大数字；最后一轮用“取两张”同时拿下红 1 和“没有 4”。最终数字牌只有 `{python} f"{sum(c % 5 + 1 for c in range(15) if (TR[-1][2] >> c) & 1)}"` 分，技能加了 `{python} f"{C.score(TR[-1][2]) - sum(c % 5 + 1 for c in range(15) if (TR[-1][2] >> c) & 1)}"` 分。
+
+### 3.3 第 2 问：各种策略的平均分
+
+完全不管技能（技能卡当 0 分、每轮留最大的数字），精确值是
+
+$$
+8 \times \Big(5 - \frac{2905}{2024}\Big) = \frac{7215}{253} \approx 28.52 .
+$$
+
+各策略在同一批牌局上的平均分（两张未记录的技能卡当成空白）：
+
+```{python}
+#| echo: false
+#| output: asis
+desc = {"heur": "启发式（只看一步，参数调过）", "roll": "一层前瞻（每个选项 48 次模拟）", "roll2": "两层前瞻（外层 16 次，内层 6 次）",
+        "roll3": "三层前瞻（前 300 局）", "clair": "上界：事先知道全部顺序"}
+rows = [[desc[m], f"{len(v)}", f"{v.mean():.2f}", f"{v.std() / np.sqrt(len(v)):.2f}"] for m, v in S.items()]
+nb.table(["策略", "局数", "平均分", "标准误"], rows)
+```
+
+在同样的牌局上逐局相减（配对比较），看每加一层提升多少：
+
+```{python}
+#| echo: false
+#| output: asis
+nb.table(["比较", "平均差", "标准误"], [[k, f"{v.mean():+.2f}", f"{v.std() / np.sqrt(len(v)):.2f}"] for k, v in PAIR.items()])
+```
+
+一层前瞻比启发式多约 4 分，两层再多约 1.5 分，三层和两层已经分不出来。所以两层前瞻基本收敛了，可以当作“近似最优”。它和上界之间还差约 4 分，这是“事先知道顺序”这份信息本身的价值，真实玩家拿不到。
+
+```{python}
+#| fig-cap: "第 2 问各策略的平均分（模拟，竖线是 ±2 倍标准误）。虚线是完全不管技能的 28.52 分。从启发式到一层、两层前瞻，提升越来越小，三层和两层已经没有区别；上界（事先知道全部顺序）高出约 4 分。"
+fig, ax = plt.subplots(figsize=(8.4, 3.2), layout="constrained")
+labs = ["启发式", "一层前瞻", "两层前瞻", "三层前瞻", "上界"]
+for i, (m, v) in enumerate(S.items()):
+    ax.errorbar([v.mean()], [i], xerr=[2 * v.std() / np.sqrt(len(v))], fmt="o", color=ps.ORANGE if m == "clair" else ps.BLUE,
+                ecolor=ps.TEXT2, capsize=3, ms=6)
+    ax.text(v.mean() + 0.25, i + 0.18, f"{v.mean():.1f}", fontsize=8, color=ps.TEXT)
+ax.axvline(float(BASE_NUM), color=ps.MUTED, ls="--", lw=1)
+ax.text(float(BASE_NUM) + 0.3, 4.2, "不管技能 28.5", fontsize=8, color=ps.TEXT2)
+ax.set_yticks(range(5), labs); ax.set_xlabel("平均分"); ax.set_xlim(26, 57); ax.invert_yaxis()
+plt.show()
+```
+
+### 3.4 第 2 问：每张技能卡值多少
+
+把一张技能卡换成空白，其余不变，同一批牌局上平均分少了多少（两层前瞻 1200 局；上界 3000 局）：
+
+```{python}
+#| echo: false
+#| output: asis
+rows = [[C.NAMES[sk], f"{MV2[sk].mean():+.2f} ± {MV2[sk].std() / np.sqrt(len(MV2[sk])):.2f}", f"{MVC[sk].mean():+.2f}"] for sk in SK]
+nb.table(["技能卡", "价值（近似最优策略）", "价值（上界策略）"], rows)
+```
+
+```{python}
+#| fig-cap: "每张已知技能卡的价值：把它换成空白，平均分少多少。实心点是近似最优策略（两层前瞻，竖线 ±2 倍标准误），空心点是上界策略（事先知道全部顺序）。“每张红 +4”和“集齐数字 1–5”最值钱；“集齐蓝 1–5”几乎没用；“没有 4”和“2 多于 4”很小。"
+fig, ax = plt.subplots(figsize=(8.4, 3.4), layout="constrained")
+order = sorted(SK, key=lambda sk: MV2[sk].mean())
+for i, sk in enumerate(order):
+    v = MV2[sk]
+    ax.errorbar([v.mean()], [i], xerr=[2 * v.std() / np.sqrt(len(v))], fmt="o", color=ps.BLUE, ecolor=ps.TEXT2, capsize=3, ms=6)
+    ax.plot([MVC[sk].mean()], [i], "o", mfc="none", color=ps.ORANGE, ms=7)
+ax.axvline(0, color=ps.MUTED, lw=0.8)
+ax.set_yticks(range(len(order)), [C.NAMES[sk] for sk in order]); ax.set_xlabel("价值（分）")
+ax.plot([], [], "o", color=ps.BLUE, label="近似最优策略"); ax.plot([], [], "o", mfc="none", color=ps.ORANGE, label="上界策略")
+ax.legend(frameon=False, fontsize=8, loc="lower right")
+plt.show()
+```
+
+几点观察：
+
+- **“每张红 +4”最值钱**：红色牌一共 5 张，拿到它以后每张红色牌都多值 4 分，玩家会刻意多留红色牌。
+- **“集齐数字 1–5”**：+20 分，代价是要留一张 1 和一张 2（大约各亏 2 到 3 分），完成的概率高，所以值钱。
+- **“集齐蓝 1–5”几乎没用**：要留 5 张指定的蓝色牌再加这张卡，一共 6 次选择，还要它们恰好分散在不同的轮次里，几乎做不到。
+- **“没有 4”和“2 多于 4”**：看起来是 +10，但拿它们要放弃一轮的数字牌，还要躲开 4，净收益很小。
+- **替代性**：7 张技能卡单独的价值加起来只有约 `{python} f"{sum(MV2[sk].mean() for sk in SK):.1f}"` 分，可是把它们全部去掉，平均分少了 `{python} f"{ALL_SKILLS:.1f}"` 分。原因是选择次数有限：少了一张好卡，玩家可以拿另一张补上。
+
+### 3.5 第 2 问：未记录的两张技能卡，以及报价
+
+两张未记录的技能卡，我们按“空白”算，得到的是下界：真实玩家知道它们的效果，最差也可以不拿，所以真实的期望只会更高。它们值多少？已知 7 张的平均价值是 `{python} f"{UNK / 2:.2f}"` 分（每张都是在其他技能都在的情况下测的，和“再多一张”的情形最接近），两张约 `{python} f"{UNK:.1f}"` 分，但不确定性很大：可能像“集齐蓝”一样没用，也可能像“每张红 +4”一样值 4 到 5 分。
+
+所以中心取
+
+```{python}
+#| echo: false
+#| output: asis
+print(f"$$\n\\underbrace{{{S['roll2'].mean():.1f}}}_{{\\text{{近似最优，未知卡当空白}}}} + \\underbrace{{{UNK:.1f}}}_{{\\text{{两张未知卡}}}} \\approx {Q2_CENTER:.1f} ,\n$$")
+```
+
+报 `{python} f"{Q2_BID:.1f}"` 买、`{python} f"{Q2_ASK:.1f}"` 卖。得分的标准差约 `{python} f"{S['roll2'].std():.1f}"`，价差 8 覆盖的是中间约一半的概率。
+
+### 3.6 第 3 问：每张牌被选几次
+
+每张牌在近似最优策略下被留下的概率，乘 10 就是 10 局里次数的期望。为了看结论稳不稳，同时列出三层前瞻（更接近最优）和两个较弱的玩家（一层前瞻、启发式）：
+
+```{python}
+#| echo: false
+#| output: asis
+rows = []
+for i, name in enumerate(C.NAMES):
+    rows.append([name] + [f"{10 * P[m][i]:.1f}" for m in ("roll2", "roll3", "roll", "heur")] + [WORD[int(SIDE[i])]])
+nb.table(["牌", "两层前瞻", "三层前瞻", "一层前瞻", "启发式", "决定"], rows)
+```
+
+```{python}
+#| fig-cap: "第 3 问：每张牌 10 局里被选次数的期望。蓝点是近似最优策略（两层前瞻），浅色叉是三层前瞻，灰色小点是较弱的玩家（一层前瞻、启发式）。阴影是交易员的 3 买 4 卖区间：在它上面就买，在下面就卖。红色牌和“每张红 +4”“集齐数字 1–5”“取两张”在上面；蓝绿 1–4 和“集齐蓝”“没有 4”“2 多于 4”在下面。几张技能卡的结论很依赖玩家水平：较弱的玩家会更常拿“没有 4”和“2 多于 4”、少拿“集齐数字 1–5”。"
+fig, ax = plt.subplots(figsize=(10.4, 4.0), layout="constrained")
+xs = np.arange(24)
+ax.axhspan(3, 4, color=ps.MUTED, alpha=0.35, lw=0)
+for m, mk, col, sz in (("heur", ".", ps.TEXT2, 5), ("roll", ".", ps.TEXT2, 5), ("roll3", "x", ps.AQUA, 6)):
+    ax.plot(xs, 10 * P[m], mk, color=col, ms=sz)
+ax.plot(xs, 10 * P["roll2"], "o", color=ps.BLUE, ms=6)
+for i in range(24):
+    if SIDE[i] != 0:
+        ax.text(i, 10 * P["roll2"][i] + 0.45, WORD[int(SIDE[i])], ha="center", fontsize=7.5, color=ps.ORANGE if SIDE[i] == 1 else ps.TEXT)
+ax.set_xticks(xs, C.NAMES, rotation=60, fontsize=7.5); ax.set_ylabel("10 局里被选次数的期望"); ax.set_ylim(0, 10.5)
+plt.show()
+```
+
+决定的规则是：近似最优策略下期望次数高于 4.3 就买，低于 2.7 就卖（留 0.3 的余地）。两张未记录的技能卡，我们的模拟把它们当空白，算出来几乎从不被选，但真实玩家知道它们的作用，这个估计不可信，所以不碰。蓝 5 期望 `{python} f"{10 * P['roll2'][9]:.1f}"`、绿 5 期望 `{python} f"{10 * P['roll2'][14]:.1f}"`，离 4 太近，也不做。
+
+这里要正视一个风险：“每张红 +4”这类明显的结论在各种玩家下都成立，但“集齐数字 1–5”（近似最优的玩家常拿，较弱的玩家很少拿）和“没有 4”“2 多于 4”（正好相反）取决于玩家有多接近最优。题目说玩家近似最优，所以按两层前瞻的结论交易，但第 4 问的报价要考虑这一点。
+
+### 3.7 第 4 问：总盈亏
+
+总盈亏是所有交易的和：买入的牌赚“次数 − 4”，卖出的牌赚“3 − 次数”。从模拟的牌局里有放回地抽 10 局当作“那 10 局”，重复 2 万次，得到分布：
+
+```{python}
+#| echo: false
+#| output: asis
+lab = {"roll2": "两层前瞻（近似最优）", "roll3": "三层前瞻", "roll": "一层前瞻（较弱）", "heur": "启发式（更弱）"}
+rows = [[lab[m], f"{v.mean():.1f}", f"{v.std():.1f}", f"{np.percentile(v, 5):.0f}", f"{np.percentile(v, 95):.0f}", pct((v < Q4_BID).mean()), pct((v > Q4_ASK).mean())]
+        for m, v in PNL.items()]
+nb.table(["如果玩家是", "盈亏期望", "标准差", "5% 分位", "95% 分位", "低于买价的概率", "高于卖价的概率"], rows)
+```
+
+```{python}
+#| fig-cap: "第 4 问：按第 3 问的决定交易后，总盈亏的分布（从模拟牌局里抽 10 局，重复 2 万次）。蓝色是近似最优的玩家，灰色是较弱的玩家（一层前瞻）。虚线是报价。玩家水平的不确定性比 10 局的随机性影响还大。"
+fig, ax = plt.subplots(figsize=(8.6, 3.4), layout="constrained")
+bins = np.arange(-10.5, 66, 1)
+ax.hist(PNL["roll2"], bins=bins, density=True, color=ps.BLUE, alpha=0.75, label="近似最优的玩家")
+ax.hist(PNL["roll"], bins=bins, density=True, color=ps.TEXT2, alpha=0.45, label="较弱的玩家（一层前瞻）")
+for v in (Q4_BID, Q4_ASK):
+    ax.axvline(v, color=ps.ORANGE, ls="--", lw=1.2)
+ax.set_xlabel("总盈亏"); ax.set_ylabel("密度"); ax.legend(frameon=False, fontsize=8)
+plt.show()
+```
+
+如果玩家确实近似最优（两层、三层前瞻），期望在 `{python} f"{PNL['roll3'].mean():.0f}"` 到 `{python} f"{PNL['roll2'].mean():.0f}"` 之间，标准差约 7 到 8；如果玩家弱一些，期望会掉到 `{python} f"{PNL['roll'].mean():.0f}"` 甚至 `{python} f"{PNL['heur'].mean():.0f}"`。中心取两层、三层的平均再往下打 1 分，报 `{python} f"{Q4_BID:.1f}"` 买、`{python} f"{Q4_ASK:.1f}"` 卖。标准差比价差大，这个报价不可能“安全”，能做的是把中心放在最可信的估计上。
+
+## 4 考场上怎么想：用简单的数学现场想清楚
+
+**第一步，第 1 问先问“选择影响以后吗”。**3 张牌都会离开，所以不影响，贪心最优。然后用尾部公式算 $\mathbb E[\max]$：15 张里抽 3 张共 455 种，不超过 4、3、2、1 的分别有 220、84、20、1 种，加起来 325，所以
+
+$$
+\mathbb E[\max] = 5 - \frac{325}{455} = 5 - \frac57 = \frac{30}{7} .
+$$
+
+乘以 5 得 150/7 ≈ 21.4。顺便说最高分只有 23，最低 15。
+
+**第二步，第 2 问先算基准。**同样的公式，24 张里 9 张算 0 分：
+
+$$
+\mathbb E[\max] = 5 - \frac{84 + 220 + 455 + 816 + 1330}{2024} \approx 3.56 ,
+$$
+
+8 轮约 28.5 分。所有牌都会出现，技能卡值不值得拿，就看它能带来多少。
+
+**第三步，逐张估技能卡（粗估）。**
+
+- “每张红 +4”：最好的一张。如果早拿到，大概能再留 3 到 4 张红色牌，多 12 到 16 分；扣掉放弃的那张数字牌（约 3.6 分），净值 8 到 12 分；晚拿到就少很多。
+- “集齐数字 1–5”：+20 分，要留 1 和 2，各亏 2 到 3 分；所有数字都会出现，但要恰好分在不同轮次，完成概率中等。
+- “取两张”：多一张牌，约 +3 到 4 分，扣掉放弃的一张，净值不大，但用在关键轮次能凑技能。
+- “每色最小翻倍”：三种颜色各加一个最小数字，可能 +6 到 9 分，但会让你不想留小数字。
+- “没有 4”“2 多于 4”：+10，但要躲 4、留 2，代价不小。
+- “集齐蓝 1–5”：几乎不可能。
+
+这些是“单独拿到这张卡”的粗估；几张技能卡互相替代（选择次数有限），合起来不是简单相加（第 3.4 节）。加起来，技能大约能带来 15 到 25 分，所以期望大约 45 到 55。考场上报 46 买、54 卖左右是合理的；本页的模拟给出更准的 50.6 分（未知卡当空白），再加上未知卡的价值，中心约 53.5。
+
+**第四步，第 3 问先找“平均的一张牌”。**每局留 8 到 9 张，平均每张牌 8.5 / 24 ≈ 0.35，10 局期望 3.5，正好在 3 到 4 中间。交易员的报价对“平均的牌”是公平的，你只在“明显比平均常被选”或“明显比平均少被选”的牌上交易：
+
+- 明显常被选：所有红色牌（“每张红 +4”让它们多值 4 分）、“每张红 +4”本身、“集齐数字 1–5”；
+- 明显少被选：蓝绿的 1 到 4（只有凑技能时才会留）、“集齐蓝 1–5”；
+- 拿不准：5（是数字牌里最大的，常被留，但有红 +4 时红 5 更优先）、“最小翻倍”“取两张”、未知技能卡。
+
+**第五步，第 4 问加起来。**每笔交易的期望收益大约 1 到 4，19 笔加起来约 30。每笔的标准差约
+
+$$
+\sqrt{10 \times 0.3 \times 0.7} \approx 1.4 ,
+$$
+
+19 笔独立相加约
+
+$$
+1.4 \times \sqrt{19} \approx 6.3 .
+$$
+
+中心再为“玩家风格的不确定”往下打一点。
+
+## 5 严格推导和证明
+
+### 5.1 第 1 问：贪心最优
+
+把一局看成：先把 15 张牌随机排成一列 $c_1, c_2, \dots, c_{15}$，第 $r$ 轮翻开 $c_{3r-2}, c_{3r-1}, c_{3r}$。任何策略在第 $r$ 轮从这 3 张里选一张，记得分为 $X_r$。总分
+
+$$
+\text{总分} = X_1 + X_2 + \dots + X_5 .
+$$
+
+排列和策略无关（3 张都会离开），而 $X_r \le \max(c_{3r-2}, c_{3r-1}, c_{3r})$，等号在“留最大”时成立。所以对任何策略，每一局都有
+
+$$
+\text{总分} \le \sum_{r=1}^{5} \max(c_{3r-2}, c_{3r-1}, c_{3r}) ,
+$$
+
+贪心策略每一局都达到这个上界，所以它不只是期望最优，而是每一局都最优。
+
+### 5.2 第 1 问：期望
+
+由期望的线性性，
+
+$$
+\mathbb E[\text{总分}] = \sum_{r=1}^{5} \mathbb E\big[\max(c_{3r-2}, c_{3r-1}, c_{3r})\big] .
+$$
+
+随机排列里任何 3 个位置上的牌，都是 15 张里均匀随机的 3 张，所以 5 项相同，都等于 $\frac{30}{7}$（第 1 节的计算），总的期望是 $\frac{150}{7}$。
+
+### 5.3 第 1 问：分布
+
+各轮的最大值不独立（第 1 轮抽走了 5，后面就少了），所以分布要用动态规划算。状态是“数字 1 到 5 各剩几张”，最多 $4^5 = 1024$ 种。每一轮，对“这 3 张里 1 到 5 各有几张”的每一种组合，按多元超几何分布算概率：
+
+$$
+P(\text{抽到 } a_1, \dots, a_5) = \frac{\prod_v \binom{n_v}{a_v}}{\binom{n}{3}}, \qquad \sum_v a_v = 3 ,
+$$
+
+$n_v$ 是数字 $v$ 剩下的张数，$n$ 是总剩余张数。这一轮的得分是 $a_v > 0$ 的最大的 $v$，然后转到 $n_v - a_v$ 的状态，把得分分布卷积上去。
+
+### 5.4 前瞻不会比原来的策略差
+
+设原策略（启发式）为 $\pi$，从状态 $x$ 开始按 $\pi$ 打完的期望得分为 $V_\pi(x)$。前瞻策略在 $x$ 选使
+
+$$
+\mathbb E\big[V_\pi(\text{下一状态}) \mid x, a\big]
+$$
+
+最大的动作 $a$（模拟次数足够多时）。原策略选的动作也在候选里，所以前瞻选的动作至少一样好：
+
+$$
+\max_a \mathbb E\big[V_\pi(\text{下一状态}) \mid x, a\big] \ \ge\ \mathbb E\big[V_\pi(\text{下一状态}) \mid x, \pi(x)\big] = V_\pi(x) .
+$$
+
+从最后一轮往前，对每一轮用这个不等式（归纳法），就得到前瞻策略的期望得分不低于 $V_\pi$。这就是动态规划里的“策略改进”。多层前瞻是对改进后的策略再改进一次。
+
+### 5.5 上界：事先知道顺序
+
+任何真实策略在第 $r$ 轮只能根据已经看到的牌做决定。把这个限制去掉（允许看全部顺序），可选的方案只多不少，所以每一局的最优得分不低于真实策略的得分，取期望也一样。这叫“放宽信息约束”。
+
+### 5.6 第 3 问：期望和方差
+
+设第 $j$ 张牌在一局里被留下的指示变量是 $I_j$，概率 $p_j$。10 局独立，次数 $N_j$ 是 10 个独立的 $I_j$ 之和，期望 $10 p_j$，方差 $10 p_j (1 - p_j)$。
+
+总盈亏是
+
+$$
+\Pi = \sum_{j \in \text{买}} (N_j - 4) + \sum_{j \in \text{卖}} (3 - N_j) .
+$$
+
+期望：
+
+$$
+\mathbb E[\Pi] = \sum_{j \in \text{买}} (10 p_j - 4) + \sum_{j \in \text{卖}} (3 - 10 p_j) .
+$$
+
+方差要考虑同一局里不同牌之间的相关：每局最多留 9 张，留了这张往往就留不了那张（负相关）；拿了“每张红 +4”就会多留红色牌（正相关）。记 $s_j = +1$（买）或 $-1$（卖），
+
+$$
+\mathrm{Var}(\Pi) = 10 \cdot \mathrm{Var}\Big(\sum_j s_j I_j\Big) = 10 \sum_{j, k} s_j s_k \,\mathrm{Cov}(I_j, I_k) .
+$$
+
+本页用“从模拟的牌局里抽 10 局”的办法直接算分布，相关性自动包含在内。
+
+## 6 文献和博客里的说法
+
+- **蒙特卡洛前瞻**：Tesauro 和 Galperin (1996) 在西洋双陆棋上提出：对每个可能的动作，用一个现有策略模拟到底、统计平均回报，选最好的动作，得到一个改进的策略。他们发现，不管初始策略是随机策略还是很强的 TD-Gammon，这样做都能大幅降低出错率。本页的“一层前瞻”就是这个方法。
+- **Rollout 算法**：Bertsekas、Tsitsiklis 和 Wu (1997) 把同样的思路放进动态规划框架，用来近似求解组合优化问题，并说明它是策略迭代中的一步改进，所以不会比基础启发式差。
+- **放宽信息约束的上界**：Brown、Smith 和 Sun (2010) 系统地研究了“去掉‘决策只能用当时已知的信息’这个约束、再加惩罚”得到的上界，并说明它和用启发式策略模拟得到的下界互为补充。本页的“事先知道全部顺序”是不加惩罚的最简单版本，所以界比较松（高出约 4 分）。
+- **面经里的说法**：面经总结里写道，基础版“每轮抽出的 3 张不管留哪张都会离开牌堆，所以留最大的就是最优”，期望约 21.43，4 宽的市场可以报 19.5 买、23.5 卖；加了技能卡以后“选择不影响以后”这一点不再成立。和本页一致。
+
+## 7 在高频交易和量化研究里的应用
+
+- **给游戏和结构化产品做市**：先找出能精确计算的部分（第 1 问的期望和分布），再用模拟处理复杂的部分（技能卡），最后把不知道的东西（未记录的技能卡）单独估一个范围。这和给结构化产品定价的流程一样。
+- **选择权的价值**：技能卡就是选择权：现在付出一点（放弃一张数字牌），换取以后的灵活性或加成。它的价值取决于你以后能不能用上，而且和别的选择权互相替代。
+- **模型风险**：第 3、4 问的结论依赖“对手的行为模型”。实盘里也是一样：基于“市场参与者会怎么做”的估计去交易时，要分清哪些结论在各种模型下都成立（可以重仓），哪些只在一个模型下成立（要么不做，要么小仓位）。
+- **计数合约**：“这张牌 10 局里被选几次”就是一个二项分布的计数合约，类似体育和事件合约里的“次数”盘口。公平价是期望，风险来自二项分布的方差和合约之间的相关性。
+- **策略改进**：执行算法和做市策略里，常用“在现有策略上做一步前瞻模拟”来改进决策，代价只是计算量，并且保证不比原策略差。
+
+## 8 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/cards.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `out += 1 - Fr(comb(le, 3), comb(total, 3))` | 尾部公式：加上 $P(\max > k)$ |
+| `for a in _draws(cnt):` | 枚举这一轮 3 张牌里 1 到 5 各有几张 |
+| `p = Fr(np.prod([comb(cnt[v], a[v]) ...]), comb(m, 3))` | 多元超几何分布的概率 |
+| `mx = max(v + 1 for v in range(5) if a[v])` | 这一轮留下的就是最大值 |
+| `live = lambda s: has(s) and not ((blank >> s) & 1)` | 技能卡生效：手里有，而且没有被当成空白 |
+| `s += sum(min(n for col, n in nums if col == k) ...)` | 每种颜色的最小数字再加一遍 |
+| `subprocess.run([str(exe), mode, ...])` | 调用 C++ 模拟，返回每局得分和留下的牌 |
+| `((np.asarray(masks)[:, None] >> np.arange(24)) & 1)` | 把 24 位掩码展开成“每张牌有没有留下” |
+| `np.where(e > ask + margin, 1, np.where(e < bid - margin, -1, 0))` | 期望次数高于卖价就买，低于买价就卖 |
+| `idx = rng.integers(0, len(K), size=(reps, n))` | 从模拟的牌局里有放回地抽 10 局 |
+
+`make_data.py` 调用 C++ 跑所有模拟（约 6 分钟），结果存在 `sim.npz` 里，页面直接读取。
+
+## 9 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/cards.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `if (live(h, MINX2)) for (int col ...) s += mn[col];` | 计分：每种颜色的最小数字再加一遍 |
+| `double potential(...)` | 启发式：现在的得分 + 技能将来大概能带来多少 |
+| `if (tri[i] == EXTRA ...) t.extra = true;` | 拿到“取两张”，以后的轮次才能用 |
+| `if (s.extra) for (i) for (j > i) ...` | 有“取两张”时，多 3 个“留两张”的选项 |
+| `tot[i] += finish(opt[i], o2.data(), r + 1);` | 一层前瞻：用启发式把模拟的牌局打完 |
+| `play_rollout(opt[i], o2.data(), r + 1, 6, rng, depth - 1)` | 多层前瞻：模拟里的后续决策也用前瞻 |
+| `best = std::max(best, clair(opt[i], order, r + 1));` | 上界：知道全部顺序，深度优先搜索 |
+| `std::mt19937_64 grng(seed), rng(seed + 1000003);` | 发牌和前瞻用两个随机数流，不同策略能在同样的牌局上比 |
+
+运行（各策略打同样的 300 局）：
+
+```{python}
+for m, k in (("heur", 1), ("roll", 48), ("roll2", 16), ("clair", 1)):
+    s, _ = C.run(EXE, m, 300, 2024, k)
+    print(f"{m:6s} 平均 {s.mean():.2f}")
+```
+
+## 10 考场上最简洁的写法
+
+```{python}
+#| output: asis
+nb.show_code("code/exam.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `sum(1 - comb(n, 3) / comb(total, 3) for n in n_le)` | 尾部公式 |
+| `5 * e_max3([0, 3, 6, 9, 12], 15)` | 第 1 问：不超过 0、1、2、3、4 的牌分别有 0、3、6、9、12 张 |
+| `8 * e_max3([9, 12, 15, 18, 21], 24)` | 第 2 问的基准：9 张技能卡当 0 分 |
+| `rng.permuted(np.tile(deck, (games, 1)), axis=1)` | 第 1 问的快速模拟：每局一个随机排列 |
+| `.reshape(games, 5, 3).max(axis=2).sum(axis=1)` | 每 3 张一组取最大，加起来 |
+| `np.where(e > ask + margin, 1, ...)` | 第 3 问的决定 |
+| `edge.sum(), np.sqrt(var.sum())` | 第 4 问的期望和（忽略相关的）标准差 |
+
+```{python}
+#| include: false
+import importlib.util
+spec = importlib.util.spec_from_file_location("exam_card_page", "code/exam.py")
+EX = importlib.util.module_from_spec(spec); spec.loader.exec_module(EX)
+_pex = P["roll2"].copy(); _pex[[C.UNK_A, C.UNK_B]] = 0.35      # 未知技能卡按平均概率处理，于是不交易
+EX_SIDE, EX_E, EX_SD = EX.trades(_pex)
+```
+
+考场版的第 4 问估计（未知技能卡按平均概率 0.35 处理，于是不交易）：期望 `{python} f"{EX_E:.1f}"`，忽略牌之间相关的标准差 `{python} f"{EX_SD:.1f}"`。第 3.7 节从模拟牌局里直接抽样，得到期望 `{python} f"{PNL['roll2'].mean():.1f}"`、标准差 `{python} f"{PNL['roll2'].std():.1f}"`：期望一样，标准差更大，说明各笔交易的盈亏整体上是正相关的：比如一局里拿到了“每张红 +4”，玩家就会多留红色牌、少留蓝绿牌，于是买入的几笔和卖出的几笔会一起赚；没拿到时又一起亏。第 2 问在考场上没法跑前瞻，口头估计见第 4 节。
+
+## 11 追问
+
+- **第 1 问如果每轮只丢 1 张、另一张放回牌堆？**那选择就会影响以后：放回的牌会再出现，牌堆的组成取决于你的选择。直觉上应该放回小牌，但“贪心最优”的论证（第 5.1 节）不再成立，要用动态规划重新算。
+- **第 1 问的报价为什么不能更窄？**价差是题目定的。如果可以选，19.43 买、23.43 卖里卖价永远不会被买走（最高 23 分），可以把整个报价往下挪一点，让两边被成交的概率更接近。
+- **第 2 问对手是谁，会影响报价吗？**如果对手就是要玩这局的人，他知道自己的水平，会在你的报价对他有利时成交。你的期望应该用“他的水平”而不是“最优”来算；对手越弱，得分越低，你应该把报价往下挪。
+- **未记录的两张技能卡如果你知道效果，怎么估？**把它们加进 C++ 的计分函数，重跑一遍模拟即可。
+- **第 3 问如果交易员知道真实次数？**那他只会在对你不利时成交，你看到的“可以成交”本身就是坏消息（逆向选择）。题目里交易员对每张牌都报同样的 3 买 4 卖，不像是根据真实次数报价，所以可以按期望交易。
+- **第 3 问怎样不靠模拟估概率？**用结构论证：每局留 8 到 9 张，平均概率约 0.35；红色牌因为“每张红 +4”而更常被留；1 到 4 的蓝绿牌只有凑技能时才留；明显没用的技能卡几乎不留。这些就足够做出大部分决定。
+- **第 4 问为什么要往下打折？**因为第 3 问的决定是按“近似最优玩家”做的，如果玩家其实弱一些，几笔依赖模型的交易会反过来亏钱，期望会明显下降（第 3.7 节）。不对称的模型风险应该体现在报价中心上。
+
+## 12 面试时一分钟
+
+::: {.oneliner}
+第 1 问的关键是三张牌不管留哪张都离开牌堆，选择不影响以后，所以每轮留最大的就是最优，而且每一局都最优。用尾部公式，随机三张的最大值期望是 5 减 325 除以 455，等于 30/7；五轮是随机分组，期望相加得 150/7，约 21.43，最高 23，所以报 19.4 买 23.4 卖几乎没风险。第 2 问加了技能卡，选择开始影响以后。不管技能的基准同样用尾部公式，约 28.5；技能卡里“每张红 +4”和“集齐 1 到 5”最值钱，“集齐蓝”几乎没用。我用启发式加两层蒙特卡洛前瞻近似最优策略，约 50.6 分，再加一层没有提升；事先知道顺序的上界约 54.8。两张未知技能卡最差可以不拿，按已知卡的平均价值加约 3 分，报 49.5 买 57.5 卖。第 3 问每张牌次数的期望是 10 乘被留下的概率，平均牌约 3.5，正好在 3 和 4 中间，所以只在明显偏离的牌上交易：红色牌和好技能卡买，蓝绿小牌和没用的技能卡卖，未知卡不碰。第 4 问把各笔的期望加起来约 31 到 33，标准差约 8；因为结论依赖玩家水平，中心放在 31，报 28.5 买 33.5 卖。
+:::
+
+**English version:** “In part 1, the three drawn cards all leave the deck whichever I keep, so choices don't affect the future and keeping the maximum is optimal in every game. By the tail formula, the expected max of three random cards is 5 minus 325/455, which is 30/7; the five rounds are a random partition, so the expected score is 150/7, about 21.43, with a maximum of 23 — so 19.4 bid, 23.4 offer is nearly riskless. In part 2, skill cards make choices matter. The no-skill baseline, by the same formula, is about 28.5; ‘plus 4 per red’ and ‘collect 1 through 5’ are the valuable skills, while ‘blue 1–5’ is almost useless. A heuristic plus two levels of Monte Carlo rollout gets about 50.6, and a third level adds nothing; the perfect-information upper bound is about 54.8. The two unknown skills can always be ignored, so I add about 3 for them and quote 49.5 / 57.5. In part 3, each card's expected count is 10 times its keep probability; the average card is about 3.5, right between 3 and 4, so I only trade clear outliers: buy red cards and good skills, sell small blue and green cards and useless skills, and skip the unknown skills. In part 4 the edges add up to about 31 to 33 with a standard deviation around 8; since the answer depends on how close the player is to optimal, I put the centre at 31 and quote 28.5 / 33.5.”
+
+## 参考资料
+
+- G. Tesauro, G. R. Galperin (1996), *On-line Policy Improvement using Monte-Carlo Search*, Advances in Neural Information Processing Systems 9, 1068–1074.
+- D. P. Bertsekas, J. N. Tsitsiklis, C. Wu (1997), *Rollout Algorithms for Combinatorial Optimization*, Journal of Heuristics 3(3), 245–262. <https://doi.org/10.1023/A:1009635226865>
+- D. B. Brown, J. E. Smith, P. Sun (2010), *Information Relaxations and Duality in Stochastic Dynamic Programs*, Operations Research 58(4), 785–801. <https://doi.org/10.1287/opre.1090.0796>
+- 本站：[第 99 题：抽数游戏，拿走还是重抽](../take-or-regenerate/index.qmd)（选择影响以后时的最优停止）；[第 106 题：d9 做市、对冲和重掷](../d9-hedge-reroll/index.qmd)、[第 112 题：3×3 格子游戏做市](../grid-game-mm/index.qmd)（同一场 onsite 的做市题；112 也是“游戏值多少”，它的状态少到能精确解）；[第 113 题：在线销售](../online-selling/index.qmd)（同样是“现在的选择影响以后”）。

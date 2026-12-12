@@ -1,0 +1,597 @@
+---
+title: "在线销售：报价一个个来，连续 3 人最多卖 2 次、连续 10 人最多卖 5 次"
+subtitle: '状态是“最近 9 个人有没有成交”（能到达的只有 264 种），对每个状态倒推出接受门槛：门槛 = 拒绝后的未来价值 − 接受后的未来价值，也就是用掉一个名额的机会成本。报价分布不知道，就用已经看到的全部报价（不管成交与否都看得到）当经验分布，每过一段时间重算一次。名额用不完就作废，所以大部分状态的门槛很低（窗口空着时只是第 8 百分位），真正挑剔的只有“卖了会挡住下一个人”的时候。第 2 问报价有时间相关性：等下去也等不到明显更好的价格，门槛随相关性一起下降，φ ≥ 0.9 时几乎就是能卖就卖；只看全局分布的门槛表会在低价段整段拒绝，白白浪费名额。在 8 种模拟的社区上，自动切换的 bot 平均拿到事后最优的约 93%，能卖就卖约 87%。'
+categories: [Jane Street, onsite]
+---
+
+```{python}
+#| include: false
+import sys
+import subprocess
+import warnings
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+warnings.filterwarnings("ignore")
+import numpy as np
+import matplotlib.pyplot as plt
+from scipy.stats import lognorm, norm
+import plotstyle as ps
+import nb
+import cpprun
+import selling as S
+import importlib.util
+_spec = importlib.util.spec_from_file_location("exam_online_selling_page", "code/exam.py")
+EXAM = importlib.util.module_from_spec(_spec); _spec.loader.exec_module(EXAM)
+
+EXE = cpprun.compile_cpp("code/selling.cpp")
+pct = lambda v: f"{100 * v:.1f}%"
+
+# 一个独立同分布的社区：前 40 人的决定
+rng = np.random.default_rng(0)
+P0 = S.community("独立·对数正态", 1000, rng)
+BOT0 = S.Bot(len(P0), "iid")
+_, TAKE0 = S.run(P0, "iid", BOT0)
+_, TAKEG = S.run(P0, "greedy")
+O0 = S.oracle(P0)
+
+# 平稳的门槛（对数正态，用很大的样本），换算成百分位
+_big = np.random.default_rng(1).lognormal(0, 0.5, 200_000)
+CT = S.iid_thresholds(_big, 200)
+FQ = lambda v: lognorm.cdf(v, 0.5)
+REP = ["000000000", "000000100", "000000010", "000010010", "000000001", "000000101", "001001001", "100101001", "000000011"]
+STAT = {st: CT[199][S.INDEX[int(st, 2)]] for st in REP}
+END = [FQ(CT[k][S.INDEX[0]]) for k in range(0, 40)]
+MAXN = [0] + [int(round(S.oracle(np.ones(r)))) for r in range(1, 41)]   # r 个人最多能成交几单
+
+# 长期接受比例
+_s, _acc, _sp = 0, 0, np.random.default_rng(2).lognormal(0, 0.5, 20_000)
+for _p in _sp:
+    _i = S.INDEX[_s]; _a = bool(S.OK[_i]) and _p >= CT[199][_i]; _acc += _a; _s = ((_s << 1) | int(_a)) & S.MASK
+ACC_RATE = _acc / len(_sp)
+
+# 门槛 ÷ 报价，随相关性 φ 变化（“刚卖过一单”和“窗口空着”两个状态）
+QS = np.linspace(0.05, 0.95, 19)
+RATIO = {}
+for phi in (0.0, 0.5, 0.9, 0.98):
+    sig = 0.5 * np.sqrt(1 - phi ** 2)
+    g, D = S.ar_tables(0.0, max(phi, 1e-6), sig, 1000)
+    for st in ("000000001", "000000000"):
+        row = D[999][S.INDEX[int(st, 2)]]
+        RATIO[(phi, st)] = np.array([np.interp(norm.ppf(q) * 0.5, g, row) / np.exp(norm.ppf(q) * 0.5) for q in QS])
+
+# 相关性从 0 到 0.98：四种 bot 占事后最优的比例
+PHIS = [0.0, 0.3, 0.6, 0.8, 0.9, 0.95, 0.98]
+SWEEP = {}
+for phi in PHIS:
+    rows = []
+    for seed in range(5):
+        p = S.community(f"AR φ={phi}", 1000, np.random.default_rng(seed)); o = S.oracle(p)
+        b = EXAM.Bot(len(p)); ex = p[np.array([b.decide(v) for v in p])].sum()
+        rows.append([S.run(p, m)[0] / o for m in ("greedy", "iid", "auto")] + [ex / o])
+    SWEEP[phi] = np.mean(rows, axis=0)
+
+# 8 种社区、两种人数
+MODES = [("能卖就卖", "greedy"), ("高于已见中位数就卖", "median"), ("门槛表（假设独立）", "iid"), ("门槛表 + 相关性（自动）", "auto")]
+BENCH = {}
+for n in (100, 1000):
+    for kind in S.KINDS:
+        rows = []
+        for seed in range(5):
+            p = S.community(kind, n, np.random.default_rng(seed)); o = S.oracle(p)
+            b = EXAM.Bot(len(p)); ex = p[np.array([b.decide(v) for v in p])].sum()
+            rows.append([S.run(p, m)[0] / o for _, m in MODES] + [ex / o])
+        BENCH[(n, kind)] = np.mean(rows, axis=0)
+AVG = {n: np.mean([BENCH[(n, k)] for k in S.KINDS], axis=0) for n in (100, 1000)}
+```
+
+## 0 题目
+
+这是 Jane Street onsite 的一道编程题，允许用 AI 编程助手。原题（中文笔记）：
+
+> 你在一个 community 卖商品，开始前知道客户总数 N。每名客户先报价，你看到后立即决定接受或拒绝；接受即按报价成交，无论是否成交都能看到报价。不同 community 的人数和报价风格可能差异很大。必须满足：任意连续 3 名客户最多成交 2 次，任意连续 10 名客户最多成交 5 次。单个 community 的得分为总收入除以 N。最终在十几个不同 community 上测试，你与另外 7 个 bot 分别独立运行并比较成绩。
+>
+> 第 1 问：报价均值随时间变化不大，但同一时段的价格方差较大。你会如何编写第一版 bot？
+>
+> 第 2 问：另一个 community 中，相邻客户的报价往往接近，存在明显时间相关性。你会如何调整策略？
+
+English (my translation): You sell an item in a community and know the number of customers N in advance. Each customer makes an offer; you must accept or reject immediately, and an accepted offer is a sale at that price. You see every offer whether or not you accept. Among any 3 consecutive customers at most 2 sales, and among any 10 consecutive customers at most 5 sales. The score is total revenue divided by N. Your bot runs on a dozen communities, independently of 7 other bots, and scores are compared. (1) Offers have a stable mean but large variance: how do you write a first bot? (2) In another community, neighbouring offers are close (strong time correlation): how do you adjust?
+
+**最可能的完整题意。**
+
+- 客户的报价不受你的决定影响，你只决定接不接。
+- 两条约束都按“客户人数”算窗口：第 1、2、3 个客户里最多成交 2 个，第 2、3、4 个里也最多 2 个，依此类推；10 人的窗口同理。
+- 不管接不接，你都能看到报价。所以你随时知道“到目前为止报价长什么样”，不需要为了了解分布而付出代价。这一点和[第 107 题 Zany dice](../zany-dice/index.qmd)那种多臂老虎机完全不同：那里不掷就看不到结果。
+- 不同的 community，价格水平可能差几十倍，分布形状也不同（集中、长尾、大多数低价偶尔高价），有的报价前后独立，有的前后相关。你事先不知道是哪一种。
+- 和另外 7 个 bot 比，是各跑各的，不抢客户；比的是每个 community 上的得分（可能按排名计）。所以要的是在各种 community 上都不差的稳健 bot，而不是在某一种上调到极致。
+
+**先问清楚的问题。**报价会不会是 0 或负数？最后几个人也受约束吗（是）？成绩按平均得分还是按排名？运行时间有没有限制？能不能事先拿到某个 community 的历史数据（本页假设不能）？
+
+**答案。**
+
+| 问题 | 做法 | 效果（模拟，占事后最优的比例） |
+|---|---|---|
+| 第 1 问：报价独立、方差大 | 状态 = 最近 9 人是否成交；用已见报价的经验分布倒推每个状态的门槛；门槛 = 用掉一个名额的机会成本；在第 8、16、32…… 人时重算 | 独立的 4 种社区平均 `{python} pct(np.mean([BENCH[(1000, k)][2] for k in S.KINDS[:4]]))`，能卖就卖只有 `{python} pct(np.mean([BENCH[(1000, k)][0] for k in S.KINDS[:4]]))` |
+| 第 2 问：相邻报价接近 | 把“当前报价”也放进状态（对数价格的 AR(1)），门槛随相关性一起下降；强相关时几乎就是能卖就卖。考场上可以简化成：一阶自相关大于 0.7 就能卖就卖，否则用门槛表 | 相关的 4 种社区平均 `{python} pct(np.mean([BENCH[(1000, k)][3] for k in S.KINDS[4:]]))`，只看全局分布的门槛表只有 `{python} pct(np.mean([BENCH[(1000, k)][2] for k in S.KINDS[4:]]))` |
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：名额用不完就作废，所以大部分时候都该卖；真正要挑的，只有“卖了会挡住下一个人”的时候。报价前后相关时，等也等不来更好的价格，就更该卖
+
+**先想一个生活里的场景。**你在集市摆摊，规定每 10 个顾客最多卖 5 次、连着 3 个顾客最多卖 2 次。如果每个顾客出价都差不多，你当然来一个卖一个，卖满规定为止。如果出价忽高忽低，你会想挑高的卖。但要注意：今天没用的名额不能攒到明天。你拒绝了一个顾客，这个名额只在接下来 9 个顾客里有用；如果接下来这几个人里本来就卖不满 5 次，那这次拒绝就白白浪费了一个名额。
+
+**手算最简单的情况。**只有 2 个顾客，最多卖 1 次，报价在 0 到 1 之间均匀分布。第二个人来时，如果还没卖过，当然卖，平均能拿到 0.5。所以第一个人报价 $p$ 时：卖，拿到 $p$；不卖，平均拿到 0.5。于是
+
+$$
+\text{第一个人报价} \ge 0.5 \ \text{就卖}.
+$$
+
+总的期望是
+
+$$
+\mathbb E\big[\max(p,\ 0.5)\big] = 0.5 \times 0.5 + 0.5 \times 0.75 = 0.625 ,
+$$
+
+比“第一个人一律卖”的 0.5 多 25%。门槛 0.5 就是“占用这个名额的机会成本”：放弃它，你在后面平均能换回多少。
+
+**这道题的门槛长什么样。**同样的道理推到 10 人窗口，用动态规划算出来（第 3.2 节），结果和直觉不太一样：
+
+- 窗口里一单都没卖：门槛只是报价分布的第 `{python} f"{100 * FQ(STAT['000000000']):.0f}"` 百分位，几乎来者不拒。拒绝了，名额也没地方用。
+- 上一个人刚卖过：门槛跳到第 `{python} f"{100 * FQ(STAT['000000001']):.0f}"` 百分位。因为现在再卖，就是连续两单，下一个人一定得拒绝。卖这一单等于放弃下一个人，所以只有报价高于中位数左右才值得。
+- 长期下来大约接受 `{python} pct(ACC_RATE)` 的客户，接近 50% 的上限。
+
+**为什么报价相关时要改。**如果相邻的报价很接近，“拒绝这个、等下一个更好的”就没有意义：下一个大概还是这个价。这时能多卖一单比挑价格更重要。只看全局分布的门槛表会出大问题：价格进入一段低谷时，每个报价都低于全局门槛，它就一路拒绝，名额一个个作废；而低谷里的价格再低，也比卖不出去强。
+
+**这和题目有什么关系。**第 1 问就是算门槛表；第 2 问是把“当前报价”加进状态，让门槛跟着当地的价格水平走。第 3.4 节显示，相关性越强，门槛越低，强到一定程度就是能卖就卖。
+
+**要小心的地方。**门槛要按“状态”分别算，一个全局门槛（比如中位数）不行：中位数门槛在独立的社区里只拿到约 `{python} pct(np.mean([BENCH[(1000, k)][1] for k in S.KINDS[:4]]))`，在相关的社区里更差。价格水平在不同社区差几十倍，所以门槛要从已见报价里估，不能写死。
+
+**记住这一句。**接受当且仅当报价不低于“用掉这个名额的机会成本”；名额不能攒，所以多数时候成本很低。
+:::
+
+```{python}
+#| fig-cap: "模拟数据。左：一个报价独立的社区的前 40 个客户。柱子是报价，蓝色是门槛表 bot 接受的，灰色是拒绝的；柱子顶上的小点表示“能卖就卖”接受了哪些。门槛表 bot 也接受了一些低价（窗口有空余时，拒绝也换不来别的），但会在“再卖就挡住下一个人”时跳过低价。右：报价的相关性 φ 从 0 到 0.98，四种 bot 拿到事后最优的比例（每个点 5 个社区、每个 1000 人的平均）。相关性越强，能卖就卖越好，只看全局分布的门槛表越差；自动切换的 bot 和考场版都跟着两者中较好的那条走。"
+fig, axs = plt.subplots(1, 2, figsize=(10.4, 3.8), layout="constrained", gridspec_kw={"width_ratios": [1.25, 1]})
+ax = axs[0]
+xs = np.arange(1, 41)
+ax.bar(xs, P0[:40], color=[ps.BLUE if a else ps.MUTED for a in TAKE0[:40]], width=0.75)
+ax.plot(xs[TAKEG[:40]], P0[:40][TAKEG[:40]] + 0.04 * P0[:40].max(), "o", color=ps.ORANGE, ms=3.5, label="能卖就卖接受的")
+ax.bar([0], [0], color=ps.BLUE, label="门槛表 bot 接受的"); ax.bar([0], [0], color=ps.MUTED, label="门槛表 bot 拒绝的")
+ax.set_xlim(0.3, 40.7); ax.set_xlabel("第几个客户"); ax.set_ylabel("报价")
+ax.legend(frameon=False, fontsize=8, loc="upper left", ncol=3)
+ax.set_ylim(0, P0[:40].max() * 1.25)
+ax = axs[1]
+lab = ["能卖就卖", "门槛表（假设独立）", "门槛表 + 相关性（自动）", "考场版"]
+cols = [ps.ORANGE, ps.TEXT2, ps.BLUE, ps.AQUA]
+for i in range(4):
+    ax.plot(PHIS, [SWEEP[f][i] for f in PHIS], "o-", color=cols[i], lw=1.6 if i != 3 else 1.2, ms=4, ls="-" if i != 3 else "--", label=lab[i])
+ax.set_xlabel("相邻报价的相关性 φ"); ax.set_ylabel("占事后最优的比例")
+ax.legend(frameon=False, fontsize=8, loc="lower left")
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 两条约束到底限制了什么
+
+把每个客户记成 1（成交）或 0（拒绝），得到一串 0 和 1。两条约束是：
+
+- 任意连续 3 位里最多两个 1：不能连续三个 1。
+- 任意连续 10 位里最多五个 1。
+
+第二条决定了长期成交率最多一半：把整串切成一段段 10 位，每段最多 5 个 1。第一条在第二条之下还会挡住一些排法，比如“卖、卖、卖”不行，必须在连续两单之后空一个。
+
+“能卖就卖”在空着的时候一直卖，排出来是
+
+$$
+\texttt{1101101000\,1101101000\,\dots}
+$$
+
+前 5 个位置里有 4 单，第 5 单要等到第 7 位，之后 3 个位置空着，10 位里正好 5 单。它的成交率是 50%，已经是上限，但卖给了谁完全看运气，平均价就是报价的平均值。
+
+### 2.2 机会成本和门槛
+
+一般情况下用动态规划。记 $V_t(s)$ 为“轮到第 $t$ 个客户、看到报价之前、最近 9 人的成交情况是 $s$”时，从现在到结束的最优期望收入。看到报价 $p$ 以后有两个选择：
+
+$$
+\text{拒绝：}\ V_{t+1}(s_0), \qquad \text{接受：}\ p + V_{t+1}(s_1),
+$$
+
+$s_0$、$s_1$ 是拒绝、接受以后的新状态（把 0 或 1 加到最前面、去掉最老的一位）。接受更好，当且仅当
+
+$$
+p + V_{t+1}(s_1) \ge V_{t+1}(s_0) ,
+$$
+
+也就是
+
+$$
+p \ge c_t(s) = V_{t+1}(s_0) - V_{t+1}(s_1) .
+$$
+
+$c_t(s)$ 就是门槛：现在用掉一个名额，未来少赚多少钱。它只取决于时间和状态，不取决于当前报价（报价独立时）。所以最优策略是：每个状态一个门槛，报价不低于门槛就卖。
+
+把两种选择合起来，$V_t(s)$ 等于拒绝的价值加上“超过门槛的部分”的期望：
+
+$$
+V_t(s) = V_{t+1}(s_0) + \mathbb E\big[(X - c_t(s))^+\big] ,
+$$
+
+$(x)^+$ 表示“$x$ 和 0 中大的那个”。如果在状态 $s$ 下接受不合法，就只有拒绝这一项。从最后一个客户（$V_{N+1} = 0$）往前一步步算，就得到所有门槛。
+
+### 2.3 状态：最近 9 个人
+
+为什么 9 个人就够了？接受第 $t$ 个客户合不合法，只看两件事：第 $t-2$、$t-1$ 两人里成交了几单（不能和当前凑成 3 单），以及第 $t-9$ 到 $t-1$ 这 9 人里成交了几单（不能超过 4，否则加上当前就是 6）。更早的事情不影响以后的任何约束。所以状态是 9 位的 0/1 串，最多 512 种；从“谁都没卖过”出发能走到的只有 264 种。
+
+### 2.4 分布不知道：用看到的报价
+
+门槛的公式里要用到报价的分布（算 $\mathbb E[(X - c)^+]$）。我们不知道分布，但每个报价都看得到，所以用“到目前为止看到的全部报价”来代替：经验分布。经验分布下
+
+$$
+\mathbb E\big[(X - c)^+\big] \approx \frac{1}{m} \sum_{i=1}^{m} (x_i - c)^+ ,
+$$
+
+$m$ 是已见报价的个数。把报价排好序、预先算好后缀和，每次只要二分查找一下，就能在常数时间内算出来。
+
+经验分布有两个好处：不用假设分布的形状（长尾、双峰都行），而且自动适应价格水平（这个社区的价格是 5 还是 500 都无所谓）。开始的头几个人还没有足够的样本，就先用“高于已见报价的中位数就卖”。
+
+### 2.5 报价有时间相关性：把当前报价放进状态
+
+第 2 问里相邻报价接近。最简单的模型是对数价格的一阶自回归 AR(1)：
+
+$$
+x_t = \mu + \phi\,(x_{t-1} - \mu) + \varepsilon_t , \qquad x_t = \ln p_t .
+$$
+
+$\phi$ 是相关性：$\phi = 0$ 时报价互相独立；$\phi$ 接近 1 时，价格一旦偏离平均水平，要很久才回来。偏离减半要等的人数是
+
+$$
+\frac{\ln 0.5}{\ln \phi} ,
+$$
+
+$\phi = 0.98$ 时约 34 人，比 10 人的窗口长得多。
+
+这时当前报价本身就告诉你接下来的报价大概是多少，所以要把它放进状态：$V_t(s, x)$。做法是把对数价格切成若干格（Tauchen 方法），算出从每一格走到每一格的概率，然后和第 2.2 节一样倒推，只是“未来的期望”要按当前价格所在的格来算。
+
+### 2.6 事后最优：上限
+
+为了评价 bot，需要一个上限：如果事先知道所有报价，最多能卖多少钱？这也是一个动态规划，状态还是最近 9 人：
+
+$$
+V_t(s) = \max\Big(V_{t+1}(s_0),\ \ p_t + V_{t+1}(s_1)\Big),
+$$
+
+只是这里 $p_t$ 是已知的数。本页所有成绩都写成“占事后最优的比例”，这样不同价格水平的社区可以放在一起比。
+
+## 3 一步一步
+
+### 3.1 看一个社区的前 15 个客户
+
+报价独立、对数正态分布的社区，门槛表 bot 的每一步（前 8 人还没开始用门槛表，用的是“高于已见中位数”）：
+
+```{python}
+#| echo: false
+#| output: asis
+rows = []
+for t in range(15):
+    st, cut, a = BOT0.log[t]
+    rows.append([t + 1, f"{P0[t]:.1f}", format(st, "09b"), "—" if not np.isfinite(cut) else f"{cut:.1f}",
+                 "卖" if a else ("不能卖" if not np.isfinite(cut) else "不卖"), "卖" if TAKEG[t] else "—"])
+nb.table(["客户", "报价", "最近 9 人（右边是上一个人）", "门槛", "门槛表 bot", "能卖就卖"], rows)
+```
+
+状态那一列，最右边一位是上一个人，1 表示成交。比如状态以 `11` 结尾，就是刚连续卖了两单，这个人不能卖。这个社区里，事后最优平均每人 `{python} f"{O0 / len(P0):.1f}"`；门槛表 bot 拿到它的 `{python} pct(S.run(P0, 'iid')[0] / O0)`，能卖就卖拿到 `{python} pct(S.run(P0, 'greedy')[0] / O0)`。
+
+### 3.2 门槛表长什么样
+
+离结束很远时，门槛只取决于状态。下表是对数正态分布下几个典型状态的门槛，写成“报价分布的第几百分位”：
+
+```{python}
+#| echo: false
+#| output: asis
+why = {"000000000": "窗口空着：拒绝了也没处用", "000000100": "3 人前卖过", "000000010": "2 人前卖过：再卖不会连成 3 单",
+       "000010010": "窗口里有 2 单，分散", "000000001": "上一个人刚卖：再卖就是连续两单，下一个人只能拒绝",
+       "000000101": "同上，窗口里已有 2 单", "001001001": "窗口里 3 单，上一个刚卖", "100101001": "窗口里 4 单：再卖就满 5 单",
+       "000000011": "刚连续卖两单：不能卖"}
+rows = []
+for st in REP:
+    v = STAT[st]
+    rows.append([st, str(st.count("1")), "不能卖" if not np.isfinite(v) else f"第 {100 * FQ(v):.0f} 百分位", why[st]])
+nb.table(["状态（右边是上一个人）", "窗口里已卖", "门槛", "为什么"], rows)
+```
+
+门槛主要看两件事。第一，上一个人卖了没有：没卖时，门槛大多在第 8 到 20 百分位，几乎都卖；刚卖过时，门槛在中位数附近，因为这一单的代价是下一个人。第二，窗口里已经卖了几单：卖到 4 单时，再卖一单就满了，之后要等最老的那单滑出窗口，门槛升高到第 30 到 70 百分位，具体取决于那几单在窗口里的位置。
+
+快结束时门槛会上下跳。窗口空着时，离结束还有 r 个人（含当前）的门槛，以及“r 个人最多能成交几单”：
+
+```{python}
+#| echo: false
+#| output: asis
+nb.table(["还剩 r 人"] + [str(r) for r in range(1, 13)],
+         [["门槛（百分位）"] + [f"{100 * END[r - 1]:.0f}" for r in range(1, 13)],
+          ["r 人最多成交"] + [str(MAXN[r]) for r in range(1, 13)],
+          ["拒绝当前后最多成交"] + [str(MAXN[r - 1]) for r in range(1, 13)]])
+```
+
+规律是：拒绝当前这个人，会不会让“最多能成交的单数”变少？
+
+- 会变少（比如还剩 11 人：卖当前这个，后面 10 人还能卖 5 单，一共 6 单；拒绝的话只剩 5 单），那就什么价都卖，门槛是 0。
+- 不会变少（比如还剩 3 人：卖不卖当前这个，最多都是 2 单；还剩 10 人：最多都是 5 单），拒绝不损失单数，只是换一个人卖，那就要挑，门槛跳到第 20 到 45 百分位。
+
+离结束超过 22 人以后，这种“凑整”的效应消失，门槛稳定在第 `{python} f"{100 * END[-1]:.0f}"` 百分位。
+
+```{python}
+#| fig-cap: "门槛表的结构（对数正态分布）。左：每个能到达的状态的门槛（换算成报价分布的百分位），按“上一个人卖了没有”分成两组，横轴是窗口里已卖几单。窗口里卖得少、上一个人又没卖时（蓝点下部），门槛很低；上一个人刚卖（橙）时，门槛在中位数附近或更高；窗口快满（4 单）时，两种状态的门槛都升高。右：窗口空着时，门槛随“还剩几人”的变化：拒绝当前这个人不减少“最多能成交的单数”时（还剩 3、9、10 人等），门槛跳高；超过约 22 人以后稳定在第 8 百分位。"
+fig, axs = plt.subplots(1, 2, figsize=(9.8, 3.5), layout="constrained")
+ax = axs[0]
+rng_j = np.random.default_rng(7)
+for last, col, lab in ((0, ps.BLUE, "上一个人没卖"), (1, ps.ORANGE, "上一个人刚卖")):
+    xs_, ys_ = [], []
+    for st in S.STATES:
+        v = CT[199][S.INDEX[st]]
+        if np.isfinite(v) and (st & 1) == last:
+            xs_.append(bin(st).count("1") + rng_j.uniform(-0.18, 0.18)); ys_.append(100 * FQ(v))
+    ax.scatter(xs_, ys_, s=10, color=col, alpha=0.8, label=lab)
+ax.set_xlabel("最近 9 人里已卖几单"); ax.set_ylabel("门槛（百分位）"); ax.set_xticks(range(5))
+ax.legend(frameon=False, fontsize=8, loc="upper left")
+ax = axs[1]
+ax.plot(range(1, 41), [100 * v for v in END], "o-", color=ps.BLUE, lw=1.5, ms=3.5)
+ax.set_xlabel("还剩几人（含当前）"); ax.set_ylabel("门槛（百分位）")
+plt.show()
+```
+
+### 3.3 不同社区上的成绩
+
+8 种社区（前 4 种报价独立，后 4 种前后相关），每种 5 个，价格水平随机（相差最多 100 倍）。每格是占事后最优的比例的平均：
+
+```{python}
+#| echo: false
+#| output: asis
+for n in (1000, 100):
+    print(f"\n**{n} 个客户：**\n")
+    rows = [[k] + [pct(v) for v in BENCH[(n, k)]] for k in S.KINDS]
+    rows.append(["**平均**"] + [f"**{pct(v)}**" for v in AVG[n]])
+    nb.table(["社区"] + [m for m, _ in MODES] + ["考场版"], rows)
+```
+
+```{python}
+#| fig-cap: "模拟数据，1000 个客户。每种社区上五种 bot 拿到事后最优的比例。独立的社区里，门槛表（灰）远好于能卖就卖（橙）；相关的社区里反过来。自动切换的 bot（蓝）和考场版（青）在两类社区上都接近最好的那个。"
+fig, ax = plt.subplots(figsize=(9.6, 4.0), layout="constrained")
+names = ["能卖就卖", "高于中位数", "门槛表（独立）", "自动切换", "考场版"]
+cols = [ps.ORANGE, ps.MUTED, ps.TEXT2, ps.BLUE, ps.AQUA]
+for i in range(5):
+    ax.plot(range(8), [BENCH[(1000, k)][i] for k in S.KINDS], "o", color=cols[i], ms=6 if i in (3, 4) else 5, label=names[i],
+            mfc=cols[i] if i != 4 else "none")
+ax.set_xticks(range(8), [k.replace("·", "\n") for k in S.KINDS], fontsize=8)
+ax.axvline(3.5, color=ps.EDGE, lw=0.8, ls=":")
+ax.set_ylabel("占事后最优的比例"); ax.legend(frameon=False, fontsize=8, ncol=5, loc="lower center")
+ax.set_ylim(0.55, 1.0)
+plt.show()
+```
+
+三点结论。第一，“高于中位数就卖”看起来合理，其实很差：它不管状态，窗口空着时也拒绝一半的人，白白浪费名额；在相关的社区里更是整段拒绝。第二，独立的社区里门槛表比能卖就卖多 10 到 20 个百分点，这是“挑价格”的价值。第三，相关的社区里能卖就卖反而接近事后最优，只看全局分布的门槛表要差 1 到 9 个百分点。
+
+### 3.4 第 2 问：相关性越强，门槛越低
+
+固定状态，把门槛除以当前报价：小于 1 就卖，大于 1 就不卖。下图是不同相关性下，门槛 ÷ 报价随“当前报价在分布里的百分位”的变化：
+
+```{python}
+#| fig-cap: "模型计算（对数价格 AR(1)，标准差 0.5）。左：上一个人刚卖过的状态；右：窗口空着的状态。纵轴是门槛 ÷ 当前报价，低于虚线（1）就卖。φ = 0 时，刚卖过的状态只卖中位数以上的报价；φ = 0.5 时只拒绝最低的约 30%；φ ≥ 0.9 时任何价位都卖。窗口空着时，任何相关性下都几乎什么都卖。"
+fig, axs = plt.subplots(1, 2, figsize=(9.8, 3.6), layout="constrained", sharey=True)
+for ax, st, title in ((axs[0], "000000001", "上一个人刚卖过"), (axs[1], "000000000", "窗口空着")):
+    for phi, col in zip((0.0, 0.5, 0.9, 0.98), (ps.TEXT2, ps.VIOLET, ps.AQUA, ps.BLUE)):
+        ax.plot(100 * QS, RATIO[(phi, st)], "-", color=col, lw=1.6, label=f"φ = {phi}")
+    ax.axhline(1, color=ps.ORANGE, lw=1, ls="--")
+    ax.set_xlabel("当前报价的百分位"); ax.set_title(title, fontsize=10)
+axs[0].set_ylabel("门槛 ÷ 报价"); axs[0].legend(frameon=False, fontsize=8)
+plt.show()
+```
+
+为什么相关性会让门槛下降？门槛是“用掉名额以后未来少赚多少”。独立时，未来的报价和现在无关，名额留着可能卖到更高的价；相关时，接下来几个人的报价和现在差不多，名额留着也只能卖到差不多的价，而这一单如果不卖，名额就作废了。所以留着名额的价值变小，门槛下降。
+
+相关性从 0 到 0.98，各 bot 的成绩（1000 人，各 5 个社区）：
+
+```{python}
+#| echo: false
+#| output: asis
+nb.table(["φ", "能卖就卖", "门槛表（假设独立）", "门槛表 + 相关性（自动）", "考场版"],
+         [[f"{f:g}"] + [pct(v) for v in SWEEP[f]] for f in PHIS])
+```
+
+φ 在 0.6 左右时，两种简单做法差不多；再往上，能卖就卖明显更好。考场版的开关设在一阶自相关 0.7，正好在交叉点附近。
+
+### 3.5 一个踩过的坑：门槛收敛得很慢
+
+报价独立时，离结束 100 人以上，门槛就不再变了（第 3.2 节右图在 20 人内就稳定）。所以一开始我只倒推 300 步，更早的时间都用第 300 步的门槛。可是 φ = 0.98 时，这样做的 bot 在低价段一直拒绝：即使用真实参数，12 个模拟社区上平均也比能卖就卖低 2 个百分点，最差的一个低 9 个百分点。
+
+原因是：价格状态要很久才“忘掉”现在的水平（偏离减半要 34 人），门槛要倒推上千步才稳定。截断在 300 步时，门槛还偏高，bot 以为价格很快会回升，于是一直等。改成倒推到底（还剩多少人就倒推多少步）以后，问题消失。离散化本身没问题：我用 Rouwenhorst 方法（能精确匹配 AR(1) 的持续性）重算过，结果一样。
+
+## 4 考场上怎么想：用简单的数学现场想清楚
+
+**第一步，先想清楚约束意味着什么。**10 人最多 5 单，所以最多卖一半的人。“能卖就卖”恰好能卖满一半，平均价是报价的均值。任何更好的 bot，多出来的钱只能来自“挑价格”：卖给出价高的那一半。
+
+**第二步，写出决策规则。**接受当且仅当报价不低于“用掉这个名额的机会成本”。机会成本就是“拒绝后的未来价值”减“接受后的未来价值”，用动态规划从最后一个人倒推。状态是最近 9 人是否成交，264 种，计算量很小。
+
+**第三步，用两个极端检查直觉。**窗口空着：拒绝了，这个名额在接下来 9 个人里大概率用不上（窗口本来就卖不满），所以几乎什么价都该卖。刚卖过一单：再卖就是连续两单，下一个人必须拒绝，等于拿这个人换下一个人，所以要求报价高于“下一个人的期望价值”，大约是中位数。
+
+**第四步，分布从哪里来。**所有报价都看得见，所以用已见报价的经验分布，不用假设分布形状，也自动适应价格水平。头 8 个人用“高于已见中位数就卖”，之后在第 8、16、32…… 人时重算门槛表。
+
+**第五步，第 2 问换一个角度。**相邻报价接近时，“等一个更好的”大概率等不来：下一个人的价格和这个差不多。极端情况下（窗口内价格完全一样），收入就是“价格 × 成交数”，只要成交数最多，也就是能卖就卖（第 5.5 节证明它卖得最多）。只看全局分布的门槛表在低价段会一直拒绝，名额作废。所以要么把当前价格放进状态重新做动态规划，要么在考场上用一个开关：一阶自相关大于 0.7 就能卖就卖。
+
+**第六步，讲清楚为什么要稳健。**你和 7 个 bot 比，每个社区都不一样。一个在独立社区上调到最好、在相关社区上崩掉的 bot，排名会很难看。所以要先检测（自相关），再选策略，而且两种策略都不能太差。
+
+## 5 严格推导和证明
+
+### 5.1 最优策略是门槛策略
+
+设报价 $X_t$ 独立同分布，分布已知。状态 $(t, s)$ 下看到报价 $p$，两个选择的价值是 $V_{t+1}(s_0)$ 和 $p + V_{t+1}(s_1)$。两者之差
+
+$$
+\big(p + V_{t+1}(s_1)\big) - V_{t+1}(s_0) = p - c_t(s)
+$$
+
+关于 $p$ 单调递增，在 $p = c_t(s)$ 处变号。所以最优决策是“$p \ge c_t(s)$ 就接受”。最优价值是两者中大的那个，对 $p$ 取期望：
+
+$$
+V_t(s) = \mathbb E\Big[\max\big(V_{t+1}(s_0),\ X + V_{t+1}(s_1)\big)\Big] .
+$$
+
+把 $V_{t+1}(s_0)$ 提出来：
+
+$$
+V_t(s) = V_{t+1}(s_0) + \mathbb E\Big[\max\big(0,\ X - c_t(s)\big)\Big] = V_{t+1}(s_0) + \mathbb E\big[(X - c_t(s))^+\big] .
+$$
+
+### 5.2 经验分布下怎么算 $\mathbb E[(X - c)^+]$
+
+把 $m$ 个已见报价从小到大排成 $x_1 \le x_2 \le \dots \le x_m$。设 $i$ 是第一个大于 $c$ 的位置，那么只有 $x_i, \dots, x_m$ 有贡献：
+
+$$
+\frac1m \sum_{j=1}^{m} (x_j - c)^+ = \frac1m \sum_{j=i}^{m} (x_j - c) .
+$$
+
+拆开：
+
+$$
+= \frac1m \Big( \sum_{j=i}^{m} x_j \ - \ (m - i + 1)\, c \Big) .
+$$
+
+$\sum_{j \ge i} x_j$ 是后缀和，预先算好；$i$ 用二分查找。每个状态 $O(\log m)$，每一步 264 个状态。
+
+### 5.3 为什么离结束远时门槛不变
+
+报价独立时，$V_t(s)$ 大约随剩余人数线性增长：每个人平均贡献一个固定的数 $g$（长期的平均收入）。写成
+
+$$
+V_t(s) \approx (N - t + 1)\, g + h(s) ,
+$$
+
+$h(s)$ 是状态 $s$ 的“相对价值”。门槛是两个状态的价值之差，线性增长的部分相减就消掉了：
+
+$$
+c_t(s) = V_{t+1}(s_0) - V_{t+1}(s_1) \approx h(s_0) - h(s_1) ,
+$$
+
+不再依赖 $t$。这个近似成立的前提是：从不同状态出发，过一段时间以后“忘掉”了起点。报价独立时，状态只记最近 9 人，忘得很快，几十步就收敛。报价相关时，状态里还有价格，价格要 $\frac{1}{1 - \phi}$ 量级的步数才忘掉；$\phi = 0.98$ 时是 50 步，再叠加窗口的周期性，要上千步才收敛。第 3.5 节的坑就出在这里。
+
+### 5.4 状态数是 264
+
+状态是 9 位的 0/1 串（第 2.3 节）。从全 0 出发，每一步可以加一个 0；在“最近 2 位最多一个 1、9 位里最多四个 1”时还可以加一个 1。用广度优先搜索把能走到的串全找出来，一共 264 个。它们正好是“没有连续三个 1、而且最多五个 1”的 9 位串（用程序逐个核对过）：9 位装不下一个完整的 10 人窗口，所以 10 人约束只要求“不超过 5 个”，3 人约束要求“没有三个连续的 1”。
+
+### 5.5 价格不变时，能卖就卖卖得最多
+
+设窗口内价格都一样，收入就是“价格 × 成交数”，只要证明能卖就卖的成交数最多。用交换论证。设某个合法方案 $A$ 和能卖就卖 $G$ 的第一个不同出现在第 $t$ 人。$G$ 在能卖时一定卖，所以只可能是 $G$ 在 $t$ 卖了、$A$ 没卖。看 $A$ 在 $t$ 之后的第一单，设在 $u > t$：
+
+- 如果 $A$ 之后再也不卖，把 $A$ 在 $t$ 改成卖。包含 $t$ 的窗口里，改动后的 $A$ 的成交数不超过 $G$ 的（$t$ 之前两者一样，$t$ 都卖，$t$ 之后 $A$ 没有成交），所以仍然合法，成交数还多一单。
+- 否则把 $A$ 在 $u$ 的那一单挪到 $t$。分三类窗口检查：包含 $t$ 但不包含 $u$ 的窗口，改动后的 $A$ 在 $t$ 之前和 $G$ 一样、在 $t$ 卖一单、在 $t$ 和 $u$ 之间没有成交，所以成交数不超过 $G$ 在同一窗口里的成交数，而 $G$ 是合法的；同时包含 $t$ 和 $u$ 的窗口，成交数不变；只包含 $u$ 的窗口，少了一单。所以改动后仍然合法，成交数不变。
+
+每次调整都让 $A$ 和 $G$ 的相同前缀变长，而成交数不减。重复下去，$A$ 变成 $G$，所以 $G$ 的成交数不少于任何合法方案。
+
+### 5.6 一般情况：两种极端之间
+
+报价独立时，最优策略是 5.1 的门槛表；价格在窗口内不变时，最优策略是能卖就卖（5.5）。中间情况，最优策略是状态 $(s, x)$ 上的动态规划，第 3.4 节的图显示它连续地从前者过渡到后者：相关性越强，门槛 ÷ 报价越接近、并最终低于 1。
+
+## 6 文献和博客里的说法
+
+- **序贯分配问题**：Derman、Lieberman 和 Ross (1972) 研究了“工作一个个到来、价值随机、要立刻分配给人”的问题，最优策略是按价值落在哪个区间来分配，区间的端点由递推方程算出来，不依赖人的能力值，只依赖剩余数量和价值的分布。本题的门槛表是同一类结构，只是“名额”受滑动窗口约束。
+- **卖资产和最优停止**：只卖一件东西、报价独立时的最优门槛（报价高于“继续等的期望价值”就卖）是经典的卖房子问题；第 1 节“2 个人卖 1 次”的手算就是它最简单的形式。
+- **把 AR(1) 离散成马尔可夫链**：Tauchen (1986) 的方法最常用；Kopecky 和 Suen (2010) 证明了 Rouwenhorst 方法能精确匹配 AR(1) 的条件均值、方差和一阶自相关，在持续性很强（相关系数接近 1）时比 Tauchen 方法可靠。第 3.5 节的问题不是离散化造成的，而是倒推步数不够，但用 Rouwenhorst 方法交叉检验很有用。
+- **面经里的说法**：面经总结里写的是“状态就是最近 9 次是否成交，对每个状态算出接受报价的门槛；有时间相关性时，当前报价也要放进状态”，和本页一致。本页补充了门槛的具体结构、相关性强时为什么趋向能卖就卖，以及考场上的简化开关。
+
+## 7 在高频交易和量化研究里的应用
+
+- **限速下的取舍**：交易所对报单和撤单有频率限制（比如每秒最多多少条消息），券商也有风控上的成交次数限制。“每 10 人最多 5 单”就是一个滑动窗口限速。每个交易机会都要和“占用一个限速名额的机会成本”比，空闲时成本低，限速快用满时成本高。
+- **用不完就作废的容量**：很多容量不能攒，比如当天的风险预算、当天的借券额度、一段时间内的下单配额。容量会作废时，过度挑剔的代价很大。
+- **信号持续性决定能不能等**：价格或信号持续性强时，“等一个更好的入场点”往往等不来；持续性弱、波动大时，挑时机才有价值。执行算法（比如限价单等多久再转市价单）里也是这个权衡。
+- **在线估计分布**：bot 一边交易一边用观测到的数据更新分布、定期重算策略，这是实盘里最常见的结构。重算的频率按 2 的幂次递增，计算量只多一个对数因子。
+- **稳健胜过最优**：和别的 bot 比排名、在很多不同环境下测试时，先检测环境类型再选策略，并保证每种策略都不太差，比在一种环境上调到极致更重要。
+
+## 8 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/selling.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `_pop(s & 3) <= 1 and _pop(s) <= 4` | 接受合法：最近 2 人最多 1 单，最近 9 人最多 4 单 |
+| `nxt = [(s << 1) & MASK] + ...` | 下一个状态：左移一位，最低位放这次的决定，只保留 9 位 |
+| `V = np.maximum(V[IDX0], np.where(OK, p + V[IDX1], -np.inf))` | 事后最优：已知报价，取拒绝和接受中大的 |
+| `tail = np.concatenate([np.cumsum(x[::-1])[::-1], [0.0]])` | 排好序的报价的后缀和 |
+| `cost = V[IDX0] - V[IDX1]` | 门槛：用掉一个名额的机会成本 |
+| `gain = (tail[i] - cost * (n - i)) / n` | 经验分布下的 $\mathbb E[(X - c)^+]$ |
+| `V = V[IDX0] + np.where(OK, gain, 0.0)` | 倒推一步 |
+| `phi = np.clip(np.cov(x0, x1)[0, 1] / ..., 0.0, 0.995)` | 对数价格 AR(1) 的相关系数（最小二乘） |
+| `P = up - lo` | Tauchen 方法：从格点 j 走到 j' 的概率 |
+| `W = U @ P.T` | 按当前价格所在的格，算下一步价值的期望 |
+| `use_ar = r > 2 / np.sqrt(len(p))` | 一阶自相关显著为正就用带价格的模型 |
+| `if self.table is None or self.t >= 2 * ...` | 在第 8、16、32…… 人时重算门槛表 |
+| `cut = np.interp(np.log(price), g, D[k][si])` | 当前价格落在两个格点之间时线性插值 |
+
+## 9 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/selling.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `__builtin_popcount(s & 3) <= 1 && __builtin_popcount(s) <= 4` | 接受合法的条件 |
+| `W[s] = std::max(W[s], p[t] + V[s1]);` | 事后最优的倒推 |
+| `tail[i] = tail[i + 1] + x[i];` | 后缀和 |
+| `std::upper_bound(x.begin(), x.end(), cost)` | 第一个大于门槛的报价的位置 |
+| `if (c.empty() \|\| t >= 2 * built)` | 第 9、18、36…… 人时用已见报价重算门槛表 |
+
+运行（一个报价独立的社区，1000 人）：
+
+```{python}
+txt = f"{len(P0)}\n" + " ".join(f"{v:.10f}" for v in P0)
+print(subprocess.run([str(EXE)], input=txt, capture_output=True, text=True, check=True).stdout)
+```
+
+和 Python 版的结果一致。
+
+## 10 考场上最简洁的写法
+
+```{python}
+#| output: asis
+nb.show_code("code/exam.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `bin(s & 3).count("1") <= 1 and bin(s).count("1") <= 4` | 接受合法 |
+| `s0 = (s << 1) & 511; s1 = s0 \| 1` | 拒绝、接受后的状态；直接用全部 512 种，到不了的状态不影响结果 |
+| `gain = (tail[i] - cost * (m - i)) / m` | 经验分布下超过门槛的部分的期望 |
+| `if self.t <= 8:` | 头 8 个人：高于已见中位数就卖 |
+| `r = np.corrcoef(lp[:-1], lp[1:])[0, 1]` | 对数报价的一阶自相关 |
+| `self.mode = "fill" if r > 0.7 else "iid"` | 强相关：能卖就卖；否则用门槛表 |
+| `min(self.n - self.t + 1, 300)` | 独立时门槛很快稳定，倒推 300 步就够 |
+
+考场版在 8 种社区上平均拿到事后最优的 `{python} pct(AVG[1000][4])`（1000 人）和 `{python} pct(AVG[100][4])`（100 人），和完整版差不多，代码只有 50 行左右。边界情况：报价可能相同（用“不低于门槛”而不是“高于”）；报价为 0 或负数时取对数会出错，要先检查（全是正数才算自相关）；N 很小时（比如 5 人）头几个人的规则就是全部。
+
+## 11 追问
+
+- **报价的分布中途变了怎么办？**经验分布要“忘掉”旧数据：只用最近若干人的报价，或者给旧报价指数衰减的权重。代价是样本少、门槛更不稳定，窗口长度要在两者之间权衡。
+- **如果不知道 N？**门槛远离结束时本来就不依赖 N（第 5.3 节），只有最后几个人受影响。不知道 N 就一直用稳定的门槛，损失只在最后几个人。
+- **约束换成“连续 w 人最多 k 单”？**状态变成最近 w − 1 人的成交情况，其余完全一样。w 很大时状态太多（2 的 w − 1 次方），可以只记“窗口里已卖几单、最近几单分别在哪里”。
+- **能不能看到下一个人的报价？**那就多了一步预知：状态里加上下一个报价，门槛要在“这个人”和“下一个人”之间比较。最简单的情况，刚卖过一单时，只要这个人比下一个人出价高就卖这个人。
+- **为什么不在相关的社区里预测趋势、在高点集中卖？**名额受滑动窗口约束，最多也只能在 10 人里卖 5 单，攒不下来；趋势能带来的只是在窗口内挪一挪时机，第 3.4 节的完整模型就是在做这件事，收益只有零点几个百分点。
+- **排名怎么算对策略有影响吗？**如果按排名计分，最重要的是不要在任何一类社区里垫底；如果按平均得分，价格水平高的社区权重更大（得分是收入除以人数，没有除以价格水平），要格外关注那些社区。
+- **怎么测试自己的 bot？**造各种风格的社区（本页的 8 种），每种多个随机种子，和事后最优比；还要测极端情况：N 很小、价格全相同、价格有 0、单调上涨或下跌。
+
+## 12 面试时一分钟
+
+::: {.oneliner}
+约束是滑动窗口：10 人最多 5 单，所以最多卖一半；3 人最多 2 单，所以不能连卖三单。我用动态规划：状态是最近 9 人是否成交，能到达的有 264 种；从最后一个人往前倒推，每个状态的门槛等于拒绝后的未来价值减去接受后的未来价值，也就是用掉一个名额的机会成本，报价不低于门槛就卖。分布不知道，但报价不管成不成交都看得到，所以用已见报价的经验分布，在第 8、16、32 人时重算；头几个人用中位数。算出来的门槛很有意思：窗口空着时只是第 8 百分位，几乎都卖，因为名额不能攒；刚卖过一单时在中位数附近，因为再卖就得放弃下一个人。第 2 问报价前后相关，等也等不来更好的价，门槛随相关性下降，相关性强时就是能卖就卖；只看全局分布的门槛表会在低价段整段拒绝。完整做法是把当前报价放进状态，考场上用一个开关：对数报价的一阶自相关大于 0.7 就能卖就卖。模拟 8 种社区，这样的 bot 平均拿到事后最优的九成以上。
+:::
+
+**English version:** “The constraints are sliding windows: at most 5 sales in any 10, so at most half the customers, and never three in a row. I solve it by dynamic programming. The state is whether each of the last 9 customers bought — 264 reachable states. Working backward from the last customer, each state's threshold is the value of rejecting minus the value of accepting, i.e. the opportunity cost of using a slot, and I accept when the offer is at least that. I don't know the distribution, but I see every offer, so I use the empirical distribution of offers seen so far and rebuild the table at customers 8, 16, 32, and so on, using a running median for the first few. The thresholds are interesting: with an empty window the threshold is only the 8th percentile — I sell almost everything because slots can't be saved — while right after a sale it is near the median, because selling again forces me to skip the next customer. In part 2 offers are autocorrelated, so waiting doesn't bring a better price; thresholds fall with the correlation, and with strong correlation the right policy is to sell whenever allowed. A table built on the global distribution would reject whole low stretches. The full fix puts the current price in the state; in the exam I'd use a switch: if the lag-one autocorrelation of log offers exceeds 0.7, sell whenever allowed. In simulation across eight community types this gets over 90% of the hindsight optimum.”
+
+## 参考资料
+
+- C. Derman, G. J. Lieberman, S. M. Ross (1972), *A Sequential Stochastic Assignment Problem*, Management Science 18(7), 349–355. <https://doi.org/10.1287/mnsc.18.7.349>
+- G. Tauchen (1986), *Finite State Markov-Chain Approximations to Univariate and Vector Autoregressions*, Economics Letters 20(2), 177–181.
+- K. A. Kopecky, R. M. H. Suen (2010), *Finite State Markov-Chain Approximations to Highly Persistent Processes*, Review of Economic Dynamics 13(3), 701–714.
+- 本站：[第 107 题：Zany dice](../zany-dice/index.qmd)（看不到结果要付出探索的代价，和本题对比）；[第 99 题：抽数游戏](../take-or-regenerate/index.qmd)（最优停止的门槛）。
