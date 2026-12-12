@@ -133,7 +133,7 @@ problems/
   spaceship-cargo/      第 111 题：太空飞船运货，三页（index 幸存者分析、deploy 试发与配置、exam 考场操作清单；code/data 是缓存的网格结果，cpp/ tests/）
   grid-game-mm/         第 112 题：3×3 递增格子游戏做市（index，code/ cpp/ tests/；code/data 是 C++ 精确核对的缓存结果）
   online-selling/       第 113 题：在线销售，门槛 DP 与相关报价（index，code/ 含 C++，tests/）
-  card-draft/           第 114 题：抽 3 留 1 的卡牌游戏与做市（index，code/ 含 C++ 和缓存的模拟结果 sim.npz，tests/）
+  card-draft/           第 114 题：抽 3 留 1 的卡牌游戏与做市，两页（index 中文版技能卡；english 英文版赛前选奖励卡，84 种选法的精确动态规划；code/ 含 C++ 和缓存的模拟结果，tests/）
   raffle/               第 115 题：Excel 抽奖，买票数和会反应的玩家（index，code/ 含 C++，tests/）
   dice-search/          第 116 题：10 个骰子找 60，指数策略（index，code/ 含 C++ 和缓存的模拟结果 sim.npz，tests/）
   coin-hedge-borrow/    第 117 题：硬币上的两个赌注，对冲和借钱（index，code/ 含 C++，tests/）

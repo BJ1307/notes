@@ -1,0 +1,394 @@
+---
+title: "英文版：赛前选 3 张奖励卡，以及奖励卡洗进牌堆"
+subtitle: '英文版的数字牌是三种颜色（红、蓝、黄）× 1–5，第 1 问和中文版一样（期望 150/7 ≈ 21.43）。第 2 问开局前从 9 张奖励卡里选 3 张：对 84 种选法逐一用动态规划精确求最优期望，最好的是“集齐数字 1–5（+20）+ 只有一张 4（+10）+ 每张红 +3”，期望 53.63。原因是前两张天然配套：留下的 5 张数字正好是 1 到 5 时，一定只有一张 4，等于一次拿 30 分；在这个约束下每个数字都还能挑红色的，红牌平均 3.3 张，再加约 10 分。最优玩法 92% 的局能凑齐 1–5，8 宽的市场报 49.6 买、57.6 卖。第 3 问 9 张奖励卡都洗进 24 张的牌堆、留 8 张：两层蒙特卡洛前瞻约 48.4，三层几乎不再提升（约 48.7），“事先知道全部顺序”的上界约 54.7，中心放在 48.5 左右。'
+categories: [Jane Street, onsite]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import english as E
+
+EXE = cpprun.compile_cpp("code/english.cpp")
+D = np.load("code/english.npz")
+TRI = [tuple(t) for t in D["triples"]]; EVS = D["evs"]
+ALLV = dict(zip(TRI, EVS))
+BEST = TRI[0]; BEST_EV = float(D["best_ev"])
+S, K = D["best_s"], D["best_k"]
+BID, ASK = round(BEST_EV - 4, 1), round(BEST_EV + 4, 1)
+NUMS = np.array([[(k >> c) & 1 for c in range(15)] for k in K[:50000]])
+CNT = np.stack([NUMS[:, n::5].sum(1) for n in range(5)], 1)
+FULL = (CNT == 1).all(1)
+REDS = NUMS[:, 0:5].sum(1)
+DECK = {p: D["deck_" + p].astype(float) for p in ("greedy", "roll", "roll2", "roll3", "clair")}
+N3 = len(DECK["roll3"])
+Q3C = round(2 * max(DECK["roll2"].mean(), DECK["roll3"].mean())) / 2
+EV13, EV1, EV3, EV0 = (float(D[k]) for k in ("ev_13", "ev_1", "ev_3", "ev_0"))
+BEST3 = {E.SHORT[b]: ALLV[tuple(sorted((1, 3, b)))] - EV13 for b in (0, 2, 4, 5, 6, 7, 8)}
+name = lambda t: " + ".join(E.SHORT[b] for b in t)
+f1 = lambda x: f"{x:.1f}"
+pct = lambda x: f"{100 * x:.1f}%"
+```
+
+## 0 题目
+
+面经总结里还附了一份英文版。原文：
+
+> There's a deck of 15 cards: three of each number from 1 to 5. You draw 3 random cards at a time (without replacement), keep 1 and discard 2, and play until all the cards are drawn. Your final score is the sum of the 5 cards you kept. Whoever buys the contract plays the game, so there's always an incentive to score as high as possible. Make a 4 wide market on the result of this game.
+>
+> Colours and bonus cards. Three colours are added: red, blue and yellow, with one card of each colour per number. There are also 9 bonus cards. You choose 3 of them before you play, and if you hit a bonus card's goal, its points are added to your total. Each bonus is scored separately, so one numbered card can count towards several bonuses. (+25 Blue 1, 2, 3, 4 and 5; +20 Any 1, 2, 3, 4 and 5; +10 All three 4s; +10 Only one 4; +10 More 2s than 4s; +10 Only one yellow card; +4 Per 1; +3 Per red card; 2× Lowest card of each colour.) Make an 8 wide market on the result of this game.
+>
+> Bonus cards in the deck. Instead of choosing bonus cards before the game, they're shuffled into the deck, which now has 24 cards. You still draw 3 cards at a time, but a draw can now be any mix of numbered and bonus cards. Any mix is fine, as long as you end up with 8 cards in total.
+
+中文意思：第 1 问和[中文版第 1 问](index.qmd)完全一样。第 2 问开局前从 9 张奖励卡里选 3 张，5 轮每轮抽 3 留 1，最后 5 张数字牌按奖励卡的条件加分，报 8 宽的市场。第 3 问 9 张奖励卡洗进牌堆，24 张牌 8 轮，留下 8 张（数字牌和奖励卡任意组合）。
+
+**最可能的完整题意。**
+
+- 9 张奖励卡（括号里是本页的简称）：集齐蓝 1–5 +25（蓝 1–5）；集齐数字 1–5 +20（1–5）；三张 4 全有 +10（三张 4）；只有一张 4 +10（一张 4）；2 的张数多于 4 +10（2 多于 4）；只有一张黄牌 +10（一张黄）；每张 1 +4（每张 1）；每张红牌 +3（每张红）；每种颜色最小的数再算一次（最小翻倍）。
+- “2× Lowest card of each colour”：手里出现过的每种颜色，最小的那张算两次（也就是再加一次）。
+- 第 2 问只有 5 张数字牌，“集齐蓝 1–5”要求 5 张全是蓝色且正好是 1 到 5。
+- 第 3 问的原文到“留 8 张”就断了，按惯例是再报一个市场。
+- 买合约的人自己玩，所以按期望得分最大来玩。
+
+**先问清楚的问题。**选奖励卡是在看到牌之前吗（是）？一张数字牌能同时满足几张奖励卡吗（能）？第 3 问的奖励卡本身算不算分（不算）？
+
+**答案。**
+
+| 问题 | 结论 | 报价 |
+|---|---|---|
+| 第 1 问 | 同中文版：留最大就是最优，期望 150/7 ≈ 21.43 | 19.43 买、23.43 卖 |
+| 第 2 问 | 选“1–5 + 一张 4 + 每张红”，精确最优期望 `{python} f"{BEST_EV:.2f}"`；`{python} pct(FULL.mean())` 的局能凑齐 1–5 | `{python} f1(BID)` 买、`{python} f1(ASK)` 卖 |
+| 第 3 问 | 两层前瞻 `{python} f1(DECK["roll2"].mean())`，三层 `{python} f1(DECK["roll3"].mean())`，上界 `{python} f1(DECK["clair"].mean())` | 中心约 `{python} f1(Q3C)` |
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：5 张数字牌正好是 1 到 5 时，“集齐 1–5”和“只有一张 4”同时成立，两张卡一起拿 30 分；剩下一张选“每张红 +3”，因为凑 1–5 时每个数字都还能挑红色的
+
+**先想一个生活里的场景。**自助餐有几张优惠券可以挑：一张是“每类菜各拿一份减 20 元”，一张是“只拿一份甜点减 10 元”，一张是“每份红色的菜减 3 元”。“每类各一份”时甜点自然只有一份，两张券一起用；而每类菜里都有红色的选项，第三张也能顺便用上。挑券的时候要找“彼此不打架、甚至互相成全”的组合。
+
+**手算这个组合值多少。**凑齐 1 到 5 时，数字之和是
+
+$$
+1 + 2 + 3 + 4 + 5 = 15 .
+$$
+
+加上两张奖励：
+
+$$
+15 + 20 + 10 = 45 .
+$$
+
+每个数字有红、蓝、黄各一张，凑 1–5 时可以优先挑红色的。如果平均能拿到 3 张左右的红牌，再加约 $3 \times 3.3 \approx 10$ 分。凑齐的概率很高（约九成），所以期望在 50 以上：
+
+$$
+0.92 \times (45 + 10) + 0.08 \times (\text{没凑齐时的分，约 37}) \approx 50.6 + 3.0 \approx 53.6 .
+$$
+
+精确的动态规划给出 `{python} f"{BEST_EV:.2f}"`。
+
+**为什么不用别的卡。**
+
+- “蓝 1–5”要求 5 张全是蓝色且正好 1 到 5，几乎不可能。
+- “三张 4”“2 多于 4”和“1–5”打架（1–5 里只能有一张 4、一张 2）。
+- “每张 1 +4”在凑 1–5 时只能用一次（只有一张 1），只值 4。
+- “一张黄”“最小翻倍”也和“1–5”能配合，但在“1–5 + 一张 4”的基础上，精确算出来各多 `{python} f1(BEST3['一张黄'])` 和 `{python} f1(BEST3['最小翻倍'])`，比“每张红”的 `{python} f1(BEST3['每张红'])` 少。
+
+**这和题目有什么关系。**这是一个“选组合”的问题：单看每张卡的分值会选错，要看它们能不能同时达成。
+
+**要小心的地方。**分布不对称：凑齐 1–5 时分数集中在 48 到 60；没凑齐时会掉到 30 多分。8 宽的市场覆盖了中间大部分。
+
+**记住这一句。**找互相成全的奖励（1–5 自带“只有一张 4”），避开互相打架的（1–5 和“三张 4”）；最后一张找能顺带拿到的（红色）。
+:::
+
+```{python}
+#| fig-cap: "84 种选法的精确最优期望（每一点是一种选法），按包含的奖励卡分行：每一行是含有这张卡的 28 种选法。最右边的 53.6 是“1–5 + 一张 4 + 每张红”。含“1–5”或“一张 4”的选法普遍靠右；“蓝 1–5”“三张 4”的选法普遍靠左。"
+fig, ax = plt.subplots(figsize=(8.6, 4.0), layout="constrained")
+for b in range(9):
+    xs = [v for t, v in ALLV.items() if b in t]
+    ax.plot(xs, np.full(len(xs), b) + np.random.default_rng(b).uniform(-0.18, 0.18, len(xs)), "o", ms=3.5, color=ps.BLUE, alpha=0.8)
+    ax.plot([np.mean(xs)], [b], "|", ms=14, mew=2, color=ps.ORANGE)
+ax.axvline(21.43, color=ps.MUTED, ls="--", lw=1); ax.text(21.8, 8.4, "不选奖励 21.43", fontsize=8, color=ps.TEXT2)
+ax.set_yticks(range(9), E.SHORT); ax.invert_yaxis(); ax.set_xlabel("这种选法的最优期望得分（橙色竖线是这一行的平均）")
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 为什么第 2 问能精确算
+
+开局前选好 3 张奖励卡以后，牌堆只有 15 张数字牌，和第 1 问一样。状态是“哪些牌还没出现”和“手里留了哪些牌”。从最后一轮往前倒推：
+
+$$
+V(\text{剩下的牌}, \text{手里的牌}) = \mathbb E_{\text{这一轮抽到的 3 张}}\Big[\max_{\text{留哪张}} V(\cdots)\Big] ,
+$$
+
+最后一轮之后 $V$ 就是得分。状态数大约一百万，84 种选法各算一遍，每种约 1 秒。
+
+### 2.2 为什么不能再贪心
+
+第 1 问里三张牌都会离开牌堆，选择不影响以后，所以留最大的就行。有了“1–5”这种奖励，现在留一张 3 会让以后的 3 变得没用，所以要倒推。
+
+### 2.3 第 3 问为什么不能精确算
+
+奖励卡洗进牌堆以后，24 张牌 8 轮，状态是“哪 24 − 3r 张没出现”和“留了哪些”，太多了。和中文版一样，用前瞻（对每个选项把剩下的牌随机排很多次，用一个基础策略打完，取平均最高的）逼近最优，再用“事先知道全部顺序”的最优作上界。
+
+## 3 一步一步
+
+### 3.1 第 2 问：84 种选法里最好的 10 种
+
+```{python}
+#| echo: false
+#| output: asis
+nb.table(["名次", "选法", "最优期望"], [[str(i + 1), name(t), f"{ALLV[t]:.2f}"] for i, t in enumerate(TRI[:10])])
+```
+
+### 3.2 最好的选法下，最优玩法是什么样
+
+按最优策略玩 20 万局：
+
+```{python}
+#| echo: false
+#| output: asis
+vals, cnts = np.unique(S, return_counts=True)
+top = sorted(zip(vals, cnts), key=lambda x: -x[1])[:8]
+nb.table(["得分", "占比"], [[str(int(v)), pct(c / len(S))] for v, c in sorted(top)])
+```
+
+- 凑齐 1–5 的比例 `{python} pct(FULL.mean())`；只有一张 4 的比例 `{python} pct((CNT[:, 3] == 1).mean())`（最优玩法总能保证只有一张 4）。
+- 平均留下 `{python} f"{REDS.mean():.2f}"` 张红牌。
+- 凑齐时得分是 $45 + 3 \times \text{红牌数}$：48（1 张红）、51（2 张）、54（3 张）、57（4 张）、60（全红）。
+
+### 3.3 第 2 问的报价
+
+期望 `{python} f"{BEST_EV:.2f}"`，标准差 `{python} f"{S.std():.2f}"`。8 宽的市场报 `{python} f1(BID)` 买、`{python} f1(ASK)` 卖：得分低于买价的概率 `{python} pct((S < BID).mean())`，高于卖价的概率 `{python} pct((S > ASK).mean())`。
+
+```{python}
+#| fig-cap: "第 2 问：选“1–5 + 一张 4 + 每张红”后，按最优策略玩 20 万局的得分分布（模拟），虚线是报价。右边一簇是凑齐 1–5 的局（48、51、54、57、60，对应 1 到 5 张红牌），左边零散的是没凑齐的局。"
+fig, ax = plt.subplots(figsize=(8.6, 3.2), layout="constrained")
+ax.bar(vals, cnts / len(S), color=ps.BLUE, width=0.8)
+for v in (BID, ASK):
+    ax.axvline(v, color=ps.ORANGE, ls="--", lw=1.2)
+ax.set_xlabel("得分"); ax.set_ylabel("比例")
+plt.show()
+```
+
+### 3.4 第 3 问：奖励卡在牌堆里
+
+同样的 3000 局（300 局用于三层前瞻），各策略的平均得分：
+
+```{python}
+#| echo: false
+#| output: asis
+lab = {"greedy": "基础策略（现在的分 + 奖励卡的粗略价值）", "roll": "一层前瞻（每个选项 48 次）", "roll2": "两层前瞻（外层 12 次，内层 4 次）",
+       "roll3": "三层前瞻（前 300 局）", "clair": "上界：事先知道全部顺序"}
+nb.table(["策略", "局数", "平均得分", "标准误"], [[lab[p], str(len(v)), f"{v.mean():.2f}", f"{v.std() / np.sqrt(len(v)):.2f}"] for p, v in DECK.items()])
+```
+
+两层比一层多约 `{python} f"{DECK['roll2'].mean() - DECK['roll'].mean():.1f}"`，三层和两层在同样的 300 局上相差 `{python} f"{(DECK['roll3'] - DECK['roll2'][:N3]).mean():+.2f}"`，已经基本不再提升。上界高出约 6 分，是“事先知道顺序”这份信息的价值。中心放在 `{python} f1(Q3C)` 左右，得分标准差约 `{python} f"{DECK['roll2'].std():.1f}"`。
+
+## 4 考场上怎么想：用简单的数学现场想清楚
+
+### 4.1 第 2 问：先看每张卡单独值多少
+
+不选奖励时期望 21.43（第 1 问），平均每张留下的牌约 4.3。逐张看：
+
+- **蓝 1–5（+25）**：5 张全部是蓝 1 到 5。第 1 轮 3 张里要有蓝色的，之后每轮都要抽到还缺的那张蓝牌，几乎不可能。
+- **1–5（+20）**：数字和变成 15，比 21.4 少约 6.4，但加 20，净赚约 13.6，前提是凑得齐。
+- **一张 4（+10）**：很容易，只要不多留 4 就行（4 本身不小，少留一张 4 只损失一点）。
+- **三张 4（+10）**：要留下全部三张 4，三张都要出现在不同的轮次，难。
+- **2 多于 4（+10）**：要留两张 2、一张 4 以下的组合，牺牲大数字。
+- **一张黄（+10）**：只留一张黄牌，中等难度。
+- **每张 1 +4**：1 变成 5 分，相当于多了三张“5”。
+- **每张红 +3**：红色的牌多 3 分。
+- **最小翻倍**：每种颜色的最小值再加一次，大约多 6 到 9 分，但会让你不想留小数字。
+
+### 4.2 找配合
+
+“1–5”要求 5 张正好是 1、2、3、4、5，每个数字一张，所以 4 只有一张，“一张 4”自动成立：
+
+$$
+15 + 20 + 10 = 45 .
+$$
+
+第三张卡要和“每个数字一张”配合：
+
+- 每张红：每个数字有一张红色的，挑得到就多 3 分；
+- 一张黄：5 张里只留一张黄色，其余挑红蓝，也容易；
+- 最小翻倍：三种颜色各自的最小值再加一次；
+- 每张 1：只有一张 1，只多 4 分。
+
+### 4.3 凑齐 1–5 的概率
+
+只有一种失败方式：某一轮抽到的 3 张，数字全是我已经有的。粗算第 $k$ 轮（已经有 $k - 1$ 个不同的数字）这个概率。
+
+剩下的牌有 $18 - 3k$ 张。我已有的每个数字还有 2 张“没用的”，一共 $2(k-1)$ 张，它们要么还在牌堆里，要么已经被丢掉。已经离开牌堆、又没留下的牌有 $2(k-1)$ 张，还在牌堆里的有 $18 - 3k$ 张，假设没用的牌平均分布在这两处，牌堆里没用的牌大约是
+
+$$
+2(k-1) \times \frac{18 - 3k}{16 - k} .
+$$
+
+逐轮算：
+
+$$
+k = 3:\ \ 4 \times \frac{9}{13} \approx 2.8 \text{ 张没用（共 9 张）}, \qquad P(\text{3 张全没用}) \approx \frac{2.8}{9} \cdot \frac{1.8}{8} \cdot \frac{0.8}{7} \approx 0.008 .
+$$
+
+$$
+k = 4:\ \ 6 \times \frac{6}{12} = 3 \text{ 张没用（共 6 张）}, \qquad P = \frac{\binom33}{\binom63} = \frac{1}{20} = 0.05 .
+$$
+
+$$
+k = 5:\ \ 8 \times \frac{3}{11} \approx 2.2 \text{ 张没用（共 3 张）}, \qquad P \approx \frac{2.2}{3} \cdot \frac{1.2}{2} \cdot \frac{0.2}{1} \approx 0.09 .
+$$
+
+第 1、2 轮几乎不会失败。合计失败约
+
+$$
+0.008 + 0.05 + 0.09 \approx 0.15 ,
+$$
+
+一个不动脑子的玩家大约 85% 能凑齐。会算牌的玩家能做得更好：我知道哪些牌已经出现过，比如第 4 轮缺 2 和 5，剩下的牌里 5 还有两张、2 只剩一张，就先拿 2，把“容易再抽到”的数字留到后面。最优玩法下约 92% 能凑齐。
+
+### 4.4 估第三张卡值多少
+
+**每张红：**每轮如果抽到的“缺的数字”里有红色的就挑红色的。5 轮平均能拿到 3 张多红牌，约 +10。
+
+**一张黄：**5 张里正好一张黄。挑的时候尽量避开黄色，最后留一张黄，约 +10 乘以成功率（七八成），约 +7。
+
+**最小翻倍：**三种颜色各至少一张时，加三个最小值，比如红 1、蓝 2、黄 3 加 6；颜色少时加得少，约 +6。
+
+精确的动态规划（在“1–5 + 一张 4”的 `{python} f"{EV13:.2f}"` 基础上）给出：每张红 +`{python} f1(BEST3['每张红'])`，一张黄 +`{python} f1(BEST3['一张黄'])`，最小翻倍 +`{python} f1(BEST3['最小翻倍'])`，每张 1 +`{python} f1(BEST3['每张 1'])`，和手算的排序一致。所以选“每张红”。凑齐时平均 $45 + 3 \times 3.3 \approx 55$，没凑齐时平均约 37：
+
+$$
+0.92 \times 55 + 0.08 \times 37 \approx 50.6 + 3.0 = 53.6 .
+$$
+
+精确值 `{python} f"{BEST_EV:.2f}"`。
+
+### 4.5 第 2 问报价
+
+分布集中在 51、54、57（凑齐时只差红牌数），左边有一条 30 多分的尾巴（约 8% 没凑齐）。中心放在 53.6，报 49.6 买、57.6 卖。卖价 57.6 只有在 60 分（5 张全红）时被打穿；买价 49.6 在没凑齐、或者凑齐了但只有一张红牌（48 分）时被打穿。
+
+### 4.6 第 3 问：奖励卡在牌堆里
+
+现在要用一个轮次去换一张奖励卡：拿奖励卡就放弃这一轮的数字牌。和第 2 问相比，好处是可以多留几张（8 张），坏处是不能挑：哪张奖励卡出现、什么时候出现，都是随机的，而且拿奖励卡的那一轮没有数字分。先算一个基准：完全不拿奖励卡，24 张里 9 张相当于 0 分，每轮留最大的数字。和中文版第 2 问的基准完全一样：
+
+$$
+8 \times \Big(5 - \frac{84 + 220 + 455 + 816 + 1330}{2024}\Big) = 8 \times \Big(5 - \frac{2905}{2024}\Big) \approx 28.5 .
+$$
+
+奖励卡要在这个基础上再加分。上限是第 2 问最好的组合 53.6 再加上多留 3 张牌的好处，但你拿不到想要的组合，所以期望应该在 28.5 和 55 之间，更靠近上面。粗算：最好的组合（1–5、一张 4、每张红）三张都拿到的概率不高；常见的情形是拿到其中一两张，再配一张“最小翻倍”或“一张黄”之类。模拟给出两层前瞻约 48.4、三层约 48.7，中心约 48.5。
+
+## 5 严格推导和证明
+
+### 5.1 第 2 问的动态规划是精确的
+
+开局选好奖励卡后，没有任何随机因素和你的选择相互影响，除了“哪些牌还没出现”。抽到的 3 张不管留哪张都离开牌堆，所以下一轮的牌堆只依赖这一轮抽到了什么，不依赖你留了哪张；你留了哪张只影响得分。所以状态（剩下的牌，手里的牌）包含了全部信息，第 2.1 节的递推给出精确最优。最后一轮剩下的 3 张就是最后一次抽到的，直接取最大值。
+
+### 5.2 “1–5”蕴含“只有一张 4”
+
+5 张数字牌、5 个不同的数字，每个数字恰好一张，所以 4 恰好一张。
+
+### 5.3 前瞻不比基础策略差、上界不小于最优
+
+和中文版第 5.4、5.5 节一样：前瞻是策略迭代里的一步改进；去掉“只能用已经看到的信息”这个约束，最优值只会变大。
+
+## 6 文献和博客里的说法
+
+- 前瞻和上界的方法见[中文版](index.qmd)的第 6 节（Tesauro–Galperin，Bertsekas–Tsitsiklis–Wu，Brown–Smith–Sun）。
+- **面经里的说法**：英文版没有给答案。中文版的面经提到第 2 问中技能卡让“选择不影响以后”不再成立，英文版第 2 问也是一样：一旦选了“1–5”，现在留哪张就会影响以后。
+
+## 7 在高频交易和量化研究里的应用
+
+- **组合的价值不等于单项之和**：选奖励卡就像选策略组合：两个看起来普通的信号可能高度互补（1–5 和一张 4），两个都很强的可能互相打架（1–5 和三张 4）。
+- **约束下的顺带收益**：在满足主要目标（凑齐 1–5）的同时，挑一个几乎不需要额外代价的附加目标（红色），这是执行和组合构建里常见的思路。
+- **精确解和近似解的分界**：状态空间小到能枚举时，用精确的动态规划；大了就用前瞻加上界，并检查前瞻是否已经收敛。
+
+## 8 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/english.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `bonus(b, nums)` | 第 b 张奖励卡在手里的数字牌上值多少，和 C++ 一致 |
+| `run_all(exe)` | 84 种选法的精确最优期望 |
+| `run_dist(exe, triple, ...)` | 按最优策略玩很多局，返回得分和留下的牌 |
+| `run_deck(exe, policy, ...)` | 第 3 问：各种策略的得分 |
+
+## 9 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/english.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `SCORE[m] = s + bonus(b1, m) + ...` | 先把所有 5 张牌组合的得分算好，查表 |
+| `if (r == 4)` | 最后一轮：剩下的 3 张就是最后一次抽到的，取最大 |
+| `MEMO[r][key]` | 记住算过的状态（剩下的牌 + 手里的牌） |
+| `int R2 = R & ~(1 << tri[0]) ...` | 这一轮抽到的 3 张都离开牌堆 |
+| `score24(K)` | 第 3 问：手里的奖励卡按手里的数字牌结算 |
+| `rollout_pick` / `play_from` | 多层前瞻：模拟里的决策也用低一层的前瞻 |
+| `clair` | 知道全部顺序时的最优，3⁸ 种选法全部枚举 |
+
+运行（最好的选法的精确期望）：
+
+```{python}
+import subprocess
+print(subprocess.run([str(EXE), "dist", *map(str, BEST), "0", "1"], capture_output=True, text=True).stdout.strip())
+```
+
+## 10 考场上最简洁的写法
+
+考场上第 2 问可以只算候选组合的粗略期望（第 4.4 节）；要精确就是第 2.1 节的递推：
+
+```python
+from functools import lru_cache
+from itertools import combinations
+cards = range(15)                                   # c // 5 是颜色（0 红 1 蓝 2 黄），c % 5 + 1 是数字
+def score(hand):                                    # 1–5 + 一张 4 + 每张红
+    nums = sorted(c % 5 + 1 for c in hand)
+    s = sum(nums) + 3 * sum(c < 5 for c in hand)
+    return s + (30 if nums == [1, 2, 3, 4, 5] else 10 * (nums.count(4) == 1))
+@lru_cache(None)
+def V(rest, hand):                                  # rest、hand 都是 frozenset
+    if len(hand) == 5: return score(hand)
+    draws = list(combinations(sorted(rest), 3))
+    return sum(max(V(rest - set(d), hand | {c}) for c in d) for d in draws) / len(draws)
+print(V(frozenset(cards), frozenset()))             # 53.6335（纯 Python 约一分钟）
+```
+
+| 代码 | 意思 |
+|---|---|
+| `30 if nums == [1, 2, 3, 4, 5]` | 凑齐 1–5 时，“1–5”和“一张 4”同时成立 |
+| `V(rest - set(d), hand \| {c})` | 抽到的 3 张都离开牌堆，留下其中一张 |
+| `@lru_cache(None)` | 记住算过的状态 |
+
+## 11 追问
+
+- **如果可以选 4 张奖励卡？**在“1–5 + 一张 4 + 每张红”上再加“一张黄”或“最小翻倍”，它们和 1–5 也能配合；用 `english all` 的代码改成选 4 张即可算出。
+- **为什么不选“每张 1 +4”配“三张 4”之类的大数字路线？**5 张牌里留三张 4 要求三张 4 出现在不同的轮次，加上“每张 1”只剩两张牌可以用，期望明显低（第 1 节的图）。
+- **第 3 问的上界为什么高这么多？**事先知道顺序时，可以精确安排哪一轮拿奖励卡、哪一轮拿数字牌；真实玩家拿到奖励卡时还不知道后面能不能完成。
+
+## 12 面试时一分钟
+
+::: {.oneliner}
+第 1 问和中文版一样，留最大就是最优，150/7 约 21.4。第 2 问先看每张奖励卡单独值多少，再找配合：5 张牌正好是 1 到 5 时，“集齐 1–5”的 20 分和“只有一张 4”的 10 分同时拿到，数字和是 15，一共 45；第三张选“每张红 +3”，因为凑 1–5 时每个数字都能挑红色的，平均 3 张多红牌，约 10 分。凑齐的概率约九成，所以期望约 53 到 54；对 84 种选法逐一做精确动态规划，最好的就是这一组，53.63。分布集中在 51、54、57，左边有没凑齐的尾巴，报 49.6 买、57.6 卖。第 3 问奖励卡洗进牌堆，要拿一轮换一张奖励卡，而且不能挑，用两层蒙特卡洛前瞻约 48.4，三层约 48.7、不再明显提升，上界约 54.7，中心放在 48.5 左右。
+:::
+
+**English version:** “Part 1 is the same as before: keep the maximum, 150/7 ≈ 21.4. For part 2 I first value each bonus on its own, then look for combinations. If the five cards are exactly 1 to 5, ‘Any 1–5’ (+20) and ‘Only one 4’ (+10) both pay, so with the numbers summing to 15 that's 45; the third pick is ‘+3 per red’, because while collecting 1–5 I can usually choose the red copy, averaging about 3.3 reds, worth about 10. Completing 1–5 happens about 90% of the time, so the expectation is around 53–54, and an exact dynamic program over all 84 choices confirms this set is best at 53.63. The distribution sits at 51, 54 and 57 with a left tail from failed runs, so I quote 49.6 / 57.6. In part 3 the bonuses are in the deck, so each one costs a round and arrives at random; two-level Monte Carlo rollout gives about 48.4, a third level adds almost nothing (about 48.7), the perfect-information bound is about 54.7, and I'd centre around 48.5.”
+
+## 参考资料
+
+- 中文版及其参考文献：[抽 3 留 1 的卡牌游戏](index.qmd)。
