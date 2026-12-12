@@ -95,3 +95,14 @@ def test_variants_are_detectable():
     assert abs(fit_trial_lambda(e1A.pirates, q_given_k(200, dmg, kmax=8)) - 1.0) < 0.05
     v = pd.read_csv(CODE / "data" / "variants.csv").set_index("variant")
     assert (v.loc["C", "cannons"], v.loc["B", "ast"]) == (0, 1) and (v.best >= v.default).all()
+
+
+def test_simple_version_breakevens():
+    import ships as S2
+    lo, hi = S2.wilson(3, 100)
+    assert 0.0102 < lo < 0.0103 and 0.084 < hi < 0.085
+    r = dict(S2.simple_sensitivity("asteroid", [0.07, 0.08]))
+    assert r[0.07]["thrusters"] == 0 and r[0.08]["thrusters"] == 1      # 打平在 20/267 ≈ 7.5%
+    r = dict(S2.simple_sensitivity("junk", [0.05, 0.06]))
+    assert r[0.05]["hp"] == 21 and r[0.06]["hp"] == 33                  # 打平在 12/225.6 ≈ 5.3%
+    assert S2.SIMPLE["asteroid"][1] == 0.03 and S2.SIMPLE["junk"][1] == 0.1   # 改完要恢复

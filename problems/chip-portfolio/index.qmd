@@ -365,6 +365,138 @@ fig = pfigs.fig_q4(R4); plt.show()
 
 本金不是 100 时，把份数按比例缩放再取整，然后在 Excel 里用整数约束重新求一遍（整数效应在本金小时更明显）。
 
+### 3.5 另一份面经：英文 Excel 版，价格不同
+
+同一轮在另一份面经里是这样写的（英文原文）：
+
+> You are given several rounds of contracts in Excel. For each contract, another market is shown with a bid/ask at the same price, so you can choose whether to buy or sell at that price. Your goal is to calculate the fair value, compare it to the quoted price, and decide how many units to trade based on your bankroll and risk tolerance.
+>
+> Round 1: (1) one fair six-sided die, price 3.25; (2) one fair eight-sided die, price 3.75; (3) fixed payoff of 20 chips, price 19.
+> Round 2: (1) median of three fair four-sided dice, price 2.2; (2) pays 6.4 chips if the median of three four-sided dice equals 1, price given in the interview; (3) fixed 20 at 19.
+> Round 3: (1) one fair six-sided die, price 3.75; (2) the square of one fair six-sided die, price 15.6; (3) fixed 20 at 19.
+>
+> Questions for each round: What is the fair value of each contract? Would you buy or sell at the quoted price? How many units would you trade? How much risk are you willing to take, and why? How does your decision change if contract size changes? How do you compare trades with different expected values and risk levels?
+
+**和上面四问的区别。**第 2 轮和第 2 问一样（保险的价格按 1 算）。第 1 轮换成了 d6 和 d8，第 3 轮的两个价格都比公平价高：$X$ 卖 3.75（公平 3.5）、$X^2$ 卖 15.6（公平 15.17）。第 3 轮假设两个合约用同一个骰子（和第 3 问一样）。
+
+**面试官可能怎么变。**
+
+- **第 3 轮两个合约用两个不同的骰子：**那就没有对冲，两个都卖一点。
+- **合约变成 10 倍大小**（一份付 10 倍点数、价格也乘 10）：份数除以 10，但只能取整数，小本金时损失更明显。
+- **问“你愿意承担多少风险”：**按对数增长率（Kelly）算出上限，然后实际做一半。
+
+#### 第 1 轮：d6 3.25、d8 3.75、无风险 19
+
+**面试官：**“每个合约值多少？买还是卖？”
+
+**你：**“先和无风险比：存 19 拿 20，毛回报
+
+$$
+\frac{20}{19} \approx 1.053 .
+$$
+
+d6 公平价 3.5，回报
+
+$$
+\frac{3.5}{3.25} \approx 1.077 ,
+$$
+
+比无风险略好，买一点；d8 公平价 4.5，回报
+
+$$
+\frac{4.5}{3.75} = 1.2 ,
+$$
+
+好很多，多买。”
+
+**面试官：**“买多少？”
+
+**你：**“按二阶近似（第 2.3 节）：份数约等于本金乘 20/19 乘‘超额回报 ÷ 方差’。d8 每份超额 $4.5 - 3.75 \times 1.053 \approx 0.55$，方差 $\frac{64 - 1}{12} = 5.25$：
+
+$$
+100 \times 1.053 \times \frac{0.55}{5.25} \approx 11 .
+$$
+
+d6 每份超额 $3.5 - 3.25 \times 1.053 \approx 0.08$，方差 2.92：
+
+$$
+100 \times 1.053 \times \frac{0.08}{2.92} \approx 3 .
+$$
+
+剩下的钱买无风险。”
+
+```{python}
+#| echo: false
+#| output: asis
+VR = {q: P.solve(q, 100, False, radius=[4, 4, 4], names=P.VARIANT[q]) for q in (1, 3)}
+LABV = dict(v_d6="d6（3.25）", v_d8="d8（3.75）", rf="无风险", v_X="X（3.75）", v_X2="X²（15.6）")
+posv = lambda r: "，".join(f"{LABV[k]} {'买' if v > 0 else '卖'} {abs(v)}" for k, v in zip(r["names"], r["n"]) if v != 0)
+r = VR[1]
+print(f"Excel 的整数最优：{posv(r)}，剩余现金 {r['cash']:.2f}，确定性等价 {r['ce']:.2f}（全买无风险是 105.26），期望财富 {r['ew']:.1f}，最坏 {r['wmin']:.1f}。能不能借钱不影响这一轮。\n")
+```
+
+#### 第 2 轮：中位数 2.2、保险
+
+和第 2 问相同：中位数的分布是 10/64、22/64、22/64、10/64，期望 2.5，买；保险单独看不赚钱，但和中位数合约负相关，能让中位数合约做得更大（第 3.2 节）。如果面试官给的保险价格不是 1，先算它平均赔 $6.4 \times \frac{10}{64} = 1$：价格高于 1 就只在需要保护时少量买，低于 1 就是白送的，既赚钱又对冲。
+
+#### 第 3 轮：X 3.75、X² 15.6，同一个骰子
+
+**面试官：**“这两个怎么做？”
+
+**你：**“单独看两个都贵：$X$ 公平 3.5、卖 3.75；$X^2$ 公平 $\frac{91}{6} \approx 15.17$、卖 15.6。单独看两个都该卖。但它们几乎是同一个东西（第 3.3 节：$X^2 \approx 7X - \frac{28}{3}$，相关约 0.98），同时卖两个等于把同一个风险卖了两次。
+
+比一比哪个贵得多：按‘每单位风险的超额’，$X$ 每份超额 $3.75 \times 1.053 - 3.5 \approx 0.45$、标准差 1.71；$X^2$ 每份超额 $15.6 \times 1.053 - 15.17 \approx 1.25$、标准差 12.2。
+
+$$
+\frac{0.45}{1.71} \approx 0.26 \qquad \text{对} \qquad \frac{1.25}{12.2} \approx 0.10 .
+$$
+
+$X$ 贵得多。所以卖 $X$，再**买** $X^2$ 来对冲：虽然 $X^2$ 本身也贵，但用它对冲卖 $X$ 的风险，比承担这个风险划算。”
+
+**面试官：**“比例呢？”
+
+**你：**“试卖 8 份 $X$、买 1 份 $X^2$：今天收 30、付 15.6，多出 14.4 存成无风险，到期是 $14.4 \times \frac{20}{19} \approx 15.16$；结算时付 $8X$、收 $X^2$。六种结果：”
+
+```{python}
+#| echo: false
+#| output: asis
+rows = []
+for a in (7, 8):
+    net = [(3.75 * a - 15.6) * 20 / 19 + x * x - a * x for x in range(1, 7)]
+    rows.append([f"卖 {a} 份 X、买 1 份 X²"] + [f"{v:+.2f}" for v in net] + [f"{np.mean(net):+.2f}"])
+nb.table(["一组", "X = 1", "2", "3", "4", "5", "6", "平均"], rows)
+```
+
+**你：**“8:1 时只有掷出 4 会亏 0.84，平均赚 2.3；7:1 时掷出 3、4 都亏 0.79，平均赚 1.9。所以 8:1 更好。它不是纯套利（掷出 4 总会亏一点），但非常接近。”
+
+```{python}
+#| echo: false
+#| output: asis
+r = VR[3]
+print(f"Excel 的整数最优（完全按 Kelly）：{posv(r)}，确定性等价 {r['ce']:.1f}，期望财富 {r['ew']:.1f}，最坏 {r['wmin']:.1f}；比例正好约 8:1（{-r['n'][0] / r['n'][1]:.2f}）。\n")
+rows = []
+for nx, nx2 in ((-723, 90), (-362, 45), (-160, 20)):
+    names = P.VARIANT[3]; prob, pay, price = P.table(names)
+    cash = 100 - (nx * 3.75 + nx2 * 15.6); rf = int(cash // 19)
+    n = np.array([nx, nx2, rf]); w = P.wealth(n, 100, pay, price)
+    rows.append([f"卖 {-nx} 份 X、买 {nx2} 份 X²、存 {rf} 份无风险", f"{np.exp(prob @ np.log(w)):.1f}", f"{prob @ w:.1f}", f"{w.min():.1f}"])
+nb.table(["做多大", "确定性等价", "期望财富", "最坏"], rows)
+```
+
+**面试官：**“你愿意承担多少风险？”
+
+**你：**“完全按 Kelly 是卖 700 多份 $X$，掷出 4 时只剩约 29，掷出 1 时变成 848：理论上增长最快，但只要我的模型有一点错（比如骰子不完全公平、或者两个合约其实不是同一个骰子），就可能输光。我会做一半：卖 360 份左右、买 45 份，最坏还剩 66，确定性等价 170，只比完全 Kelly 少一点。另外还要问清楚有没有仓位上限：卖出能收现金，理论上可以做得很大。”
+
+#### 合约大小变了怎么办
+
+**面试官：**“如果每份合约变成 10 倍（付 10 倍点数，价格也乘 10）？”
+
+**你：**“最优的风险金额不变，所以份数除以 10。第 1 轮本来买 13 份 d8、4 份 d6，变成 1.3 份和 0.4 份，只能取整：1 份 d8、0 份 d6，剩下的钱存无风险。整数限制让确定性等价从 108.37 降到 108.06：本金越小、合约越大，取整的损失越大。反过来，合约变小（比如十分之一）就能更精确地做到最优仓位。”
+
+#### 怎么比较期望不同、风险不同的交易
+
+**你：**“看两样东西：每单位风险的超额（夏普比率那样的比值），决定一笔交易本身好不好；它和已有仓位的相关性，决定放进组合以后好不好。按对数增长率，一笔独立的交易应该做的份数约等于‘超额 ÷ 方差’乘本金，所以超额相同时，方差小的做得多。第 3 轮就是例子：$X^2$ 单独看该卖，放进组合以后却该买。”
+
 ## 4 考场上怎么想：用简单的数学现场想清楚
 
 **先说目标。**“钱会滚到下一轮，我关心的是增长，所以我最大化每轮的 $\mathbb E[\ln W]$；只看期望会让我在某些结果下输光，后面就没法玩了。”

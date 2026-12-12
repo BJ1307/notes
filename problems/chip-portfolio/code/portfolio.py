@@ -40,6 +40,7 @@ SOURCES = {
     "d6": dist_die(6),
     "M": dist_median3_d4(),
     "X": dist_die(6),
+    "d8": dist_die(8),
 }
 PRODUCTS = {   # 名字: (价格, 用到的随机源, 支付函数)
     "coin": (0.48, "coin", lambda v: v),
@@ -50,9 +51,15 @@ PRODUCTS = {   # 名字: (价格, 用到的随机源, 支付函数)
     "ins": (1.0, "M", lambda v: 6.4 if v == 1 else 0.0),
     "X": (3.2, "X", lambda v: v),
     "X2": (15.5, "X", lambda v: v * v),
+    # 另一份面经（英文 Excel 版）的价格
+    "v_d6": (3.25, "d6", lambda v: v),
+    "v_d8": (3.75, "d8", lambda v: v),
+    "v_X": (3.75, "X", lambda v: v),
+    "v_X2": (15.6, "X", lambda v: v * v),
 }
 QUESTIONS = {1: ["coin", "d4", "d6", "rf"], 2: ["M", "ins", "rf"], 3: ["X", "X2", "rf"],
              4: ["coin", "d4", "d6", "rf", "M", "ins", "X", "X2"]}
+VARIANT = {1: ["v_d6", "v_d8", "rf"], 2: ["M", "ins", "rf"], 3: ["v_X", "v_X2", "rf"]}   # 英文版的三轮
 
 
 def table(names):
@@ -162,8 +169,8 @@ def continuous(names, W0, borrow=True):
     return out, float(np.exp(-r.fun))
 
 
-def solve(q, W0, borrow=True, radius=None):
-    names = QUESTIONS[q]
+def solve(q, W0, borrow=True, radius=None, names=None):
+    names = names or QUESTIONS[q]
     x, ce_cont = continuous(names, W0, borrow)
     radius = radius or [3] * len(names)
     n, v = best_integer(names, W0, x, radius, borrow)

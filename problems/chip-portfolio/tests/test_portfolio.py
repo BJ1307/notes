@@ -45,3 +45,13 @@ def test_cpp_matches_python(tmp_path):
     out = subprocess.run([str(exe)], capture_output=True, text=True).stdout.splitlines()
     assert out[0].split(":")[1].split()[:4] == ["0", "12", "-16", "7"] and "109.66" in out[0]
     assert out[1].split(":")[1].split()[:3] == ["118", "-18", "0"] and "131.71" in out[1]
+
+
+def test_english_excel_variant():
+    import portfolio as P2
+    r1 = P2.solve(1, 100, False, radius=[4, 4, 4], names=P2.VARIANT[1])
+    assert list(r1["n"]) == [4, 13, 2] and abs(r1["ce"] - 108.37) < 0.01
+    r3 = P2.solve(3, 100, False, radius=[4, 4, 4], names=P2.VARIANT[3])
+    assert r3["n"][0] < -700 and r3["n"][1] > 80 and 7.5 < -r3["n"][0] / r3["n"][1] < 8.5   # 卖 X、买 X²，约 8:1
+    net = [(3.75 * 8 - 15.6) * 20 / 19 + x * x - 8 * x for x in range(1, 7)]
+    assert min(net) < 0 and sum(v < 0 for v in net) == 1                               # 只有掷出 4 会亏

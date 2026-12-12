@@ -271,3 +271,25 @@ def asteroid_rate_from_survival(rate, par, n=400000, seed=12):
     rng = np.random.default_rng(seed)
     p_ok = launch(n, rng.integers(0, 201, n), 100, ast_shields=99, par=par, seed=seed + 1).alive.mean()
     return float(-np.log(rate / p_ok)), float(p_ok)
+
+
+def simple_sensitivity(name, probs, budget=300):
+    """英文简化版：把某一种威胁的概率换成 probs 里的每个值，看最优配置变不变。
+    返回 [(概率, 最优配置的一行)]。"""
+    old = SIMPLE[name]
+    out = []
+    try:
+        for p in probs:
+            SIMPLE[name] = (old[0], p)
+            out.append((p, simple_best(budget).iloc[0].to_dict()))
+    finally:
+        SIMPLE[name] = old
+    return out
+
+
+def wilson(k, n, z=1.96):
+    """k 次 / n 艘的 95% Wilson 区间。"""
+    p = k / n
+    c = (p + z * z / (2 * n)) / (1 + z * z / n)
+    h = z * ((p * (1 - p) / n + z * z / (4 * n * n)) ** 0.5) / (1 + z * z / n)
+    return c - h, c + h

@@ -50,3 +50,13 @@ def test_policies_simulation_and_cpp():
     for t, n in zip(range(5, 10), ns):
         tot += R.ev_curve(R.PRIZES[t][1], R.fixed_others(t, prev))[n]; prev = n
     assert tot > vals["dp"] - 0.5                                    # 考场版几乎和倒推一样好
+
+
+def test_variant_p2_always_30():
+    import raffle_variant as RV
+    rows, tot = RV.path()
+    my, mtot = RV.myopic()
+    assert rows[0][2] == 25 and my[0][0] < 10                   # 第 6 轮买满 25 去压 P1
+    assert tot > mtot + 10 and rows[-1][2] == 0                  # 利用 P1 多赚 10 以上；最后的现金券 30 不买
+    o = 0 + 45 + 30 + 10                                         # 第 7 轮 A 被压到 0、B 取平均
+    assert abs(((300 ** .5 - o ** .5) ** 2) - 65.6) < 0.1

@@ -1,0 +1,863 @@
+---
+title: "3×3 格子游戏做市（二）：另一份面经里的追问——保证一条对角线、边格、谁来玩、一串不同局的 market、保险、两块板、翻两张挑一张、规则变体"
+subtitle: '另一份面经把同一道题问得更细：估值“60”“50 到 60”“5.5 × 6”“50”“51 到 56”到底哪个对；能保证一条对角线，要不要保证；边格怎么放；面试官买就他来玩、卖就你来玩时中心报在哪；16 到 2、27 到 0 一串宽度、每个都是不同的一局，报到哪里为止；花 2 到 3 个筹码知道他上一笔的方向值不值；花 1、2、3 个筹码把亏损封顶在 50、35、20 值不值；两块板共用一副牌值多少、付 125 玩不玩；翻两张挑一张；收益改成放了几张；对角线也要递增、对角线不能重复、只和相邻的比。每一问先讲完整的问题和可能的变化，再用纸笔一步步答，最后用精确动态规划核对：最优玩法 55.4，按第一页的纸笔规则 45.8，强行保证主对角线只有 22.9。'
+categories: [Jane Street, onsite, market making]
+---
+
+```{python}
+#| include: false
+import sys, json, subprocess
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import variants as VA
+
+D = VA.load()
+RES = json.loads(open("code/data/results.json").read())
+POL = RES["policies"]
+def hist_of(h):
+    h = h if isinstance(h, dict) else json.loads(h.replace("'", '"'))
+    return {int(k): float(v) for k, v in h.items()}
+OPT = hist_of(D["dist"]); PAPER = hist_of(POL["paper"]["hist"])
+GM = hist_of(D["guardmain"]["dist"]); GA = hist_of(D["guardanti"]["dist"])
+def stats(h):
+    x = np.array(list(h)); p = np.array(list(h.values())); p = p / p.sum()
+    m = (x * p).sum(); return m, np.sqrt((p * (x - m) ** 2).sum()), p[x == 0].sum()
+E = {k: D[k]["ev"] for k in ("base", "count", "diaginc", "antiinc", "diaginc,antiinc", "norepeat", "nodiag", "touch", "touch,nodiag", "two", "twoonce", "count,two", "guardmain", "guardanti")}
+EY = float(POL["paper"]["ev"]); EH = E["base"]
+CENTRE, EV20 = VA.who_plays_centre(EY, EH, 10)
+GAP = (EH - EY) / 2
+B = D["boards"]
+USE = D["twoonce"]["usage"]; NEVER = D["twoonce"]["never"]
+CM, CP = D["cellmean"], D["cellp"]
+LS0, LS1 = VA.learn_side_gain(1.0)
+ASK, BID = CENTRE + 10, CENTRE - 10
+INS = {cap: VA.insurance(OPT, ASK, BID, cap)[0] for cap in (50, 35, 20)}
+INS_L = {cap: VA.insurance(PAPER, ASK, BID, cap)[1] for cap in (50, 35, 20)}
+f1 = lambda x: f"{x:.1f}"
+f2 = lambda x: f"{x:.2f}"
+def ladder(ws):
+    ev = [w / 2 - GAP for w in ws]
+    good = [w for w, e in zip(ws, ev) if e > 0]
+    return ev, good, sum(e for e in ev if e > 0), sum(ev)
+L27 = ladder([27, 24, 21, 18, 15, 12, 9, 6, 3, 0]); L16 = ladder([16, 14, 12, 10, 8, 6, 4, 2])
+```
+
+## 0 题目（另一份面经）
+
+第一页用的是一份中文笔记。另一份面经（英文）描述的是同一道题，但追问更多。原文：
+
+> Draw cards one at a time from a 40-card deck (4 each of 1–10) and place each in a 3×3 grid. A card above or to the left of another must be strictly smaller (equivalently each card strictly greater than the one below and the one to its left). The game ends when nothing can be placed or the grid is full. Score = sum of every completed 3-in-a-row, including diagonals (8 lines). You make markets on the final score (widths 16, 14, ..., 2, or 27, 24, ..., 3, 0, or fair of ranges 20, 18, 16, ...; one market per width on a different instance) with 15 to 18 minutes of prep. If the interviewer buys he plays and you pay his payout, if he sells you play. The interviewer guarantees trades.
+>
+> Follow-up: what is your strategy for the "edge" (non-corner) cards?
+>
+> Follow-up: value with 2 boards at once; make markets on two games simultaneously; would you pay 125 to play; pay to see two cards and pick one.
+>
+> Variants seen: payoff variant: the payoff is the number of cards placed, how much would you pay to play? Then what if payoff is the sum of completed 3-in-a-rows? Rule variants: also the below-left diagonal; no repeated rank in a row, column or diagonal; one version applies strictly-increasing only to touching cards, no diagonals (a 10 bottom left and a 1 top left is allowed). Tic-tac-toe phrasing: lines pointing to top right must be increasing. Extras: pay 2–3 chips to learn whether he bought or sold before your next market; pay 1 chip to play the game out with his cards during prep; if you decline to make markets, pay 1 chip to cap losses at 50, 2 at 35, 3 at 20 (insurance layer).
+>
+> Notes: EV of the game is around 60 (another account: around 50–60; EV = 5.5 × 6 via guaranteed diagonal; est ~50 for the market; range of the game mentioned: 51 to 56). These two estimates differ. You can always guarantee a diagonal. Two boards: at least doubles, full visibility helps. Try to exploit any informational advantage. Ensure your maximum loss is below your stack size. Lean the market to encourage them to buy (if counterparty sells you play, if buys they play). Edge cards: they should be the same because they limit the middle and corner cards.
+
+**和第一页的差别。**
+
+1. **方向。**这份面经说“上面和左边的牌更小”，和第一页一样（左上最小、右下最大）；括号里的另一种说法是同一个规则倒过来看。
+2. **谁来玩。**第一页默认你自己玩；这份面经是“他买就他来玩，你付他的分数；他卖就你来玩”。这改变了报价中心（第 3.4 节）。
+3. **一串 market 是不同的局。**每个宽度对应新的一局，结果互相独立，但你的估计误差是同一个。
+4. **准备时间 15 到 18 分钟。**够做第一页那套纸笔估值，再加几个追问的账。
+
+**这一页怎么读。**第 3 节每个追问分四块：完整的问题、面试官可能怎么变、对话（面试官问—你答，纸笔计算）、得分点。电脑算的精确值放在每一问的最后用来核对，考场上不需要。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：这个游戏的价值来自“能放多少张”，所有追问都在问同一件事——这个改动让你多放几张还是少放几张，谁来放，以及你报价时对这个数有多大把握
+
+**几个数先记住（精确动态规划的结果）。**
+
+```{python}
+#| echo: false
+#| output: asis
+nb.table(["玩法或规则", "期望", "和原题比"], [
+    ["原题，最优玩法", f1(E["base"]), "—"],
+    ["原题，第一页的纸笔规则", f1(EY), f"{EY - E['base']:+.1f}"],
+    ["前三张强行放主对角线（保证一条线）", f1(E["guardmain"]), f"{E['guardmain'] - E['base']:+.1f}"],
+    ["两块板共用一副牌（模拟，下界）", f1(B["boards_ev"]), f"{B['boards_ev'] - E['base']:+.1f}"],
+    ["每次翻两张挑一张", f1(E["two"]), f"{E['two'] - E['base']:+.1f}"],
+    ["整局一次翻两张挑一张的机会", f1(E["twoonce"]), f"{E['twoonce'] - E['base']:+.1f}"],
+    ["收益改成放了几张", f2(E["count"]), "张"],
+])
+```
+
+**每一问的直觉。**
+
+- **保证一条对角线：**能做到（前三张放在左上、中心、右下，它们两两不同行不同列），但这三格最想要 1、5.5、10，随便三张放进去会把其他格子卡死，期望从 55 掉到 23。
+- **边格：**上边和左边是一对（转置对称），都放 2 到 4；右边和下边是一对，都放 7 到 9。它们是角和中心之间的“门”。
+- **谁来玩：**他买时是他（玩得好，约 55）在玩，他卖时是你（约 46）在玩，中心应该放在两者的中点，每个 market 少赚两者差的一半。
+- **一串 market：**只报“半宽大于这个差的一半”的那些。
+- **保险、两块板、翻两张：**都可以用“它让分布的哪一部分变了”来想。
+:::
+
+## 2 工具箱：这一页反复用到的五个工具
+
+### 2.1 最优玩法怎么精确算
+
+局面 = 9 个格子各放了什么（0 表示空）。剩下的牌由局面决定，所以“从这个局面开始、按最优玩法的期望分数”只取决于局面：
+
+$$
+V(\text{局面}) = \sum_{v} P(\text{下一张是 } v) \times \begin{cases} \max_{\text{能放的格子}} V(\text{放进去以后}) & \text{有地方放} \\ \text{现在的分数} & \text{没地方放} \end{cases}
+$$
+
+合法的局面只有约 138 万个，电脑几秒钟算完。考场上用不到，但它能告诉我们纸笔估计差多少。
+
+### 2.2 谁来玩的 market
+
+设你玩的期望是 $E_{你}$，他玩的期望是 $E_{他}$，你报中心 c、半宽 h：
+
+- 他在你的卖价 c + h 买：他来玩，你付他的分数，你的期望 $c + h - E_{他}$；
+- 他在你的买价 c − h 卖：你来玩，你的期望 $E_{你} - (c - h)$。
+
+他保证成交，所以会选对你更差的那一边。让两边一样：
+
+$$
+c + h - E_{他} = E_{你} - c + h \quad\Longrightarrow\quad c = \frac{E_{你} + E_{他}}{2}, \qquad \text{你的期望} = h - \frac{E_{他} - E_{你}}{2} .
+$$
+
+### 2.3 一串 market 的账
+
+每个 market 的期望是“半宽减去对你最不利的偏差”。偏差在每个 market 里都一样（同一个中心、同一个估计），所以只报半宽大于偏差的那些。
+
+### 2.4 知道一个符号值多少
+
+你的中心误差 e 近似 $N(0, s^2)$，平均偏差是
+
+$$
+E|e| = s\sqrt{2/\pi} \approx 0.80\, s .
+$$
+
+如果知道了 e 的符号（他上一笔是买还是卖），把中心往那一边挪 0.80s，剩下的平均偏差约 0.48s，每个后面的 market 多赚约 0.32s。
+
+### 2.5 保险的账
+
+保险把亏损封顶在 cap，平均赔的钱是
+
+$$
+E\big[\max(\text{亏损} - \text{cap}, 0)\big] .
+$$
+
+赔付大于保费就值得买；即使略小，如果它把最坏的情形从“输光筹码”变成“可以接受”，也可以买。
+
+## 3 逐个追问
+
+### 3.1 估值对账：60、50 到 60、5.5 × 6、50、51 到 56，哪个对？
+
+#### 完整的问题
+
+面经里的人给了五个数：“EV 大约 60”“另一个人说 50 到 60”“靠保证的对角线，5.5 × 6”“报 market 时估 50 左右”“游戏的范围 51 到 56”。并说“这两个估计不一样”。面试官可能直接问：“你估多少？为什么别人说 60？”
+
+#### 面试官可能怎么变
+
+- **“你自己玩和我来玩，值多少？”**分开说：最优玩法约 55，你按纸笔规则约 46。
+- **“5.5 × 6 是怎么来的？”**两条对角线 6 个数、每个平均 5.5，但两条对角线不能同时保证（第 3.2 节）。
+- **“为什么报 50？”**谁来玩的中点（第 3.4 节）。
+
+#### 对话
+
+**面试官：**“这个游戏值多少？”
+
+**你：**“看谁在玩。按第一页的纸笔估计，合理的玩法 40 出头；把每一步都想清楚的最优玩法更高，大约 55，标准差 36。我自己在考场上玩，按纸笔规则，大约 46。”
+
+**面试官：**“有人说 60，有人说 5.5 × 6，有人说 50，你怎么看？”
+
+**你：**“一个一个对：
+
+- **51 到 56：**最优玩法的期望 55.4 就在这里面，这是最可信的。
+- **60：**偏高，可能是把对角线、或者某种更宽松的规则（只和相邻的比，65）算进去了。
+- **5.5 × 6 = 33：**假设两条对角线都能填满，每个数平均 5.5，一共 6 个数。但两条对角线不能同时保证，而且强行保证一条，期望只有 23（下一问）。所以 33 既不是下界也不是好的估计。
+- **50 左右：**报价时的中心。因为他买时他来玩（约 55）、他卖时我来玩（约 46），中心放在中点，约 50.6。
+
+所以‘两个估计不一样’其实是两个不同的问题：游戏值多少（55），和 market 的中心放在哪（50）。”
+
+```{python}
+#| echo: false
+#| output: asis
+nb.table(["说法", "对应的是什么", "精确值"], [
+    ["51 到 56", "最优玩法的期望", f1(E["base"])],
+    ["约 60", "偏高；只和相邻的比的规则是 65", f1(E["touch"])],
+    ["5.5 × 6 = 33", "两条对角线都满（不能保证）", "—"],
+    ["保证一条对角线", "前三张放主对角线，之后最优", f1(E["guardmain"])],
+    ["约 50", "谁来玩的中点", f1(CENTRE)],
+    ["第一页的纸笔规则", "考场上你自己玩", f1(EY)],
+])
+```
+
+#### 这一问的得分点
+
+- 先分清“谁在玩”，再报数。
+- 能解释每个数从哪来，指出 5.5 × 6 的漏洞。
+- 把“游戏值多少”和“中心报在哪”分开。
+
+### 3.2 “总能保证一条对角线”：要不要保证？
+
+#### 完整的问题
+
+面经说“You can always guarantee a diagonal”。面试官可能问：能不能保证？两条呢？保证一条值多少？你会这么玩吗？
+
+#### 面试官可能怎么变
+
+- **保证反对角线（右上、中心、左下）**而不是主对角线：期望 `{python} f1(E["guardanti"])`，比主对角线好，但仍远低于 55。
+- **“你是多头，怕得 0 分，要不要保证？”**这是在买保险：最优玩法有 `{python} f"{stats(OPT)[2]:.1%}"` 的局一条线都没有，保证一条以后最低 3 分，但期望少 32 分，太贵。
+- **“两条都保证呢？”**不行（下面追问 2）。
+
+#### 对话
+
+**面试官：**“能不能保证至少填满一条线？”
+
+**你：**“能。左上、中心、右下这三格两两不在同一行、同一列，所以它们之间没有大小限制：不管前三张是什么，都能放进去，主对角线一定填满，平均 3 × 5.5 = 16.5 分。反对角线同理。”
+
+**追问 1：“那你会这么玩吗？”**
+
+**你：**“不会。这三格最想要的数是 1、5.5、10（左上最小、右下最大）。随便来三张，比如 7、2、9，放进去以后，左上是 2 还好，如果左上被迫放 7，第一行、第一列剩下的格子都要比 7 大，几乎放不了。电脑算的结果是：前三张强行放主对角线，之后再最优，期望只有 `{python} f1(E['guardmain'])`，比最优玩法少 `{python} f1(E['base'] - E['guardmain'])`。反对角线的三格本来就想要中间的数，好一些，`{python} f1(E['guardanti'])`，还是少二十多。”
+
+**追问 2：“两条对角线都保证呢？”**
+
+**你：**“不行。前三张放在主对角线上以后，第 4、5 张要放进右上和左下两个角：右上角要比左上大、比右下小（同一行同一列），比如左上 3、右下 8，右上的窗口是 4 到 7，只能接住四成的牌，所以两条都满的概率远小于 1。”
+
+**追问 3：“那‘保证’有什么用？”**
+
+**你：**“它把最低分从 0 提到 3，砍掉了分布的左尾。如果我是多头、而且很怕得 0（比如筹码很少），它相当于一份保险；但这份保险要花 32 分的期望，远比直接买保险（第 3.8 节）贵。”
+
+```{python}
+#| fig-cap: "三种玩法的分数分布（左边的柱子是 0 分）。最优玩法有 5% 的局一条线都没有，但右边拉得很长；第一页的纸笔规则 0 分的局多一倍；强行保证主对角线以后没有 0 分，但分数集中在 10 到 25，很少超过 40。"
+fig, ax = plt.subplots(figsize=(8.5, 3.3), layout="constrained")
+bins = np.arange(0, 200, 5)
+for h, col, lab in ((OPT, ps.BLUE, f"最优玩法（{E['base']:.1f}）"), (PAPER, ps.ORANGE, f"第一页的纸笔规则（{EY:.1f}）"), (GM, ps.MUTED, f"保证主对角线（{E['guardmain']:.1f}）")):
+    x = np.array(list(h)); p = np.array(list(h.values()))
+    y, _ = np.histogram(x, bins=bins, weights=p)
+    ax.step(bins[:-1], y, where="post", color=col, lw=1.6, label=lab)
+ax.set_xlabel("最终分数（每 5 分一档）"); ax.set_ylabel("概率"); ax.legend(frameon=False, fontsize=8)
+plt.show()
+```
+
+#### 这一问的得分点
+
+- 说清楚为什么能保证（三格不同行不同列）。
+- 说清楚为什么不该保证（对角线的角想要极端值，随便放会卡死），并给出代价。
+- 两条对角线不能同时保证。
+
+### 3.3 边格（不是角的那四格）怎么放？
+
+#### 完整的问题
+
+面经：“what is your strategy for the edge (non-corner) cards?”并附了一句“they should be the same because they limit the middle and corner cards”。要你说清楚四个边格各放什么、为什么“一样”。
+
+#### 面试官可能怎么变
+
+- **“上边来了一个 6，你放不放？”**一般不放：上边要比左上大、比右上和中心小，6 会把右上和中心都逼到 7 以上。
+- **“边格和角，先填哪个？”**先角后边：角（尤其左上、右下）给边格定下窗口。
+- **“为什么不是四个边格都一样？”**上边和左边一样、右边和下边一样，两对之间不一样。
+
+#### 对话
+
+**面试官：**“四个边格你怎么放？”
+
+**你：**“先说结构。左上最小、右下最大，所以：
+
+- **上边**（第一行中间）要比左上大，比右上、中心小；
+- **左边**（第一列中间）要比左上大，比左下、中心小；
+- **右边**要比右上、中心大，比右下小；
+- **下边**要比左下、中心大，比右下小。
+
+把表格沿主对角线翻过来（行变列），规则不变，上边和左边互换，右边和下边互换。所以上边和左边是‘一样’的，可以当成一个池子：都放 2 到 4。右边和下边是另一个池子：都放 7 到 9。这就是面经那句话的意思：边格夹在角和中心之间，放大了会挤掉中心和反对角的角，放小了会挤掉左上。”
+
+**追问：“最优玩法真的是这样吗？”**
+
+**你：**“电脑算的最优玩法，每个格子最后的平均点数：”
+
+```{python}
+#| fig-cap: "最优玩法下，每个格子最后的平均点数（左）和被放上牌的概率（右）。上边和左边都约 3，右边和下边都约 8：沿主对角线翻转对称。中心约 5.6，反对角线上三格都在 5.5 左右。"
+fig, axs = plt.subplots(1, 2, figsize=(7.2, 3.4), layout="constrained")
+for ax, vals, fmt, title, cmap in ((axs[0], CM, "{:.1f}", "平均点数", ps.SEQ), (axs[1], CP, "{:.0%}", "放上牌的概率", ps.SEQ)):
+    a = np.array(vals).reshape(3, 3)
+    ax.imshow(a, cmap=cmap, vmin=min(vals) - (0.5 if fmt == "{:.1f}" else 0.1), vmax=max(vals))
+    for i in range(3):
+        for j in range(3):
+            ax.text(j, i, fmt.format(a[i, j]), ha="center", va="center", fontsize=12, color=ps.TEXT)
+    ax.set_xticks([]); ax.set_yticks([]); ax.set_title(title, fontsize=10)
+plt.show()
+```
+
+**你：**“上边 `{python} f2(CM[1])`、左边 `{python} f2(CM[3])`，右边 `{python} f2(CM[5])`、下边 `{python} f2(CM[7])`，正好两两相等。中心 `{python} f2(CM[4])`，反对角线的两个角 `{python} f2(CM[2])` 和 `{python} f2(CM[6])`。被放上牌的概率，四个边格都在六到七成，中心和右上角接近九成（概率不完全对称，是因为两个一样好的格子之间，程序固定挑了编号小的那个）。”
+
+#### 这一问的得分点
+
+- 用转置对称说明“上边 = 左边、右边 = 下边”。
+- 给出具体的数字范围（2 到 4、7 到 9），说清边格夹在谁之间。
+
+### 3.4 谁来玩取决于他买还是卖：中心报在哪？
+
+#### 完整的问题
+
+“If the interviewer buys he plays and you pay his payout, if he sells you play. The interviewer guarantees trades.”要你报一个 market（比如 20 wide），说出中心和你的期望。面经还写了“Lean the market to encourage them to buy”。
+
+#### 面试官可能怎么变
+
+- **你和他玩得一样好：**中心就是 55.4，偏差只来自你的估计误差。
+- **他玩得比你差：**中点低于你自己的期望，往下靠。
+- **宽度可以自己选：**宽度要大于两者的差（约 9.7），否则怎么报都亏。
+
+#### 对话
+
+**面试官：**“我买的话我来玩，你付我的分数；我卖的话你来玩。报 20 wide。”
+
+**你：**“我先估两个数：我按纸笔规则玩约 46；您玩得好，按最优玩法约 55。如果我把中心放在 c：
+
+- 您在 c + 10 买，您来玩，我平均付 55，我的期望是 c + 10 − 55；
+- 您在 c − 10 卖，我来玩，平均得 46，我的期望是 46 − c + 10。
+
+您会挑对我更差的一边，所以我让两边相等：
+
+$$
+c + 10 - 55 = 46 - c + 10 \quad\Longrightarrow\quad c = \frac{46 + 55}{2} = 50.5 .
+$$
+
+我报 40.5 / 60.5。不管您选哪边，我的期望都是
+
+$$
+10 - \frac{55 - 46}{2} = 5.5 .
+$$
+”
+
+（精确值：中心 `{python} f1(CENTRE)`，期望 `{python} f2(EV20)`。）
+
+**追问 1：“面经说要‘把 market 往下靠，鼓励对方买’，你同意吗？”**
+
+**你：**“看和什么比。和游戏的真实价值 55 比，我的中心 50.5 是往下靠的，相当于鼓励您买、由您来玩。原因是我自己玩得比您差：您卖给我时我得自己玩，只值 46，所以我的买价不能高。和我自己的 46 比，中心是往上靠的。正确的说法是：中心放在两个人期望的中点。”
+
+**追问 2：“如果宽度只有 8 呢？”**
+
+**你：**“半宽 4，比两者差的一半（约 4.8）还小，怎么报都亏约 0.8。宽度要大于约 9.7 才赚钱。如果规则允许不报，我就不报；必须报，就报在中点，亏得最少。”
+
+**追问 3：“如果你和我玩得一样好呢？”**
+
+**你：**“那 $E_{你} = E_{他}$，中心就是那个数，每个 market 稳赚半宽减去我的估计误差。所以在准备时间里把玩法练好，直接提高每个 market 的期望：玩法每提高 1 分，每个 market 多赚 0.5。”
+
+#### 这一问的得分点
+
+- 写出两边的期望，让它们相等，得到“中点”和“半宽减差的一半”。
+- 正确解读“往下靠”：相对真实价值往下，相对自己的期望往上。
+- 宽度小于两者的差时，任何报价都亏。
+
+### 3.5 一串 market：16 到 2，或 27 到 0，每个是不同的一局
+
+#### 完整的问题
+
+“widths 16, 14, ..., 2, or 27, 24, ..., 3, 0, or fair of ranges 20, 18, 16, ...; one market per width on a different instance”。每个宽度报一个 market，每个对应新的一局（牌重新洗），面试官每个都成交。问：每个怎么报、报到哪里为止、总期望、风险。
+
+#### 面试官可能怎么变
+
+- **能不能拒绝报某些宽度？**能拒绝就只报赚钱的；不能就全报在中点，亏得最少。
+- **他每次是否已经知道前面的结果？**不同局互相独立，前面的结果不改变后面的期望；但他前面选的方向可能透露你的中心偏了（第 3.6 节）。
+- **“fair of ranges”**：宽度 0 的 market 就是让你报一个公平价，他一定挑你偏的那边，期望是负的偏差。
+
+#### 对话
+
+**面试官：**“宽度 27、24、21……一直到 0，每个是新的一局，你怎么报？”
+
+**你：**“每个都用同一个中心 50.5，因为每一局的期望一样、我也不知道他会选哪边。每个 market 的期望是半宽减 4.5（两人期望差的一半）：”
+
+```{python}
+#| echo: false
+#| output: asis
+ws = [27, 24, 21, 18, 15, 12, 9, 6, 3, 0]
+nb.table(["宽度"] + [str(w) for w in ws], [["半宽"] + [f"{w / 2:g}" for w in ws], ["期望（精确差 4.84）"] + [f"{e:+.1f}" for e in L27[0]]])
+```
+
+**你：**“27 到 12 这六个赚钱，9 以下亏钱。六个加起来
+
+$$
+(13.5 + 12 + 10.5 + 9 + 7.5 + 6) - 6 \times 4.84 = 58.5 - 29.0 \approx 29.5 .
+$$
+
+如果必须全报，后四个合计亏约 10，总共还剩约 19。16 到 2 那一串：只有 16、14、12、10 赚钱，合计约 `{python} f1(L16[2])`；全报则是 `{python} f1(L16[3])`。”
+
+**追问 1：“为什么不把中心错开？”**
+
+**你：**“每个 market 他都会挑我偏的那边。中心错开只会让某几个偏得更多，不会更安全。”
+
+**追问 2：“风险呢？”**
+
+**你：**“每一局的标准差约 36，六局独立，合计约
+
+$$
+\sqrt{6} \times 36 \approx 88 .
+$$
+
+更大的风险是我的中心整体偏了：那样每个 market 他都选同一边，错误被放大 6 倍。所以我会先在准备时间里把估值做准，并且给总仓位设上限（第 3.9 节）。”
+
+#### 这一问的得分点
+
+- 同一个中心，只报半宽大于“差的一半”的那些。
+- 算出总期望，并区分“局的运气”（独立、可分散）和“中心偏差”（每个都一样、不可分散）。
+
+### 3.6 花 2 到 3 个筹码，在下一个 market 之前知道他上一笔是买还是卖
+
+#### 完整的问题
+
+“pay 2–3 chips to learn whether he bought or sold before your next market”。在一串 market 中间，你可以花钱看到他上一笔选了哪边。值不值？
+
+#### 面试官可能怎么变
+
+- **只剩一个 market：**值多少取决于你对中心的把握。
+- **你的中心正好在中点：**他两边一样，选哪边不说明什么，信息不值钱。
+- **免费看到所有方向：**等于每一步都能修正中心。
+
+#### 对话
+
+**面试官：**“花 2 个筹码，告诉你我上一笔是买还是卖，要不要？”
+
+**你：**“他的方向告诉我中心偏在哪一边：他买，说明我的卖价相对他的估计低了，我该往上挪；他卖，我该往下挪。值多少看我对中心有多大把握。假设我的中心误差的标准差 s 是 5：
+
+- 不知道方向时，平均偏差
+
+$$
+0.80 \times 5 = 4.0 ;
+$$
+
+- 知道方向、往那边挪 0.8s = 4 以后，平均偏差降到约
+
+$$
+0.48 \times 5 = 2.4 .
+$$
+
+每个后面的 market 多赚约 1.6。还剩两个以上 market，花 2 到 3 个筹码就值得；只剩一个，花 2 也差不多打平，花 3 不值。”
+
+**追问：“有没有它完全不值钱的时候？”**
+
+**你：**“有两种。一是我的中心已经在中点、而且我很有把握，他两边一样，选哪边是随机的；二是他故意乱选方向来骗我（如果他知道我会买这个信息）。”
+
+#### 这一问的得分点
+
+- 把“方向”翻译成“中心误差的符号”。
+- 用半正态分布的平均值算出每个 market 多赚约 0.32s，再和剩下的 market 数比较。
+
+### 3.7 花 1 个筹码，在准备时间里用他的牌试玩一局
+
+#### 完整的问题
+
+“pay 1 chip to play the game out with his cards during prep”。最可能的意思：准备时间里用真的牌练一局。要不要？
+
+#### 面试官可能怎么变
+
+- **如果“他的牌”就是正式那一局要用的牌顺序：**那是在买未来的信息，价值远大于 1（下面追问）。
+- **能练多局：**每多一局，规则上的坑少一个，但对估值的帮助很小。
+
+#### 对话
+
+**面试官：**“花 1 个筹码，先用我的牌试玩一局，要不要？”
+
+**你：**“要，但理由不是‘看看分数’。一局的标准差 36，玩一局得到的分数对估值几乎没帮助：标准误差还是 36。真正的价值是：熟悉规则的细节（比如“严格”递增时重复的数怎么处理、放不下时是不是马上结束），检查我的纸笔规则在真实的牌上会不会犯第一页里‘先占对角线’那种错。第一局玩法错了，期望从 46 掉到 30，这就是 16 分的差距，远大于 1 个筹码。”
+
+**追问：“如果这副牌的顺序和正式那一局一样呢？”**
+
+**你：**“那就是另一回事：我会知道正式那一局的每一张牌，我在那一局的分数几乎确定，甚至可以按完整顺序重新规划。这时候它值的不是 1，而是我能利用的全部信息，比如半宽那么多；我会问清楚，如果是这样，花多少都值。”
+
+#### 这一问的得分点
+
+- 区分“练手的价值”（规则和玩法）和“估值的价值”（几乎为零）。
+- 想到另一种读法：如果是同一副牌的顺序，信息价值巨大。
+
+### 3.8 保险：1 个筹码封顶 50，2 个封顶 35，3 个封顶 20
+
+#### 完整的问题
+
+“if you decline to make markets, pay 1 chip to cap losses at 50, 2 at 35, 3 at 20 (insurance layer)”。花筹码把一个 market 的最大亏损封顶。值不值，买哪一档？
+
+#### 面试官可能怎么变
+
+- **你只能买一档：**比较每一档“赔付 − 保费”。
+- **筹码很少：**即使期望略负，也应该买，防止一局输光。
+- **你已经知道自己是空头（他买了）：**空头的尾巴长（最高 192），保险更值钱。
+
+#### 对话
+
+**面试官：**“你可以花 1、2、3 个筹码把亏损封顶在 50、35、20，要不要？”
+
+**你：**“分两边看。中心 50.5、20 wide：卖价 60.5、买价 40.5。
+
+- **空头（他买、他玩）：**分数最高 192，我最多亏
+
+$$
+192 - 60.5 = 131.5 ,
+$$
+
+右尾很长。
+- **多头（他卖、我玩）：**我最多亏 40.5（得 0 分），所以封顶 50 永远赔不到。
+
+先用正态近似估空头的赔付：分数约 N(55, 36²)，封顶 20 就是分数超过 80.5 的部分，
+
+$$
+z = \frac{80.5 - 55}{36} \approx 0.71, \qquad E\big[(X - 80.5)^+\big] = 36\,\varphi(0.71) - 25.5 \times \big(1 - \Phi(0.71)\big) \approx 11.2 - 6.1 = 5.1 .
+$$
+
+花 3 个筹码换平均约 5 的赔付，值得。正态近似会低估右尾（真实分布在 100 以上还有一块），精确值更大：”
+
+```{python}
+#| echo: false
+#| output: asis
+nb.table(["档位", "保费", "空头（他玩）平均赔", "多头（你玩）平均赔", "两边各一半"],
+         [[f"封顶 {cap}", str(pr), f2(INS[cap]), f2(INS_L[cap]), f2((INS[cap] + INS_L[cap]) / 2)] for cap, pr in ((50, 1), (35, 2), (20, 3))])
+```
+
+**你：**“封顶 20 那一档不管哪边都值（空头赔 `{python} f1(INS[20])`、多头赔 `{python} f1(INS_L[20])`，都大于 3）。封顶 35 对空头值、对多头不值，平均差不多打平。封顶 50 只对空头值。所以：不知道方向就买 3 个筹码那一档；知道自己是空头，三档都值，选‘赔付减保费’最大的封顶 20（+`{python} f1(INS[20] - 3)`）。”
+
+**追问：“为什么保险会有正期望？卖保险的人不亏吗？”**
+
+**你：**“保费是按‘平均情况’定的，没考虑这个游戏右尾很长。另外它也可能是面试官在测试你会不会算尾巴：只看标准差 36 的人会觉得封顶 50 几乎用不到。”
+
+#### 这一问的得分点
+
+- 分空头和多头：多头最多亏买价，空头右尾长。
+- 用正态近似算出量级，再指出右尾比正态厚。
+- 给出明确的选择。
+
+### 3.9 最大亏损不能超过筹码
+
+#### 完整的问题
+
+面经：“Ensure your maximum loss is below your stack size.”面试官给你一个筹码数（比如 200），要你说出一串 market 的最大可能亏损。
+
+#### 对话
+
+**面试官：**“你有 200 个筹码，报一串 market，最坏会怎样？”
+
+**你：**“一个 20 wide 的 market：空头时最多亏 131.5（他玩出 192），多头时最多亏 40.5。如果六个 market 他都买、每局都玩出很高的分，最坏是六个都亏一百多，远超 200。所以三个办法：一是少报几个，保证即使全部最坏也不爆仓；二是每个都买保险（封顶 20 加保费 3，最多亏 23，六个最多 138）；三是只给小的数量。我会选保险，因为它本身还有正期望。”
+
+#### 这一问的得分点
+
+- 说出单个 market 两边的最大亏损，再乘 market 数。
+- 给出具体的风控办法，并和保险联系起来。
+
+### 3.10 两块板同时玩：值多少、两局一起做市、付 125 玩不玩
+
+#### 完整的问题
+
+“value with 2 boards at once; make markets on two games simultaneously; would you pay 125 to play”。最可能的意思：两块 3×3 板共用一副牌，每张牌可以放进任意一块板，两块板都放不下才结束，分数是两块板之和。另一种读法：两局独立的游戏，各用一副牌。
+
+#### 面试官可能怎么变
+
+- **两块板各用一副牌（独立）：**就是两局相加，期望 2 × 55.4 = 110.9。
+- **对两局一起报一个 market：**中心翻倍，宽度也要翻倍（估计误差在两局里是同一个方向）。
+- **三块板：**更深，平均每块放的牌更多。
+
+#### 对话
+
+**面试官：**“两块板同时玩，共用一副牌，每张你可以放进任意一块。值多少？付 125 玩不玩？”
+
+**你：**“先想为什么它不止两倍。单块板时，一张牌放不下就结束；两块板时，要两块都放不下才结束。比如一块板‘下一张放得下’的概率是 60%，另一块是 75%，两块都放不下的概率大约
+
+$$
+0.4 \times 0.25 = 0.1 ,
+$$
+
+而单块板是 0.4。所以游戏会走得深得多：每块板平均能放 7 张以上，单块板只有 6 张多。第一页说放 7 张时满约 3.3 条线、8 张时 5.3 条，每条约 16.5 分，所以每块板约 70 到 80，两块 150 左右，比 2 × 55 = 111 多不少。付 125，我玩。”
+
+**面试官：**“如果两块板各用一副牌呢？”
+
+**你：**“那就是两局独立的游戏，期望 110.9，标准差
+
+$$
+\sqrt{2} \times 36 \approx 51 ,
+$$
+
+付 125 不玩。”
+
+（模拟结果：共用一副牌时，按“两块板的价值之和最大”的简单规则放牌，平均 `{python} f1(B["boards_ev"])`，标准差 `{python} f1(B["boards_sd"])`，平均放 `{python} f1(B["boards_cards"])` 张，两块都放满的局占 `{python} f"{B['boards_bothfull']:.1%}"`。这个规则不是最优的，所以 166 是下界。）
+
+**追问：“两局一起报一个 market，怎么报？”**
+
+**你：**“中心是一局的两倍。宽度要注意：两局的运气独立，但我的估计误差在两局里是同一个方向（同一个人、同一套玩法），所以误差也翻倍，宽度要按两倍报，比如一局报 20 wide，两局一起报 40 wide。如果是共用一副牌的两块板，中心按 166 左右报，我对这个数把握更小，宽度还要再大一点。”
+
+#### 这一问的得分点
+
+- 说出“两块都放不下才结束”，用概率相乘解释为什么远大于两倍。
+- 区分共用一副牌和两副独立的牌。
+- 两局一起做市时，误差同向，宽度翻倍。
+
+### 3.11 花钱翻两张、挑一张放
+
+#### 完整的问题
+
+“pay to see two cards and pick one”。两种读法：每一步都翻两张挑一张（另一张放回洗匀），或者整局只有一次这样的机会。各值多少？
+
+#### 面试官可能怎么变
+
+- **每次都能挑：**游戏的价值几乎翻倍。
+- **只能用一次：**什么时候用。
+- **挑完的那张不放回、直接扔掉：**牌更少，但差别不大。
+
+#### 对话
+
+**面试官：**“如果每一步都翻两张、挑一张放，另一张放回去，值多少？”
+
+**你：**“和两块板一样的道理：要两张都放不下才结束，结束的概率从 p 变成大约 p²。第一页的‘放不下’概率是 3%、10%、25%、40%、55%、70%，平方以后是 0.1%、1%、6%、16%、30%、49%，游戏能走到 8、9 张的概率大很多。放满 9 张就是约 127 分，所以价值会接近翻倍。”
+
+（精确值：`{python} f1(E["two"])`，是原题的 `{python} f"{E['two'] / E['base']:.2f}"` 倍。）
+
+**面试官：**“如果整局只有一次机会呢？你愿意付多少？”
+
+**你：**“一次机会的价值等于‘用了它’和‘没用它’的差。它在游戏前期没用：前三张一定放得下，第 4 张也几乎一定放得下。它的价值在于窗口变窄的时候，一张放不下就结束，这时多看一张能救命。所以我会留到放了 5、6 张以后用。值多少：它大约能把‘在第 6、7 张结束’的局中的一部分救回来，每救回一局多得二三十分，乘上概率，大约值 8 到 10。”
+
+```{python}
+#| echo: false
+#| output: asis
+nb.table(["放了几张以后用掉"] + [str(k) for k in range(3, 9)] + ["没用上（游戏先结束）"], [["概率"] + [f"{USE[k]:.1%}" for k in range(3, 9)] + [f"{NEVER:.1%}"]])
+```
+
+**你（核对）：**“精确值：一次机会值 `{python} f2(E['twoonce'] - E['base'])`；最优玩法下，八成多的局在放了 4 到 6 张以后用掉它，一成多的局还没来得及用游戏就结束了。”
+
+#### 这一问的得分点
+
+- 用“两张都放不下才结束”把 p 变成 p²。
+- 一次机会：前期不用，窗口窄了再用，价值约 9。
+
+### 3.12 收益改成“一共放了几张牌”
+
+#### 完整的问题
+
+“the payoff is the number of cards placed, how much would you pay to play? Then what if payoff is the sum of completed 3-in-a-rows?”
+
+#### 面试官可能怎么变
+
+- **两种收益同时有（比如每张 10 分加上满线的分）：**按两种目标的混合来玩。
+- **收益改成“满了几条线”（不加点数）：**和原题的玩法几乎一样，期望约 55.4 / 16.5 ≈ 3.4 条。
+
+#### 对话
+
+**面试官：**“收益改成一共放了几张牌，你付多少？”
+
+**你：**“前 3 张一定放得下。之后每一步‘放得下’的概率是 97%、90%、75%、60%、45%、30%，能放第 4 张的概率 0.97，能放第 5 张的概率
+
+$$
+0.97 \times 0.90 = 0.873 ,
+$$
+
+依次连乘：0.655、0.393、0.177、0.053。期望张数就是这些概率加起来：
+
+$$
+3 + 0.97 + 0.873 + 0.655 + 0.393 + 0.177 + 0.053 \approx 6.1 .
+$$
+
+这是按‘拿高分’的玩法估的。现在只在乎张数，我会换一种玩法：不管线满不满，只把每张牌放在让剩下的窗口最宽的地方，张数还能多一点，大约 6.5。我付 6 左右。”
+
+（精确值：只为张数最优地玩，`{python} f2(E["count"])` 张；每次翻两张挑一张时 `{python} f2(E["count,two"])` 张。）
+
+**追问：“再改回满线的分数之和呢？”**
+
+**你：**“就是原题：最优约 55，我按纸笔规则约 46。玩法会变：为了让某条线满，我愿意冒一点‘下一张放不下’的风险，比如把一张 9 放到右边（让最右一列有机会满），而不是放在更安全但不完成任何线的地方。”
+
+#### 这一问的得分点
+
+- 用连乘、相加算出期望张数约 6.1。
+- 说出目标变了玩法也变（只为张数时更保守）。
+
+### 3.13 规则变体
+
+#### 完整的问题
+
+面经里见过的规则：另一条对角线也要递增；行、列、对角线上不能有相同的数；只和相邻（挨着）的牌比大小、对角线不计分；井字棋说法“指向右上的线都要递增”。每一种问：值多少？比原题高还是低？
+
+#### 面试官可能怎么变
+
+- 任意两种组合在一起。
+- 改成 4×4、或者牌堆改成 1 到 13。
+
+#### 对话
+
+**面试官：**“如果两条对角线也要递增呢？”
+
+**你：**“分开看两条。主对角线（左上到右下）和行列的方向一致：只要它满了，本来就一定是递增的（左上 < 上边 < 中心 < 右边 < 右下）。要求它在没满时也递增，只是禁止了一些本来就很少用的放法，价值降得很少。反对角线（左下到右上）不一样：原题里这三格最想要差不多的数（都在 5.5 左右），现在要求严格递增，比如左下 3、中心 5、右上 7，它们会把边格挤得很窄。所以这一条要掉很多。”
+
+**面试官：**“对角线上不能有相同的数呢？”
+
+**你：**“行和列本来就严格递增，不会重复。对角线上，反对角线经常放三个差不多的中间数（比如 5、5、6），不能重复以后要拉开，代价也不小。”
+
+**面试官：**“只和相邻的牌比，对角线也不计分呢？”
+
+**你：**“只和相邻的比，限制变少了：同一行（或同一列）两端的格子不挨着，中间空着时它们之间不再比较大小（面经里的例子：另一种方向的规则下，左下放 10、左上放 1 也可以）。能放的牌更多，价值上升到 65 左右。去掉两条对角线，计分的线从 8 条变成 6 条，而且对角线是最容易满的线之一（中心在两条对角线上），价值掉得比四分之一还多一点。两个改动合在一起，比原题低约 11。”
+
+**面试官：**“井字棋的说法：指向右上的线都要递增。”
+
+**你：**“把表格上下翻过来：行从左到右递增、列从下到上递增，指向右上的对角线也递增。这就是原题再加上‘和行列方向一致的那条对角线也要递增’，和第一种变体的主对角线情形一样，价值略低于原题。”
+
+```{python}
+#| echo: false
+#| output: asis
+rows = [["原题", f1(E["base"]), "—"],
+        ["和行列方向一致的对角线也要递增（井字棋说法同此）", f1(E["diaginc"]), f"{E['diaginc'] - E['base']:+.1f}"],
+        ["和行列方向冲突的对角线也要递增", f1(E["antiinc"]), f"{E['antiinc'] - E['base']:+.1f}"],
+        ["两条对角线都要递增", f1(E["diaginc,antiinc"]), f"{E['diaginc,antiinc'] - E['base']:+.1f}"],
+        ["对角线上不能有相同的数", f1(E["norepeat"]), f"{E['norepeat'] - E['base']:+.1f}"],
+        ["对角线不计分", f1(E["nodiag"]), f"{E['nodiag'] - E['base']:+.1f}"],
+        ["只和相邻的牌比", f1(E["touch"]), f"{E['touch'] - E['base']:+.1f}"],
+        ["只和相邻的牌比 + 对角线不计分", f1(E["touch,nodiag"]), f"{E['touch,nodiag'] - E['base']:+.1f}"]]
+nb.table(["规则", "最优玩法的期望", "和原题比"], rows)
+```
+
+#### 这一问的得分点
+
+- 判断每个改动是“放松”还是“收紧”，以及收紧的是哪几格。
+- 能说出“和行列方向一致的对角线本来就递增”“反对角线三格想要相近的数”。
+
+## 4 考场上怎么想：一张纸写完
+
+| 追问 | 先说什么 | 关键数字 |
+|---|---|---|
+| 估值对账 | 先分谁在玩；游戏值多少和中心报哪是两件事 | 最优 55.4，纸笔 45.8，中点 50.6 |
+| 保证对角线 | 能（三格不同行不同列），但不该 | 主对角线 22.9，反对角线 32.1 |
+| 边格 | 转置对称：上 = 左（2 到 4），右 = 下（7 到 9） | 3.0、3.0、8.1、8.1 |
+| 谁来玩 | 中心 = 两人期望的中点；期望 = 半宽 − 差的一半 | 20 wide 赚约 5.2；宽度 < 9.7 必亏 |
+| 一串 market | 同一个中心，只报半宽 > 4.8 的 | 27 到 12 共 +29.5；16 到 10 共 +6.6 |
+| 知道方向 | 等于知道误差的符号，平均偏差 0.80s → 0.48s | s = 5 时每个 market +1.6 |
+| 试玩一局 | 练规则，估值帮助几乎为零；同一副牌则另说 | 一局标准差 36 |
+| 保险 | 空头右尾长，多头最多亏买价 | 封顶 20 两边都值 |
+| 最大亏损 | 单个空头最多亏 131.5 | 保险后最多 23 |
+| 两块板 | 两块都放不下才结束 | 共用一副牌 ≥ 166；独立 110.9；付 125 看规则 |
+| 翻两张 | 结束概率 p → p² | 每次 112.6；一次 +8.9，放 5、6 张后用 |
+| 放了几张 | 连乘再相加 | 6.1（纸笔），最优 6.58 |
+| 规则变体 | 放松还是收紧、收紧哪几格 | 见第 3.13 节的表 |
+
+```{python}
+#| fig-cap: "各种规则和选项下最优玩法的期望（竖线是原题 55.4）。收紧的规则（反对角线递增、对角线不重复、强行保证对角线）都掉到 23 到 43；放松的规则和多一次选择的机会都往上；两块板和每次挑一张都接近或超过翻倍。"
+items = [("前三张强行放主对角线", E["guardmain"]), ("前三张强行放反对角线", E["guardanti"]), ("两条对角线都递增", E["diaginc,antiinc"]),
+         ("反向对角线递增", E["antiinc"]), ("对角线不计分", E["nodiag"]), ("对角线不重复", E["norepeat"]), ("只和相邻的比 + 对角线不计分", E["touch,nodiag"]),
+         ("同向对角线递增", E["diaginc"]), ("原题", E["base"]), ("一次翻两张的机会", E["twoonce"]), ("只和相邻的比", E["touch"]),
+         ("每次翻两张挑一张", E["two"]), ("两块板共用一副牌（下界）", B["boards_ev"])]
+fig, ax = plt.subplots(figsize=(8, 4.4), layout="constrained")
+y = np.arange(len(items))
+ax.barh(y, [v for _, v in items], color=[ps.ORANGE if v < E["base"] - 0.5 else ps.MUTED if abs(v - E["base"]) < 0.5 else ps.BLUE for _, v in items])
+for i, (_, v) in enumerate(items):
+    ax.text(v + 2, i, f"{v:.1f}", va="center", fontsize=8, color=ps.TEXT2)
+ax.axvline(E["base"], color=ps.TEXT2, lw=0.8, ls="--")
+ax.set_axisbelow(True)
+ax.set_yticks(y, [n for n, _ in items], fontsize=8); ax.set_xlabel("期望分数")
+plt.show()
+```
+
+## 5 严格推导
+
+### 5.1 对角线三格总能放下
+
+主对角线的三格是 (1, 1)、(2, 2)、(3, 3)，两两不同行、不同列。放置规则只比较同一行、同一列里已经放了的牌，所以这三格之间没有任何限制：前三张不管是什么，都能依次放进去。反对角线同理。
+
+### 5.2 边格的对称
+
+把表格沿主对角线翻转，(i, j) 变成 (j, i)：行变成列，列变成行。“行从左到右递增、列从上到下递增”在翻转后不变，8 条计分线也被映射到 8 条计分线（行列互换，两条对角线各自不变）。所以翻转前后的局面价值相同，上边 (1, 2) 和左边 (2, 1) 的地位一样，右边 (2, 3) 和下边 (3, 2) 一样。
+
+### 5.3 谁来玩的中心
+
+见第 2.2 节：他选使你期望较小的一边，所以你的期望是
+
+$$
+\min\big(c + h - E_{他},\ E_{你} - c + h\big) ,
+$$
+
+它在两项相等时最大，即 $c = \frac{E_{你} + E_{他}}{2}$，最大值 $h - \frac{E_{他} - E_{你}}{2}$。
+
+### 5.4 知道符号以后的平均偏差
+
+e ~ N(0, s²)。已知 e > 0 时，e 服从半正态分布，均值 $m = s\sqrt{2/\pi}$；挪动 m 以后的平均偏差是 $E|e - m| \approx 0.483\,s$（数值积分）。不知道符号时平均偏差是 m ≈ 0.798s。
+
+### 5.5 两块板至少不比一块差
+
+固定一个单块板的玩法 π。在两块板的游戏里，对 A 板用 π，A 放不下时放进 B。在单块板的游戏会结束的那一刻，A 的局面和单块板完全相同；之后 A 只可能再多放牌，已经满的线不会消失。所以 A 的分数不低于单块板的分数，再加上 B 的分数（≥ 0），两块板的期望至少是单块板的期望。实际上远不止，因为游戏要两块都放不下才结束。
+
+## 6 文献和博客里的说法
+
+- **动态规划和最优停止**：这个游戏是一个有限状态的马尔可夫决策过程，Bellman 方程给出最优玩法（Puterman 的教材）。
+- **逆向选择下的报价**：Glosten 和 Milgrom (1985)，对手挑你偏的那边。
+- **信息的价值**：知道一个符号就能减少平均偏差，是“完美信息的期望价值”的简单版本。
+- **面经**：这份面经强调“谁来玩”“一串不同局的 market”“保险”和“最大亏损不能超过筹码”，本页的账都是围绕这几点。
+
+## 7 在量化研究里的应用
+
+- **谁来执行决定价值**：同一个策略，执行得好坏不同，价值就不同；报价时要用真正会执行的那个人的期望。
+- **模型误差不可分散**：多个独立的交易能分散运气，但同一个模型的偏差在每笔交易里都一样。
+- **尾部保险**：分布的右尾比正态厚时，按标准差定价的保险往往便宜。
+
+## 8 Python 代码
+
+```{python}
+#| output: asis
+nb.show_code("code/variants.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `make_rules`、`legal` | 各种规则变体（对角线递增、不重复、只比相邻、保证对角线） |
+| `solve(mode, nv, copies)` | 小牌堆上的精确动态规划，用来和 C++ 对照 |
+| `who_plays_centre` | 谁来玩的中心和期望 |
+| `learn_side_gain` | 知道方向以后平均偏差的变化 |
+| `insurance` | 保险的平均赔付 |
+
+小牌堆（1 到 5 各 2 张）上，Python 和 C++ 的结果一致：
+
+```{python}
+#| echo: false
+#| output: asis
+import cpprun
+EXE = cpprun.compile_cpp("cpp/variants.cpp")
+rows = []
+for m in ("base", "count", "antiinc", "norepeat", "two", "guardmain", "guardanti"):
+    rows.append([m, f"{VA.solve(m, 5, 2):.6f}", VA.run_cpp(EXE, m, 5, 2)["ev"]])
+nb.table(["模式", "Python", "C++"], rows)
+```
+
+## 9 C++ 代码
+
+```{python}
+#| output: asis
+nb.show_code("cpp/variants.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `V(State s)` | 局面的价值，用哈希表记住算过的局面 |
+| `two_cards` | 翻两张挑一张 |
+| `usage()` | 一次性机会在第几步用掉 |
+| `boards(sims)` | 两块板共用一副牌的模拟 |
+
+## 10 考场上最简洁的写法
+
+```{python}
+#| output: asis
+nb.show_code("code/exam_variants.py")
+```
+
+```{python}
+print(subprocess.run([sys.executable, "code/exam_variants.py"], capture_output=True, text=True).stdout)
+```
+
+正态近似对封顶 50 那一档低估得最多（近似 1.0，精确 `{python} f2(INS[50])`）：真实分布在 100 以上还有一块，右尾比正态厚。
+
+## 11 追问（还可能被问到的）
+
+- **“你是空头，能不能故意打低分？”**这份面经里你空头时是他在玩，所以不存在；你多头时是你在玩，你一定好好玩。
+- **“他玩的时候会不会故意打低？”**他买了（多头）才玩，所以他一定好好玩。这正是这个规则设计的好处：玩的人永远想拿高分。
+- **“三块板呢？”**要三块都放不下才结束，游戏更深，平均每块放的牌更多，价值超过三倍单块。
+- **“一串 market 里，前面的结果出来了，后面要不要改中心？”**不同局之间独立，结果不改变期望；只有他选的方向（第 3.6 节）才有信息。
+- **“准备时间只有 15 分钟，你先做什么？”**先用第一页的纸笔方法估出约 42 到 46，再想“谁来玩”的中点，最后想宽度和保险。
+
+## 12 面试时一分钟
+
+::: {.oneliner}
+这份面经的关键是谁在玩：他买就他来玩，按最优玩法约 55；他卖就我来玩，按纸笔规则约 46。所以中心放在中点 50.5，每个 market 的期望是半宽减去差的一半 4.5，20 wide 赚约 5.5，宽度小于 9 就必亏。面经里 60、50 到 60、5.5 乘 6、50、51 到 56 这些数，51 到 56 对应最优玩法，50 是报价的中点，5.5 乘 6 假设两条对角线都满，但两条不能同时保证。一条对角线能保证，因为对角三格不同行不同列，但强行保证主对角线只值 23，因为那三格想要 1、5.5、10。边格按转置对称成对：上边和左边放 2 到 4，右边和下边放 7 到 9。一串不同局的 market 用同一个中心，只报半宽大于 4.5 的，27 到 12 合计约 30。知道他上一笔的方向等于知道误差的符号，每个后面的 market 多赚约 0.3 个误差标准差。保险封顶 20 那一档两边都值，因为右尾比正态厚。两块板共用一副牌要两块都放不下才结束，值 166 以上，付 125 玩；两副独立的牌只值 111，不玩。每次翻两张挑一张，结束概率从 p 变成 p 平方，约 113；一次机会值约 9，放 5、6 张后用。收益改成张数，连乘相加约 6。
+:::
+
+**English version:** “The key in this version is who plays: if you buy, you play, worth about 55 with optimal play; if you sell, I play, worth about 46 with my paper rules. So I center at the midpoint, 50.5, and each market earns the half-width minus half the gap, 4.5: a 20-wide market makes about 5.5, and anything narrower than about 9 loses. Of the numbers in the notes, 51 to 56 is optimal play, 50 is the market's midpoint, and 5.5 × 6 assumes both diagonals fill, which can't be guaranteed. One diagonal can be guaranteed, because the three diagonal cells share no row or column, but forcing the main diagonal is worth only 23, since those cells want 1, 5.5 and 10. Edge cells pair up by transpose symmetry: top and left take 2 to 4, right and bottom take 7 to 9. For a ladder of separate games I use one center and quote only widths whose half exceeds 4.5; 27 down to 12 makes about 30 in total. Learning his last side tells me the sign of my error, worth about 0.3 standard deviations of that error per later market. The cap-at-20 insurance is worth buying on either side, because the right tail is fatter than normal. Two boards sharing a deck end only when neither board can take a card, worth 166 or more, so I'd pay 125; two independent games are worth 111, so I wouldn't. Seeing two cards every turn turns the ending probability p into about p², worth about 113; a single such option is worth about 9 and is used after five or six cards. If the payoff is the number of cards, chaining and adding the fit probabilities gives about 6.”
+
+## 参考资料
+
+- M. L. Puterman (1994), *Markov Decision Processes: Discrete Stochastic Dynamic Programming*, Wiley.
+- L. R. Glosten, P. R. Milgrom (1985), *Bid, Ask and Transaction Prices in a Specialist Market with Heterogeneously Informed Traders*, Journal of Financial Economics 14(1), 71–100. <https://doi.org/10.1016/0304-405X(85)90044-3>
+- 本站：[第一页：纸笔估值、怎么放牌、一串 market](index.qmd)；[Jane Street onsite 总结](../js-onsite-summary/index.qmd)。
