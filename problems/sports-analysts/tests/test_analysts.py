@@ -52,3 +52,16 @@ def test_exam_and_cpp(tmp_path):
     tr, te = S.add_at_home(TRAIN, city), S.add_at_home(TEST, city)
     py = (S.fit_logit(tr, best).predict(S.features(te)) == te.home_win.to_numpy()).mean()
     assert abs(decay - py) < 0.003 and flat < decay
+
+
+def test_logistic_regression_is_the_right_choice():
+    city = S.home_cities(TRAIN)
+    tr, te = S.add_at_home(TRAIN, city), S.add_at_home(TEST, city)
+    g, b0, b1 = S.rating_logodds(tr, "a8")
+    resid = g["logit"].to_numpy()[1:-1] - (b0 + b1 * (g.index.to_numpy()[1:-1] - 4.5))
+    assert np.abs(resid).max() < 0.25                               # 中间各档基本在直线上
+    cmp = S.compare_models(tr, te, 2)
+    lr = cmp["逻辑回归（打分当数字，12 个参数）"]
+    assert all(lr[0] >= v[0] and lr[1] <= v[1] for v in cmp.values())   # 命中率最高、对数损失最低
+    assert cmp["朴素贝叶斯（假设分析师互相独立）"][1] > lr[1] + 0.05     # 朴素贝叶斯过度自信
+    assert all(v[0] > v[2] for v in cmp.values())                    # 时间加权对每个模型都有用

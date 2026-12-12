@@ -1,6 +1,6 @@
 ---
 title: "体育比赛预测：10 个分析师打分、没有日期列，怎么从 56% 做到 67%"
-subtitle: '用 60 年的历史比赛（项目、主队、客队、地点、10 个分析师 0–9 的打分）预测未来 10 年谁赢。数据没有日期，但行是按时间排的，行号就是时间。关键是数据不平稳：按行号切成 6 段、算每个分析师的命中率，会看到有人越来越准、有人越来越差；画分析师打分的相关矩阵，会看到几个人在抄同一个人。做法：逻辑回归（10 个打分加一个主场标记），按“离现在多少年”指数衰减加权，半衰期用“前 50 年拟合、后 10 年验证”来选。在按题面造的模拟数据上，一直押主队约 56%，多数票约 58%，按 60 年总命中率挑人只有 53%，60 年同等权重的逻辑回归约 65%，时间加权的逻辑回归约 67%，理论上限约 70%。'
+subtitle: '用 60 年的历史比赛（项目、主队、客队、地点、10 个分析师 0–9 的打分）预测未来 10 年谁赢。数据没有日期，但行是按时间排的，行号就是时间。关键是数据不平稳：按行号切成 6 段、算每个分析师的命中率，会看到有人越来越准、有人越来越差；画分析师打分的相关矩阵，会看到几个人在抄同一个人。做法：逻辑回归（10 个打分加一个主场标记），按“离现在多少年”指数衰减加权，半衰期用“前 50 年拟合、后 10 年验证”来选。在按题面造的模拟数据上，一直押主队约 56%，多数票约 58%，按 60 年总命中率挑人只有 53%，60 年同等权重的逻辑回归约 65%，时间加权的逻辑回归约 67%，理论上限约 70%。选逻辑回归，是因为独立的证据在对数赔率上相加、打分和对数赔率近似一条直线、加权后有效样本只有约 2000 场：12 个参数的模型方差小，系数又能直接读成每个人的权重；把打分当类别、朴素贝叶斯、随机森林、梯度提升树都不更好。'
 categories: [Jane Street, onsite]
 ---
 
@@ -53,6 +53,24 @@ DISC_B = int(((P_HL == Y) & (P_ALL != Y)).sum()); DISC_C = int(((P_ALL == Y) & (
 Z_MC = (DISC_B - DISC_C) / np.sqrt(DISC_B + DISC_C)
 PER_YEAR = N_TR / 60
 pct = lambda v: f"{100 * v:.1f}%"
+from sklearn.linear_model import LogisticRegression
+from sklearn.metrics import log_loss
+CMP = S.compare_models(TR, TE, HL)
+CAL_P, CAL_Y = S.calibration(TR, TE, HL)
+LO = {a: S.rating_logodds(TR, a) for a in ("a8", "a5")}
+W_HL = 0.5 ** ((60 - S.pseudo_year(N_TR)) / HL)
+C_SENS = {}
+for c in (0.001, 0.01, 0.1, 1, 10, 100, np.inf):
+    m_ = LogisticRegression(C=c, max_iter=2000).fit(S.features(TR), TR.home_win, sample_weight=W_HL)
+    p_ = m_.predict_proba(S.features(TE))[:, 1]
+    C_SENS[c] = (((p_ > 0.5) == Y).mean(), log_loss(Y, p_), m_.coef_[0][8])
+BASE_LL = log_loss(Y, np.full(len(Y), TR.home_win.mean()))
+LR_NUM, LR_CAT, NB, RF, GB = (CMP[k] for k in CMP)
+from sklearn.naive_bayes import CategoricalNB
+_cat = lambda d: np.c_[d[S.A].to_numpy(), d.at_home.to_numpy() + 1]
+_pnb = CategoricalNB(min_categories=[10] * 10 + [3]).fit(_cat(TR), TR.home_win, sample_weight=W_HL).predict_proba(_cat(TE))[:, 1]
+NB_HI = (_pnb >= 0.9)
+NB_HI_N, NB_HI_P, NB_HI_Y = int(NB_HI.sum()), _pnb[NB_HI].mean(), Y[NB_HI].mean()
 DIV = LinearSegmentedColormap.from_list("div_dark", [ps.ORANGE, "#5a2a12", "#1a1a1a", "#16365e", ps.BLUE])
 ```
 
@@ -91,7 +109,7 @@ DIV = LinearSegmentedColormap.from_list("div_dark", [ps.ORANGE, "#5a2a12", "#1a1
 | **按时间衰减加权的逻辑回归（半衰期 `{python} f"{HL:g}"` 年）** | **`{python} pct(LR_HL)`** | 推荐：和面经的 67% 一致 |
 | 知道真实胜率（上限） | `{python} pct(ORACLE)` | 比赛本身的随机性决定的天花板 |
 
-推荐做法只有三步：用行号当时间，看每个分析师分年代的命中率和相关矩阵；用“10 个打分 + 主场标记”的逻辑回归，按离现在的年数做指数衰减加权；半衰期用“前 50 年拟合、后 10 年验证”来选。
+推荐做法只有三步：用行号当时间，看每个分析师分年代的命中率和相关矩阵；用“10 个打分 + 主场标记”的逻辑回归，按离现在的年数做指数衰减加权；半衰期用“前 50 年拟合、后 10 年验证”来选。为什么用逻辑回归、不用更复杂的模型：道理见第 2.7 节，数据检验见第 3.8 节，参数见第 2.8 节。
 
 ## 1 先看直觉
 
@@ -117,6 +135,8 @@ $$
 看起来几乎没用；可未来 10 年他是最准的人（测试期 `{python} f"{TEST_ACC['a8']:.0%}"`）。反过来，早年的明星 a0 从 `{python} f"{DEC['a0'].iloc[0]:.0%}"` 一路掉到 `{python} f"{DEC['a0'].iloc[-1]:.0%}"`，60 年平均却是全场最高。按总命中率挑人，就会挑中他。
 
 **为什么行号就是时间。**数据没有日期，但每年的比赛数量差不多（约 `{python} f"{PER_YEAR:.0f}"` 场），行又是按时间排的，所以把行平均切成 6 段，每段大约就是 10 年。切开以后，每个分析师的命中率随时间怎么变，一张表就能看出来（第 3.3 节）。
+
+**为什么是逻辑回归。**合并 10 个人的意见，最自然的想法是“每个人的意见值几分，加起来就是总的把握”。逻辑回归做的正是这件事，只不过“分”是在对数赔率上加的，而且每个人值几分由数据决定：瞎猜的人值 0 分，看反的人值负分，抄袭的一伙合起来只值一份。它只有 12 个参数，在只剩约 2000 场可信比赛的情况下，比更灵活的模型估得更准（第 2.7、3.8 节）。
 
 **这和题目有什么关系。**面试者一开始的 56% 很可能来自一个不看时间的方法：模拟数据里多数票是 `{python} pct(MAJ)`，几乎就是“永远押主队”的 `{python} pct(HOME)`。用上“分析师会变”（按时间加权）和“有人在抄”（相关矩阵）这两个想法，命中率到了 `{python} pct(LR_HL)`，离上限 `{python} pct(ORACLE)` 不远。
 
@@ -203,7 +223,35 @@ $$
 p = \frac{1}{1 + e^{-(b_0 + b_1 x_1 + \dots + b_{11} x_{11})}} .
 $$
 
-预测时 $p > 0.5$（也就是对数赔率大于 0）就押主队。系数 $b$ 用最大似然估计：让历史上实际发生的结果出现的概率最大。第 5.2 节说明为什么“对数赔率相加”是合并独立证据的正确方式。
+预测时 $p > 0.5$（也就是对数赔率大于 0）就押主队。第 5.2 节说明为什么“对数赔率相加”是合并独立证据的正确方式。
+
+**系数是怎么定出来的。**用最大似然：找一组系数，让“历史上实际发生的结果”在模型下出现的概率最大。先看最简单的情况：不看任何分析师，只有截距，模型说每场主队赢的概率都是同一个 $p$。假设 100 场里主队赢了 56 场，这组结果出现的概率是
+
+$$
+L(p) = p^{56}\,(1 - p)^{44} .
+$$
+
+取对数，乘方变乘法：
+
+$$
+\ln L(p) = 56 \ln p + 44 \ln(1 - p) .
+$$
+
+对 $p$ 求导、令导数为 0：
+
+$$
+rac{56}{p} - rac{44}{1 - p} = 0
+$$
+
+$$
+56(1 - p) = 44p
+$$
+
+$$
+p = 0.56 .
+$$
+
+所以最简单的情况下，最大似然就是“用频率当概率”。有了分析师的打分以后，每场比赛的 $p$ 不同，做法一样：把每场“实际结果的概率”乘起来、取对数、找让它最大的系数。这时没有闭式解，要用牛顿法迭代，第 5.8 节一步步推导，C++ 代码也是这样写的。
 
 ### 2.4 相关：抄来的意见
 
@@ -240,6 +288,54 @@ $H$ 小的好处是跟得上变化（偏差小），坏处是有效样本少（�
 ### 2.6 前推验证：用过去预测未来
 
 要选 $H$，就要在训练数据里模拟“预测未来”：用前 50 年拟合，看它在第 51 到 60 年上的命中率。这叫前推验证。不能用随机打乱的 K 折交叉验证：那样训练集里混着“未来”的比赛，模型能偷看到分析师后来的水平，验证出来的命中率不代表真正预测未来时的表现，也就没法比较不同的 $H$（本站[第 98 题](../overfitting-backtest/index.qmd)专门讲过这一点）。
+
+### 2.7 为什么选逻辑回归，而不是别的模型
+
+**先说清楚模型要做什么。**输入是 11 个数（10 个打分、1 个主场标记），输出是“主队赢的概率”。这份数据有四个特点，选模型就是看谁最适合这四点：
+
+1. 每个打分都是单调的证据：打分越高，主队越可能赢（对看反的人，是越低越可能赢）。
+2. 可信的数据不多：分析师在变，只有最近几年的比赛能代表未来。半衰期 2 年时，有效样本约 2000 场（第 2.5 节）。
+3. 有几列几乎一模一样（抄袭）。
+4. 结论要能解释：面试官会问“谁变准了、谁在抄”。
+
+**逻辑回归正好对上这四点。**
+
+- **形式对。**独立的证据在对数赔率上相加（第 5.2 节）；一个人的打分和对数赔率大致是一条直线（第 3.8 节用数据检验）。所以“对数赔率 = 打分的加权和”这个形式本身就接近真相，不需要更灵活的模型去找别的形状。
+- **参数少。**12 个参数、约 2000 场有效样本，平均每个参数有约 170 场比赛来估。把打分当类别（每人 9 个哑变量）就是 92 个参数；树模型要决定在哪里切、切多少刀，自由度更多。数据少的时候，多出来的灵活性主要用来拟合噪声。
+- **不假设分析师互相独立。**逻辑回归直接拟合“给定所有打分时主队赢的概率”，抄袭的一伙几乎一样，模型只能估出他们的总权重，于是自动把他们当成一份意见（第 5.3 节）。朴素贝叶斯直接套用第 5.2 节的公式，假设大家独立，会把同一份证据加 4 遍，给出过度自信的概率。
+- **好用。**系数就是每个人的权重，能直接读；能直接接收样本权重（时间加权就放在这里）；输出的是概率；几秒钟拟合完，60 分钟的考试里来得及。
+
+**一个类比：偏差和方差。**你想知道 10 个人的意见各值多少。逻辑回归相当于说：“每个人的意见值一个固定的分数，加起来就是总的把握”，只要估 10 个分数。更灵活的模型相当于说：“每个人在每种情况下值的分数都可能不同”，要估成百上千个数。如果真实情况基本是前一种（这道题就是），后一种只会因为要估的东西太多而更不准。模型越简单，可能离真相越远（偏差），但每次估出来的结果越稳定（方差）；数据少的时候，方差是主要矛盾。
+
+**什么时候不该用逻辑回归。**
+
+- 打分和对数赔率明显不是直线，比如某人只有打 0 或 9 时才可信，中间的分数都是噪声：把打分分段或当成类别。
+- 有交互作用，比如某人只懂足球、不懂冰球：加“打分 × 项目”的交互项，或者用树模型。
+- 数据很多、特征很多、关系很复杂，比如几十万场比赛、几百个特征：梯度提升树通常更好。
+
+这道题三条都不满足，所以选逻辑回归。
+
+### 2.8 LogisticRegression 的每个参数
+
+下表是 scikit-learn 1.9 里 `LogisticRegression` 的全部参数，以及 `fit` 的 `sample_weight`。真正要动的只有三个：`max_iter`、`sample_weight`，以及需要时的 `C`。
+
+| 参数（默认值） | 是什么 | 本题怎么设 |
+|---|---|---|
+| `C`（1.0） | 正则化强度的倒数。拟合的目标是“C 乘以加权对数损失之和，加上系数平方和的一半”（截距不罚）。C 越小，系数越被往 0 拉；`C=np.inf` 表示不正则化 | 用默认。12 个参数、约 2000 场有效样本，正则化影响很小（第 3.8 节） |
+| `l1_ratio`（0.0） | 惩罚的类型。0 是 L2（罚系数的平方，把所有系数均匀往 0 拉）；1 是 L1（罚系数的绝对值，会把一些系数压成正好 0）；中间是两者混合 | 用默认 L2。抄袭的一伙几乎一样，L2 让他们平分总权重，L1 会随意挑一个人 |
+| `penalty`（已弃用） | 旧版本指定惩罚类型的参数，1.8 版起弃用，改用 `l1_ratio` 和 `C` | 不用 |
+| `fit_intercept`（True） | 要不要截距 $b_0$ | 要：截距吸收“主队整体更容易赢”和打分整体的偏移 |
+| `solver`（`'lbfgs'`） | 求最优解的算法。`lbfgs` 是拟牛顿法；`newton-cg`、`newton-cholesky` 用二阶导数；`liblinear`、`sag`、`saga` 用于 L1 或超大数据 | 用默认。C++ 版用真正的牛顿法，结果一样 |
+| `max_iter`（100） | 最多迭代多少步 | 改成 2000：加权以后收敛慢，100 步可能还没收敛（会报 ConvergenceWarning） |
+| `tol`（1e-4） | 判断收敛的容差 | 用默认 |
+| `class_weight`（None） | 给两类结果不同的权重；`'balanced'` 按类别频率的反比加权 | 不用：两类大致平衡（56% 对 44%），而且我们要的是准确的概率 |
+| `sample_weight`（`fit` 的参数，默认全是 1） | 每一行的权重，乘在这一行的对数损失上 | 时间衰减的权重放在这里 |
+| `dual`（False） | 对偶形式，只对 `liblinear` 加 L2 有用，特征比样本多时才考虑 | 不用 |
+| `intercept_scaling`（1） | 只对 `liblinear` 有用 | 不用 |
+| `random_state`（None） | 只对 `sag`、`saga`、`liblinear` 打乱数据时有用 | 不用 |
+| `warm_start`（False） | 用上一次拟合的解作为起点 | 不需要 |
+| `verbose`（0） | 打印迭代过程 | 不用 |
+| `n_jobs`（None） | 1.8 版起不起作用、已弃用 | 不用 |
 
 ## 3 一步一步
 
@@ -391,6 +487,59 @@ print(f"$$\nz = \\frac{{b - c}}{{\\sqrt{{b + c}}}} = \\frac{{{DISC_B} - {DISC_C}
 
 还有一个对照很说明问题：“按最近 10 年命中率加权投票”只有 `{python} pct(ACC['按最近 10 年命中率加权投票'])`。它用了时间，却没有处理抄袭：a0 一伙最近 10 年的命中率还有 57% 左右，4 个人的票加起来仍然压过 a8。面试官的两个提示（分析师在变、有人在抄）缺一不可；逻辑回归之所以好，是因为它同时处理了这两件事：时间加权管前者，拟合权重自动把抄袭的一伙当成一份意见。
 
+### 3.8 检验这个选择：假设对不对，别的模型会不会更好
+
+**假设一：打分和对数赔率是一条直线。**取训练期最后 10 年，看 a8 和 a5 打每个分数时主队的胜率，换成对数赔率：
+
+```{python}
+#| fig-cap: "模拟数据。左：训练期最后 10 年，a8 和 a5 打每个分数时主队胜率的对数赔率（点的大小表示场数），以及只用这一个人拟合的逻辑回归直线。中间的分数基本落在直线上；两端略有偏离（9 分最明显），因为打分被截断在 0–9，最高和最低的两档里装着所有更极端的意见。右：时间加权逻辑回归在测试集上的校准。按预测概率把比赛分成 10 组，横轴是每组的平均预测概率，纵轴是这组主队实际赢的比例；点落在对角线附近，说明模型说 70% 的时候，主队确实赢了大约 70%。"
+fig, axs = plt.subplots(1, 2, figsize=(9.8, 3.8), layout="constrained")
+ax = axs[0]
+for a, col in (("a8", ps.BLUE), ("a5", ps.AQUA)):
+    g, b0, b1 = LO[a]
+    ax.scatter(g.index, g["logit"], s=g["size"] / 4, color=col, alpha=0.85, label=f"{a}：每档的实际对数赔率")
+    xs_ = np.linspace(0, 9, 50)
+    ax.plot(xs_, b0 + b1 * (xs_ - 4.5), color=col, lw=1.4, ls="--", label=f"{a}：逻辑回归直线（每分 {b1:.2f}）")
+ax.axhline(0, color=ps.MUTED, lw=0.8, ls=":")
+ax.set_xlabel("打分"); ax.set_ylabel("主队赢的对数赔率"); ax.set_xticks(range(10))
+ax.legend(frameon=False, fontsize=7.5, loc="upper left")
+ax = axs[1]
+ax.plot([0.15, 0.9], [0.15, 0.9], color=ps.MUTED, lw=0.9, ls=":")
+ax.plot(CAL_P, CAL_Y, "o-", color=ps.ORANGE, lw=1.4, ms=5)
+ax.set_xlabel("预测的主队胜率（每组平均）"); ax.set_ylabel("实际的主队胜率"); ax.set_xlim(0.15, 0.9); ax.set_ylim(0.15, 0.9)
+plt.show()
+```
+
+两人的点都大致在直线上，所以“打分当数字、乘一个系数”这个假设成立。两端略有偏离（9 分最明显），是截断造成的：最高和最低的两档包含了所有更极端的意见。要捕捉这点弯曲，可以把打分当类别，但代价是参数从 12 个变成 92 个。值不值？看下一步。
+
+**假设二：更灵活的模型不会更好。**同样的特征、同样的时间权重（半衰期 `{python} f"{HL:g}"` 年），换不同的模型，在测试期比较命中率和对数损失（越小越好；一直报主队胜率 `{python} pct(TR.home_win.mean())` 的对数损失是 `{python} f"{BASE_LL:.3f}"`，知道真实胜率时是 `{python} f"{log_loss(Y, 1 / (1 + np.exp(-TRUTH['test'].gap.to_numpy()))):.3f}"`）：
+
+```{python}
+#| echo: false
+#| output: asis
+nb.table(["模型", "命中率（时间加权）", "对数损失（时间加权）", "命中率（不加权）", "对数损失（不加权）"],
+         [[k, pct(v[0]), f"{v[1]:.3f}", pct(v[2]), f"{v[3]:.3f}"] for k, v in CMP.items()])
+```
+
+逐个看：
+
+- **打分当类别**：多了 80 个参数，命中率反而从 `{python} pct(LR_NUM[0])` 降到 `{python} pct(LR_CAT[0])`。加权后的有效样本太少，多出来的参数主要在拟合噪声。
+- **朴素贝叶斯**：命中率 `{python} pct(NB[0])` 还过得去，但对数损失 `{python} f"{NB[1]:.3f}"`，比“一直报训练期主队胜率”的 `{python} f"{BASE_LL:.3f}"` 还差。它假设分析师互相独立，把 a0 一伙的同一份证据加了 4 遍，概率过度自信：它说主队胜率至少 90% 的 `{python} f"{NB_HI_N}"` 场比赛，平均报的是 `{python} pct(NB_HI_P)`，主队实际只赢了 `{python} pct(NB_HI_Y)`。
+- **随机森林**：`{python} pct(RF[0])`，接近但不如逻辑回归；系数也没法直接读成“每个人的权重”。
+- **梯度提升树**：`{python} pct(GB[0])`。它擅长的是大量数据里的复杂关系，这里两样都没有。
+- **时间加权对每个模型都有用**：每一行的“加权”都比“不加权”好。和换模型相比，处理好时间才是主要的提升。
+
+**参数 C 的影响。**C 从很小到无穷大（不正则化）：
+
+```{python}
+#| echo: false
+#| output: asis
+nb.table(["C", "测试命中率", "测试对数损失", "a8 的系数"],
+         [["∞（不正则化）" if np.isinf(c) else f"{c:g}", pct(v[0]), f"{v[1]:.3f}", f"{v[2]:.2f}"] for c, v in C_SENS.items()])
+```
+
+C 在 0.01 以上时结果几乎不变：数据相对于 12 个参数已经足够多，惩罚项影响很小，用默认的 1 就行。C 小到 0.001 时，系数被压得太小（a8 的系数只剩一小部分），概率挤向 50%，对数损失明显变差，但命中率变化不大，因为“押哪边”只看对数赔率的正负。
+
 ## 4 考场上怎么想：用简单的数学现场想清楚
 
 **第一步，先算基准。**一行代码算出主队胜率，大约 56%。以后任何方法都先和它比。如果你的第一个方法也是 56% 左右，说明分析师的信息根本没用上，要回头找原因，而不是去调模型参数。
@@ -406,6 +555,8 @@ print(f"$$\nz = \\frac{{b - c}}{{\\sqrt{{b + c}}}} = \\frac{{{DISC_B} - {DISC_C}
 **第六步，处理细节。**篮球 3 场：合并，不单独建模。主场：从数据里猜球队城市，造出 +1、0、−1 的标记。测试期如果出现没见过的球队，主场标记记 0。
 
 **第七步，讲清楚还能做什么。**分析师还在进步，测试期的权重应该比训练期最后几年还要偏向 a8 这样的人；可以给每个系数加一个时间趋势项去外推，但风险是外推过头。如果测试期的结果会陆续公布，就每过一段时间用新结果更新权重。
+
+**第八步，被问“为什么用逻辑回归”时怎么答。**三句话：合并独立的意见，就是在对数赔率上把证据相加，这正是逻辑回归的形式；可信的数据只有最近几年约 2000 场，12 个参数的模型方差小，更灵活的模型会拟合噪声；系数就是每个人的权重，能直接回答“谁变准了、谁在抄”。如果有时间，现场画一张“打分对对数赔率”的图证明它近似直线，再跑一个随机森林做对照。
 
 **时间分配（60–70 分钟）。**10 分钟看数据、算基准；10 分钟做主场标记和第一个模型；15 分钟做年代命中率表和相关矩阵；15 分钟做时间加权和前推验证；剩下的时间写预测、讲结论。
 
@@ -470,6 +621,8 @@ $$
 **简单平均**给每人权重 $\frac{1}{10}$，于是 a0 的意见实际权重是 $\frac{2}{10}$，被数了两遍。
 
 **逻辑回归**里，$b_0 x_0 + b_1 x_1 = (b_0 + b_1)\, x_0$，模型只关心和 $b_0 + b_1$。所以它会给这一伙一个合适的总权重，只是总权重怎么在两人之间分，数据决定不了（这叫共线性），单个系数会很不稳定（第 3.6 节的表里有正有负）。预测不受影响，但不要去解读单个系数。L2 正则化会让它们平分总权重。
+
+**朴素贝叶斯**就是直接用 5.2 的公式：把每个人的对数似然比加起来。如果 a1 照抄 a0，两人的对数似然比都是同一个数 $\ell$，朴素贝叶斯加出来是 $2\ell$，而真正的证据只有 $\ell$。四个人一伙就是 $4\ell$：对数赔率被放大，概率被推向 0 或 1。第 3.8 节里它的对数损失比“一直报训练期主队胜率”还差，原因就在这里。
 
 上面 5.2 的推导要求“误差独立”。抄袭恰好违反这一点：如果按“独立证据相加”去合并 a0 和他的 3 个跟班，同一份证据被加了 4 遍，模型会过度自信。逻辑回归通过拟合自动把总权重压下来；朴素的“每人一票”做不到。
 
@@ -565,6 +718,78 @@ $$
 
 总命中率是各年代命中率的平均。a0 的轨迹是从高往低走，a8 是从低往高走。平均把两条线都压向中间：a0 的平均高于他现在的水平，a8 的平均低于他现在的水平。只要两人的轨迹交叉过，“平均谁高”和“现在谁高”就可能相反。模拟数据里两人的命中率在第 4 到 5 段之间交叉，60 年平均却是 a0 高出一截。未来又是现在的延续，所以按平均挑人在测试期正好挑反。
 
+### 5.8 逻辑回归怎么拟合：对数似然、梯度和牛顿法
+
+第 $i$ 场比赛的特征是 $x_i$（第一个分量恒为 1，对应截距），结果 $y_i$ 是 1（主队赢）或 0。模型给出的主队胜率是
+
+$$
+p_i = \sigma(z_i), \qquad z_i = b^\top x_i, \qquad \sigma(z) = \frac{1}{1 + e^{-z}} .
+$$
+
+**一场比赛的似然。**主队赢了（$y_i = 1$），这个结果的概率是 $p_i$；输了（$y_i = 0$），概率是 $1 - p_i$。两种情况合成一个式子：
+
+$$
+p_i^{\,y_i}\,(1 - p_i)^{1 - y_i} .
+$$
+
+取对数：
+
+$$
+y_i \ln p_i + (1 - y_i) \ln(1 - p_i) .
+$$
+
+**目标函数。**每场乘上时间权重 $w_i$ 再相加，减去惩罚（截距不罚）：
+
+$$
+\ell(b) = \sum_i w_i \big[\,y_i \ln p_i + (1 - y_i) \ln(1 - p_i)\,\big] - \frac{1}{2C} \sum_{j \ge 1} b_j^2 .
+$$
+
+两边乘以 $C$，最大化 $\ell$ 就等价于 scikit-learn 的“最小化 $C$ 乘以加权对数损失之和，加上系数平方和的一半”。
+
+**先求 $\sigma$ 的导数。**
+
+$$
+\sigma'(z) = \frac{e^{-z}}{(1 + e^{-z})^2} = \frac{1}{1 + e^{-z}} \cdot \frac{e^{-z}}{1 + e^{-z}} = \sigma(z)\,\big(1 - \sigma(z)\big).
+$$
+
+**一场比赛的对数似然对 $z$ 求导。**用 $\frac{d \ln \sigma}{dz} = 1 - \sigma$ 和 $\frac{d \ln (1 - \sigma)}{dz} = -\sigma$：
+
+$$
+\frac{d}{dz}\big[\,y \ln \sigma + (1 - y) \ln(1 - \sigma)\,\big] = y(1 - \sigma) - (1 - y)\sigma = y - \sigma .
+$$
+
+结果非常简单：“实际结果减去预测概率”。
+
+**梯度。**$z_i = b^\top x_i$ 对 $b$ 的导数是 $x_i$，所以
+
+$$
+\nabla \ell(b) = \sum_i w_i\,(y_i - p_i)\,x_i - \frac{1}{C}\,\tilde b ,
+$$
+
+$\tilde b$ 是把截距那一项换成 0 的 $b$。梯度为 0 的意思是：加权以后，每个特征上“实际减预测”的误差正好抵消。
+
+**黑塞矩阵（二阶导数）。**$p_i$ 对 $b$ 的导数是 $p_i(1 - p_i)\,x_i$，所以
+
+$$
+\nabla^2 \ell(b) = -\sum_i w_i\, p_i (1 - p_i)\, x_i x_i^\top - \frac{1}{C}\,\tilde I ,
+$$
+
+$\tilde I$ 是左上角为 0 的单位矩阵。每一项 $x_i x_i^\top$ 都是半正定的，前面是负号，所以黑塞矩阵是负定的（只要特征不完全共线，或者有惩罚项）。负定意味着 $\ell$ 是严格凹函数：只有一个最高点，没有局部最优的陷阱。
+
+**牛顿法。**在当前的 $b$ 附近，用二次函数近似 $\ell$，直接跳到这个二次函数的最高点：
+
+$$
+b_{\text{新}} = b - \big[\nabla^2 \ell(b)\big]^{-1} \nabla \ell(b) .
+$$
+
+记 $H = \sum_i w_i\, p_i (1 - p_i)\, x_i x_i^\top + \frac1C \tilde I$（正定），$g = \nabla \ell(b)$，就是
+
+$$
+b_{\text{新}} = b + H^{-1} g .
+$$
+
+每一步解一个 12 × 12 的线性方程组。从 $b = 0$ 出发，通常五六步就收敛到小数点后十位。第 9 节的 C++ 代码一字不差地实现了这几行。
+
 ## 6 文献和博客里的说法
 
 - **预测组合**：Bates 和 Granger (1969) 最早系统地研究了“把多个预测加权合并”，证明了合并后的误差可以小于任何一个单独的预测；Clemen (1989) 的综述总结了二十年的经验：合并几乎总是有用。
@@ -603,6 +828,10 @@ nb.show_code("code/analysts.py")
 | `train[A].ge(5).eq(train.home_win.astype(bool), axis=0)` | 每个分析师每场比赛猜对没有 |
 | `w = 0.5 ** ((years - t) / half_life)` | 指数衰减的权重 |
 | `fit_logit(fit_part, h, TRAIN_YEARS - valid_years)` | 前推验证：只用前 50 年拟合 |
+| `np.log(g["mean"] / (1 - g["mean"]))` | 检验假设：每个打分档的实际对数赔率 |
+| `(d[a].to_numpy()[:, None] == np.arange(1, 10))` | 把打分当类别：每人 9 个哑变量 |
+| `make().fit(feat(train), y, sample_weight=weight)` | 同样的数据和权重，换模型比较 |
+| `np.quantile(p, np.linspace(0, 1, bins + 1))` | 校准：按预测概率分成 10 组 |
 
 ## 9 C++ 代码（逐行注释）
 
@@ -666,6 +895,7 @@ EX_PRED, EX_H, _ = EXAM.solve(RAW_TR, RAW_TE)
 - **如果行的顺序被打乱了，怎么找回时间？**看能不能从数据本身排序：球队有出现和消失的时间（新球队、解散的球队），分析师的打分风格会慢慢变，球队实力也是连续变化的。可以把“相似的比赛排在一起”（比如按球队组合和分析师打分做聚类、再排序），或者先检查一下：如果按行号算的滚动命中率完全没有趋势，要么数据真是平稳的，要么行已经被打乱了。
 - **怎么确认行号真的代表时间？**把行切成段，看各分析师的命中率、主队胜率、球队出现的频率有没有平滑的趋势。平滑的趋势说明有时间结构；如果每段之间只是随机波动，行号就没有时间信息。
 - **分析师还在进步，测试期的权重要不要外推？**可以给每个分析师的系数加一个时间趋势项（打分乘以时间），让模型外推。在模拟数据上效果和指数加权差不多；外推的风险是趋势不一定会延续，比如进步到头了。稳妥的做法是用指数加权，再把外推当作对照。
+- **为什么不用梯度提升树或神经网络？**它们擅长的是大量数据里的复杂关系。这里可信的数据只有约 2000 场，关系又基本是“证据相加”的直线形式，第 3.8 节里梯度提升树和随机森林都不如逻辑回归。如果数据多十倍、还有球队历史、伤病之类的特征，再考虑它们。
 - **要输出概率而不是胜负？**逻辑回归本身给概率。评分如果是对数损失，就要关心概率准不准（校准），指数加权的模型样本少，概率可能偏极端，可以加强正则化。
 - **能不能加上球队的历史战绩？**能。可以用过去的比赛结果给每支球队算一个随时间更新的实力评分（类似 Elo），作为第 12 个特征。分析师很准时它的增益有限，分析师差的年代会很有用。
 - **不同项目的主场优势不一样？**可以给“主场标记 × 项目”各一个系数。篮球只有 3 场，它的系数要往总体平均收缩（或者直接共用总体系数）。
@@ -675,10 +905,10 @@ EX_PRED, EX_H, _ = EXAM.solve(RAW_TR, RAW_TE)
 ## 12 面试时一分钟
 
 ::: {.oneliner}
-我先算基准：永远押主队大约 56%，所以一个只有 56% 的方法其实什么都没学到。数据没有日期，但行按时间排，我把行切成 6 段当作 6 个十年，算每个分析师分年代的命中率。表上能看到有人越来越准、有人越来越差，60 年的总命中率会把这两种人都压到中间，按它挑人正好挑反。再画相关矩阵，正常分析师之间相关大多在 0.4 以下，有一块是 0.97，说明 3 个人在抄同一个人，四个人只相当于一个人，多数票会把这个意见数 4 遍。所以我用逻辑回归，特征是 10 个打分加一个主场标记（从数据里猜出每支球队的城市），按离现在的年数做指数衰减加权；半衰期用前 50 年拟合、后 10 年验证来选，大约 2 到 4 年。篮球只有 3 场，不单独建模。在模拟数据上，多数票 58%，同等权重的逻辑回归 65%，时间加权的 67%，上限大约 70%。
+我先算基准：永远押主队大约 56%，所以一个只有 56% 的方法其实什么都没学到。数据没有日期，但行按时间排，我把行切成 6 段当作 6 个十年，算每个分析师分年代的命中率。表上能看到有人越来越准、有人越来越差，60 年的总命中率会把这两种人都压到中间，按它挑人正好挑反。再画相关矩阵，正常分析师之间相关大多在 0.4 以下，有一块是 0.97，说明 3 个人在抄同一个人，四个人只相当于一个人，多数票会把这个意见数 4 遍。所以我用逻辑回归，特征是 10 个打分加一个主场标记（从数据里猜出每支球队的城市），按离现在的年数做指数衰减加权；半衰期用前 50 年拟合、后 10 年验证来选，大约 2 到 4 年。选逻辑回归，是因为独立的意见在对数赔率上相加，打分和对数赔率近似一条直线，加权后可信的数据只有约 2000 场，12 个参数的模型方差小，系数还能直接读成每个人的权重；我也试过把打分当类别、随机森林和梯度提升树，都不更好。篮球只有 3 场，不单独建模。在模拟数据上，多数票 58%，同等权重的逻辑回归 65%，时间加权的 67%，上限大约 70%。
 :::
 
-**English version:** “First I compute the baseline: always picking the home team gets about 56%, so a method at 56% has learned nothing. There is no date column, but the rows are in time order, so I cut them into six blocks as six decades and compute each analyst's hit rate per decade. Some analysts get better and some get worse; the 60-year average pulls both toward the middle, so picking analysts by overall accuracy picks exactly the wrong ones. Then the correlation matrix: normal analysts mostly correlate below 0.4, but one block is at 0.97 — three analysts copying one, so four people count as one, and a majority vote counts that opinion four times. So I fit a logistic regression on the ten ratings plus a home-venue flag (inferring each team's city from the data), with exponentially decaying weights by age; I choose the half-life by fitting on the first 50 years and validating on the last 10 — about two to four years. Basketball has three games, so it is pooled. On simulated data: majority vote 58%, equal-weight logistic regression 65%, time-weighted 67%, ceiling about 70%.”
+**English version:** “First I compute the baseline: always picking the home team gets about 56%, so a method at 56% has learned nothing. There is no date column, but the rows are in time order, so I cut them into six blocks as six decades and compute each analyst's hit rate per decade. Some analysts get better and some get worse; the 60-year average pulls both toward the middle, so picking analysts by overall accuracy picks exactly the wrong ones. Then the correlation matrix: normal analysts mostly correlate below 0.4, but one block is at 0.97 — three analysts copying one, so four people count as one, and a majority vote counts that opinion four times. So I fit a logistic regression on the ten ratings plus a home-venue flag (inferring each team's city from the data), with exponentially decaying weights by age; I choose the half-life by fitting on the first 50 years and validating on the last 10 — about two to four years. Why logistic regression: independent opinions add up in log-odds, each rating is roughly linear in log-odds, and after weighting only about 2,000 games are trustworthy, so a 12-parameter model has low variance and its coefficients read directly as each analyst's weight; one-hot ratings, random forest and gradient boosting were no better. Basketball has three games, so it is pooled. On simulated data: majority vote 58%, equal-weight logistic regression 65%, time-weighted 67%, ceiling about 70%.”
 
 ## 参考资料
 

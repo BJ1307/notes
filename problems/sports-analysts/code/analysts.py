@@ -155,3 +155,56 @@ def choose_half_life(train, grid=(1, 2, 4, 8, 16, 32, None), valid_years=10):
         scores[h] = (m.predict(features(valid)) == valid.home_win.to_numpy()).mean()
     best = max((h for h in grid if h is not None), key=lambda h: scores[h])
     return best, scores
+
+
+# ---------- 为什么是逻辑回归：检验假设、和别的模型比 ----------
+def rating_logodds(train, analyst, last_frac=1 / 6):
+    """最近一段（默认最后 10 年）里，这个分析师打每个分数时主队的胜率和对数赔率，
+    以及只用他一个人拟合的逻辑回归直线（截距、每分的斜率）。"""
+    rec = train.iloc[int(len(train) * (1 - last_frac)):]
+    g = rec.groupby(analyst).home_win.agg(["size", "mean"])
+    g["logit"] = np.log(g["mean"] / (1 - g["mean"]))
+    m = LogisticRegression(C=np.inf, max_iter=2000).fit(rec[[analyst]].to_numpy() - 4.5, rec.home_win)
+    return g, float(m.intercept_[0]), float(m.coef_[0][0])
+
+
+def one_hot(d):
+    """每个分析师的打分当成 10 个类别（0 当基准，9 个哑变量），加主场标记：共 91 个特征。"""
+    blocks = [(d[a].to_numpy()[:, None] == np.arange(1, 10)).astype(float) for a in A]
+    return np.c_[np.concatenate(blocks, axis=1), d.at_home.to_numpy()]
+
+
+def compare_models(train, test, half_life):
+    """同样的数据、同样的时间权重，换不同的模型。返回 {模型: (加权命中率, 加权对数损失, 不加权命中率, 不加权对数损失)}。"""
+    from sklearn.ensemble import HistGradientBoostingClassifier, RandomForestClassifier
+    from sklearn.metrics import log_loss
+    from sklearn.naive_bayes import CategoricalNB
+    y, y_te = train.home_win.to_numpy(), test.home_win.to_numpy()
+    w = 0.5 ** ((TRAIN_YEARS - pseudo_year(len(train))) / half_life)
+    sport = lambda d: pd.Categorical(d.sport, categories=sorted(SPORTS)).codes
+    raw = lambda d: np.c_[d[A].to_numpy(), d.at_home.to_numpy(), sport(d)]          # 树模型：原始打分 + 主场 + 项目
+    cat = lambda d: np.c_[d[A].to_numpy(), d.at_home.to_numpy() + 1]                 # 朴素贝叶斯：每列都是类别
+    specs = {
+        "逻辑回归（打分当数字，12 个参数）": (lambda: LogisticRegression(max_iter=2000), features),
+        "逻辑回归（打分当类别，92 个参数）": (lambda: LogisticRegression(max_iter=4000), one_hot),
+        "朴素贝叶斯（假设分析师互相独立）": (lambda: CategoricalNB(min_categories=[10] * 10 + [3]), cat),
+        "随机森林（300 棵树）": (lambda: RandomForestClassifier(300, min_samples_leaf=20, random_state=0, n_jobs=2), raw),
+        "梯度提升树": (lambda: HistGradientBoostingClassifier(random_state=0), raw),
+    }
+    out = {}
+    for name, (make, feat) in specs.items():
+        row = []
+        for weight in (w, None):
+            p = make().fit(feat(train), y, sample_weight=weight).predict_proba(feat(test))[:, 1]
+            row += [float(((p > 0.5) == y_te).mean()), float(log_loss(y_te, p))]
+        out[name] = tuple(row)
+    return out
+
+
+def calibration(train, test, half_life, bins=10):
+    """时间加权逻辑回归在测试集上的校准：按预测概率分成 10 组，比较“预测的平均概率”和“实际的主队胜率”。"""
+    p = fit_logit(train, half_life).predict_proba(features(test))[:, 1]
+    edges = np.quantile(p, np.linspace(0, 1, bins + 1))
+    idx = np.clip(np.searchsorted(edges, p, side="right") - 1, 0, bins - 1)
+    y = test.home_win.to_numpy()
+    return np.array([p[idx == b].mean() for b in range(bins)]), np.array([y[idx == b].mean() for b in range(bins)])
