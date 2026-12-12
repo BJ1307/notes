@@ -131,6 +131,7 @@ problems/
   monopoly-doubling/    第 109 题：Monopoly 加倍（加倍方块）（index，code/ tests/）
   chip-portfolio/       第 110 题：筹码投资组合（index，code/ cpp/ tests/）
   spaceship-cargo/      第 111 题：太空飞船运货，三页（index 幸存者分析、deploy 试发与配置、exam 考场操作清单；code/data 是缓存的网格结果，cpp/ tests/）
+  grid-game-mm/         第 112 题：3×3 递增格子游戏做市（index，code/ cpp/ tests/；code/data 是 C++ 精确解的缓存结果）
   poly-reciprocal/      第 82 题：多项式在 1..100 上等于 1/n，求 p(101)（index，code/ tests/）
 docs/                  生成好的网站（不要手改）
 _freeze/               代码块的运行结果缓存（不要手改）
@@ -147,7 +148,7 @@ _freeze/               代码块的运行结果缓存（不要手改）
 | HRT · 第一轮 | 10 岛屿与飞地，11 骰子游戏，12 判断正方形，13 交换恢复 a² = b |
 | Optiver | 105 TPU 笔试（低延迟交易芯片）：总览、基础三页、问题拆解、工具、四个实验、v1–v5、代码拆解两页、复盘 |
 | Five Rings | 奖池题：101 奖池怎么读、押哪边，102 押 1 美元赚、押 5 美元亏，103 最优金额与“我加钱和你加钱”，104 两个奖池的套利 |
-| Jane Street · onsite | 106 d9 做市、对冲与重掷，107 Zany dice，108 体育预测，109 Monopoly 加倍，110 筹码投资组合，111 太空飞船运货（三页） |
+| Jane Street · onsite | 106 d9 做市、对冲与重掷，107 Zany dice，108 体育预测，109 Monopoly 加倍，110 筹码投资组合，111 太空飞船运货（三页），112 3×3 格子游戏做市 |
 | 杂题 | 82 多项式 p(n) = 1/n 求 p(101) |
 
 第 10–13 题的 Python 以练习 notebook 里的代码为金标准（原样保留函数体），C++ 一一对应；测试会编译 C++，在随机输入上和 Python、以及独立的暴力解逐项比较。
