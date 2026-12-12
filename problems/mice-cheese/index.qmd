@@ -1,0 +1,370 @@
+---
+title: "老鼠和奶酪：资源怎么分成进攻和防守"
+subtitle: 'N = 6 时最多只能赢 1/5：分 2 或 3 只老鼠，只能赢对手选 1 只老鼠的那一种情况。关键是把“谁先吃完”变成轮数：你需要 B 轮，就得扛住对手 B 次先手进攻，也就是 B·m′ < 你的奶酪。N = 100 时最优是 39、40 或 41 只老鼠，赢 29/99 ≈ 29%；N 越大，最优比例趋向 40%，胜率趋向 30%。对手要是会选（m′ ≥ N/3），你怎么分都输。'
+categories: [Jane Street, r1-r3]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import subprocess
+from math import ceil
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import mice as M
+
+EXE = cpprun.compile_cpp("code/mice.cpp")
+C100, _ = M.win_counts(100)
+```
+
+## 0 题目
+
+Jane Street 电话面试（r1–r3）的题目。原文：
+
+> 你和对手各有 N 单位资源，需要分配为老鼠和奶酪。你选择 m 只老鼠和 N − m 块奶酪；对手选择 m′ 只老鼠和 N − m′ 块奶酪。游戏逐轮进行：每轮对手先用其老鼠吃掉你的 m′ 块奶酪；如果你的奶酪尚未耗尽，你再用自己的老鼠吃掉对手的 m 块奶酪。奶酪先耗尽的一方输。因此，如果双方原本会在同一轮耗尽奶酪，由于对手先行动，你输。设 N = 6，对手的老鼠数量 m′ 从 {1, 2, 3, 4, 5} 中均匀随机选择，你在不知道其具体选择的情况下应如何分配资源，使获胜概率最大？最大胜率是多少？追问：如果 N = 100，对手的老鼠数量 m′ 从 {1, 2, …, 99} 中均匀随机选择，你的最优资源分配是什么？
+
+English: Each side splits N units into mice and cheese. Each round the opponent's m′ mice eat m′ of your cheese first; if you still have cheese, your m mice eat m of theirs. Whoever runs out first loses (simultaneous exhaustion goes against you). With N = 6 and m′ uniform on {1,…,5}, how should you split, and what is the win probability? Follow-up: N = 100, m′ uniform on {1,…,99}.
+
+**先问清楚的问题。**“耗尽”是指剩下 ≤ 0 吗（是）？m = 0 或 m = N 允许吗（允许，但一定输：没老鼠吃不掉对方，没奶酪开局就输）？
+
+**答案。**
+
+| 问题 | 最优分配 | 胜率 |
+|---|---|---|
+| N = 6 | 2 只或 3 只老鼠 | 1/5（只赢 m′ = 1） |
+| N = 100 | 39、40 或 41 只老鼠 | 29/99 ≈ 29.3% |
+| N 很大 | 老鼠占 40% | 趋向 30% |
+| 对手也会选 | 无论怎么分都输：对手选 m′ ≥ N/3 就必赢 | 0 |
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：数轮数。你吃完对手要 B 轮，对手每轮先吃，所以你要扛住 B 次进攻：B × m′ < 你的奶酪
+
+**先想一个生活里的场景。**两个人互相吃对方的奶酪，对方先动手。你多养老鼠，吃得快、需要的轮数少；但奶酪少，扛不住几轮。所以要在“少几轮”和“多扛几轮”之间找平衡。
+
+**手算（N = 6）。**你 2 只老鼠、4 块奶酪；对手 1 只老鼠、5 块奶酪：
+
+- 第 1 轮：对手吃你 1 块（剩 3），你吃他 2 块（剩 3）；
+- 第 2 轮：对手吃你 1 块（剩 2），你吃他 2 块（剩 1）；
+- 第 3 轮：对手吃你 1 块（剩 1），你吃他 2 块（吃完），你赢。
+
+你要 ⌈5/2⌉ = 3 轮，期间扛住 3 次进攻共 3 块 < 4 块。对手要是 2 只老鼠：你要 ⌈4/2⌉ = 2 轮，扛 2 次共 4 块，等于你的 4 块，第 2 轮你先被吃完，输。
+
+**为什么最多只能赢 1/5。**对手先手的优势很大。对手每选一只老鼠，你都要多扛一点；N = 6 时只有对手选 1 只老鼠（几乎全是奶酪、吃得很慢）时，你才能在被吃完之前吃完他。
+
+**这和题目有什么关系。**题目要你在不知道 m′ 的情况下选 m，让“能赢的 m′ 个数”最多。用“B 轮扛 B 次”的式子，对每个 m 数一数就行。
+
+**要小心的地方。**同一轮吃完算你输（对手先动），所以是严格小于：B × m′ < N − m。
+
+**记住这一句。**你需要几轮，就要扛住几次先手进攻。
+:::
+
+```{python}
+#| fig-cap: "N = 6：你的老鼠数 m（行）和对手的老鼠数 m′（列）。格子里是“你需要的轮数 B / 对手需要的轮数 A”；B < A 时你赢（蓝）。只有 m = 2、3 对 m′ = 1 这两格是蓝的。"
+fig, ax = plt.subplots(figsize=(5.4, 4.4), layout="constrained")
+G = np.array([[1 if M.win(6, m, mp) else 0 for mp in range(1, 6)] for m in range(1, 6)])
+ax.imshow(G, cmap=plt.matplotlib.colors.ListedColormap([ps.NODE, ps.BLUE]), origin="lower", vmin=0, vmax=1)
+for i, m in enumerate(range(1, 6)):
+    for j, mp in enumerate(range(1, 6)):
+        A_, B_ = ceil((6 - m) / mp), ceil((6 - mp) / m)
+        ax.text(j, i, f"{B_} / {A_}", ha="center", va="center", fontsize=9, color=ps.TEXT)
+ax.set_xticks(range(5)); ax.set_xticklabels(range(1, 6)); ax.set_yticks(range(5)); ax.set_yticklabels(range(1, 6))
+ax.set_xlabel("对手的老鼠数 m′"); ax.set_ylabel("你的老鼠数 m"); ax.grid(False)
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 向上取整：需要几轮
+
+奶酪有 c 块，每轮被吃 k 块，要 ⌈c/k⌉ 轮吃完（⌈ ⌉ 表示向上取整：⌈5/2⌉ = 3）。
+
+- 对手吃完你要 A = ⌈(N − m)/m′⌉ 轮；
+- 你吃完对手要 B = ⌈(N − m′)/m⌉ 轮。
+
+### 2.2 先手的规则：严格小于
+
+每轮对手先吃。如果 A = B，第 A 轮对手先把你吃完，你输。所以你赢当且仅当
+
+$$
+B < A .
+$$
+
+### 2.3 换个等价的说法
+
+B < A 等价于“对手吃 B 次还没吃完你”：
+
+$$
+B \cdot m' < N - m .
+$$
+
+这个形式更好算：对每个 m′，先算 B，再乘 m′ 和你的奶酪比较。
+
+### 2.4 N 很大时的比例
+
+令 x = m/N（你的老鼠比例）、y = m′/N（对手的），N 很大时 y 近似在 0 到 1 之间均匀。条件变成
+
+$$
+y \cdot \Big\lceil \frac{1 - y}{x} \Big\rceil < 1 - x .
+$$
+
+注意轮数 ⌈(1 − y)/x⌉ 只取 1、2、3 这样的小整数，所以向上取整的影响不会随 N 变大而消失。
+
+## 3 一步一步
+
+### 3.1 N = 100：每个分配赢几个
+
+```{python}
+#| fig-cap: "N = 100：你分 m 只老鼠时，能赢对手 99 种选择里的几种。39、40、41 只最多，赢 29 种。曲线是锯齿形的，因为轮数是整数，m 跨过某些值时一整段对手突然变得能赢或不能赢。"
+fig, ax = ps.small((7.6, 3.2))
+ms = np.arange(1, 100)
+ax.bar(ms, [C100[int(m)] for m in ms], color=[ps.BLUE if C100[int(m)] == 29 else ps.FILL for m in ms], width=0.8)
+ax.set_xlabel("你的老鼠数 m"); ax.set_ylabel("能赢的 m′ 个数（共 99）")
+plt.show()
+```
+
+### 3.2 m = 40 时赢哪些对手
+
+```{python}
+#| echo: false
+#| output: asis
+rows = []
+for mp in (1, 10, 19, 20, 21, 29, 30, 31, 50, 60, 61, 99):
+    A_, B_ = ceil((100 - 40) / mp), ceil((100 - mp) / 40)
+    rows.append([str(mp), str(B_), str(B_ * mp), "60", str(A_), "赢" if M.win(100, 40, mp) else "输"])
+nb.table(["对手的老鼠 m′", "你需要的轮数 B", "B 轮里被吃 B·m′", "你的奶酪", "对手需要的轮数 A", "结果"], rows)
+```
+
+m = 40 时赢 m′ = 1 到 29：m′ ≤ 19 时你要 3 轮，被吃 3m′ ≤ 57 < 60；m′ = 20 到 29 时你只要 2 轮，被吃 2m′ ≤ 58 < 60；m′ = 30 时 2 × 30 = 60，同一轮吃完，输。
+
+### 3.3 N 越大越接近 40% 和 30%
+
+```{python}
+#| fig-cap: "N 很大时，老鼠比例 x 对应的胜率（对手比例在 0 到 1 之间均匀）。x = 0.4 时最高，30%。点：N = 100 的精确结果（m/100 对应的胜率 = 赢的个数/99）。"
+xs = np.linspace(0.05, 0.95, 361)
+fig, ax = ps.small((7.2, 3.2))
+ax.plot(xs, [M.limit_measure(x, 40000) for x in xs], color=ps.BLUE, label="N 很大的极限")
+ax.plot(np.arange(1, 100) / 100, [C100[m] / 99 for m in range(1, 100)], ".", ms=3, color=ps.ORANGE, label="N = 100")
+ax.axvline(0.4, color=ps.EDGE, ls="--", lw=1)
+ax.set_xlabel("老鼠比例 x = m/N"); ax.set_ylabel("胜率"); ax.legend(fontsize=8.5)
+plt.show()
+```
+
+```{python}
+#| echo: false
+#| output: asis
+rows = []
+for N in (6, 10, 20, 50, 100, 200, 500, 1000):
+    ms_, top, n = M.best(N)
+    rows.append([str(N), "、".join(map(str, ms_)), f"{top}/{n}", f"{top / n:.4f}"])
+nb.table(["N", "最优的老鼠数", "赢的个数", "胜率"], rows)
+```
+
+## 4 考场上怎么想：用简单的数学现场想清楚
+
+### 4.1 把规则写成轮数
+
+对手每轮吃你 m′ 块，你每轮吃他 m 块。你需要 B = ⌈(N − m′)/m⌉ 轮；在这 B 轮里对手先吃了 B 次，所以你赢当且仅当
+
+$$
+B \cdot m' < N - m .
+$$
+
+### 4.2 N = 6：逐个试
+
+m = 1：你 5 块奶酪，对手不管选几只，你都要很多轮（m′ = 1 时 5 轮，扛 5 次共 5 块 = 5 块，同一轮吃完），全输。
+
+m = 2（4 块奶酪）：
+
+- m′ = 1：B = ⌈5/2⌉ = 3，被吃 3 < 4，赢；
+- m′ = 2：B = 2，被吃 4，不小于 4，输；
+- m′ ≥ 3：B = ⌈3/2⌉ = 2 或 1，被吃 6、4、5，都输。
+
+m = 3（3 块奶酪）：
+
+- m′ = 1：B = ⌈5/3⌉ = 2，被吃 2 < 3，赢；
+- m′ = 2：B = ⌈4/3⌉ = 2，被吃 4，输；其余也输。
+
+m = 4、5：奶酪只有 2 块、1 块，m′ = 1 时也扛不住（4 只老鼠要 ⌈5/4⌉ = 2 轮，被吃 2 块 = 2 块）。
+
+所以最优是 2 或 3 只老鼠，胜率 1/5。
+
+### 4.3 N = 100：按轮数分段
+
+试 m = 40（奶酪 60）：
+
+- m′ ≤ 19：你要 ⌈(100 − m′)/40⌉ = 3 轮，被吃 3m′ ≤ 57 < 60，赢；
+- 20 ≤ m′ ≤ 59：你要 2 轮，被吃 2m′，要 < 60，所以 m′ ≤ 29 赢；
+- m′ ≥ 60：你要 1 轮，被吃 m′ ≥ 60，输。
+
+一共赢 19 + 10 = 29 个，29/99。
+
+### 4.4 为什么是 40%：用比例算
+
+老鼠比例 x，对手比例 y。在 x 介于 1/3 和 1/2 之间时，你需要的轮数只有三种：
+
+- y ≥ 1 − x：1 轮，要 y < 1 − x，不可能；
+- 1 − 2x ≤ y < 1 − x：2 轮，要 2y < 1 − x，赢的长度是 (1 − x)/2 − (1 − 2x) = (3x − 1)/2；
+- y < 1 − 2x：3 轮，要 3y < 1 − x，赢的长度是 min(1 − 2x, (1 − x)/3)。
+
+两段加起来：
+
+$$
+f(x) = \begin{cases} \dfrac{3x - 1}{2} + \dfrac{1 - x}{3} = \dfrac{7x - 1}{6}, & \tfrac13 \le x \le 0.4 \\[2mm] \dfrac{3x - 1}{2} + (1 - 2x) = \dfrac{1 - x}{2}, & 0.4 \le x \le \tfrac12 \end{cases}
+$$
+
+前一段上升、后一段下降，在 x = 0.4 处相等，f(0.4) = 0.3。
+
+### 4.5 结论
+
+N = 6：2 或 3 只老鼠，胜率 1/5。N = 100：39 到 41 只老鼠，胜率 29/99；N 很大时 40% 的老鼠、30% 的胜率。
+
+## 5 严格推导和证明
+
+### 5.1 胜负条件
+
+设 c = N − m、c′ = N − m′。第 k 轮对手吃完后你剩 c − k m′，你吃完后对手剩 c′ − k m。你在第 k 轮输当且仅当 c − k m′ ≤ 0 而之前双方都没吃完；你在第 k 轮赢当且仅当 c − k m′ > 0 且 c′ − k m ≤ 0。所以你赢当且仅当对手吃完你的轮数 A = ⌈c/m′⌉ 严格大于你吃完对手的轮数 B = ⌈c′/m⌉，等价于 B m′ < c。代码对 N ≤ 29 的所有 (m, m′) 用逐轮模拟核对过。
+
+### 5.2 极限胜率
+
+对手比例 y 在 (0, 1) 上均匀时，胜率是
+
+$$
+f(x) = \Big|\Big\{ y \in (0,1) : y \Big\lceil \tfrac{1-y}{x} \Big\rceil < 1 - x \Big\}\Big| .
+$$
+
+在每个 b = ⌈(1 − y)/x⌉ 的区间 [1 − bx, 1 − (b − 1)x) 里，条件是 y < (1 − x)/b。
+
+- x ≥ 1/2：b = 1 的区间里条件 y < 1 − x 不成立；b = 2 的区间是 [0, 1 − x)，赢的长度 (1 − x)/2 ≤ 1/4 < 0.3。
+- 1/3 ≤ x ≤ 1/2：4.4 节的分段式，最大值 f(0.4) = 0.3。
+- x < 1/3：轮数可以是 4 或更多，逐段求和；在细网格上数值计算（第 3.3 节的图）都小于 0.3。
+
+### 5.3 对手会选时你必输
+
+设 3m′ ≥ N，任取 m，用反证法假设你赢：B m′ < N − m。
+
+- B = 1 不可能：B = 1 意味着 m ≥ N − m′，而赢要求 m′ < N − m，即 m < N − m′。
+- 所以 B ≥ 2，于是 2m′ ≤ B m′ < N − m，得到 m < N − 2m′ ≤ N/3。
+
+又 B ≥ (N − m′)/m，代入赢的条件：
+
+$$
+\frac{m'(N - m')}{m} \le B m' < N - m \quad\Longrightarrow\quad m'(N - m') < m(N - m) .
+$$
+
+函数 z(N − z) 在 [0, N/2] 上递增，而 m < N − 2m′ ≤ N/2，所以
+
+$$
+m(N - m) < (N - 2m')\cdot 2m' .
+$$
+
+合起来 m′(N − m′) < 2m′(N − 2m′)，即 N − m′ < 2N − 4m′，也就是 3m′ < N，矛盾。所以对手只要选 m′ ≥ N/3，你怎么分都输；N = 100 时数值上 m′ ≥ 33 就够。零和博弈的值因此是 0（代码用线性规划也得到 0）。
+
+## 6 文献和博客里的说法
+
+- **资源分配博弈**：Colonel Blotto 博弈（Borel, 1921；Roberson, 2006）研究把有限兵力分到几个战场。本题是“进攻 vs 防守”的两维分配，加上先手。
+- **兰彻斯特方程**：Lanchester（1916）用“每轮按对方兵力消耗”描述战斗，本题是它的离散、线性、不对称版本。
+- **向上取整的“甜点”**：因为轮数是小整数，最优分配落在“刚好少需要一轮”的位置，胜率曲线是锯齿形的。这一点在很多“回合制”题目里都会出现。
+- **面经里的说法**：N = 6 的 1/5（2 或 3 只老鼠）比较一致；N = 100 的 39 到 41 需要逐个数。
+
+## 7 在高频交易和量化研究里的应用
+
+- **进攻和防守的资金分配**：一笔资金分成“下注”（老鼠）和“缓冲”（奶酪）。缓冲太少，对手（或市场）先动一步就爆仓；下注太少，赚得太慢。最优比例取决于你要扛住多少次冲击。
+- **先手的代价**：对手先动时，平局算你输，所以条件是严格的。延迟落后的一方在“同时到达”的情况下吃亏，需要额外的安全边际。
+- **对分布做最优，而不是对最坏情况**：面对一个会针对你的对手（m′ ≥ N/3），你没有任何办法；你的胜率完全来自对手的随机性。这提醒我们，策略的好坏往往取决于对手是“随机流量”还是“针对你的交易者”。
+
+## 8 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/mice.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `-(-a // b)` | 整数的向上取整 |
+| `return B < A` | 对手先动，同一轮吃完算你输 |
+| `play` | 逐轮模拟，核对公式 |
+| `win_counts` | 每个 m 赢几个 m′ |
+| `y * B < 1 - x` | N 很大时的比例条件 |
+| `zero_sum_value` | 对手也会选时，用线性规划求你的最大胜率 |
+
+## 9 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/mice.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `(a + b - 1) / b` | 向上取整 |
+| `cnt[m] += win(N, m, mp)` | 数能赢的对手选择 |
+| `smart` | 对手选了就让你必输的最小 m′ |
+
+运行（N = 6 和 N = 100）：
+
+```{python}
+for N in (6, 100):
+    print(f"N = {N}")
+    print(subprocess.run([str(EXE), str(N)], capture_output=True, text=True).stdout.strip())
+```
+
+## 10 考场上最简洁的写法
+
+```{python}
+#| output: asis
+nb.show_code("code/exam.py")
+```
+
+```{python}
+#| echo: false
+print(subprocess.run([sys.executable, "code/exam.py"], capture_output=True, text=True).stdout.strip())
+```
+
+| 代码 | 意思 |
+|---|---|
+| `ceil((N - mp) / m) * mp < N - m` | 你需要的轮数乘以对手每轮吃的，要小于你的奶酪 |
+
+## 11 追问
+
+**如果你先动？**条件变成“对手吃 B − 1 次还没吃完你”：(B − 1) m′ < N − m。先手让你少扛一次，胜率大幅上升。
+
+```{python}
+#| echo: false
+#| output: asis
+def win_first(N, m, mp):
+    if m <= 0 or m >= N:
+        return False
+    B = -(-(N - mp) // m)
+    return (B - 1) * mp < N - m
+rows = []
+for N in (6, 100):
+    cnt = {m: sum(win_first(N, m, mp) for mp in range(1, N)) for m in range(1, N)}
+    top = max(cnt.values())
+    rows.append([str(N), "、".join(str(m) for m in cnt if cnt[m] == top), f"{top}/{N - 1}"])
+nb.table(["N", "你先动时最优的老鼠数", "胜率"], rows)
+```
+
+**如果对手也会选？**对手选 m′ ≥ N/3 时，你无论怎么分都输（第 5.3 节证明；N = 100 时 m′ ≥ 33 就够），所以零和博弈的值是 `{python} f"{M.zero_sum_value(6)[0]:.0f}"`。你的胜率完全来自对手的随机性。
+
+**如果对手的 m′ 不是均匀的？**把“数个数”换成“按概率加权”：对每个 m 算赢的那些 m′ 的概率之和。比如对手偏向少老鼠时，你也应该少分一点老鼠，让“3 轮能赢”的那一段覆盖更多概率。
+
+## 12 面试时一分钟
+
+::: {.oneliner}
+把规则写成轮数：你吃完对手要 B = ⌈(N − m′)/m⌉ 轮，对手每轮先吃，所以你要扛住 B 次进攻，赢的条件是 B·m′ < N − m，严格小于是因为同一轮吃完算你输。N = 6 逐个试：只有 m = 2 或 3 能赢 m′ = 1，胜率 1/5。N = 100 时试 m = 40：m′ ≤ 19 你要 3 轮、被吃 ≤ 57 < 60，赢；m′ 在 20 到 29 时 2 轮、被吃 ≤ 58，赢；m′ = 30 起输，一共 29/99，39 和 41 也一样。用比例看，老鼠占 x 时胜率在 1/3 ≤ x ≤ 0.4 是 (7x − 1)/6，在 0.4 ≤ x ≤ 1/2 是 (1 − x)/2，所以 40% 老鼠、30% 胜率是极限。对手要是会选（m′ ≥ N/3），你怎么分都输。
+:::
+
+**English version:** “Turn it into rounds: I need B = ⌈(N − m′)/m⌉ rounds to finish them, and they bite first every round, so I must survive B attacks: B·m′ < N − m, strictly, because exhausting in the same round loses. For N = 6, trying each split, only m = 2 or 3 beats m′ = 1, so 1/5. For N = 100 take m = 40: for m′ ≤ 19 I need 3 rounds and lose at most 57 < 60 cheese; for 20 to 29, 2 rounds and at most 58; from 30 I lose — 29 of 99, the same for 39 and 41. In proportions, with a fraction x of mice the win rate is (7x − 1)/6 for 1/3 ≤ x ≤ 0.4 and (1 − x)/2 for 0.4 ≤ x ≤ 1/2, so 40% mice and a 30% win rate in the limit. If the opponent chooses deliberately — m′ of at least about N/3 — every split loses.”
+
+## 参考资料
+
+- É. Borel (1921). La théorie du jeu et les équations intégrales à noyau symétrique. *Comptes Rendus de l’Académie des Sciences* 173；B. Roberson (2006). The Colonel Blotto game. *Economic Theory* 29(1), 1–24.
+- F. W. Lanchester (1916). *Aircraft in Warfare: The Dawn of the Fourth Arm*. Constable.
+- 本站：[第 124 题：购买卡牌与石头剪刀布](../card-rps/index.qmd)（同一组电话面试题，也是先手和资源的问题）。

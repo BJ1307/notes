@@ -1,0 +1,361 @@
+---
+title: "掷到平方数就出局：什么时候停"
+subtitle: '主问题：累计不到 8 就掷，到 8 停（8 时掷不掷一样），期望 2393/648 ≈ 3.69。道理是再掷一次的期望变化是 (2+3+5+6)/6 − (2/6)·累计 = (16 − 2s)/6，s < 8 时为正；而且一旦该停，掷到安全的点数只会让累计更大、更该停，所以只看一步就够。追问（累计变成平方数才出局）不再单调：越过一个平方数以后又可以放心掷，只看一步会停得太早。动态规划给出：累计 29 以下一直掷，只在 30–31、43–45、58–62、75–80、94–99、115–120……停，期望约 7.18。'
+categories: [Jane Street, r1-r3]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import subprocess
+from fractions import Fraction as F
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import squares as S
+
+EXE = cpprun.compile_cpp("code/squares.cpp")
+VM, AM = S.main_dp()
+VS, AS = S.square_dp()
+BUST_S, STOP_S = S.square_distribution(AS)
+OLA = S.policy_value(lambda s: S.one_step_square(s) > 0)
+```
+
+## 0 题目
+
+Jane Street 电话面试（r1–r3）的题目。原文：
+
+> 反复掷一枚标准六面骰，点数为 1 至 6。每次掷骰前，你可以选择停止并领取此前所有掷骰结果的累计点数，或者继续掷骰。如果掷出完全平方数，即 1 或 4，游戏立即结束，最终收益为 0；否则将本次点数加入累计奖池。为了最大化期望收益，你应采用什么停止策略？追问：如果改成累计点数为平方数即游戏结束呢？
+
+English: Roll a die repeatedly; before each roll you may stop and collect the running total. Rolling a perfect square (1 or 4) ends the game with zero; otherwise the roll is added. What stopping rule maximizes the expected payoff? Follow-up: what if the game ends when the running total becomes a perfect square?
+
+**追问的完整题意。**每次掷出的 1 到 6 都先加进累计；加完如果累计是平方数（1、4、9、16、25、……）就出局、得 0，否则继续。开始时累计 0 不算。
+
+**先问清楚的问题。**掷出 1 或 4 时之前攒的也没了吗（是）？追问里 0 算不算平方数（开始的 0 不算）？
+
+**答案。**
+
+| 问题 | 策略 | 期望 |
+|---|---|---|
+| 主问题 | 累计 ≤ 7 就掷，累计 ≥ 8 停（8 时一样） | 2393/648 ≈ 3.693 |
+| 追问 | 29 以下一直掷；在 30–31、43–45、58–62、75–80、94–99、115–120 停；再往后每个平方数 k² 前面的 k² − 6 到 k² − 1 都停 | ≈ 7.175 |
+| 追问（只看一步） | 只要 25 或更大的平方数在一步之内就停 | ≈ 6.39（不是最优） |
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：再掷一次，平均多 16/6，但有 1/3 的机会丢掉手里的全部；手里超过 8 就不值得
+
+**先想一个生活里的场景。**赌场里每押一次，赢了加几块，输了全没。手里钱少时，输了也没什么，当然继续；钱越多，输一次的代价越大。
+
+**手算。**手里有 s 分，再掷一次：
+
+- 掷出 2、3、5、6（概率 4/6），平均加 (2 + 3 + 5 + 6)/4 = 4 分；
+- 掷出 1、4（概率 2/6），丢掉 s 分。
+
+再掷一次的期望变化：
+
+$$
+\frac46 \times 4 - \frac26 \times s = \frac{16 - 2s}{6} .
+$$
+
+s < 8 时为正，继续；s = 8 时为 0，一样；s > 8 时为负，停。
+
+**为什么只看一步就够。**一旦 s ≥ 8，再掷到安全点数只会让 s 更大，更该停；掷到 1、4 游戏结束。所以“该停”一旦成立就一直成立，比较“现在停”和“再掷一次就停”就够了。
+
+**这和追问有什么关系。**追问里出局与否取决于累计离下一个平方数有多远。越过一个平方数以后，下一个平方数可能很远，这段路可以放心掷。所以“现在该停”不代表“以后也该停”，只看一步会停得太早，要用动态规划。
+
+**要小心的地方。**主问题的阈值 8 用的是“安全点数的平均是 4”和“出局概率 1/3”，不是 3.5 和 1/6。
+
+**记住这一句。**比较“平均多拿的”和“出局丢掉的”；问题单调时一步就够，不单调就得往后算。
+:::
+
+```{python}
+#| fig-cap: "主问题：累计 s 时再掷一次的期望变化 (16 − 2s)/6。s ≤ 7 为正（蓝，继续），s = 8 为 0，s ≥ 9 为负（橙，停）。一旦变负就一直是负的。"
+fig, ax = ps.small((7.2, 3.0))
+ss = np.arange(0, 15)
+g = [float(S.one_step_gain(int(s))) for s in ss]
+ax.bar(ss, g, color=[ps.BLUE if x > 0 else (ps.EDGE if x == 0 else ps.ORANGE) for x in g], width=0.62)
+ax.axhline(0, color=ps.EDGE, lw=0.8)
+ax.set_xlabel("累计 s"); ax.set_ylabel("再掷一次的期望变化"); ax.set_xticks(ss)
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 最优停止和动态规划
+
+记 V(s) 为累计 s 时（还没出局）按最优策略玩的期望收益。每一步只有两个选择：停拿 s，或者掷。
+
+$$
+V(s) = \max\Big(s,\ \frac16 \sum_{r \in \{2,3,5,6\}} V(s + r)\Big) .
+$$
+
+累计很大时一定停，所以可以从大往小算。
+
+### 2.2 只看一步和单调问题
+
+只比较“现在停”和“再掷一次就停”的规则叫只看一步（one-step lookahead）。如果“该停的状态”走一步以后还是“该停的状态”，问题就叫单调的，这时只看一步就是最优的。
+
+### 2.3 踩到一个数的概率
+
+从某个累计出发一直掷，正好踩到前面 d 格那个数的概率记作 h(d)：
+
+$$
+h(0) = 1, \qquad h(d) = \frac16 \sum_{r=1}^{6} h(d - r) \quad (h(\text{负数}) = 0) .
+$$
+
+d = 1 到 6 时 h(d) = (7/6)^{d−1}/6，约 0.17、0.19、0.23、0.26、0.31、0.36；d 很大时趋向 1/3.5 = 2/7。追问里“越过平方数 k² 的概率”就是 1 − h(距离)。
+
+## 3 一步一步
+
+### 3.1 主问题：从 8 往回算
+
+```{python}
+#| echo: false
+#| output: asis
+rows = []
+for s in [13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 0]:
+    rows.append([str(s), str(VM[s]), f"{float(VM[s]):.4f}", AM[s]])
+nb.table(["累计 s", "V(s)（精确）", "V(s)", "决定"], rows)
+```
+
+累计 1 从 0 出发到不了（第一次掷不出 1，掷出 1 就出局），所以表里跳过。
+
+### 3.2 主问题：最后拿到多少
+
+```{python}
+#| fig-cap: "主问题按“到 8 就停”玩，最后收益的分布（精确）。出局（0）的概率 50/81 ≈ 62%；没出局时停在 8 到 13 之间。平均 3.69。"
+d = S.main_distribution(8)
+fig, ax = ps.small((7.0, 3.0))
+ks = sorted(d)
+ax.bar([str(k) for k in ks], [float(d[k]) for k in ks], color=[ps.ORANGE if k == 0 else ps.BLUE for k in ks], width=0.62)
+for i, k in enumerate(ks):
+    ax.text(i, float(d[k]) + 0.01, f"{float(d[k]):.3f}", ha="center", fontsize=8.5, color=ps.TEXT)
+ax.set_xlabel("最后的收益"); ax.set_ylabel("概率")
+plt.show()
+```
+
+### 3.3 追问：每个累计的价值
+
+```{python}
+#| fig-cap: "追问：累计 s 时继续玩的价值比“现在停”多出多少（V(s) − s，0 就是该停）。竖线是平方数。离平方数很远时继续玩稳赚 3.5 一步；靠近 36、49、64、81、100 而又一步跨不过去时，价值降到 0（橙色点：停）。25 之前从来不停。"
+ss = np.arange(0, 125)
+ok = [s for s in ss if not S.is_square(int(s))]
+fig, ax = ps.small((8.0, 3.3))
+ax.plot(ok, [VS[s] - s for s in ok], ".", ms=3.5, color=ps.BLUE)
+st = [s for s in ok if AS[s] == "停"]
+ax.plot(st, [0] * len(st), "o", ms=4, color=ps.ORANGE)
+for k in range(1, 12):
+    ax.axvline(k * k, color=ps.MUTED, lw=0.8)
+ax.set_xlabel("累计 s"); ax.set_ylabel("V(s) − s")
+plt.show()
+```
+
+### 3.4 追问：游戏通常在哪里结束
+
+```{python}
+#| echo: false
+#| output: asis
+blocks = S.stop_blocks(AS)
+rows = [["出局", "—", f"{BUST_S:.3f}"]]
+for a, b in blocks[:5]:
+    rows.append([f"停在 {a}–{b}", f"{(int(round(np.sqrt(b + 6)))) ** 2} 前面", f"{sum(p for s, p in STOP_S.items() if a <= s <= b):.4f}"])
+nb.table(["结局", "对应的平方数", "概率"], rows)
+```
+
+## 4 考场上怎么想：用简单的数学现场想清楚
+
+### 4.1 主问题：再掷一次划不划算
+
+手里 s 分。掷出 2、3、5、6 各 1/6，平均加 4；掷出 1、4 共 1/3，丢掉 s。期望变化
+
+$$
+\frac{2 + 3 + 5 + 6}{6} - \frac{2}{6}s = \frac{16 - 2s}{6} ,
+$$
+
+s < 8 时继续，s = 8 一样，s > 8 停。
+
+### 4.2 为什么不用往后多看
+
+如果现在 s ≥ 8，掷到安全点数后 s 只会变大，还是 ≥ 8；掷到 1、4 游戏结束。所以“该停”一旦成立就不会再变，问题是单调的，一步比较就是最优。
+
+### 4.3 手算期望
+
+累计 ≥ 8 时 V(s) = s。往回算（只用 2、3、5、6 四个落点）：
+
+$$
+V(7) = \frac{9 + 10 + 12 + 13}{6} = \frac{22}{3}, \qquad V(6) = \frac{8 + 9 + 11 + 12}{6} = \frac{20}{3} .
+$$
+
+$$
+V(5) = \frac{V(7) + 8 + 10 + 11}{6} = \frac{109}{18}, \qquad V(4) = \frac{V(6) + V(7) + 9 + 10}{6} = \frac{11}{2} .
+$$
+
+$$
+V(3) = \frac{V(5) + V(6) + 8 + 9}{6} = \frac{535}{108}, \qquad V(2) = \frac{V(4) + V(5) + V(7) + 8}{6} = \frac{121}{27} .
+$$
+
+最后
+
+$$
+V(0) = \frac{V(2) + V(3) + V(5) + V(6)}{6} = \frac{2393}{648} \approx 3.69 .
+$$
+
+### 4.4 追问：只看一步会怎样
+
+一步之内有一个平方数 k²（距离 r₀）时，再掷一次的期望变化是
+
+$$
+\frac{(21 - r_0) + 5s}{6} - s = \frac{21 - r_0 - s}{6} = \frac{21 - k^2}{6} ,
+$$
+
+所以只看一步的规则是：一步之内有 25 或更大的平方数就停。一步之内没有平方数时，再掷一次稳赚 3.5。
+
+### 4.5 追问：为什么只看一步不对
+
+越过 25 以后，下一个平方数是 36，中间 26 到 29 都可以放心掷。所以在 19 到 24 停下来，放弃了“冒一次险、跨过 25 以后再白赚几步”的机会。问题不单调，要比较“停”和“跨过去以后的价值乘上跨过去的概率”。
+
+### 4.6 追问：手算一个平方数前的决定
+
+在 s = k² − d（d = 1 到 6），继续玩大约等于“以 1 − h(d) 的概率跨过 k²，然后拿到跨过去以后的价值 W”。跨过 36 以后会一路掷到 43–45 附近再停，W ≈ 44.7：
+
+- s = 30（d = 6）：(1 − 0.36) × 44.7 ≈ 28.6 < 30，停；
+- s = 31（d = 5）：(1 − 0.31) × 44.7 ≈ 30.9 < 31，停；
+- s = 32（d = 4）：(1 − 0.26) × 44.7 ≈ 32.9 > 32，掷。
+
+跨过 25 以后 W ≈ 32.5，在 s = 19（d = 6）：(1 − 0.36) × 32.5 ≈ 20.8 > 19，掷。平方数越大，W 和 s 越接近（相对差变小），而跨过去的风险不变，所以越往后停的范围越宽，从 81 起整段 k² − 6 到 k² − 1 都停。
+
+### 4.7 结论
+
+主问题：到 8 停，期望 2393/648 ≈ 3.69。追问：29 以下一直掷，在 30–31、43–45、58–62、75–80、94–99、……停，期望约 7.18；只看一步只有约 6.39。
+
+## 5 严格推导和证明
+
+### 5.1 主问题：单调停止定理
+
+记“只看一步该停”的集合为
+
+$$
+\mathcal S = \{s : 16 - 2s \le 0\} = \{s \ge 8\} .
+$$
+
+在 $\mathcal S$ 里掷一次，要么出局，要么累计变大，仍在 $\mathcal S$ 中。从大的累计往回归纳（累计足够大后一定停），在 $\mathcal S$ 里 $V(s) = s$，因为
+
+$$
+\frac16 \sum_{r \in \{2,3,5,6\}} V(s+r) = \frac16 \sum_r (s + r) = \frac{4s + 16}{6} \le s \iff s \ge 8 .
+$$
+
+不在 $\mathcal S$ 里时，“掷一次就停”已经严格好于停，所以掷。
+
+### 5.2 追问：动态规划的截断
+
+累计 s 足够大时，下一个平方数的距离 2√s + 1 远大于 6，但每个平方数前都有一段 6 格的危险区。对很大的 k，在危险区停是最优的：继续的价值不超过 (5/6) × [(k+1)² 附近的价值]，小于 k² − 6。所以把 s > 3000 当作“一定停”，不影响 130 以内的策略（代码里把截断从 200 改到 5000，结果不变）。
+
+### 5.3 追问的不单调
+
+在 s = 24（平方数 25 在一步之内），一步比较给出 (21 − 25)/6 < 0；但 V(24) ≈ 26.9 > 24。原因是 s = 26 时一步之内没有平方数，V(26) − 26 > 0：从“该停”的状态走一步，可能进入“该掷”的状态，单调停止定理的前提不成立。
+
+## 6 文献和博客里的说法
+
+- **单调停止问题**：Chow、Robbins 和 Siegmund 的 *Great Expectations*、Ferguson 的讲义 *Optimal Stopping and Applications* 第 5 章：只看一步的规则在单调问题里是最优的。主问题是一个例子，追问是反例。
+- **骰子游戏 Pig**：掷到 1 失去本回合的分，否则加点数，可以随时停。和主问题的结构一样，Pig 的“积到 20 就停”来自 (2+3+4+5+6)/6 = (1/6)·k 的比较（Neller 和 Presser, 2004）。
+- **踩到某个数的概率**：一直掷骰子时，累计踩到一个很远的数的概率趋向 1/3.5 = 2/7，这是更新理论（renewal theory）的基本结论（Feller 第一卷第十三章）。
+- **面经里的说法**：主问题答案“到 8 停”比较一致；追问大多只给出“只看一步”的答案，其实不是最优。
+
+## 7 在高频交易和量化研究里的应用
+
+- **止盈的边际比较**：一笔交易继续持有的期望收益是固定的，但一次不利事件会抹掉全部浮盈时，持有越久风险越大。最优止盈点由“多赚的”和“可能丢掉的”比较给出。
+- **风险随状态变化时不能只看一步**：如果风险集中在某些时刻（财报、数据公布、到期日），过了这个时刻风险又降下来，就像越过平方数以后可以放心掷。只看眼前一步会在事件前过早平仓，要把事件之后的价值算进来。
+- **跨越事件的概率**：踩中某个价位或时点的概率，是期权里“触碰概率”的离散版；h(d) 的递推和障碍期权的定价是同一类计算。
+
+## 8 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/squares.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `F(16 - 2 * s, 6)` | 主问题只看一步的差值 |
+| `roll = sum(V[s + r] for r in SAFE) / 6` | 掷：只有 2、3、5、6 继续，1、4 得 0 |
+| `main_distribution` | 按“到 8 就停”往前推概率，得到最后收益的分布 |
+| `0.0 if is_square(s + r) else V[s + r]` | 追问：加完是平方数就出局 |
+| `stop_blocks` | 把追问里停的累计合并成段 |
+| `one_step_square` | 追问里只看一步的差值 |
+| `hit_prob(d)` | 踩到前面 d 格的概率 |
+
+## 9 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/squares.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `(V[s + 2] + V[s + 3] + V[s + 5] + V[s + 6]) / 6` | 主问题的“掷” |
+| `isSq(s + r) ? 0 : W[s + r]` | 追问的“掷” |
+| `if (stopW[s] && (s == 0 \|\| !stopW[s - 1]))` | 找每一段停的开头 |
+
+运行：
+
+```{python}
+print(subprocess.run([str(EXE)], capture_output=True, text=True).stdout.strip())
+```
+
+## 10 考场上最简洁的写法
+
+```{python}
+#| output: asis
+nb.show_code("code/exam.py")
+```
+
+```{python}
+#| echo: false
+print(subprocess.run([sys.executable, "code/exam.py"], capture_output=True, text=True).stdout.strip())
+```
+
+| 代码 | 意思 |
+|---|---|
+| `F(s) if s >= 8 else ...` | 到 8 停，否则掷 |
+| `sum(V[s + r] for r in (2, 3, 5, 6)) / 6` | 掷一次的期望 |
+
+## 11 追问
+
+**追问里只看一步的规则差多少？**
+
+```{python}
+#| echo: false
+#| output: asis
+rows = [["最优（动态规划）", "在 30–31、43–45、58–62、75–80、94–99、…… 停", f"{VS[0]:.4f}"],
+        ["只看一步", "一步之内有 ≥ 25 的平方数就停（19–24、30–35、……）", f"{OLA:.4f}"],
+        ["从不停（直到出局）", "—", "0"]]
+nb.table(["策略", "在哪里停", "期望"], rows)
+```
+
+**主问题如果出局只丢一半？**掷到 1、4 时累计减半、游戏结束：再掷一次的期望变化是 16/6 − (2/6)(s/2)，阈值变成 16，仍然单调。
+
+**主问题如果掷出平方数只是这一次不加分（不出局）？**那就没有风险，永远掷下去，期望无穷大；题目需要“出局”才有停止问题。
+
+**追问里如果开始累计 0 也算平方数呢？**不影响：0 只在开始出现，你一定会掷第一次。
+
+## 12 面试时一分钟
+
+::: {.oneliner}
+主问题只看一步：手里 s 分时再掷一次，4/6 的机会平均加 4，1/3 的机会丢掉 s，期望变化 (16 − 2s)/6，所以 s < 8 掷、s ≥ 8 停。只看一步就够，因为一旦 s ≥ 8，掷到安全点数只会让 s 更大，还是该停。往回算 V(0) = 2393/648 ≈ 3.69。追问不一样：一步之内有平方数 k² 时只看一步的差值是 (21 − k²)/6，会让你在 25 前面就停；但越过平方数以后又能放心掷，问题不单调。要比较“停”和“跨过去的概率 1 − h(d) 乘以跨过去以后的价值”，动态规划给出 29 以下一直掷，只在 30–31、43–45、58–62、75–80……停，期望约 7.18，只看一步只有 6.39。
+:::
+
+**English version:** “For the main game one step is enough: with s in hand, rolling adds 4 on average with probability 4/6 and loses s with probability 1/3, so the change is (16 − 2s)/6 — roll below 8, stop from 8. It is monotone: once s ≥ 8, a safe roll only raises s, so stopping stays right. Working back gives 2393/648 ≈ 3.69. The follow-up is different: with a square k² in reach the one-step change is (21 − k²)/6, which would stop you before 25, but once you pass a square you can roll freely again, so the problem isn’t monotone. You must compare stopping with the chance 1 − h(d) of jumping the square times the value beyond it; dynamic programming says always roll up to 29 and stop only at 30–31, 43–45, 58–62, 75–80 and so on, for about 7.18, versus 6.39 for the one-step rule.”
+
+## 参考资料
+
+- Y. S. Chow, H. Robbins, D. Siegmund (1971). *Great Expectations: The Theory of Optimal Stopping*. Houghton Mifflin.
+- T. S. Ferguson. *Optimal Stopping and Applications*（讲义），第 5 章.
+- T. W. Neller, C. G. M. Presser (2004). Optimal play of the dice game Pig. *The UMAP Journal* 25(1), 25–47.
+- W. Feller (1968). *An Introduction to Probability Theory and Its Applications*, Vol. 1, Chapter XIII (recurrent events).
+- 本站：[第 126 题：红蓝翻牌的最优停止](../red-blue-stop/index.qmd)（同样用单调停止定理）。

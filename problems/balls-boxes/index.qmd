@@ -1,0 +1,451 @@
+---
+title: "两个盒子随机放球、随机取球：100 回合最多取出几个"
+subtitle: '先放 50 次、再取 50 次就是最优，期望取出 50 − 50·C(100,50)/2¹⁰⁰ ≈ 46.02 个。看着盒子里有几个球再决定也赢不了它：“盒子 1 的放球数减取球次数”和“盒子 2 的”之差，不管你怎么选都是一个简单随机游走，失败次数至少是它走 100 步后离原点距离的一半。追问都是同一件事：m 个盒子约 N − √(N(m−1)/π)；二维随机游走 n 步后平均距离约 √(πn)/2；d 维约 √(2n/d)·Γ((d+1)/2)/Γ(d/2)；放、取的偏向不同时约 N − E|X − Y|。'
+categories: [Jane Street, r1-r3]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import subprocess
+from math import comb, sqrt, pi
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import boxes as B
+
+EXE = cpprun.compile_cpp("code/boxes.cpp")
+OPT = B.optimal(100)
+```
+
+## 0 题目
+
+Jane Street 电话面试（r1–r3）的题目。原文：
+
+> 有两个初始为空的盒子，共进行 100 回合。每回合可选择：① 等概率随机选择一个盒子，放入 1 个球；② 等概率随机选择一个盒子，尝试取出 1 个球，如果该盒为空则本回合取不到球。怎样使成功取出的球的期望总数最大？最优策略及对应的期望取球数是多少？
+>
+> 追问：① 改为 m 个盒子，每次放球和取球都等概率选择一个盒子。如果先放 N 次，再尝试取 N 次，如何估计成功取球的期望总数？② 二维简单随机游走从 (0,0) 出发，每步等概率向上、下、左、右移动 1 单位。如何估计 n 步后到原点的期望欧氏距离？③ 推广到 d 维：每步等概率选择 ±e₁、…、±e_d 这 2d 个方向之一移动 1 单位。如何估计 n 步后到原点的期望欧氏距离？④ 回到两个盒子，放球时选择盒子 1 的概率为 p，取球时选择盒子 1 的概率为 q。如果先放 N 次，再尝试取 N 次，如何估计成功取球的期望总数？
+
+English: Two boxes start empty; the game lasts 100 rounds. Each round you either add one ball to a uniformly random box, or try to remove one ball from a uniformly random box (nothing happens if it is empty). Maximize the expected number of successful removals. Follow-ups: m boxes with N additions then N removals; the expected distance of a 2D and a d-dimensional simple random walk after n steps; two boxes with biased choices p (add) and q (remove).
+
+**最可能的完整题意。**你看得到每次放进了哪个盒子、取球有没有成功，所以可以根据两个盒子里的球数决定下一步（这只会让你更强；结论是其实没用）。
+
+**先问清楚的问题。**看得到盒子里有几个球吗？每回合必须二选一吗（是）？目标是期望（是）？
+
+**答案。**
+
+| 问题 | 结果 |
+|---|---|
+| 主问题 | 先放 50 次再取 50 次（看着盒子决定也不会更好），期望 50 − 50·C(100,50)/2¹⁰⁰ ≈ 46.02 |
+| 追问 1：m 个盒子 | 期望 ≈ N − √(N(m−1)/π)；精确值 m·E[min(X, Y)]，X、Y ~ Bin(N, 1/m) |
+| 追问 2：二维随机游走 | E‖S_n‖ ≈ √(πn)/2 ≈ 0.886√n |
+| 追问 3：d 维 | E‖S_n‖ ≈ √(2n/d) · Γ((d+1)/2)/Γ(d/2)，d 很大时趋向 √n |
+| 追问 4：偏向 p、q | 期望 = N − E|X − Y|，X ~ Bin(N, p)、Y ~ Bin(N, q)；p = q 时 ≈ N − √(2Np(1−p)·2/π)，p ≠ q 且 N 大时 ≈ N(1 − |p − q|) |
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：每取出一个球要花两个回合（放一次、取一次），所以最多 50 个；丢掉的部分来自“两个盒子不平衡”，而不平衡是一个随机游走，你管不了
+
+**先想一个生活里的场景。**两个仓库，货物随机送到其中一个，订单也随机来到其中一个。订单来到空仓库就落空。你能决定的只是“这一天进货还是接单”，管不了货和订单去哪个仓库。
+
+**手算。**先放 50 次：盒子 1 收到 X 个球，X ~ Bin(50, 1/2)。再取 50 次：盒子 1 被取 Y 次，Y ~ Bin(50, 1/2)。盒子 1 成功 min(X, Y) 次，盒子 2 成功 min(50 − X, 50 − Y) 次。两者加起来：
+
+$$
+\min(X, Y) + \min(50 - X, 50 - Y) = 50 - |X - Y| .
+$$
+
+Bin(50, 1/2) 的方差是 50 × 1/2 × 1/2 = 12.5，X、Y 独立，所以 X − Y 的方差是 12.5 + 12.5 = 25，标准差 5。正态的绝对值平均约是标准差的 0.80 倍：
+
+$$
+\mathbb E|X - Y| \approx 5 \times 0.80 = 3.99 .
+$$
+
+期望成功约 50 − 3.99 = 46.01，精确值 46.02。
+
+**为什么看着盒子决定也没用。**直觉上，看到一个盒子空了就别去取，好像能省下失败。但你省下的这一回合只能拿去放球，而这个球将来还要花一回合去取。第 5 节证明：不管怎么决定，失败数和剩球数加起来至少是一个随机游走走 100 步后离原点距离的一半。
+
+**这和题目有什么关系。**题目问“最优策略和期望”，答案是“先放一半再取一半，46.02”；追问把同一个“不平衡 = 随机游走”的想法推广到 m 个盒子和 d 维。
+
+**要小心的地方。**算 X − Y 的方差时，Bin(50, 1/2) 的方差是 50 × 1/2 × 1/2 = 12.5，不是 25。
+
+**记住这一句。**取球数 = 50 − （两个盒子的不平衡）；不平衡是随机游走，平均约 √(50/π) ≈ 4。
+:::
+
+```{python}
+#| fig-cap: "先放 a 次、再取 100 − a 次（不看盒子）的期望成功数。放 50 次最好，正好等于所有看着盒子决定的策略里的最大值 46.02（虚线，动态规划）。灰线是上限 50：每个成功都要一次放、一次取。"
+fig, ax = ps.small((7.2, 3.2))
+As = np.arange(20, 81)
+ax.plot(As, [B.blind(int(a), 100 - int(a)) for a in As], color=ps.BLUE, label="先放 a 次再取")
+ax.axhline(OPT, color=ps.ORANGE, ls="--", lw=1.2, label=f"所有策略的最大值 {OPT:.2f}")
+ax.axhline(50, color=ps.EDGE, lw=1, label="上限 50")
+ax.set_xlabel("放球次数 a"); ax.set_ylabel("期望成功取球数"); ax.set_ylim(15, 52); ax.legend(fontsize=8.5, loc="lower center")
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 二项分布
+
+放 N 次球，每次 1/2 进盒子 1，进盒子 1 的个数 X ~ Bin(N, 1/2)：平均 N/2，方差 N/4。
+
+### 2.2 min 的恒等式
+
+两个数的较小者等于“和减去差的绝对值，再除以 2”：
+
+$$
+\min(a, b) = \frac{a + b - |a - b|}{2} .
+$$
+
+### 2.3 简单随机游走
+
+每步 +1 或 −1 各一半，走 n 步的位置记作 S_n。它的平均是 0，方差是 n。离原点距离的平均有精确公式（第 5 节证明）：
+
+$$
+\mathbb E|S_{2N}| = 2N \cdot \frac{\binom{2N}{N}}{4^N} .
+$$
+
+### 2.4 正态近似
+
+n 大时 S_n 近似 N(0, n)。正态 N(0, σ²) 的绝对值平均是
+
+$$
+\mathbb E|Z| = \sigma\sqrt{2/\pi} \approx 0.798\,\sigma .
+$$
+
+### 2.5 多维：χ 分布
+
+d 维标准正态向量的长度叫 χ_d 分布，平均是
+
+$$
+\mathbb E\,\chi_d = \sqrt2\,\frac{\Gamma\big(\frac{d+1}{2}\big)}{\Gamma\big(\frac d2\big)} .
+$$
+
+d = 1 时是 √(2/π) ≈ 0.80，d = 2 时是 √(π/2) ≈ 1.25，d 很大时约 √d。
+
+## 3 一步一步
+
+### 3.1 小回合数：动态规划和公式
+
+```{python}
+#| echo: false
+#| output: asis
+rows = []
+for T in (2, 4, 6, 10, 20, 50, 100):
+    rows.append([str(T), f"{B.optimal(T):.4f}", f"{B.blind(T // 2, T // 2):.4f}", f"{B.formula(T):.4f}", f"{T / 2 - sqrt(T / 2 / pi):.4f}"])
+nb.table(["回合数 T", "动态规划（看着盒子决定）", "先放一半再取一半", "公式 N − N·C(2N,N)/4^N", "近似 N − √(N/π)"], rows)
+```
+
+T = 4 时手算（先放 2 次再取 2 次）：
+
+- 两个球在同一个盒子（概率 1/2）：每次取球 1/2 挑中有球的那个盒子，它有 2 个球，挑中就成功，平均成功 2 × 1/2 = 1 次；
+- 两个球在不同盒子（概率 1/2）：第一次取球一定成功；第二次取球 1/2 挑中刚被取空的盒子而落空，平均成功 1 + 1/2 = 1.5 次。
+
+合起来：
+
+$$
+\tfrac12 \times 1 + \tfrac12 \times 1.5 = 1.25 ,
+$$
+
+和表里一致。
+
+### 3.2 动态规划告诉我们的策略
+
+动态规划在每个状态比较“放”和“取”：
+
+- 有一个盒子是空的、而且剩下的回合比球多：放严格更好（取有一半机会落空）；
+- 两个盒子都有球、而且剩下的回合比球多：放和取一样好（取一定成功，放的球将来也一定能取）；
+- 剩下的回合不比球多：取。
+
+“先放 50 次再取 50 次”在前 50 回合里球比剩余回合少，所以一直放（一样好或严格好）；后 50 回合球不少于剩余回合，所以一直取。它满足上面每一条，所以是最优的。
+
+### 3.3 一局的样子
+
+```{python}
+#| fig-cap: "模拟数据（一局）：先放 50 次、再取 50 次时两个盒子里的球数。橙色竖线是取球落空的回合（挑中了空盒子）。这一局盒子 2 先空，之后挑中盒子 2 的取球全部落空。"
+rows = B.simulate(100, seed=3)
+t = [r[0] for r in rows]; x = [r[3] for r in rows]; y = [r[4] for r in rows]
+fig, ax = ps.small((7.6, 3.2))
+ax.step(t, x, where="post", color=ps.BLUE, label="盒子 1")
+ax.step(t, y, where="post", color=ps.FILL, label="盒子 2")
+for r in rows:
+    if r[5] == "空盒":
+        ax.axvline(r[0], color=ps.ORANGE, lw=0.8, alpha=0.8)
+ax.axvline(50.5, color=ps.EDGE, ls="--", lw=1)
+ax.text(25, max(x + y) * 0.95, "放", ha="center", fontsize=9, color=ps.TEXT); ax.text(75, max(x + y) * 0.95, "取", ha="center", fontsize=9, color=ps.TEXT)
+ax.set_xlabel("回合"); ax.set_ylabel("球数"); ax.legend(fontsize=8.5, loc="upper left")
+plt.show()
+succ = sum(1 for r in rows if r[5] == "成功")
+```
+
+这一局成功取出 `{python} succ` 个。
+
+## 4 考场上怎么想：用简单的数学现场想清楚
+
+### 4.1 先给上限
+
+每取出一个球，要先花一回合放它、再花一回合取它，100 回合最多 50 个。
+
+### 4.2 试最简单的策略：先放 50 再取 50
+
+盒子 1 收到 X 个球、被取 Y 次，X、Y 都是 Bin(50, 1/2) 且互相独立。两个盒子的成功数加起来：
+
+$$
+\min(X, Y) + \min(50 - X, 50 - Y) = 50 - |X - Y| .
+$$
+
+### 4.3 |X − Y| 平均多少
+
+把 Y 换成 50 − Y′（Y′ 也是 Bin(50, 1/2)）：
+
+$$
+X - Y = X + Y' - 50 ,
+$$
+
+而 X + Y′ ~ Bin(100, 1/2)。所以 |X − Y| 就是 Bin(100, 1/2) 离 50 有多远。它的标准差是
+
+$$
+\sqrt{100 \times \tfrac12 \times \tfrac12} = 5 ,
+$$
+
+用正态近似，平均距离约 5 × 0.80 = 3.99。
+
+### 4.4 期望
+
+$$
+50 - 3.99 \approx 46.01 .
+$$
+
+精确值用公式 50·C(100,50)/2¹⁰⁰：C(100,50)/2¹⁰⁰ 用斯特林公式约 1/√(50π) = 1/12.53 ≈ 0.0798，乘 50 得 3.99（精确 3.9795），期望 46.02。
+
+### 4.5 为什么看着盒子决定也没用
+
+记 D₁ = 盒子 1 的放球数 − 盒子 1 的取球次数，D₂ 同理。每回合你选“放”或“取”，但盒子是随机的：
+
+- 放进盒子 1：D₁ + 1；放进盒子 2：D₂ + 1；
+- 取盒子 1：D₁ − 1；取盒子 2：D₂ − 1。
+
+看 D₁ − D₂：放的时候，+1 和 −1 各一半；取的时候也是 −1 和 +1 各一半。所以不管你怎么选，D₁ − D₂ 都是一个简单随机游走。成功数最多是 min(放₁, 取₁) + min(放₂, 取₂)，用 2.2 的恒等式：
+
+$$
+\text{成功数} \le \frac{100 - |D_1| - |D_2|}{2} \le \frac{100 - |D_1 - D_2|}{2} .
+$$
+
+右边的期望是 50 − 3.98，正好等于先放后取的值。
+
+### 4.6 追问 1：m 个盒子
+
+每个盒子收到 X_i ~ Bin(N, 1/m) 个球、被取 Y_i 次，成功 min(X_i, Y_i)。失败数是 Σ|X_i − Y_i|/2。每个 X_i − Y_i 的方差是
+
+$$
+2N \cdot \frac1m\Big(1 - \frac1m\Big) ,
+$$
+
+平均绝对值约 √(2/π) 乘标准差，m 个加起来再除以 2：
+
+$$
+\text{期望成功} \approx N - \frac m2\sqrt{\frac2\pi \cdot \frac{2N(m-1)}{m^2}} = N - \sqrt{\frac{N(m-1)}{\pi}} .
+$$
+
+m = 2 时就是 N − √(N/π)。
+
+### 4.7 追问 2、3：随机游走的平均距离
+
+d 维随机游走每步挑一个坐标轴（1/d），再挑方向。走 n 步后每个坐标的方差是 n/d，近似独立正态，所以
+
+$$
+\|S_n\| \approx \sqrt{n/d}\;\chi_d .
+$$
+
+二维：√(n/2) × √(π/2) = √(πn)/2 ≈ 0.886√n。d 越大越接近 √n（距离平方的期望正好是 n）。
+
+### 4.8 追问 4：偏向 p、q
+
+成功数仍是 N − |X − Y|，但 X ~ Bin(N, p)、Y ~ Bin(N, q)。X − Y 的均值 N(p − q)，方差 N[p(1−p) + q(1−q)]。
+
+- p = q：均值 0，期望 ≈ N − √(2N p(1−p)) × √(2/π)；
+- p ≠ q、N 大：均值主导，期望 ≈ N − N|p − q|。
+
+## 5 严格推导和证明
+
+### 5.1 上界：任何策略都不超过 50 − E|S₁₀₀|/2
+
+设 A_i、R_i 是盒子 i 的放球数和取球次数（随策略随机）。成功数不超过
+
+$$
+\sum_{i=1}^{2} \min(A_i, R_i) = \sum_i \frac{A_i + R_i - |A_i - R_i|}{2} = \frac{100 - |D_1| - |D_2|}{2} ,
+$$
+
+其中 D_i = A_i − R_i。三角不等式给出 |D₁| + |D₂| ≥ |D₁ − D₂|。
+
+每回合 D₁ − D₂ 的变化是 +1 或 −1：放时由盒子决定符号，取时符号反过来，但盒子是 1/2 对 1/2 的硬币，和你的决定无关，所以变化总是 ±1 各 1/2，并且与过去独立。于是 D₁ − D₂ 是 100 步简单随机游走 S₁₀₀，
+
+$$
+\mathbb E[\text{成功数}] \le 50 - \tfrac12 \mathbb E|S_{100}| .
+$$
+
+### 5.2 先放后取达到上界
+
+先放 50 次再取 50 次时，所有取球都在放球之后，所以成功数正好是 Σ min(A_i, R_i)；又 D₂ = (50 − X) − (50 − Y) = −D₁，所以 |D₁| + |D₂| = |D₁ − D₂|。两个不等式都取等号。
+
+### 5.3 E|S_{2N}| 的公式
+
+S_k 不为 0 时，下一步 |S| 加 1 和减 1 各一半；S_k = 0 时下一步 |S| 一定变成 1。所以
+
+$$
+\mathbb E|S_{k+1}| = \mathbb E|S_k| + P(S_k = 0) .
+$$
+
+从 0 加起来，只有偶数步可能在原点：
+
+$$
+\mathbb E|S_{2N}| = \sum_{j=0}^{N-1} P(S_{2j} = 0) = \sum_{j=0}^{N-1} \frac{\binom{2j}{j}}{4^j} .
+$$
+
+用归纳法可以验证这个和等于 2N·C(2N, N)/4^N（N = 1 时两边都是 1；从 N 到 N + 1，右边增加的量正好是 C(2N, N)/4^N）。N = 50 时等于 7.9589，一半是 3.9795。
+
+### 5.4 追问的精确式
+
+m 个盒子：成功数 = Σ min(X_i, Y_i)，由线性
+
+$$
+\mathbb E[\text{成功}] = m\,\mathbb E[\min(X, Y)] = m \sum_{k \ge 1} P(X \ge k)^2 ,
+$$
+
+X、Y ~ Bin(N, 1/m) 独立。d 维随机游走：中心极限定理给出 S_n/√n → N(0, I_d/d)，又 ‖S_n‖²/n 一致可积（E‖S_n‖² = n），所以 E‖S_n‖/√n → E χ_d/√d。偏向 p、q：X − Y 的折叠正态
+
+$$
+\mathbb E|Z| = \sigma\sqrt{\tfrac2\pi}\, e^{-\mu^2/2\sigma^2} + \mu\big(1 - 2\Phi(-\mu/\sigma)\big) .
+$$
+
+## 6 文献和博客里的说法
+
+- **随机游走离原点的距离**：Pearson 在 1905 年的《Nature》上提出“随机游走问题”，Rayleigh 随即指出 n 步后的距离近似瑞利分布，平均约 √(πn)/2（单位步长、二维），正是追问 2。
+- **E|S_{2N}| 的公式**：Feller 的《概率论及其应用》第一卷第三章用“回到原点的概率”推出同样的恒等式。
+- **球与盒子（balls into bins）**：随机把球扔进盒子是算法分析里的基本模型（Mitzenmacher 和 Upfal 的教材）。本题的新意是“取球也随机”，于是损失变成两组随机计数的差。
+- **面经里的说法**：答案 46.02（先放 50 后取 50）；常见的错误是以为看着盒子决定能更好。
+
+## 7 在高频交易和量化研究里的应用
+
+- **分散的供给和需求**：在 m 个交易所放库存，订单随机来到其中一个，落空的比例约 √(N(m−1)/π)/N。场所越多，匹配损失按 √(m − 1) 增长：这是流动性碎片化的代价。
+- **净额结算**：N 笔随机方向的订单在一个账户里能互相抵消，剩下约 √N 的净额。分成几个账户后，各自剩下的 √ 加起来更大。
+- **先建库存、再接单**：当到达的位置不由你控制时，什么时候建、什么时候卖往往不影响期望，真正的损失来自“位置不匹配”，它和随机游走的距离一样按 √N 增长。
+
+## 8 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/boxes.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `V(x, y, t)` | 动态规划：两个盒子 x、y 个球、剩 t 回合时的最优期望 |
+| `rem += 0.5 * ((1 + V(*nxt, t - 1)) if c > 0 else V(x, y, t - 1))` | 取球：挑中有球的盒子成功，空盒落空 |
+| `min(x, y) + min(a - x, r - y)` | 先放后取时两个盒子的成功数 |
+| `N - N * comb(2 * N, N) / 4 ** N` | 主问题的精确公式 |
+| `tail[k] ** 2` | E[min(X, Y)] = Σ P(X ≥ k)P(Y ≥ k) |
+| `walk_exact` | 把随机游走的位置分布一步步推出来 |
+| `gamma((d + 1) / 2) / gamma(d / 2)` | χ_d 分布的平均 |
+
+## 9 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/boxes.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `std::max(add, rem)` | 放和取取较大的 |
+| `x + y + t <= T` | 只需要计算可能出现的状态 |
+| `std::lgamma(...)` | 用对数算二项系数，避免溢出 |
+| `Q[(i + 1) * S + j] += p / 4` | 二维随机游走向四个方向各 1/4 |
+
+运行（100 回合、二维游走 60 步）：
+
+```{python}
+print(subprocess.run([str(EXE), "100", "60"], capture_output=True, text=True).stdout.strip())
+print("√(π·60)/2 =", round(sqrt(pi * 60) / 2, 6))
+```
+
+## 10 考场上最简洁的写法
+
+```{python}
+#| output: asis
+nb.show_code("code/exam.py")
+```
+
+```{python}
+#| echo: false
+print(subprocess.run([sys.executable, "code/exam.py"], capture_output=True, text=True).stdout.strip())
+```
+
+| 代码 | 意思 |
+|---|---|
+| `N * comb(2 * N, N) / 4 ** N` | Bin(2N, 1/2) 离 N 的平均距离 |
+| `sqrt(N / pi)` | 同一个量的正态近似 |
+
+## 11 追问
+
+**追问 1 和 2、3 的数值。**
+
+```{python}
+#| fig-cap: "左：m 个盒子、先放 N 次再取 N 次时的平均落空次数（点：精确值；线：近似 √(N(m−1)/π)）。右：d 维随机游走 n 步后到原点的平均距离除以 √n（点：精确值；虚线：极限 E χ_d/√d，d = 1、2、3 分别是 0.80、0.89、0.92）。"
+fig, axs = plt.subplots(1, 2, figsize=(9.4, 3.4), layout="constrained")
+Ns = np.arange(10, 201, 10)
+for m, col in ((2, ps.BLUE), (3, ps.ORANGE), (5, ps.FILL), (10, ps.EDGE)):
+    axs[0].plot(Ns, [N - B.m_boxes_exact(int(N), m) for N in Ns], "o", ms=3.5, color=col)
+    axs[0].plot(Ns, [sqrt(N * (m - 1) / pi) for N in Ns], "-", color=col, lw=1.2, label=f"m = {m}")
+axs[0].set_xlabel("N"); axs[0].set_ylabel("平均落空次数"); axs[0].legend(fontsize=8)
+for d, col, ns in ((1, ps.BLUE, range(4, 81, 4)), (2, ps.ORANGE, range(4, 61, 4)), (3, ps.FILL, range(2, 25, 2))):
+    ns = list(ns)
+    axs[1].plot(ns, [B.walk_exact(n, d) / sqrt(n) for n in ns], "o", ms=3.5, color=col, label=f"d = {d}")
+    axs[1].axhline(B.walk_approx(1, d), color=col, ls="--", lw=1)
+axs[1].set_xlabel("步数 n"); axs[1].set_ylabel("平均距离 / √n"); axs[1].legend(fontsize=8)
+plt.show()
+```
+
+```{python}
+#| echo: false
+#| output: asis
+rows = []
+for d in (1, 2, 3, 5, 10, 100):
+    rows.append([str(d), f"{B.walk_approx(1, d):.4f}"])
+nb.table(["维数 d", "E‖S_n‖/√n 的极限 = √(2/d)·Γ((d+1)/2)/Γ(d/2)"], rows)
+```
+
+**追问 4：偏向不同时。**
+
+```{python}
+#| fig-cap: "两个盒子、先放 N = 50 次再取 50 次，取球挑盒子 1 的概率 q = 0.5，横轴是放球挑盒子 1 的概率 p。点：精确值；线：折叠正态近似；虚线：N(1 − |p − q|)。p 离 q 越远，大量取球落到空盒。"
+fig, ax = ps.small((7.2, 3.2))
+ps_ = np.linspace(0.05, 0.95, 19)
+ax.plot(ps_, [B.pq_exact(50, p, 0.5) for p in ps_], "o", ms=4, color=ps.BLUE, label="精确")
+pf = np.linspace(0.02, 0.98, 200)
+ax.plot(pf, [B.pq_approx(50, p, 0.5) for p in pf], color=ps.BLUE, lw=1.2, label="折叠正态近似")
+ax.plot(pf, [50 * (1 - abs(p - 0.5)) for p in pf], "--", color=ps.EDGE, lw=1, label="N(1 − |p − q|)")
+ax.set_xlabel("放球挑盒子 1 的概率 p"); ax.set_ylabel("期望成功取球数"); ax.legend(fontsize=8.5)
+plt.show()
+```
+
+**如果回合数是奇数（比如 101）？**多出的一回合放或取都可以；上界的论证给出 (101 − E|S₁₀₁|)/2，先放 50 再取 51（或先放 51 再取 50）都达到它。
+
+## 12 面试时一分钟
+
+::: {.oneliner}
+每取出一个球要一次放、一次取，所以最多 50。先放 50 次再取 50 次：盒子 1 收到 X 个、被取 Y 次，成功数是 min(X, Y) + min(50 − X, 50 − Y) = 50 − |X − Y|，而 X − Y 等于 Bin(100, 1/2) 减 50，平均距离 50·C(100,50)/2¹⁰⁰ ≈ 3.98（正态近似 √(50/π)），所以期望 46.02。看着盒子决定也赢不了：两个盒子“放减取”之差每回合都是 ±1 各一半，不管你选什么，所以它是随机游走，失败数加剩球数至少是它离原点距离的一半，正好就是 3.98。追问一样：m 个盒子约 N − √(N(m−1)/π)；二维随机游走平均距离约 √(πn)/2，d 维约 √(n/d)·E χ_d；偏向 p、q 时是 N − E|X − Y|，p ≠ q 时约 N(1 − |p − q|)。
+:::
+
+**English version:** “Each successful removal costs one add and one removal, so 50 is the ceiling. Add 50 times, then remove 50 times: box 1 gets X balls and Y attempts, and the successes are min(X, Y) + min(50 − X, 50 − Y) = 50 − |X − Y|. X − Y is a Binomial(100, 1/2) minus 50, whose mean absolute deviation is 50·C(100,50)/2¹⁰⁰ ≈ 3.98, about √(50/π); so the answer is about 46.02. Watching the boxes cannot help: the difference between the two boxes' add-minus-remove counts moves ±1 with probability one half each round whatever I choose, so it is a simple random walk, and failures plus leftover balls are at least half its distance from the origin. The follow-ups are the same idea: N − √(N(m−1)/π) for m boxes; √(πn)/2 for a 2D walk and √(n/d)·E χ_d in d dimensions; and N − E|X − Y| for biased choices, roughly N(1 − |p − q|) when p ≠ q.”
+
+## 参考资料
+
+- K. Pearson (1905). The problem of the random walk. *Nature* 72, 294; Lord Rayleigh (1905). The problem of the random walk. *Nature* 72, 318.
+- W. Feller (1968). *An Introduction to Probability Theory and Its Applications*, Vol. 1, 3rd ed., Chapter III.
+- M. Mitzenmacher, E. Upfal (2017). *Probability and Computing*, 2nd ed., Chapter 5 (balls and bins).
+- F. C. Leone, L. S. Nelson, R. B. Nottingham (1961). The folded normal distribution. *Technometrics* 3(4), 543–550.
+- 本站：[第 128 题：六个按钮两轮决策](../six-buttons/index.qmd)（同一组电话面试题）。
