@@ -1,0 +1,480 @@
+---
+title: "红蓝翻牌的最优停止：手里的分越多，越该停"
+subtitle: '原题没给牌数和“负分”怎么算，本页补成：R 张红、B 张蓝洗乱，一张张翻（不放回），随时可以停；蓝 +1 分，翻到红游戏结束，当前分数 k 变成 −k。最优策略：还剩 b 张蓝、r 张红时，只要 k < b/(2r) 就继续翻，否则停；从开始算，就是翻到 ⌈B/(2R+1)⌉ 张蓝就停。例子：1 红 10 蓝时翻到 4 分停，期望 2。常见的“红牌清零”版本把 2r 换成 r。只看一步就够，因为一旦该停，再翻到蓝只会更该停。'
+categories: [Jane Street, r1-r3]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import subprocess
+from fractions import Fraction as F
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import redblue as RB
+
+EXE = cpprun.compile_cpp("code/redblue.cpp")
+```
+
+## 0 题目
+
+Jane Street 电话面试（r1–r3）的题目。原文：
+
+> R 红，B 蓝。依次翻开卡牌。翻到蓝牌获得 1 分；翻到红牌时游戏结束，收益变为负分。最佳翻牌或停止策略是什么？
+
+English: Cards are revealed one at a time. A blue card earns 1 point. A red card ends the game and turns the payoff negative. What is the optimal drawing or stopping strategy?
+
+**原题不完整。**没有给红蓝各几张、放不放回、能不能随时停、“变为负分”具体怎么算。
+
+**最可能的完整题意（本页主版本）。**
+
+- R 张红、B 张蓝洗乱，一张张翻，不放回；
+- 每翻一张之前都可以选择停，停下就拿走当前分数 k；
+- 翻到蓝 +1 分；翻到红游戏立刻结束，收益是 −k（“变为负分”的字面意思）。
+
+**同时讲的变体。**红牌让分数清零（最常见的面试版本）；有放回；红牌只扣 1 分但游戏继续（Shepp 的罐子问题）。
+
+**先问清楚的问题。**红、蓝各几张？放回吗？“变为负分”是变成 −k、扣一个固定数，还是清零？可以随时停吗？
+
+**答案。**
+
+| 规则 | 什么时候继续翻（还剩 b 蓝、r 红，手里 k 分） | 从头开始：翻到几张蓝就停 | 1 红 10 蓝的期望 | 26 红 26 蓝的期望 |
+|---|---|---|---|---|
+| 红牌让 k 变成 −k | k < b/(2r) | ⌈B/(2R+1)⌉ | 2 | 1/2 |
+| 红牌让分数清零 | k < b/r | ⌈B/(R+1)⌉ | 30/11 | 1/2 |
+| 有放回，蓝的概率 p，红牌变 −k | k < p/(2(1−p)) | 同左 | — | — |
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：再翻一张，赢的是 1 分，输的是手里全部的分（这里还要翻倍）；手里的分越多，越不值得翻
+
+**先想一个生活里的场景。**你在赌桌上越赢越多。再玩一把，赢了多 1 块；输了不但把赢的都吐出来，还要倒贴同样多。刚开始手里没钱时，输了也没什么损失，当然玩；赢得越多，输一次的代价越大，到某个点就该收手。
+
+**手算。**1 张红、10 张蓝，手里 k 分，还剩 b 张蓝。再翻一张：
+
+- 是蓝（概率 b/(b+1)）：多 1 分；
+- 是红（概率 1/(b+1)）：从 +k 变成 −k，损失 2k。
+
+再翻一张的期望变化，乘上 (b+1) 后是
+
+$$
+b \times 1 - 1 \times 2k = b - 2k .
+$$
+
+k = 0、1、2、3 时 b 分别是 10、9、8、7，都是正的，继续翻；k = 4 时 b = 6，
+
+$$
+6 - 2 \times 4 = -2 < 0 ,
+$$
+
+该停了。期望收益是 2（第 4 节手算）。
+
+**为什么只看一步就够。**一旦“再翻一张不划算”，如果翻出来是蓝，k 变大、剩下的蓝变少，只会更不划算。所以“现在停”和“再翻一张就停”比较就够了，不用往后想很多步。
+
+**这和题目有什么关系。**题目问“最佳翻牌或停止策略”，答案就是一个阈值：k < b/(2r) 就翻。
+
+**要小心的地方。**“负分”的算法决定阈值：变成 −k 时一次红牌损失 2k，所以阈值是 b/(2r)；清零时损失 k，阈值是 b/r。先问清楚。
+
+**记住这一句。**比较“多赢 1 分”和“输掉手里的分”，一步看清，越多越该停。
+:::
+
+```{python}
+#| fig-cap: "1 红 10 蓝：固定“翻到 k 张蓝就停”时的期望收益。红牌变 −k（蓝）在 4 分最好，期望 2；红牌清零（橙）在 5 分和 6 分一样好（5 分时再翻一张的期望变化正好是 0），期望 30/11 ≈ 2.73。翻得太多时，红牌的惩罚把期望拖下来。"
+fig, ax = ps.small((7.2, 3.3))
+ks = np.arange(11)
+for rule, col, lab in (("flip", ps.BLUE, "红牌让分数变成 −k"), ("zero", ps.ORANGE, "红牌让分数清零")):
+    ev = [RB.ev_fixed(1, 10, int(k), rule) for k in ks]
+    ax.plot(ks, ev, "o-", color=col, label=lab)
+    kb = RB.threshold(1, 10, rule)
+    dy = -1.3 if rule == "flip" else 0.5
+    ax.annotate(f"停在 {kb} 分：{RB.value(1, 10, rule):.2f}", (kb, RB.value(1, 10, rule)), xytext=(kb + 1.3, RB.value(1, 10, rule) + dy),
+                fontsize=8.5, color=ps.TEXT, arrowprops=dict(arrowstyle="-", color=ps.EDGE))
+ax.axhline(0, color=ps.EDGE, lw=0.8)
+ax.set_xlabel("翻到几张蓝就停"); ax.set_ylabel("期望收益"); ax.set_xticks(ks); ax.set_ylim(-3.6, 3.7); ax.legend(fontsize=8.5, loc="lower left")
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 状态和价值
+
+游戏任何时刻的情况可以用三个数描述：还剩 r 张红、b 张蓝，手里 k 分。记最优期望收益为 V(r, b, k)。每一步只有两个选择：
+
+- 停：拿到 k；
+- 翻：概率 b/(r+b) 是蓝，进入 (r, b−1, k+1)；概率 r/(r+b) 是红，拿到 −k。
+
+所以
+
+$$
+V(r,b,k) = \max\Big(k,\ \frac{b}{r+b}\, V(r, b-1, k+1) + \frac{r}{r+b}\,(-k)\Big) .
+$$
+
+从 b = 0（没蓝可翻了，只能停）往回算，就能算出所有状态：这叫动态规划，也叫向后归纳。
+
+### 2.2 只看一步（one-step lookahead）
+
+不往后算，只比较“现在停”和“再翻一张然后一定停”：
+
+$$
+\text{再翻一张就停} = \frac{b}{r+b}(k+1) + \frac{r}{r+b}(-k) .
+$$
+
+减去现在停的 k，乘以 (r + b)：
+
+$$
+b(k+1) - rk - (r+b)k = b - 2rk .
+$$
+
+所以只看一步时：b − 2rk > 0，也就是 k < b/(2r) 时继续翻。
+
+### 2.3 单调问题：只看一步就是最优
+
+如果“该停的状态”走一步以后还是“该停的状态”，这个问题就叫单调的（monotone）。单调问题里，只看一步的规则就是最优规则（第 5 节证明）。本题里，停的区域是 k ≥ b/(2r)；翻到蓝后 k 加 1、b 减 1，不等式只会更成立；翻到红游戏结束。所以本题是单调的。
+
+### 2.4 从头开始的停点
+
+一直翻到蓝时，翻出 k 张蓝后还剩 B − k 张蓝、R 张红。继续翻的条件 k < (B − k)/(2R) 两边乘 2R：
+
+$$
+2Rk < B - k .
+$$
+
+移项：
+
+$$
+(2R+1)\,k < B .
+$$
+
+所以第一次不满足的 k，也就是停点，是
+
+$$
+k^\ast = \Big\lceil \frac{B}{2R+1} \Big\rceil .
+$$
+
+## 3 一步一步
+
+### 3.1 1 红 10 蓝：沿着“一直翻到蓝”的路径
+
+```{python}
+#| echo: false
+#| output: asis
+rows, p = [], F(1)
+R0, B0 = 1, 10
+for k in range(6):
+    b = B0 - k
+    thr = F(b, 2 * R0)
+    dec = "翻" if k < thr else "停"
+    rows.append([str(k), str(b), str(thr), str(b - 2 * R0 * k), dec, str(p)])
+    if dec == "停":
+        break
+    p *= F(b, R0 + b)
+nb.table(["手里 k 分", "剩下的蓝 b", "阈值 b/(2r)", "b − 2rk", "决定", "走到这里的概率"], rows)
+```
+
+每多翻出一张蓝，阈值 b/(2r) 降 1/2，而 k 升 1，两者在 k = 4 交叉。
+
+```{python}
+#| fig-cap: "1 红 10 蓝，沿着一直翻到蓝的路径：再翻一张的期望变化 (b − 2k)/(b + 1)。k = 0 到 3 是正的（继续翻），k = 4 起是负的（停）。一旦变负就一直是负的，这就是单调性。"
+fig, ax = ps.small((7.2, 3.0))
+ks = np.arange(10)
+g = [(10 - k - 2 * k) / (10 - k + 1) for k in ks]
+ax.bar(ks, g, color=[ps.BLUE if x > 0 else ps.ORANGE for x in g], width=0.62)
+ax.axhline(0, color=ps.EDGE, lw=0.8)
+ax.set_xlabel("手里 k 分"); ax.set_ylabel("再翻一张的期望变化"); ax.set_xticks(ks)
+plt.show()
+```
+
+### 3.2 换成别的牌数：停点表
+
+```{python}
+#| fig-cap: "从头开始最优的停点（翻到几张蓝就停）。左：红牌让分数变成 −k，停点 ⌈B/(2R+1)⌉；右：红牌清零，停点 ⌈B/(R+1)⌉。红越多停得越早；同样的牌，“变成 −k”比“清零”停得早，因为一次红牌损失翻倍。"
+Rs = list(range(1, 7)); Bs = list(range(2, 26, 2))
+fig, axs = plt.subplots(1, 2, figsize=(9.0, 3.4), layout="constrained")
+for ax, rule, title in ((axs[0], "flip", "红牌让分数变成 −k"), (axs[1], "zero", "红牌让分数清零")):
+    M = np.array([[RB.threshold(r, b, rule) for b in Bs] for r in Rs])
+    ax.imshow(M, cmap=ps.SEQ, aspect="auto", origin="lower", vmin=0, vmax=13)
+    for i in range(len(Rs)):
+        for j in range(len(Bs)):
+            ax.text(j, i, str(M[i, j]), ha="center", va="center", fontsize=8, color=ps.TEXT)
+    ax.set_xticks(range(len(Bs))); ax.set_xticklabels(Bs, fontsize=8); ax.set_yticks(range(len(Rs))); ax.set_yticklabels(Rs)
+    ax.set_xlabel("蓝牌数 B"); ax.set_ylabel("红牌数 R"); ax.set_title(title, fontsize=10); ax.grid(False)
+plt.show()
+```
+
+### 3.3 动态规划和公式对得上
+
+```{python}
+#| echo: false
+#| output: asis
+rows = []
+for r, b in ((1, 10), (2, 10), (3, 14), (1, 6), (26, 26)):
+    for rule, name in (("flip", "变成 −k"), ("zero", "清零")):
+        rows.append([f"{r} 红 {b} 蓝", name, str(RB.threshold(r, b, rule)), f"{RB.value(r, b, rule):.4f}", f"{RB.ev_fixed(r, b, RB.threshold(r, b, rule), rule):.4f}"])
+nb.table(["牌", "红牌规则", "公式停点", "动态规划期望", "按公式停点的期望"], rows)
+```
+
+1 红 6 蓝时 6/(2+1) = 2 正好是整数：在 2 分时停和翻一样好（期望一样）。
+
+## 4 考场上怎么想：用简单的数学现场想清楚
+
+### 4.1 先把题补完整
+
+先说出假设：R 红 B 蓝、不放回、随时可停、红牌让分数 k 变成 −k。然后说“如果是清零，阈值减半的地方改一下就行”。
+
+### 4.2 比较“现在停”和“再翻一张就停”
+
+手里 k 分，剩 b 蓝 r 红。再翻一张：
+
+- 蓝的概率 b/(r+b)，分数变 k + 1；
+- 红的概率 r/(r+b)，收益变 −k。
+
+现在停拿 k。差值乘上 (r + b) 是
+
+$$
+b(k+1) - rk - (r+b)k .
+$$
+
+展开：bk + b − rk − rk − bk = b − 2rk。所以继续翻的条件是
+
+$$
+k < \frac{b}{2r} .
+$$
+
+### 4.3 为什么不用多看几步
+
+如果现在 k ≥ b/(2r)（该停），翻到蓝以后变成 k + 1 和 b − 1：左边变大、右边变小，仍然该停；翻到红游戏结束。所以“该停”一旦成立就永远成立，比较一步就够了。
+
+### 4.4 1 红 10 蓝：逐个检查阈值
+
+| k | 剩下的蓝 b | b/(2r) | 比较 |
+|---|---|---|---|
+| 0 | 10 | 5 | 0 < 5，翻 |
+| 1 | 9 | 4.5 | 1 < 4.5，翻 |
+| 2 | 8 | 4 | 2 < 4，翻 |
+| 3 | 7 | 3.5 | 3 < 3.5，翻 |
+| 4 | 6 | 3 | 4 ≥ 3，停 |
+
+### 4.5 手算期望
+
+走到 4 分（前 4 张都是蓝）的概率，分子分母一路约掉：
+
+$$
+\frac{10}{11} \times \frac{9}{10} \times \frac{8}{9} \times \frac{7}{8} = \frac{7}{11} .
+$$
+
+唯一的红牌在 11 个位置上等可能，每个位置 1/11。红牌在第 1、2、3、4 张时，手里分别有 0、1、2、3 分，收益是 0、−1、−2、−3：
+
+$$
+E = 4 \times \frac{7}{11} + \frac{0 - 1 - 2 - 3}{11} .
+$$
+
+算出来：
+
+$$
+E = \frac{28 - 6}{11} = \frac{22}{11} = 2 .
+$$
+
+### 4.6 一般公式
+
+一直翻到蓝时，翻出 k 张后剩 B − k 张蓝。继续翻的条件 k < (B − k)/(2R) 整理成 (2R + 1)k < B，所以停点是 ⌈B/(2R+1)⌉。1 红 10 蓝：
+
+$$
+\Big\lceil \frac{10}{3} \Big\rceil = 4 .
+$$
+
+### 4.7 清零版本
+
+红牌只损失 k（不是 2k），差值变成 b − rk，阈值 k < b/r。1 红 10 蓝：k < 10 − k，停在 5（5 分时差值 5 − 5 = 0，停和再翻一张一样好）。期望
+
+$$
+5 \times \frac{6}{11} = \frac{30}{11} \approx 2.73 .
+$$
+
+### 4.8 26 红 26 蓝
+
+停点 ⌈26/53⌉ = 1：翻一张，是蓝就停。期望
+
+$$
+\frac{26}{52} \times 1 = \frac12 .
+$$
+
+清零版本 ⌈26/27⌉ = 1，也是 1/2。
+
+## 5 严格推导和证明
+
+### 5.1 动态规划方程
+
+记停的区域为
+
+$$
+\mathcal S = \{(r,b,k) : b \le 2rk\} .
+$$
+
+价值函数满足
+
+$$
+V(r,b,k) = \max\Big(k,\ \frac{b}{r+b} V(r,b-1,k+1) - \frac{r}{r+b}\,k\Big), \qquad V(r,0,k) = k .
+$$
+
+### 5.2 引理：停的区域是“封闭”的
+
+若 $(r,b,k) \in \mathcal S$ 且 $b \ge 1$，则
+
+$$
+b - 1 \le b \le 2rk < 2r(k+1) ,
+$$
+
+所以 $(r, b-1, k+1) \in \mathcal S$。翻到红则游戏结束。所以从 $\mathcal S$ 出发，游戏要么结束，要么留在 $\mathcal S$ 里。
+
+### 5.3 定理：在 $\mathcal S$ 里 $V = k$，在 $\mathcal S$ 外应该翻
+
+对 $b$ 归纳。$b = 0$ 时 $V = k$。设对 $b - 1$ 成立，取 $(r,b,k) \in \mathcal S$。由引理 $(r,b-1,k+1) \in \mathcal S$，所以
+
+$$
+V(r,b-1,k+1) = k+1 .
+$$
+
+于是翻的价值就是“再翻一张就停”的价值：
+
+$$
+\frac{b}{r+b}(k+1) - \frac{r}{r+b}k = k + \frac{b - 2rk}{r+b} \le k .
+$$
+
+所以 $V(r,b,k) = k$，停。若 $(r,b,k) \notin \mathcal S$，即 $b > 2rk$，则“再翻一张就停”已经严格好于停，而翻以后的最优价值不小于“翻以后立刻停”，所以翻严格更好。
+
+### 5.4 停点公式
+
+沿着全是蓝的路径，状态是 $(R, B-k, k)$。它属于 $\mathcal S$ 当且仅当
+
+$$
+B - k \le 2Rk \iff B \le (2R+1)k ,
+$$
+
+所以第一次进入 $\mathcal S$ 的 $k$ 是 $\lceil B/(2R+1) \rceil$。清零版本把 $2rk$ 换成 $rk$，得到 $\lceil B/(R+1) \rceil$。
+
+### 5.5 有放回
+
+每张是蓝的概率 $p$，与历史无关。再翻一张的期望变化
+
+$$
+p(k+1) + (1-p)(-k) - k = p - 2(1-p)k ,
+$$
+
+所以 $k < p / (2(1-p))$ 时翻。停的区域随 $k$ 增大而封闭，同样是单调问题。
+
+## 6 文献和博客里的说法
+
+- **单调停止问题**：Chow、Robbins 和 Siegmund 的书 *Great Expectations* 和 Ferguson 的讲义 *Optimal Stopping and Applications* 第 5 章都讲了：如果“只看一步该停”的区域一旦进入就不会离开，只看一步的规则就是最优。本题是这个定理最简单的例子之一。
+- **骰子游戏 Pig**：掷到 1 就失去本回合的分，否则加上点数，可以随时停。和清零版本一样（有放回）：再掷一次的期望变化是 (5/6)·4 − (1/6)·k，所以本回合积分到 20 就停，这就是有名的“hold at 20”。Neller 和 Presser（2004）给出了考虑整局胜负后的最优策略。
+- **Shepp 的罐子问题**：红牌只扣 1 分、游戏继续时，问题变难，没有简单的阈值公式；Shepp（1969）给出了渐近解。26 红 26 蓝时最优期望约 `{python} f"{RB.continuing(26, 26):.4f}"`（第 11 节）。
+- **面经里的说法**：最常见的版本是“红牌清零”，答案是 k < b/r 时翻；如果面试官说“变成负数”，要问清楚是 −k 还是别的。
+
+## 7 在高频交易和量化研究里的应用
+
+- **持仓越大，越该收手**：一次不利事件会抹掉（甚至反转）累计收益时，继续持有的边际收益是固定的，而风险随累计收益增长。比如卖期权收权利金，一次大跳空可能亏掉远超已收的权利金。最优止盈点由“多赚一步 vs 输掉已有”的比较给出。
+- **先找单调结构，再用一步比较**：很多止盈、平仓、撤单的问题都可以先检查“该停的状态是否封闭”。如果是，就不用写完整的动态规划，一步比较就是最优。
+- **负收益的定义决定答案**：清零和反转给出的阈值差一倍。实际里亏损是“回到起点”还是“按仓位放大”，要先定义清楚。
+
+## 8 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/redblue.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `red_payoff(k, rule)` | 红牌的结算：变成 −k 或清零 |
+| `draw = b / n * V(r, b - 1, k + 1) + r / n * red_payoff(k, rule)` | 翻的价值：蓝进入下一个状态，红结算 |
+| `max(k, draw)` | 停和翻取较大的 |
+| `gain = b - 2 * R * k if rule == "flip" else b - R * k` | 只看一步的差值（乘以剩余牌数后是整数） |
+| `ceil(B / (2 * R + 1))` | 停点公式 |
+| `p_blue *= (B - j) / n` | 前 j 张都是蓝的概率，一张张乘 |
+| `continuing` | 变体：红牌 −1 但游戏继续 |
+
+## 9 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/redblue.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `int k = B - b` | 一直翻到蓝时，剩 b 张蓝就意味着手里有 B − b 分 |
+| `stop[r][b] = draw <= k + 1e-12` | 一样好时取停 |
+| `if (stop[R][b]) { kstar = B - b; break; }` | 沿路径找第一次停的分数 |
+| `W[r][b] = std::max(0.0, go)` | 继续版本：随时可以停在 0 |
+
+运行（1 红 10 蓝、26 红 26 蓝）：
+
+```{python}
+for r, b in ((1, 10), (26, 26)):
+    print(f"{r} 红 {b} 蓝")
+    print(subprocess.run([str(EXE), str(r), str(b)], capture_output=True, text=True).stdout.strip())
+```
+
+## 10 考场上最简洁的写法
+
+```{python}
+#| output: asis
+nb.show_code("code/exam.py")
+```
+
+```{python}
+#| echo: false
+print(subprocess.run([sys.executable, "code/exam.py"], capture_output=True, text=True).stdout.strip())
+```
+
+| 代码 | 意思 |
+|---|---|
+| `while k < F(B - k, 2 * R)` | 只看一步的阈值：k < b/(2r) 就翻 |
+| `ev += p * F(R, n) * (-k)` | 这一张是红的贡献 |
+| `p *= F(B - k, n)` | 这一张是蓝，继续 |
+
+## 11 追问
+
+**红蓝一样多时值多少？**两种结束规则下，R = B = n 时停点都是 1（翻一张，蓝就停），期望 1/2，和 n 无关。但如果红牌只扣 1 分、游戏继续，价值随 n 增长：
+
+```{python}
+#| fig-cap: "R = B = n 时的最优期望。红牌结束游戏（变成 −k 或清零）时总是 1/2：第一张是蓝就该停。红牌只扣 1 分、游戏继续时（Shepp 的罐子问题），可以等运气好时停，价值大约随 √n 增长，26 对 26 时约 2.62。"
+fig, ax = ps.small((7.2, 3.2))
+ns = np.arange(1, 27)
+ax.plot(ns, [RB.continuing(n, n) for n in ns], "o-", color=ps.BLUE, ms=4, label="红牌 −1，游戏继续")
+ax.plot(ns, [RB.value(n, n, "flip") for n in ns], "-", color=ps.ORANGE, label="红牌结束游戏（变成 −k 或清零）")
+ax.set_xlabel("红蓝各 n 张"); ax.set_ylabel("最优期望"); ax.legend(fontsize=8.5)
+plt.show()
+```
+
+**有放回时呢？**变成 −k：k < p/(2(1−p)) 就翻；清零：k < p/(1−p)。比如 p = 0.9 时，清零版本 k < 9，到 9 分停。
+
+**如果红牌让收益变成固定的 −c（游戏结束）？**一次红牌的损失是 k + c。再翻一张就停的差值乘以 (r + b)：
+
+$$
+b(k+1) - rc - (r+b)k = b - r(k + c) ,
+$$
+
+所以 k < b/r − c 时翻。c = 0 就是清零版本；c 越大越早停。
+
+**面试官说“红牌让收益变为负分”可能指什么？**最可能是 −k（本页主版本）；其次是清零（常见版本）；如果是扣 1 分继续，就是 Shepp 的罐子问题，要用动态规划。
+
+## 12 面试时一分钟
+
+::: {.oneliner}
+先问清楚：假设 R 红 B 蓝、不放回、随时可停，红牌让分数 k 变成 −k。每一步比较“现在停”和“再翻一张就停”：差值乘上剩余牌数是 b − 2rk，所以 k < b/(2r) 就翻。只看一步就够，因为一旦该停，再翻到蓝 k 变大、b 变小，只会更该停。从头开始就是翻到 ⌈B/(2R+1)⌉ 张蓝停，比如 1 红 10 蓝停在 4 分，期望 2。如果红牌是清零，把 2r 换成 r，停在 ⌈B/(R+1)⌉。
+:::
+
+**English version:** “I'll assume R red and B blue without replacement, I can stop anytime, and a red card turns my score k into −k. Compare stopping now with drawing exactly one more: multiplied by the cards left, the difference is b − 2rk, so I draw while k < b/(2r). One-step lookahead is optimal because the problem is monotone: once stopping is right, a blue card raises k and lowers b, so it stays right. From the start that means stopping after ⌈B/(2R+1)⌉ blues — with one red and ten blues, stop at 4 for an expected 2. If red resets to zero instead, replace 2r by r.”
+
+## 参考资料
+
+- Y. S. Chow, H. Robbins, D. Siegmund (1971). *Great Expectations: The Theory of Optimal Stopping*. Houghton Mifflin.
+- T. S. Ferguson. *Optimal Stopping and Applications*（讲义），第 5 章 Monotone stopping rule problems.
+- L. A. Shepp (1969). Explicit solutions to some problems of optimal stopping. *Annals of Mathematical Statistics* 40(3), 993–1010.
+- T. W. Neller, C. G. M. Presser (2004). Optimal play of the dice game Pig. *The UMAP Journal* 25(1), 25–47.
+- 本站：[第 128 题：六个按钮两轮决策](../six-buttons/index.qmd)（同一组电话面试题）。

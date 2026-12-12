@@ -1,0 +1,425 @@
+---
+title: "购买卡牌与石头剪刀布：什么时候触发第二阶段"
+subtitle: '原题缺很多规则，本页补成：每次抛硬币赢的人 +1 点；立即获胜牌 30 点，石头、布、剪刀各一张、各 10 点；有人买行动牌就再抛 5 次，然后轮流买。因为每张牌只有一份，第三阶段由“谁有哪些牌”决定：两张对一张，两张的一方必赢。所以第二阶段的关键是：对手买了克制你的牌时，你还有没有 10 点买剩下那张。结论：你有 ≥ 10 点而对手 ≤ 4 点，或者你有 ≥ 20 点而对手 ≤ 24 点，马上买一张行动牌就必赢；对手快追上时也要抢先买。'
+categories: [Jane Street, r1-r3]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import subprocess
+from math import comb
+import numpy as np
+import matplotlib.pyplot as plt
+from matplotlib.colors import ListedColormap
+import plotstyle as ps
+import nb
+import cpprun
+import cardrps as C
+
+EXE = cpprun.compile_cpp("code/cardrps.cpp")
+V, _ = C.solve()
+CLS = {(a, b): C.classify(V, a, b) for a in range(30) for b in range(30)}
+FWD = C.forward(V)
+WIN_T = sum(q * (C.trigger_win_prob(a, b) if m == "me" else C.trigger_win_prob(b, a)) for (a, b, m), q in FWD["where"].items())
+AT10 = sum(q for (a, b, m), q in FWD["where"].items() if max(a, b) <= 10)
+```
+
+## 0 题目
+
+Jane Street 电话面试（r1–r3）的题目。原文：
+
+> 游戏分三个阶段。第一阶段，每轮抛一枚硬币，正面归你，反面归对手。有 4 张可购买的牌：一张价格为 30 点的“立即获胜牌”，以及石头、布、剪刀三张行动牌，每张价格为 10 点。任意一方购买行动牌后进入第二阶段：再抛 5 次硬币，双方轮流进行购买，直到双方都不愿继续购买。第三阶段，双方使用此前购买的牌进行石头剪刀布游戏；胜者获得 100，平局则双方各获得 50。你的最优策略是什么？
+
+English: The game has three stages. In Stage 1, a coin is flipped each turn: Heads goes to you, Tails to your opponent. Four cards are available: an instant-win card costing 30 points, and Rock, Paper and Scissors action cards costing 10 points each. Stage 2 begins when either player buys an action card: five more flips occur, and players alternate purchases until neither wants to buy. In Stage 3, players use the cards they bought to play Rock–Paper–Scissors; the winner gets 100, a tie pays 50 each. What is the optimal strategy?
+
+**原题缺的规则（本页的补法）。**
+
+- 每次抛硬币，赢的人 +1 点；硬币公平。
+- 每张牌只有一份（“有 4 张可购买的牌”）。
+- 第一阶段：每次抛完，刚得分的人先选择买不买，然后另一个人选择。到 30 点就买立即获胜牌，直接赢 100。
+- 第二阶段：先抛完 5 次（只加点），然后从没触发的人开始轮流买，每次买一张或不买，连续两次都不买就结束。立即获胜牌仍然可以买。
+- 第三阶段：双方同时从自己的牌里出一张；一方没牌而另一方有牌，有牌的赢；都没牌，平局。
+
+**先问清楚的问题。**每次抛硬币得几点？每张牌只有一张吗？第二阶段是抛完再买，还是边抛边买？谁先买？没有牌的人在第三阶段算输还是平？
+
+**答案。**
+
+| 情况（你刚得分，你 a 点、对手 b 点） | 做法 | 为什么 |
+|---|---|---|
+| a ≥ 10 且 b ≤ 4 | 马上买一张行动牌 | 5 次后对手最多 9 点，买不起克制你的牌：必赢 |
+| a ≥ 20 且 b ≤ 24 | 马上买一张行动牌 | 买完你还剩 ≥ 10 点，对手克制你，你就买第三张：必赢 |
+| a ≥ 20 且 b ≥ 25 | 大多也买；只有双方都接近 30 点时不买，比谁先到 30 | 对手可能攒到 30 点，但等下去更糟 |
+| a = 10–13 且 b = 5，或 a = 10 且 b = 6 | 买 | 赢面 97% 或 81%，比继续等好 |
+| a = 15–19 且 a + b ≥ 34 左右 | 买 | 对手快到 20 点了，要抢先 |
+| 其他 | 不买，继续抛 | 现在买，对手很可能买得起克制牌 |
+| 第二阶段，你是触发者 | 对手买了克制你的牌，你就买剩下那张 | 两张对一张必赢 |
+| 第二阶段，你没触发 | 买得起（≥ 10 点）就买克制对方的牌；≥ 30 点就买立即获胜牌 | 唯一的翻盘机会 |
+
+双方都这样做时开局是 50 对 50。最优对局里立即获胜牌从来不会被买到，它只是一个威胁。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：每张牌只有一份，石头剪刀布就没有运气了，谁“最后一个回应”谁赢；第二阶段比的是对手克制你时，你还有没有 10 点回应
+
+**先想一个生活里的场景。**你先出了“石头”，对手只能拿“布”来克你；但“布”被你的“剪刀”克，而剪刀还在柜台上。只要你兜里还有买剪刀的钱，对手买布也没用。所以触发时要想的是：买完以后，我还有没有钱回应？对手有没有钱先克我？
+
+**手算。**你在 10 点触发（买石头，剩 0 点），对手 6 点。再抛 5 次，你得 h 点，对手得 5 − h 点：
+
+- 对手要有 10 点才能买布：6 + 5 − h ≥ 10，也就是 h ≤ 1；
+- 你要有 10 点才能回应：h ≥ 10，不可能。
+
+所以对手赢的概率是 h = 0 或 1 的概率：
+
+$$
+\frac{1 + 5}{32} = \frac{6}{32} ,
+$$
+
+你赢 26/32 ≈ 81%。如果对手只有 4 点，4 + 5 = 9 < 10，他永远买不起布，你必赢。
+
+**为什么 20 点是另一个门槛。**在 20 点触发，买完还剩 10 点，5 次以后至少 10 点。对手买布，你就买剪刀，两张对一张必赢。对手唯一的办法是攒到 30 点买立即获胜牌，这需要他现在至少有 25 点。
+
+**这和题目有什么关系。**“最优策略”就是：什么时候触发、第二阶段怎么买。上面两个门槛（10 点对 ≤ 4 点、20 点对 ≤ 24 点）是必赢点，其余的地方要和“继续等”比较（第 3 节的图）。
+
+**要小心的地方。**这些结论依赖补上的规则，特别是“每张牌只有一份”。如果每种牌有很多张，第三阶段才会变成真正的石头剪刀布（第 11 节）。
+
+**记住这一句。**触发前问两件事：对手 5 次以后够不够 10 点？我买完以后够不够 10 点？
+:::
+
+```{python}
+#| fig-cap: "你在 a 点触发时赢的概率（对手 b 点）。左：a = 10，对手 ≤ 4 点必赢，之后每多 1 点赢面掉一大截（31/32、26/32、16/32……）。右：a = 20，对手 ≤ 24 点必赢，对手 ≥ 25 点时可能攒到 30 点买立即获胜牌。"
+fig, axs = plt.subplots(1, 2, figsize=(9.0, 3.2), layout="constrained")
+for ax, a, bs in ((axs[0], 10, range(0, 11)), (axs[1], 20, range(18, 30))):
+    bs = list(bs)
+    p = [C.trigger_win_prob(a, b) for b in bs]
+    ax.bar(bs, p, color=[ps.BLUE if x == 1 else ps.FILL for x in p], width=0.62)
+    for b, x in zip(bs, p):
+        ax.text(b, x + 0.02, f"{x:.2f}", ha="center", fontsize=7.5, color=ps.TEXT)
+    ax.set_title(f"你在 {a} 点触发", fontsize=10); ax.set_xlabel("对手的点数 b"); ax.set_ylim(0, 1.12); ax.set_xticks(bs)
+axs[0].set_ylabel("你赢的概率")
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 第三阶段：每张牌只有一份时的结果
+
+石头赢剪刀，剪刀赢布，布赢石头。每张牌只有一份，两人的牌没有重复。逐个情况看：
+
+- 一人有牌、一人没牌：有牌的赢。
+- 各一张：两张不同，一定是一张克另一张，克的人赢。
+- 两张对一张：对方那张是 X，克 X 的牌只有一张，而它不在对方手里，所以在你手里（你的两张就是 X 以外的两张）。你出它，必赢。
+- 都没牌：平局。
+
+所以第三阶段没有运气，结果完全由谁买了哪些牌决定。
+
+### 2.2 第二阶段：轮流购买是一个没有运气的博弈
+
+5 次抛完以后，点数确定，剩下的是双方轮流买牌，没有随机性。这种博弈可以从结尾往回推：每个人在轮到自己时选择对自己最好的动作（极小极大，minimax）。
+
+### 2.3 第二阶段的结论
+
+设你触发时买了石头（三张牌对称，买哪张都一样），5 次以后你有 t 点、对手有 n 点：
+
+- 对手 n ≥ 30：他直接买立即获胜牌，赢。
+- 对手 10 ≤ n < 30：他买布（克石头）。你 t ≥ 10 就买剪刀（克布），两张对一张，你赢；t < 10 你没法回应，他赢。
+- 对手 n < 10：他什么都买不了，你一张对零张，赢。
+
+对手买剪刀没用（被石头克），所以他只会买布。谁先买结果都一样：如果你先买，你可以先把布买走，效果相同（第 8 节的测试检查了这一点）。
+
+### 2.4 二项分布
+
+5 次公平硬币里你得 h 点的概率是
+
+$$
+P(h) = \frac{\binom{5}{h}}{32}, \qquad \binom{5}{h} = 1,\ 5,\ 10,\ 10,\ 5,\ 1 \quad (h = 0, \dots, 5) .
+$$
+
+### 2.5 第一阶段：抢先博弈
+
+第一阶段每个状态 (a, b) 的价值，取决于两个选择：现在触发（价值用 2.3 和 2.4 算），或者继续抛（价值是下一步两个状态的平均）。点数总和每抛一次加 1，所以从点数总和最大的状态往回算（动态规划）。这类“早动手还是等一等”的博弈在经济学里叫抢先博弈（preemption game）。
+
+## 3 一步一步
+
+### 3.1 一个第二阶段的例子
+
+你在 (10, 6) 触发，买石头，剩 0 点：
+
+```{python}
+#| echo: false
+#| output: asis
+rows = []
+for h in range(6):
+    t, n = h, 6 + 5 - h
+    if n >= 30:
+        act = "对手买立即获胜牌"; res = "对手赢"
+    elif n >= 10:
+        act = "对手买布" + ("，你买剪刀" if t >= 10 else "，你买不起剪刀"); res = "你赢" if t >= 10 else "对手赢"
+    else:
+        act = "对手买不起"; res = "你赢"
+    rows.append([str(h), f"{comb(5, h)}/32", str(t), str(n), act, res])
+nb.table(["你得几次 h", "概率", "你的点数 t", "对手的点数 n", "第二阶段", "结果"], rows)
+```
+
+你赢的概率：
+
+$$
+\frac{10 + 10 + 5 + 1}{32} = \frac{26}{32} \approx 81\% .
+$$
+
+### 3.2 什么时候该触发
+
+动态规划把每个状态的“触发”和“继续抛”比较一遍。下图是你刚得分、先选择时的决定；圆圈是双方都按最优策略玩时，游戏在这一格被你触发的概率（越大越常见）。
+
+```{python}
+#| fig-cap: "你刚得分时的决定（纵轴你的点数 a，横轴对手的点数 b）。亮蓝：触发严格更好；暗蓝：触发和等一样好（左边和上边是两种都必赢，右下角是对手已到 20 点、两种都必输，对角线上几格是两种都五五开）；灰：触发更差，继续抛；（只画 a ≥ 10，点数不够 10 时不能触发。）白圈：最优对局里你在这一格触发的概率。最常见的是你到 10 点而对手 4–6 点，以及双方都在十几点时抢先。"
+grid = np.full((30, 30), 0)
+code = {"na": 0, "no": 1, "tie": 2, "must": 3}
+for (a, b), c in CLS.items():
+    grid[a, b] = code[c]
+cmap = ListedColormap([ps.BG, ps.MUTED, ps.FILL, ps.BLUE])
+fig, ax = plt.subplots(figsize=(7.4, 5.4), layout="constrained")
+ax.imshow(grid, cmap=cmap, origin="lower", vmin=0, vmax=3, aspect="equal")
+ax.set_ylim(9.5, 29.5)
+for (a, b, m), q in FWD["where"].items():
+    if m == "me":
+        ax.scatter(b, a, s=2400 * q, facecolors="none", edgecolors="white", lw=1.2)
+ax.set_xlabel("对手的点数 b"); ax.set_ylabel("你的点数 a"); ax.grid(False)
+ax.set_xticks(range(0, 30, 5)); ax.set_yticks(range(10, 30, 5))
+handles = [plt.Rectangle((0, 0), 1, 1, fc=c, ec=ps.EDGE) for c in (ps.BLUE, ps.FILL, ps.MUTED)]
+ax.legend(handles, ["触发严格更好", "触发和等一样好", "继续抛"], fontsize=8.5, loc="upper center",
+          bbox_to_anchor=(0.5, -0.13), ncol=3, frameon=False)
+plt.show()
+```
+
+几条规律：
+
+- 第 10 行：对手 ≤ 3 时触发和等一样（都必赢）；对手 4、5、6 点时必须马上触发；对手 7 点以上，触发只有一半赢面，不如等。
+- 第 20 行起：对手 ≤ 13 时触发和等一样（都必赢）；对手 14 点以上就必须马上触发，因为对手也可能先到 20（对手 ≤ 24 点时必赢，25 点以上不再必赢，但仍比等好）。
+- 15–19 点、双方都在十几点时：对手离 20 越近越要抢先，分界大约是 a + b ≥ 34。
+- 右上角：双方都接近 30 点时不触发，比谁先到 30。
+- 右下角：你 10–14 点而对手已经 ≥ 20 点，你不触发他就触发，你触发他就克你，怎么做都输。
+- 双方都到 20 点以后（对方 ≤ 24 点），下一次抛硬币赢的人先选、马上触发、必赢，所以这些状态的价值正好是 50（下一张图里中间那一块）。
+
+### 3.3 每个状态的价值
+
+```{python}
+#| fig-cap: "第一阶段每个状态（抛硬币之前）你的期望收益。对角线上是 50（对称）。你先到 10 点而对手很少时，价值接近 100；对手先到 10 点时接近 0。"
+M = np.array([[V[(a, b)] for b in range(30)] for a in range(30)])
+fig, ax = plt.subplots(figsize=(6.6, 5.6), layout="constrained")
+im = ax.imshow(M, cmap=ps.SEQ, origin="lower", vmin=0, vmax=100)
+cs = ax.contour(M, levels=[25, 50, 75], colors=[ps.EDGE], linewidths=0.8)
+ax.clabel(cs, fmt="%d", fontsize=8)
+fig.colorbar(im, ax=ax, label="你的期望收益")
+ax.set_xlabel("对手的点数 b"); ax.set_ylabel("你的点数 a"); ax.grid(False)
+plt.show()
+```
+
+### 3.4 双方都按最优策略玩时
+
+```{python}
+#| echo: false
+#| output: asis
+nb.table(["统计量", "数值"], [
+    ["开局价值", f"{V[(0, 0)]:.1f}"],
+    ["游戏以立即获胜牌结束的概率", f"{FWD['instant']:.3f}"],
+    ["在 10 点触发的概率（某一方刚到 10 点）", f"{AT10:.3f}"],
+    ["触发的一方最后赢的概率", f"{WIN_T:.3f}"],
+])
+```
+
+## 4 考场上怎么想：用简单的数学现场想清楚
+
+### 4.1 先把规则补完整
+
+先说出补的规则：每次抛赢 +1 点、每张牌一份、第二阶段先抛完 5 次再从没触发的人开始轮流买。然后从最后一个阶段往前想。
+
+### 4.2 第三阶段：没有运气
+
+每张牌只有一份，所以两人的牌不重复。一张对一张，克的人赢；两张对一张，两张的人手里一定有克对方的那张；有牌对没牌，有牌的赢。第三阶段只看谁有哪些牌。
+
+### 4.3 第二阶段：对手克你，你能不能再克回来
+
+你触发时买了石头。对手想赢只能买布（10 点）。你再买剪刀（10 点）就是两张对一张。所以 5 次以后（你 t 点、对手 n 点）：
+
+- n ≥ 30：对手买立即获胜牌，你输；
+- 10 ≤ n < 30 且 t < 10：对手买布，你回应不了，你输；
+- 其他情况：你赢。
+
+### 4.4 什么时候触发一定赢
+
+触发时你 a 点、对手 b 点，5 次里你得 h 点：
+
+$$
+t = a - 10 + h, \qquad n = b + 5 - h .
+$$
+
+- 如果 b ≤ 4，那么 n ≤ 9，对手什么都买不了；
+- 如果 a ≥ 20，那么 t ≥ 10，你总能回应；同时要 n ≤ 29，也就是 b ≤ 24。
+
+所以必赢的条件是：a ≥ 10、b ≤ 24，并且 b ≤ 4 或 a ≥ 20。
+
+### 4.5 不是必赢时，算赢的概率
+
+用 1、5、10、10、5、1（总共 32）：
+
+- (10, 5)：对手要 10 − h ≥ 10，只有 h = 0，你输 1/32，赢 31/32 ≈ 97%；
+- (10, 6)：h ≤ 1 时你输，输 (1 + 5)/32，赢 26/32 ≈ 81%；
+- (10, 7)：h ≤ 2 时你输，输 (1 + 5 + 10)/32 = 1/2；
+- (17, 17)：你要 7 + h ≥ 10，也就是 h ≥ 3，赢 (10 + 5 + 1)/32 = 1/2。
+
+### 4.6 和“继续等”比
+
+继续等的价值要用动态规划算，但直觉很清楚：
+
+- 你刚到 10 点、对手 4–6 点：等下去对手可能先到 7 点以上，你的必赢机会就没了，所以马上触发；
+- 对手 7 点以上：现在触发只有一半赢面，不如继续攒到 20 点；
+- 双方都在十几点：谁先到 20 谁必赢，所以对手离 20 很近时（a + b ≥ 34 左右）要抢先，用 50% 左右的赢面换掉“对手先到 20”的风险。
+
+### 4.7 结论
+
+能必赢就马上买（10 对 ≤ 4、20 对 ≤ 24）；10 点对 5、6 点也买；双方都在十几点、对手快到 20 时抢先买；其余继续抛。第二阶段：被克就买第三张；没触发的一方买得起就买克制牌。
+
+## 5 严格推导和证明
+
+### 5.1 第三阶段的引理
+
+设两人的牌集合是 $A$ 和 $B$，没有重复，$A$ 有两张，$B$ 只有一张 $x$：
+
+$$
+B = \{x\}, \qquad A \cap B = \varnothing, \qquad |A| = 2 .
+$$
+
+三张牌一共只有三种，所以 $A$ 正好是 $x$ 以外的两张：
+
+$$
+A = \{\text{石头}, \text{布}, \text{剪刀}\} \setminus \{x\} .
+$$
+
+克 $x$ 的牌 $y$ 不等于 $x$，所以 $y \in A$，出 $y$ 必赢。其余情况同理（第 2.1 节）。
+
+### 5.2 第二阶段的定理
+
+触发者持有 $X$，5 次后点数 $(t, n)$，对手先买。对手赢当且仅当
+
+$$
+n \ge 30 \quad\text{或}\quad (10 \le n \text{ 且 } t < 10) .
+$$
+
+证明：若 $n \ge 30$，对手买立即获胜牌。若 $10 \le n < 30$ 且 $t \ge 10$：对手买克 $X$ 的 $Y$，触发者买克 $Y$ 的 $Z$，成为两张对一张；对手剩 $n - 10 < 20$ 点，无法买立即获胜牌，也没有牌可买，触发者赢。对手买 $Z$ 则一张对一张且 $X$ 克 $Z$，对手不买则一张对零张，都是触发者赢。若 $t < 10$ 且 $n \ge 10$：对手买 $Y$，触发者无法回应，$Y$ 克 $X$。若 $n < 10$：对手不能买任何牌。代码中的极小极大搜索在所有 $(t, n)$ 上验证了这个结论，也验证了“触发者先买”时结果相同。
+
+### 5.3 触发时的赢率公式
+
+$$
+P(\text{触发者赢}) = \sum_{h=0}^{5} \frac{\binom{5}{h}}{32}\, \mathbf 1\big[\, \neg\,(n \ge 30) \wedge \neg\,(10 \le n \wedge t < 10) \,\big],
+$$
+
+其中 $t = a - 10 + h$，$n = b + 5 - h$。
+
+### 5.4 第一阶段的动态规划
+
+记 $V(a, b)$ 为抛硬币前的价值，$G(a, b, w)$ 为刚抛完、由 $w$ 先选时的价值：
+
+$$
+V(a, b) = \tfrac12\, G(a+1, b, \text{你}) + \tfrac12\, G(a, b+1, \text{对手}) .
+$$
+
+$G$ 里先由刚得分的人在“触发”和“交给对方选”之间取对自己最好的，对方再在“触发”和“继续”之间选。$a = 30$ 时 $G = 100$，$b = 30$ 时 $G = 0$。因为 $a + b$ 每次加 1，按 $a + b$ 从 58 往下算即可。对称性给出 $V(0, 0) = 50$。
+
+## 6 文献和博客里的说法
+
+- **有限完美信息博弈**：第二阶段是有限步、没有运气、双方都看得见的博弈，Zermelo（1913）的定理保证它可以用逆向归纳求出确定的结果。
+- **随机博弈**：第一阶段有抛硬币，双方轮流做决定，是 Shapley（1953）提出的随机博弈的一个简单例子，用动态规划求解。
+- **抢先博弈**：Fudenberg 和 Tirole（1985）研究了“谁先采用新技术”的抢先博弈：等一等收益更高，但对手可能抢先。本题第一阶段在十几点时的“抢先触发”就是这个结构。
+- **面经里的说法**：这道题的公开描述很少，规则细节各不相同；面试时最重要的是先把规则问清楚，再从第三阶段往回推。
+
+## 7 在高频交易和量化研究里的应用
+
+- **保留回应的资源**：在 20 点触发之所以必赢，是因为买完还剩回应的 10 点。交易里也一样：开仓后要留出对冲或追加保证金的资金，否则对手（或市场）的一个反向动作就能让你输掉。
+- **对手会克制你时，看他有没有能力**：判断一个策略会不会被针对，不只看对手想不想，还要看他有没有资源（资金、延迟、库存）去做。
+- **抢先还是等待**：抢先进入一个机会（挂单、报价）能锁定优势，但太早进入、对手能回应时反而吃亏。最优时机由“现在动手的赢面”和“等下去对手先动手的风险”的比较决定。
+
+## 8 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/cardrps.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `BEATS = {0: 2, 1: 0, 2: 1}` | 石头赢剪刀、布赢石头、剪刀赢布 |
+| `rps(mine, theirs)` | 第三阶段：看谁有能赢对方所有牌的那张 |
+| `buy_game(...)` | 第二阶段轮流购买的极小极大搜索 |
+| `max(options) if my_turn else min(options)` | 轮到我取最大，轮到对手取最小 |
+| `pr = comb(5, h) / 32` | 5 次里我得 h 点的概率 |
+| `for tot in range(58, -1, -1)` | 第一阶段按点数总和从后往前算 |
+| `trigger_win_prob` | 第二阶段结论的公式版，用来对照搜索 |
+| `classify` | 触发严格更好、一样好、更差 |
+| `forward` | 按最优策略往前推概率，看游戏通常在哪里触发 |
+
+## 9 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/cardrps.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `int rps(int mine, int theirs)` | 用位掩码表示两人的牌 |
+| `buy(pm - 10, po, mine \| 1 << c, ...)` | 我买第 c 张牌，花 10 点 |
+| `if (pts >= 30) better(turn ? WIN : LOSE)` | 买立即获胜牌 |
+| `V[a][b] = 0.5 * after(a + 1, b, true) + 0.5 * after(a, b + 1, false)` | 第一阶段的动态规划 |
+
+运行（第一行是开局价值，后面是第 10 到 29 行的决定图，M 触发、t 一样、. 不触发）：
+
+```{python}
+print(subprocess.run([str(EXE)], capture_output=True, text=True).stdout.strip())
+```
+
+## 10 考场上最简洁的写法
+
+```{python}
+#| output: asis
+nb.show_code("code/exam.py")
+```
+
+```{python}
+#| echo: false
+print(subprocess.run([sys.executable, "code/exam.py"], capture_output=True, text=True).stdout.strip())
+```
+
+| 代码 | 意思 |
+|---|---|
+| `t, n = a - 10 + h, b + 5 - h` | 触发并抛完 5 次后的点数 |
+| `n >= 30 or (n >= 10 and t < 10)` | 对手赢的两种情况 |
+
+## 11 追问
+
+**如果每种牌有很多张？**那两人可以有同样的牌，第三阶段就变成真正的石头剪刀布。比如两人各有全部三种牌，最优是各以 1/3 的概率出，期望 50；一方只有石头和布、另一方三种都有时，要解一个 2×3 的矩阵博弈。规则变了，第二阶段“谁最后回应”的逻辑也就变了。
+
+**如果第二阶段抛 F 次而不是 5 次？**必赢条件变成：对手 b + F ≤ 9（买不起克制牌），或者你 a ≥ 20 且对手 b + F ≤ 29。F 越大，第一个门槛越难满足。
+
+**如果硬币不公平（正面概率 p）？**二项分布换成 $\binom{5}{h} p^h (1-p)^{5-h}$，必赢条件不变（它对所有 h 都成立），但非必赢状态的赢率和“继续等”的价值都变了，要重新跑动态规划。
+
+**如果第二阶段谁先买换一下？**结果不变：触发者先买时，他可以先把克制自己的牌买走，效果和“对手买、他回应”一样（第 8 节测试里检查了所有点数）。
+
+**立即获胜牌有什么用？**最优对局里它从来没被买到：总有人先在必赢点触发。它的作用是威胁：对手 ≥ 25 点时，你在 20 点触发不再必赢。
+
+## 12 面试时一分钟
+
+::: {.oneliner}
+先补规则：每次抛赢 +1 点，每张牌只有一份，第二阶段先抛 5 次再轮流买。从后往前推：每张牌只有一份，第三阶段没有运气，两张对一张必赢。所以第二阶段的关键是：我触发买了石头，对手只能买布克我，我只要还有 10 点就买剪刀反克。设 5 次里我得 h 点，我有 a − 10 + h、对手有 b + 5 − h：对手 ≤ 4 点时他永远买不起布，我 ≥ 20 点时我永远买得起剪刀（只要对手攒不到 30）。所以 a ≥ 10 且 b ≤ 4，或 a ≥ 20 且 b ≤ 24，马上买就必赢；其余用动态规划和继续等比较：10 点对 5、6 点也买，双方十几点时对手快到 20 就抢先，其余继续抛。
+:::
+
+**English version:** “First pin down the rules: each flip gives the winner one point, there is one copy of each card, and in stage 2 the five flips come before alternating purchases. Work backwards: with one copy of each card, stage 3 has no luck — two cards beat one. So if I trigger by buying Rock, my opponent can only counter with Paper, and if I still have 10 points I buy Scissors and win. With h of the five flips mine, I have a − 10 + h and they have b + 5 − h: if b ≤ 4 they can never afford Paper, and if a ≥ 20 I can always afford Scissors unless they reach 30. So with a ≥ 10 and b ≤ 4, or a ≥ 20 and b ≤ 24, triggering wins for sure; elsewhere I compare with waiting by dynamic programming — trigger at 10 against 5 or 6, pre-empt when we are both in the high teens and they are close to 20, otherwise keep flipping.”
+
+## 参考资料
+
+- E. Zermelo (1913). Über eine Anwendung der Mengenlehre auf die Theorie des Schachspiels. *Proceedings of the Fifth International Congress of Mathematicians*.
+- L. S. Shapley (1953). Stochastic games. *PNAS* 39(10), 1095–1100.
+- D. Fudenberg, J. Tirole (1985). Preemption and rent equalization in the adoption of new technology. *Review of Economic Studies* 52(3), 383–401.
+- 本站：[第 125 题：100 人换队](../queue-switch/index.qmd)（同一组电话面试题）。

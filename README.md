@@ -143,6 +143,11 @@ problems/
   worldcup-mm/          第 121 题：世界杯做市（index 推导，dialogue 逐问对话，code/ 含 C++，tests/）
   card-mm-basic/        第 122 题：基础做市，骰子和四张牌的五个合约（index 推导，dialogue 逐问对话，code/ 含 C++，tests/）
   croissant-bakery/     第 123 题：面包店可颂 notebook 题，重构的模拟器、实验设计和报童问题（index，code/ 含模拟器和缓存结果，cpp/，tests/）
+  card-rps/             第 124 题：购买卡牌与石头剪刀布，规则重构、第二阶段极小极大和第一阶段动态规划（index，code/ 含 C++，tests/）
+  queue-switch/         第 125 题：100 人换队及三个追问的均衡（index，code/ 含 C++ 和模拟，tests/）
+  red-blue-stop/        第 126 题：红蓝翻牌的最优停止，三种红牌规则（index，code/ 含 C++，tests/）
+  hourglass-egg/        第 127 题：4 和 7 分钟沙漏煮 9 分钟的蛋（index，code/ 含 C++，tests/）
+  six-buttons/          第 128 题：六个按钮两轮决策，只看总收益时的试探（index，code/ 含 C++，tests/）
   poly-reciprocal/      第 82 题：多项式在 1..100 上等于 1/n，求 p(101)（index，code/ tests/）
 docs/                  生成好的网站（不要手改）
 _freeze/               代码块的运行结果缓存（不要手改）
@@ -160,6 +165,7 @@ _freeze/               代码块的运行结果缓存（不要手改）
 | Optiver | 105 TPU 笔试（低延迟交易芯片）：总览、基础三页、问题拆解、工具、四个实验、v1–v5、代码拆解两页、复盘 |
 | Five Rings | 奖池题：101 奖池怎么读、押哪边，102 押 1 美元赚、押 5 美元亏，103 最优金额与“我加钱和你加钱”，104 两个奖池的套利 |
 | Jane Street · onsite | 106 d9 做市、对冲与重掷，107 Zany dice，108 体育预测，109 Monopoly 加倍，110 筹码投资组合，111 太空飞船运货（三页），112 3×3 格子游戏做市，113 在线销售，114 卡牌游戏与做市，115 Excel 抽奖，116 骰子找 60，117 硬币对冲与借钱，118 骰子做市和特殊筹码，119 三色骰子乘积，120 蛇梯棋做市，121 世界杯做市（两页），122 基础做市（两页），123 面包店可颂 |
+| Jane Street · r1–r3 | 124 购买卡牌与石头剪刀布，125 100 人换队，126 红蓝翻牌最优停止，127 沙漏煮蛋，128 六按钮两轮决策 |
 | 杂题 | 82 多项式 p(n) = 1/n 求 p(101) |
 
 第 10–13 题的 Python 以练习 notebook 里的代码为金标准（原样保留函数体），C++ 一一对应；测试会编译 C++，在随机输入上和 Python、以及独立的暴力解逐项比较。
