@@ -1,0 +1,484 @@
+---
+title: "面包店可颂（notebook 编程题）：两万天里先摸清顾客，再定比例、质量、价格和每天烤多少"
+subtitle: '你只看得到每天卖了几个，所以要设计实验：把质量给足（120 克）、价格压低（1 元），卖出数就只剩“喜欢这个比例的人有多少”。比例扫描 59 个平日，看到三块亮区，就是三类顾客；每类再扫质量（门槛）和价格（最高价），把扫描点拟合成正态曲线，避免挑到噪声最大的点。经典口味（面粉 55%、黄油 35%、糖 10%）最赚钱：94 克、2.60 元，平日约 120 个。每天烤到“卖完的概率 = 成本 / 价格”。探索约 176 天、亏约 3 万，第 280 天回本；两万天合计约 525 万，知道全部真相的上帝视角是 531 万，凭感觉做只有 276 万。原料价格的波动在这里几乎不影响最优报价。'
+categories: [Jane Street, onsite, coding, data]
+---
+
+```{python}
+#| include: false
+import sys, json, subprocess
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+from scipy.stats import norm
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import sim
+import bakery as B
+import bfigs
+
+RES = json.load(open("code/data/results.json"))
+WC = json.load(open("code/data/winners_curse.json"))
+W0 = RES["world0"]
+SEGS = W0["segs"]
+NAMES = ["经典", "重黄油", "甜口"]
+f0 = lambda x: f"{x:,.0f}"
+f1 = lambda x: f"{x:.1f}"
+f2 = lambda x: f"{x:.2f}"
+wan = lambda x: f"{x / 1e4:.0f} 万"
+```
+
+## 0 题目
+
+这是 Jane Street onsite 的一道 notebook 编程题，可以用 LLM。题面（按面经整理）：
+
+> We are running a bakery and have 20,000 days to make money by changing a `my_strategy` function. The function takes in some state (date, ingredient costs) and should output: flour in grams, butter in grams, sugar in grams, amount to bake, sell price, and an optional dict of variables you want to log (these must come from the function body; you can't log things you weren't given, such as the number of customers who visited).
+>
+> PnL each day = sell price × number sold − ingredient cost × number baked. Ingredients are bought automatically in the exact amount needed each day and don't carry over. Ingredient prices fluctuate a non-trivial amount day to day.
+>
+> In the town, there are 1000 croissant eaters (not all of whom visit your store every day). Each customer buys at most one croissant. Each customer has preferences that can vary day to day but are consistent over the long term: threshold (minimum mass of croissant they will buy), price (max price they are willing to pay), ratio of flour, butter and sugar. Weekends have more customers.
+>
+> Data returned each day: individual ingredient costs, number sold and PnL. You don't see who the customers were or any breakdown by customer type, only the total sold. Only one recipe can be tested per day. For testing, you can run any custom number of days at a time.
+
+中文：你经营一家面包店，有 20000 天，通过改写 `my_strategy` 函数赚钱。函数的输入是当天的状态（日期、三种原料每克的价格），输出是：每个可颂用多少克面粉、黄油、糖，烤多少个，卖多少钱，以及一个可选的记录字典（只能记录函数里有的东西，比如不能记录“今天来了几个顾客”）。每天的盈亏 = 售价 × 卖出数 − 每个的原料成本 × 烤的数量。原料每天按需自动购买，不结转；原料价格每天波动明显。镇上有 1000 个爱吃可颂的人，不是每天都来，周末来的人多；每人每天最多买一个。每个人有三样偏好，每天会有小波动但长期稳定：最小质量（小于它不买）、最高价格、面粉/黄油/糖的比例。每天返回的数据只有原料价格、卖出数和盈亏，看不到是谁买的、哪类人买的。每天只能做一种配方。测试时可以一次跑任意多天。
+
+**最可能的完整题意。**原题 notebook 里的模拟器拿不到，本页按题面造了一个（代码在第 8 节，策略完全看不到它的内部）。题面里写了的都照做；题面没写的，本页这样定：
+
+- 环境提供 `run(my_strategy, 天数)`：从今天起按你的函数跑这么多天，返回每天的记录。所有天数都算在 20000 天里，盈亏也都算数（如果测试不算天数，探索可以更从容，结论不变）。
+- `my_strategy` 每次只拿到当天的日期和原料价格，**看不到前几天卖了几个**。所以一段时间内的策略只能按日期事先排好；跑完一段，你看记录，再写下一段的函数。
+- 三类顾客（经典 500 人、重黄油 300 人、甜口 200 人），比例偏好、质量门槛、最高价格各不相同；“比例”的规则是：三种原料占比的差，最大的那个不超过这个人的容忍度（0.04 到 0.09）就买。周末来店的概率乘 1.7。
+- 原料每克的平均价格：面粉 0.004 元、黄油 0.016 元、糖 0.003 元，每天在均值附近波动（黄油最大，长期标准差约 25%）。
+
+**先问清楚的问题。**测试跑的天数算不算在 20000 天里、盈亏算不算？`my_strategy` 能不能看到昨天的结果？质量和价格的单位？烤的数量必须是整数吗、有没有上限？“比例”是“差太多就不买”还是“越接近越愿意买”？顾客的三样偏好之间有没有关系（比如要大个的人也愿意多花钱）？
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：一个顾客买不买，要过三道筛子（比例、质量、价格）；你只看得到总数，所以每次实验把两道筛子放到最宽，只量第三道。先用比例找出有几类人，再给每类人量门槛和最高价，选最赚钱的一类，最后每天按“卖完的概率 = 成本 / 价格”决定烤多少
+
+**第一个直觉：一个可颂卖给谁，由三道筛子决定。**来店的人里，比例合口味的留下；其中觉得够大的留下；其中觉得不贵的买。卖出数大约是
+
+$$
+\text{来店人数} \times P(\text{比例合口味}) \times P(\text{够大}) \times P(\text{不贵}) .
+$$
+
+你看不到这三个比例各是多少，只看到乘积。
+
+**第二个直觉：做实验时一次只开一道筛子。**把质量做到 120 克（谁都觉得够大），价格定 1 元（谁都觉得不贵），卖出数就只剩“喜欢这个比例的人数”。每天换一种比例，比例的地图就出来了。然后固定比例，再单独改质量、单独改价格。
+
+**第三个直觉：比例地图上的亮区就是一类人。**同一类人的偏好接近，地图上会亮成一块。本页的地图有三块，分别在“面粉 55%、黄油 35%”“面粉 43%、黄油 47%”“面粉 50%、糖 25%”附近。
+
+**第四个直觉：质量要“刚好够大”，价格要“刚好不贵”。**一克原料不到一分钱，一个可颂多做 10 克只多 8 分钱，但能多留住一批觉得太小的人，所以质量要做到这类人几乎都满意。价格不一样：每提 1 毛钱，每个卖出去的都多赚 1 毛，但会失去一些人，两者在某个价格平衡。
+
+**第五个直觉：烤多少是“报童问题”。**多烤一个卖不掉，亏成本 0.76 元；少烤一个、有人想买却没了，少赚 $2.60 - 0.76 = 1.84$ 元。少烤的代价大，所以烤得比平均需求多一点：烤到“卖完的概率”等于 $\frac{0.76}{2.60} = 29\%$ 为止。
+
+**第六个直觉：原料价格的波动在这里不太重要。**成本只占售价的三成，顾客对价格又很敏感，黄油涨一半，最优价格只从 2.60 变到 2.65。真正要每天调的是烤的数量（成本变了，“卖完的概率”目标也变了），以及平日和周末的差别。
+
+**第七个直觉：探索很便宜。**两万天里花 176 天（不到 1%）摸清顾客，亏约 3 万；之后每天赚约 265，280 天左右就回本。凭感觉直接开张（80 克、3 元、每天烤 150 个），每天只赚约 138。
+:::
+
+## 2 工具箱：从零讲起
+
+### 2.1 一个可颂的成本
+
+成本是每种原料的克数乘每克价格再相加。经典比例、94 克：
+
+$$
+94 \times (0.55 \times 0.004 + 0.35 \times 0.016 + 0.10 \times 0.003) = 94 \times 0.0081 = 0.76 \text{ 元} .
+$$
+
+黄油占了七成：$0.35 \times 0.016 = 0.0056$，而面粉只有 $0.0022$。
+
+### 2.2 只看得到总数时怎么做实验
+
+一个顾客买，要三件事同时成立：比例在他的容忍度以内、质量不小于他的门槛、价格不超过他的最高价。实验时：
+
+- 量比例：质量 120 克、价格 1 元，后两件事几乎对所有人都成立。
+- 量门槛：比例固定在某类人的中心、价格 1 元，只改质量。
+- 量最高价：比例固定、质量 120 克，只改价格。
+
+每次只动一个旋钮，卖出数的变化就只来自这个旋钮。
+
+### 2.3 一天的数有多准
+
+来店是一个个独立的人，卖出数大约是泊松分布：平均 $\lambda$，标准差约 $\sqrt{\lambda}$。平日约 150 人喜欢经典比例，一天的数就是 $150 \pm 12$，误差 8%。两个格子差 20% 以上，一天就分得清；差 5% 要好几天。
+
+### 2.4 门槛和最高价：两条 S 形曲线
+
+一类人的质量门槛各不相同，大致是正态分布 $N(\mu, \sigma^2)$。质量做到 $m$，觉得够大的比例是
+
+$$
+\Phi\Big(\frac{m - \mu}{\sigma}\Big) ,
+$$
+
+$\Phi$ 是标准正态分布函数，从 0 升到 1。最高价格也是正态的，定价 $p$，觉得不贵的比例是
+
+$$
+1 - \Phi\Big(\frac{p - \mu_p}{\sigma_p}\Big) .
+$$
+
+扫描得到的是曲线上的一串带噪声的点，用这两条 S 形曲线去拟合，三个参数（人数、均值、标准差）就把整条曲线定下来了。
+
+### 2.5 质量做多大
+
+利润（只看质量）是
+
+$$
+(p - c_g m) \times N \times \Phi\Big(\frac{m - \mu}{\sigma}\Big) ,
+$$
+
+$c_g$ 是每克的成本。多做 1 克：每个都多花 $c_g$；同时多留住一些人，每人带来 $p - c_g m$。对 $m$ 求导，两者相等时停：
+
+$$
+c_g \, \Phi(z) = (p - c_g m) \frac{\varphi(z)}{\sigma}, \qquad z = \frac{m - \mu}{\sigma} ,
+$$
+
+$\varphi$ 是标准正态密度。因为 $c_g$ 很小（0.008），右边要很小才能相等，所以 $z$ 要大：质量做到门槛均值以上两个多标准差。
+
+### 2.6 价格定多少
+
+只看价格，利润是 $(p - c) \times S(p)$，$S(p)$ 是觉得不贵的比例。提价 1 分钱：每个卖出的多赚 1 分（$S$），同时失去 $f(p)$ 比例的人、每人少赚 $p - c$（$f$ 是最高价格的密度）。两者相等：
+
+$$
+S(p) = (p - c) f(p) \quad\Longleftrightarrow\quad p - c = \frac{S(p)}{f(p)} .
+$$
+
+右边叫“逆风险率”，正态分布的右边它越来越小，所以这个方程有唯一的解。
+
+### 2.7 烤多少：报童问题
+
+需求 $D$ 是随机的，烤 $n$ 个。第 $n$ 个能卖出去（概率 $P(D \ge n)$）就多赚 $p - c$，卖不出去就亏 $c$。值得烤，当且仅当
+
+$$
+P(D \ge n) (p - c) \ge \big(1 - P(D \ge n)\big) c \quad\Longleftrightarrow\quad P(D \ge n) \ge \frac{c}{p} .
+$$
+
+所以烤到“卖完的概率”降到 $\frac{c}{p}$ 为止。需求近似正态 $N(\lambda, \lambda)$ 时，
+
+$$
+n = \lambda + z\sqrt{\lambda}, \qquad z = \Phi^{-1}\Big(1 - \frac{c}{p}\Big) .
+$$
+
+### 2.8 挑最大值的陷阱
+
+一堆带噪声的估计里挑最大的，挑出来的往往是“碰巧被高估”的那个：它的真实值比你以为的低。扫描点越多、每个点越不准，这个偏差越大。办法有两个：先用曲线把噪声平滑掉再挑；或者把最好的几个候选再各测几天，用新数据比较。
+
+## 3 一步一步（按考场上的顺序）
+
+### 3.1 先读接口，写一个“按日期排好”的策略
+
+`my_strategy` 看不到前几天卖了几个，所以每一段实验都是一张事先排好的清单：第几天做什么配方、烤多少、卖多少钱。周末来的人是平日的 1.7 倍左右，会把比较搞乱，所以实验只在平日做，周末不开门（烤 0 个，盈亏 0）。跑完一段，用返回的记录做分析，再写下一段。
+
+记录字典里写上这一天的实验标签（第几个比例、质量、价格），分析时直接按标签分组。
+
+### 3.2 比例扫描
+
+面粉 30% 到 75%、黄油 10% 到 60%、糖 5% 到 35%，每 5% 一格，一共 59 种比例，每种做一个平日：120 克、1 元、烤 400 个（平日来的人最多约 300，烤 400 不会卖完）。
+
+先估一下花多少钱：一天烤 400 个 120 克，成本约
+
+$$
+400 \times 120 \times 0.008 \approx 390 \text{ 元} ,
+$$
+
+卖出几十到一百多个、每个 1 元，一天亏约 300。59 天约亏 1.8 万。实际是 `{python} f0(RES["phase_pnl"]["ratio"][1])`。
+
+```{python}
+#| fig-cap: "比例扫描：每格是一个平日、120 克、1 元时卖出的个数。三块亮区就是三类顾客。叉是用周围格子按卖出数加权平均算出的中心，空心圆是模拟器里真实的中心（策略看不到）。"
+fig = bfigs.fig_heatmap(); plt.show()
+```
+
+**怎么读出中心。**先找卖得最多的格子（经典附近的 154），把它周围 0.05 以内的格子都划给它，用卖出数加权平均这几个格子的比例，得到中心。再在剩下的格子里找最多的，重复，直到最多的也不到最高峰的三成。甜口那块是一块“平顶”，被网格切出了两个差不多高的峰；两个中心只差 0.065，比任何人的容忍度都小，是同一类人，合并成一个。
+
+```{python}
+#| output: asis
+nb.table(["找到的中心", "面粉", "黄油", "糖", "模拟器里真实的中心"],
+         [[NAMES[k], f2(s["ratio"][0]), f2(s["ratio"][1]), f2(s["ratio"][2]), "{:.2f}、{:.2f}、{:.2f}".format(*sim.TYPES[k]["ratio"])] for k, s in enumerate(SEGS)])
+```
+
+### 3.3 每类顾客：质量和价格扫描
+
+每类：质量 50 到 120 克（每 10 克，价格 1 元），价格 1 到 6 元（每 0.5 元，质量 120 克），共 19 个平日；三类 57 个平日，亏约 `{python} f0(-RES["phase_pnl"]["mass/price"][1])`。
+
+```{python}
+#| fig-cap: "质量扫描（左）和价格扫描（右）。点是一天的卖出数，线是拟合的 S 形曲线。单个点的噪声不小（比如经典 100 克那天卖了 157），拟合以后就平滑了。"
+fig = bfigs.fig_curves(); plt.show()
+```
+
+```{python}
+#| output: asis
+rows = []
+for k, s in enumerate(SEGS):
+    t = sim.TYPES[k]
+    rows.append([NAMES[k], f0(s["level"]), f"{s['thr'][0]:.0f} ± {s['thr'][1]:.0f}", f"{t['thr'][0]} ± {t['thr'][1]}",
+                 f"{s['wtp'][0]:.2f} ± {s['wtp'][1]:.2f}", f"{t['wtp'][0]} ± {t['wtp'][1]}"])
+nb.table(["类", "平日喜欢这个比例的人数", "质量门槛（拟合）", "（真实）", "最高价格（拟合）", "（真实）"], rows)
+```
+
+### 3.4 选哪一类：手算三类各赚多少
+
+用 2.4 节的两条曲线，三类各自在最好的质量、价格下（平日、原料平均价）：
+
+- **经典。**94 克、2.60 元。够大的比例和不贵的比例分别是
+
+$$
+\Phi\Big(\frac{94 - 74.3}{8.7}\Big) = \Phi(2.26) = 0.99, \qquad 1 - \Phi\Big(\frac{2.60 - 3.15}{0.59}\Big) = 1 - \Phi(-0.92) = 0.82 .
+$$
+
+  卖出
+
+$$
+149 \times 0.99 \times 0.82 \approx 121 ,
+$$
+
+  每个赚 $2.60 - 0.76 = 1.84$，一天约 223。
+- **重黄油。**106 克、4.05 元，成本 $106 \times 0.0095 = 1.01$。卖出 $70 \times 0.99 \times 0.78 \approx 54$，每个赚 3.04，一天约 165。
+- **甜口。**83 克、2.10 元，成本 0.56。卖出约 54，每个赚 1.54，一天约 83。
+
+```{python}
+#| fig-cap: "左：三类顾客各自在最好的质量下，平日利润随价格的变化。经典人多、价格低；重黄油人少、价格高；经典赢。右：经典这一类的利润随质量和价格的变化，最高点在 93 克、2.60 元附近，周围很平：差几克、差几分钱都不要紧。"
+fig = bfigs.fig_profit(); plt.show()
+```
+
+重黄油的人愿意出两倍的价钱，但人数只有一半、门槛高（要做大个的，成本也高），算下来不如经典。
+
+### 3.5 核对质量和价格
+
+**质量（2.5 节）。**在 93 克：$z = \frac{93 - 74.3}{8.7} = 2.15$，$\Phi = 0.984$，$\varphi = 0.040$。
+
+$$
+\text{左边 } 0.0081 \times 0.984 = 0.0080, \qquad \text{右边 } (2.60 - 0.75) \times \frac{0.040}{8.7} = 0.0085 .
+$$
+
+在 94 克右边降到 0.0065。两边在 93 到 94 克之间相等。
+
+**价格（2.6 节）。**在 2.60：$z = -0.92$，$S = 0.82$，$f = \frac{\varphi(0.92)}{0.59} = 0.44$，
+
+$$
+\frac{S}{f} = \frac{0.82}{0.44} = 1.86 \approx p - c = 1.84 .
+$$
+
+对上了。
+
+### 3.6 挑最大值的陷阱：拟合以后再挑
+
+如果不拟合，直接在 19 个扫描点里挑“价格 − 成本”乘以两个比例最大的组合，会怎样？在 20 个不同的随机世界里（每个世界单独跑前两段）：
+
+```{python}
+#| output: asis
+raw = np.mean([o["raw"] for o in WC]); rawc = np.mean([o["raw_claim"] for o in WC])
+fit = np.mean([o["fit"] for o in WC]); fitc = np.mean([o["fit_claim"] for o in WC]); orc = np.mean([o["oracle"] for o in WC])
+nb.table(["挑法（20 个世界的平均）", "自己以为平日每天赚", "真实每天赚（模拟器的期望需求）", "选错了顾客类别的世界数"],
+         [["直接在扫描点上挑最大", f1(rawc), f1(raw), sum(o["raw_pick"][0] != 0 for o in WC)],
+          ["先拟合 S 形曲线再挑", f1(fitc), f1(fit), sum(o["fit_pick"][0] != 0 for o in WC)],
+          ["上帝视角（知道真实参数）", "", f1(orc), 0]])
+```
+
+直接挑最大，自己以为赚 225，真实只有 210：挑中的往往是碰巧卖得多的那一天。拟合以后真实 223，离上帝视角 226 很近。考场上再加一道保险：把最好的两个候选各做 5 个平日，用新数据比真实盈亏（第 10 节的代码就这样做）。
+
+### 3.7 试做两周：量周末倍数和波动
+
+选定经典、94 克、2.60 元以后，先试做两周，烤得比预测多 60%，保证不会卖完、看得到真实需求：
+
+- 平日卖出和预测之比用来修正人数（预测略高时往下调）；
+- 周末和平日之比就是周末倍数，量出来是 `{python} f2(W0["weekend_factor"])`；
+- 卖出数围绕预测的方差约是平均值的 `{python} f2(W0["disp"])` 倍（比泊松小：每人最多买一个，来店的概率又不小，像二项分布）。
+
+### 3.8 每天烤多少
+
+平日：拟合给的平均需求是 121，试做两周的平日卖得略多，往上修正到约 127。$c = 0.76$，$p = 2.60$：
+
+$$
+1 - \frac{c}{p} = 1 - \frac{0.76}{2.60} = 0.71, \qquad z = \Phi^{-1}(0.71) = 0.55 ,
+$$
+
+$$
+n = 127 + 0.55 \times \sqrt{0.5 \times 127} = 127 + 4.4 \approx 132 .
+$$
+
+周末 $\lambda \approx 209$，$n \approx 215$。烤的只比平均多 4%，因为需求的波动本来就小（$\sqrt{0.5 \times 127} \approx 8$）。
+
+### 3.9 原料价格变了怎么办
+
+每天按当天的原料价格重新算一遍 2.5 到 2.7 节。黄油从 0.016 涨到 0.024（涨一半）：每个成本多 $0.35 \times 93 \times 0.008 = 0.26$ 元，最优价格只从 2.60 升到 2.65，质量从 93 降到 92；黄油跌一半时价格 2.55。烤的数量跟着“卖完的概率”目标变：成本高时少烤一点。
+
+值不值得每天调价？用模拟器的真实期望需求算，每天调价是 `{python} f1(W0["exploit_mean_expected"])`，固定价格（只调烤的数量）是 `{python} f1(RES["world0_noadapt"]["exploit_mean_expected"])`，几乎一样。原因是价格的最优点附近利润曲线很平（3.4 节右图），偏 5 分钱几乎不损失。
+
+### 3.10 两万天的结果
+
+```{python}
+#| output: asis
+nb.table(["做法（同一个世界、同一串随机数）", "两万天合计", "正式经营期每天（期望）"],
+         [["本页的流程：扫描 → 拟合 → 试做 → 每天定价和数量", wan(W0["total"]), f1(W0["exploit_mean_expected"])],
+          ["同上，但价格固定、只调数量", wan(RES["world0_noadapt"]["total"]), f1(RES["world0_noadapt"]["exploit_mean_expected"])],
+          ["同上，但不拟合、直接挑扫描点里最大的", wan(RES["raw"]["total"]), f1(RES["raw"]["exploit_mean_expected"])],
+          ["上帝视角：一开始就知道最优的比例、质量、价格", wan(RES["oracle"]["total"]), f1(RES["oracle"]["exploit_mean_expected"])],
+          ["凭感觉：80 克经典比例、3 元、每天烤 150 个", wan(RES["naive"]["total"]), f1(RES["naive"]["exploit_mean_expected"])]])
+```
+
+和上帝视角差约 6.5 万（1%），主要是探索的 176 天：这段时间亏了约 3 万，又少赚了约 4 万；正式经营期每天和上帝视角一样。换 4 个不同的随机世界，同一套流程每次都找到三类顾客、选中经典，两万天合计 `{python} ", ".join(wan(w["total"]) for w in RES["worlds"])`。
+
+```{python}
+#| fig-cap: "左：前 420 天的累计盈亏。比例扫描和质量、价格扫描一路亏，试做两周开始赚，第 280 天左右回本。右：正式经营的前六周，每天卖出、烤的数量和预测的平均需求。"
+fig = bfigs.fig_timeline(); plt.show()
+```
+
+## 4 考场上怎么想：一张纸写完
+
+**时间安排（60 到 90 分钟）。**
+
+1. **5 分钟：读接口、问问题。**`my_strategy` 看不到结果，所以要“写一段、跑一段、看一段”。问清测试算不算天数。
+2. **5 分钟：先算账。**一个 90 克的可颂成本约 7 毛；一天几百个顾客；20000 天，探索花 1% 不心疼。
+3. **15 分钟：比例扫描。**让 LLM 写“按日期排好的策略”这种样板代码；120 克、1 元、平日、每天一个比例；跑完画热图，用眼睛找亮区。
+4. **15 分钟：每类扫质量和价格。**画两张 S 形曲线，拟合。
+5. **10 分钟：选类、选质量和价格。**手算每类的利润（3.4 节），用两个一阶条件核对（3.5 节）；最好的两个候选各试几天。
+6. **10 分钟：写最终的 `my_strategy`。**按平日、周末和当天成本算烤的数量（报童）；价格按当天成本微调（可有可无）。
+7. **剩下的时间：核对。**预测和实际卖出比一比；记录里写上预测值，方便以后查。
+
+**LLM 用来做什么。**写样板代码（排日程、画热图、拟合曲线）。实验怎么设计、看图得出什么结论、最后选哪个，要自己做，并且能讲清理由。
+
+## 5 严格推导
+
+### 5.1 需求的乘积形式
+
+顾客 $i$ 当天买的概率是
+
+$$
+P(\text{来}) \times P(\text{门槛} \le m) \times P(\text{最高价} \ge p) \times P(\text{比例合口味}) ,
+$$
+
+（每天的波动彼此独立时）。期望需求是对所有人求和。在一类人的比例中心附近，$P(\text{比例合口味})$ 几乎不随质量和价格变化；如果这一类人里门槛和最高价不相关，求和就分解成“人数 × 质量曲线 × 价格曲线”，这就是 3.3 节两条扫描曲线能分开测的原因。如果两者相关（比如要大个的人更愿意多花钱），乘积形式会偏，3.7 节的试做会看出预测和实际有系统性偏差。
+
+### 5.2 质量和价格的一阶条件
+
+对 $(p - c_g m) N \Phi\big(\frac{m - \mu}{\sigma}\big)$ 求 $m$ 的偏导，令其为 0，就是 2.5 节的式子。对 $(p - c) S(p)$ 求 $p$ 的导数：$S(p) - (p - c) f(p) = 0$。正态分布的逆风险率 $S/f$ 严格递减，所以解唯一。
+
+### 5.3 报童问题
+
+期望利润是
+
+$$
+p\,\mathbb E[\min(D, n)] - c n .
+$$
+
+$n$ 加 1，第一项增加 $p\,P(D > n)$（多出来的那一个能卖掉的概率），第二项增加 $c$。所以最优的 $n$ 是满足下式的最大整数：
+
+$$
+P(D > n) \ge \frac{c}{p} .
+$$
+
+### 5.4 不每天调价损失多少
+
+利润对价格在最优点附近是二次的：偏离 $\delta$，损失约 $\frac12 |\pi''(p^*)| \delta^2$。原料价格让最优价格在 2.55 到 2.65 之间变，$\delta$ 最多约 0.05。用 3.4 节右图的曲率，损失每天不到 0.1 元，和第 3.9 节的模拟一致。
+
+### 5.5 挑最大值为什么会高估
+
+有 $K$ 个候选，真实值 $\mu_k$，估计 $\hat\mu_k = \mu_k + \varepsilon_k$（噪声均值 0）。
+
+$$
+\mathbb E\big[\max_k \hat\mu_k\big] \ge \max_k \mu_k ,
+$$
+
+而且你选中的那个 $k^*$ 满足 $\mathbb E[\hat\mu_{k^*} - \mu_{k^*}] > 0$：它被选中，部分正是因为噪声为正。拟合把每个估计的方差降下来，偏差也随之变小；用新数据重新估计被选中的候选，偏差就消失了。
+
+## 6 文献和博客里的说法
+
+- 报童问题：Arrow、Harris、Marschak（1951）的库存模型，临界比例 $\frac{p - c}{p}$ 是运营管理的标准结论。
+- “挑最大值的陷阱”在决策分析里叫 optimizer's curse（Smith、Winkler，2006）；在量化研究里就是回测里挑最好的策略、样本外表现变差。
+- 一次只改一个因素的实验适合本题（各筛子相乘、彼此独立）；因素之间有交互时，要用析因设计或回归。
+- 先探索、后利用的分段做法，是多臂老虎机里“explore-then-commit”的最简单形式；时间很长（两万天）时，探索的代价几乎可以忽略。
+
+## 7 在量化研究里的应用
+
+- **只看得到总量时的实验设计。**比如只知道每天的成交量、不知道是谁在交易：设计“只动一个变量”的对照，比事后在观测数据上回归更干净。
+- **被截断的需求。**卖完以后看不到真实需求；做市时成交量受你挂的量限制，也是一样。量需求时要留够余量。
+- **样本外核对。**在很多候选里挑出最好的（参数、信号、策略）以后，用新数据再测一次，预期它会比样本内差。
+- **成本波动的传导。**成本只占价格一小部分、需求对价格又敏感时，成本波动大部分由利润吸收，价格几乎不动；反过来就要频繁调价。
+
+## 8 Python 代码
+
+**模拟器（原题里看不到的部分，本页自己造的）：**
+
+```{python}
+#| output: asis
+nb.show_code("code/sim.py")
+```
+
+**整套流程：**
+
+```{python}
+#| output: asis
+nb.show_code("code/bakery.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `scheduled` | 把一张清单变成按日期执行的策略，周末不开门 |
+| `ratio_grid`、`ratio_plan` | 第 3.2 节的 59 种比例 |
+| `find_segments`、`merge_close` | 挑峰、加权平均求中心、合并太近的峰 |
+| `curve_plan`、`fit_survival`、`fit_segments` | 第 3.3 节的扫描和拟合 |
+| `best_offer` | 给定当天原料价格，在质量、价格网格上找利润最高的点 |
+| `newsvendor` | 第 2.7 节：烤多少 |
+| `make_exploit`、`run_pipeline` | 正式经营的策略；从头到尾跑一遍 |
+| `raw_choice`、`run_raw` | 第 3.6 节的反例：不拟合直接挑最大 |
+| `expected_pnl_rows`、`oracle_static` | 评估：用模拟器的真实期望需求算盈亏；上帝视角 |
+
+## 9 C++ 代码
+
+正式经营时每天的决策（选质量和价格、算烤的数量），和 Python 的 `best_offer`、`newsvendor` 逐项一致（测试里核对）：
+
+```{python}
+#| output: asis
+nb.show_code("cpp/offer.cpp")
+```
+
+```{python}
+import cpprun
+exe = cpprun.compile_cpp("cpp/offer.cpp")
+s = SEGS[W0["chosen"]]
+args = [*(f"{v:.4f}" for v in s["ratio"]), f"{s['level']:.2f}", f"{s['thr'][0]:.2f}", f"{s['thr'][1]:.2f}", f"{s['wtp'][0]:.3f}", f"{s['wtp'][1]:.3f}",
+        "0.004", "0.024", "0.003", "1.0", f"{W0['disp']:.2f}"]
+print("黄油涨到 0.024 的平日：")
+print(subprocess.run([str(exe), *args], capture_output=True, text=True).stdout)
+```
+
+## 10 考场上最简洁的写法
+
+notebook 里五个格子：比例扫描、挑峰、质量和价格扫描并拟合、两个候选各试 5 天、正式经营。每一步都把数据打印出来看一眼（比例扫描打印成一张表，和热图一样）：
+
+```{python}
+#| output: asis
+nb.show_code("code/exam.py")
+```
+
+```{python}
+print(subprocess.run([sys.executable, "exam.py"], cwd="code", capture_output=True, text=True).stdout)
+```
+
+这个简化版的周末倍数直接写了 1.7、也没有试做两周去修正人数，所以每天比完整流程少赚一些；但两个候选的比较选对了经典（重黄油的拟合因为价格扫描的噪声略偏高，排在第一，试做一周就被淘汰了）。
+
+## 11 追问
+
+- **测试的天数不算在 20000 天里？**那就多花一些天把曲线测准（每个点测 3 到 5 天），甚至做 (质量, 价格) 的二维扫描，不用担心探索的成本。
+- **`my_strategy` 能看到昨天卖了几个？**那就能在线学习：比如每天在当前最好的价格附近随机上下动一点，用卖出数更新估计（就像老虎机算法）。
+- **一类人里门槛和最高价相关？**乘积形式不成立。在选定的比例上做一个小的二维扫描（3 个质量 × 3 个价格），或者直接在最终方案附近做 A/B 测试。
+- **能不能同时卖给两类人？**一天只能做一种配方。两类人的比例中心离得比容忍度远（经典和重黄油差 0.13），没有一种比例能让两类人都满意；如果离得近，取中间的比例、价格按两类人合起来的最高价分布重新算。
+- **顾客的偏好慢慢变？**定期（比如每 500 天）用几个平日重测一次扫描曲线；或者在正式经营里每周留一天做小幅的价格试探。
+- **卖完了就看不到真实需求，怎么估？**实验时多烤；正式经营时用“截断的数据”估计（卖完的那几天只知道需求 ≥ 烤的数量），比如用 Tobit 模型或者 Kaplan–Meier 式的方法。
+- **原料价格波动很大、成本占售价一大半？**那每天调价、甚至某些天不开门（成本高过价格）就重要了；第 2.6 节的式子照用，只是解会随成本变动得更多。
+
+## 12 面试时一分钟
+
+::: {.oneliner}
+一个顾客买不买要过三道筛子：比例、质量、价格；我只看得到卖了几个，所以实验时一次只开一道。先把质量做到 120 克、价格压到 1 元，平日每天换一种比例，59 天得到一张比例地图，看到三块亮区，就是三类顾客；用周围格子按卖出数加权平均找中心。然后每类人固定比例，分别扫质量和价格，拟合成两条正态 S 形曲线，得到人数、门槛和最高价。经典口味人最多：94 克、2.60 元，平日约 121 个，每个赚 1.84，一天约 223；重黄油愿意出更高价，但人少、要做大个，只有约 165。挑最大值容易挑到噪声，所以先拟合、再把前两名各试几天。每天烤多少是报童问题：烤到卖完的概率等于成本除以价格，平日约 132、周末约 215。原料价格波动在这里影响很小，黄油涨一半价格只动 5 分钱。探索 176 天亏约 3 万，280 天回本，两万天约 525 万，离上帝视角差 1%。
+:::
+
+**English version:** “A customer buys only if the croissant passes three filters: ratio, mass and price. I only see the total sold, so each experiment opens up two filters and measures the third. With a 120-gram croissant priced at one dollar, the number sold on a weekday is just the number of visitors who like that ratio. Scanning 59 ratios on weekdays gives a map with three bright regions, so there are three customer types, and I locate each centre by a sales-weighted average of the nearby cells. For each type I then scan mass and price separately and fit normal S-curves, which gives the head count, the mass threshold and the willingness to pay. The classic type wins: 94 grams at 2.60 sells about 121 a weekday at 1.84 margin, about 223 a day; the butter-heavy type pays more but is smaller and needs bigger croissants, about 165. Picking the best raw scan point picks noise, so I fit first and then trial the top two candidates. The bake quantity is a newsvendor problem: bake until the stock-out probability equals cost over price, about 132 on weekdays and 215 at weekends. Ingredient swings barely matter here: a 50% jump in butter moves the best price by five cents. Exploration takes 176 days and costs about 30,000, pays back by day 280, and the 20,000 days make about 5.25 million, within 1% of an oracle.”
+
+## 参考资料
+
+- K. J. Arrow, T. Harris, J. Marschak (1951), *Optimal Inventory Policy*, Econometrica 19(3), 250–272. <https://doi.org/10.2307/1906813>
+- Newsvendor model：<https://en.wikipedia.org/wiki/Newsvendor_model>
+- J. E. Smith, R. L. Winkler (2006), *The Optimizer's Curse: Skepticism and Postdecision Surprise in Decision Analysis*, Management Science 52(3), 311–322. <https://doi.org/10.1287/mnsc.1050.0451>
+- T. Lattimore, C. Szepesvári (2020), *Bandit Algorithms*, Cambridge University Press（第 6 章 explore-then-commit）。<https://tor-lattimore.com/downloads/book/book.pdf>
+- 本站：[第 113 题：在线销售](../online-selling/index.qmd)（同一场 onsite 的另一道“写一个策略函数”的题）；[第 111 题：太空飞船运货](../spaceship-cargo/index.qmd)（同样要设计有限次数的实验）；[Jane Street onsite 总结](../js-onsite-summary/index.qmd)。
