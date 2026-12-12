@@ -12,6 +12,14 @@ import pandas as pd
 
 TRUE = dict(lam_a=0.85, lam_j=1.5, mu_j=34.0, sd_j=8.0, b=0.01, p_lo=20.0, p_hi=100.0, steal=(0.3, 0.7))
 
+# 考场操作清单那一页用的“另一种隐藏规则”：每种都只改一处，用来演示检查点怎么发现、发现后答案怎么变
+VARIANTS = {
+    "A": (dict(TRUE, b0=1.0), "空船也会遇到海盗（每艘先有平均 1 次，再加 0.01 × 货量）"),
+    "B": (dict(TRUE, ast_dmg=40.0), "小行星不是直接撞沉，而是每颗掉 40 血"),
+    "C": (dict(TRUE, cannon_f=1.0), "火炮没有用（伤害 ×1）"),
+    "D": (dict(TRUE, p_sd=12.0), "海盗伤害不是 20 到 100 均匀，而是均值 60、标准差 12 的正态"),
+}
+
 
 def launch(n, cargo, hp, cannons=0, junk_shield=False, ast_shields=0, par=TRUE, seed=0):
     """发射 n 艘同样配置（或逐艘给定 cargo 数组）的船，返回每艘的完整记录（含沉没的）。"""
@@ -19,7 +27,7 @@ def launch(n, cargo, hp, cannons=0, junk_shield=False, ast_shields=0, par=TRUE, 
     cargo = np.broadcast_to(np.asarray(cargo, float), (n,)).copy()
     a = rng.poisson(par["lam_a"], n)
     j = rng.poisson(par["lam_j"], n)
-    p = rng.poisson(par["b"] * cargo)
+    p = rng.poisson(par.get("b0", 0.0) + par["b"] * cargo)          # b0：空船也会遇到的海盗（默认 0）
     jd = np.zeros(n)
     pdm = np.zeros(n)
     kept = cargo.copy()
@@ -28,12 +36,18 @@ def launch(n, cargo, hp, cannons=0, junk_shield=False, ast_shields=0, par=TRUE, 
         jd[m] += np.clip(rng.normal(par["mu_j"], par["sd_j"], m.sum()), 0, None)
     for k in range(1, p.max() + 1 if n else 1):
         m = p >= k
-        pdm[m] += rng.uniform(par["p_lo"], par["p_hi"], m.sum()) * 0.9 ** cannons
+        hit = (rng.uniform(par["p_lo"], par["p_hi"], m.sum()) if "p_sd" not in par         # 默认均匀
+               else np.clip(rng.normal((par["p_lo"] + par["p_hi"]) / 2, par["p_sd"], m.sum()), 0, None))
+        pdm[m] += hit * par.get("cannon_f", 0.9) ** cannons
         kept[m] *= 1 - rng.choice(par["steal"], m.sum())
     if junk_shield:
         jd[:] = 0
     hp_end = hp - jd - pdm
-    alive = (a <= ast_shields) & (hp_end > 0)
+    if par.get("ast_dmg") is None:                                    # 默认：没挡住的小行星直接撞沉
+        alive = (a <= ast_shields) & (hp_end > 0)
+    else:                                                             # 另一种规则：每颗没挡住的小行星只掉 ast_dmg 血
+        hp_end = hp_end - par["ast_dmg"] * np.maximum(a - ast_shields, 0)
+        alive = hp_end > 0
     return pd.DataFrame(dict(cargo=cargo, hp=np.round(hp_end, 1), pirates=p, junk=j, asteroids=a,
                              junk_dmg=jd, pirate_dmg=pdm, delivered=np.where(alive, np.floor(kept), 0), alive=alive))
 
@@ -174,6 +188,16 @@ def q_given_k(hp, dmg, kmax=6, cannons=0, n=200000, seed=4):
         jd[m >= i] += rng.normal(dmg["mu_j"], dmg["sd_j"], (m >= i).sum()).clip(0)
     pdm = np.cumsum(rng.uniform(dmg["p_lo"], dmg["p_hi"], (n, kmax)) * 0.9 ** cannons, axis=1)
     return np.array([np.mean(jd < hp)] + [np.mean(jd + pdm[:, k - 1] < hp) for k in range(1, kmax + 1)])
+
+
+def fit_trial_lambda(k, q, lam_max=5.0):
+    """同一配置的一批船：回来的船里海盗次数 ∝ Poisson(k; λ) · q_k，对平均次数 λ 做极大似然（不假设和货量成正比）。"""
+    from scipy.stats import poisson
+    cnt = np.bincount(np.clip(np.asarray(k), 0, len(q) - 1), minlength=len(q))
+    lam = np.linspace(0.0, lam_max, 2001)[1:]
+    pk = poisson.pmf(np.arange(len(q))[None, :], lam[:, None]) * q[None, :]
+    ll = (np.log(np.clip(pk / pk.sum(1, keepdims=True), 1e-300, None)) * cnt[None, :]).sum(1)
+    return float(lam[np.argmax(ll)])
 
 
 def fit_trial_rate(k, cargo, q):

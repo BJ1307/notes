@@ -74,3 +74,24 @@ def test_cpp_grid_agrees(tmp_path):
     top = pd.read_csv(StringIO(out))
     assert (top.forcefield == 0).all() and (top.ast == 2).all()
     assert abs(top.delivered.iloc[0] - 51.4) < 1.5
+
+
+def test_exam_script_calibrates_and_picks_flat_optimum():
+    out = subprocess.run([sys.executable, "exam_part2.py"], cwd=CODE, capture_output=True, text=True, check=True).stdout
+    assert "海盗 0" in out and "E5 生还 0.698（预测 0.721）" in out
+    assert "校准后海盗频率 0.0100；最终配置：2 个推进器、3 门炮、HP 135、货 110" in out
+
+
+def test_variants_are_detectable():
+    from ships import VARIANTS, fit_trial_lambda, q_given_k
+    A, B, C, _ = (VARIANTS[k][0] for k in "ABCD")
+    e1A = S.observe(dict(cargo=0, hp=200, ast_shields=5), A, seed=1)
+    assert e1A.pirates.mean() > 0.5                                           # A：空船也有海盗
+    e2B = S.observe(dict(cargo=100, hp=200), B, seed=2)
+    assert len(e2B) / 10000 > np.exp(-0.85) + 0.2                             # B：生还率超过躲过小行星的概率
+    clean = e2B[(e2B.pirates == 0) & (e2B.junk == 0)].hp
+    assert set(clean.unique()) <= {200.0, 160.0, 120.0, 80.0, 40.0}
+    dmg = dict(lam_j=1.5, mu_j=34, sd_j=8, p_lo=20, p_hi=100)
+    assert abs(fit_trial_lambda(e1A.pirates, q_given_k(200, dmg, kmax=8)) - 1.0) < 0.05
+    v = pd.read_csv(CODE / "data" / "variants.csv").set_index("variant")
+    assert (v.loc["C", "cannons"], v.loc["B", "ast"]) == (0, 1) and (v.best >= v.default).all()

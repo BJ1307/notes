@@ -151,3 +151,74 @@ def fig_trials(obs, est):
     ax.hist(180 - one4.hp, bins=np.arange(0, 105, 4), histtype="step", lw=1.6, color=ps.ORANGE, label="E4：4 门炮")
     ax.set_xlabel("只挨了一次海盗、没碰到碎片：掉的血"); ax.set_ylabel("艘数"); ax.legend(fontsize=7.5)
     return fig
+
+
+def fig_flow():
+    """考场流程图：左列第一部分，中列第二部分，右列是检查点（检查什么、不对怎么改）。"""
+    from matplotlib.patches import FancyBboxPatch
+    fig, ax = plt.subplots(figsize=(10.6, 7.8), layout="constrained")
+    ax.set_xlim(0, 104); ax.set_ylim(0, 100); ax.axis("off")
+
+    def box(x, y, w, h, t, c=ps.NODE, ec=ps.EDGE, fs=8.2, color=ps.TEXT):
+        ax.add_patch(FancyBboxPatch((x - w / 2, y - h / 2), w, h, boxstyle="round,pad=0.3,rounding_size=1.0", fc=c, ec=ec, lw=1))
+        ax.text(x, y, t, ha="center", va="center", fontsize=fs, color=color, linespacing=1.3)
+
+    def arrow(x0, y0, x1, y1, c=ps.MUTED, cs="arc3"):
+        ax.annotate("", (x1, y1), (x0, y0), arrowprops=dict(arrowstyle="-|>", color=c, lw=1.1, shrinkA=1, shrinkB=1, connectionstyle=cs))
+
+    ax.text(13, 98, "第一部分：212 艘幸存者的 CSV", ha="center", fontsize=9.2, color=ps.BLUE, weight="bold")
+    p1 = [("1 看数据\ndescribe()：asteroids 全是 0", 88), ("2 碎片伤害\n没海盗的船，按次数分组", 74),
+          ("3 海盗伤害\n扣掉碎片，按碎片次数分组\n→ 60、40、20 多", 59), ("4 货量\n分段看生还率、海盗次数", 44),
+          ("5 讲清楚截断\n记下要带到第二部分的数", 30)]
+    for i, (t, y) in enumerate(p1):
+        box(13, y, 23, 9, t)
+        if i:
+            arrow(13, p1[i - 1][1] - 4.8, 13, y + 4.8)
+    arrow(24.8, 30, 34.5, 89, ps.BLUE)
+
+    ax.text(50, 98, "第二部分：预算 300、试发 5 次", ha="center", fontsize=9.2, color=ps.ORANGE, weight="bold")
+    p2 = [("6 开场：目标 = 每艘平均送到的货\n说出 5 次试发的计划", 89), ("7 E1：空船、HP 200、5 个推进器", 79),
+          ("8 E2：货 100、HP 200", 69), ("9 E3：货 50、HP 250", 59), ("10 E4：货 100、HP 180、4 门炮", 49),
+          ("11 先粗算，再写模拟器", 39), ("12 网格搜索所有配置", 29), ("13 E5：试跑最优配置，对账", 19),
+          ("14 最终配置 + 一句话汇报", 8)]
+    for i, (t, y) in enumerate(p2):
+        h = 7.4 if i == 0 else 6
+        box(50, y, 29, h, t)
+        if i:
+            prev_h = 7.4 if i == 1 else 6
+            arrow(50, p2[i - 1][1] - prev_h / 2 - 0.4, 50, y + h / 2 + 0.4)
+    checks = [(79, "检查：空船有海盗吗？回来的 ≈ 100% 吗？", "有海盗 → 次数 = 常数 + b × 货"),
+              (69, "检查：生还率 ≈ e^(−λa) × 0.89？掉血平不平？", "高很多 → 小行星只掉血；不平 → 用实测分布"),
+              (59, "检查：海盗次数 ÷ 货 和 E2 一样吗？", "不一样 → 不是正比，按实测拟合"),
+              (49, "检查：掉血 ≈ E2 × 0.656 吗？", "≈ 1 倍 → 炮没用，不买"),
+              (19, "检查：实际送到 ≈ 模型预测吗？", "差很多 → 用 E5 反推出错的参数，再搜一次")]
+    for y, q, fix in checks:
+        box(84, y, 33, 7.4, q + "\n" + fix, c=ps.BG, ec=ps.ORANGE, fs=7.1)
+        arrow(65, y, 67, y, ps.ORANGE)
+    arrow(75, 22.8, 64.8, 29, ps.ORANGE, cs="arc3,rad=0.25")
+    return fig
+
+
+def fig_variants(base, alt):
+    """四种“不对劲”在试发数据里长什么样。base / alt：dict，键 e1、e2、e2_pir（单次海盗掉血）、e4_ratio 等。"""
+    fig, axs = plt.subplots(2, 2, figsize=(10.4, 6.4), layout="constrained")
+    k = np.arange(0, 6)
+    ax = axs[0, 0]
+    for d, c, lab, off in ((base["e1"], ps.FILL, "本页的规则", -0.18), (alt["A_e1"], ps.ORANGE, "A：空船也有海盗", 0.18)):
+        ax.bar(k + off, d.pirates.value_counts().reindex(k, fill_value=0) / len(d), width=0.36, color=c, label=lab)
+    ax.set_title("E1（空船）回来的船遇到几次海盗", fontsize=8.8, color=ps.TEXT); ax.set_xlabel("海盗次数"); ax.legend(fontsize=7.4)
+    ax = axs[0, 1]
+    for d, c, lab, off in ((base["e2"], ps.FILL, "本页的规则", -4), (alt["B_e2"], ps.ORANGE, "B：小行星每颗掉 40 血", 4)):
+        cl = d[(d.pirates == 0) & (d.junk == 0)].hp.value_counts().sort_index()
+        ax.bar(cl.index + off, cl.values, width=8, color=c, label=lab)
+    ax.set_title("E2 里既没海盗也没碎片的船：剩多少 HP", fontsize=8.8, color=ps.TEXT); ax.set_xlabel("剩余 HP"); ax.legend(fontsize=7.4)
+    ax = axs[1, 0]
+    bins = np.arange(0, 105, 4)
+    ax.hist(base["pir"], bins=bins, color=ps.FILL, label="本页的规则：20 到 100 均匀")
+    ax.hist(alt["D_pir"], bins=bins, histtype="step", lw=1.6, color=ps.ORANGE, label="D：均值 60 的正态")
+    ax.set_title("E2 里只挨一次海盗、没碰碎片：掉的血", fontsize=8.8, color=ps.TEXT); ax.set_xlabel("掉的血"); ax.legend(fontsize=7.4)
+    ax = axs[1, 1]
+    ax.hist(base["pir4"], bins=bins, color=ps.FILL, label="本页的规则：4 门炮后 13 到 66")
+    ax.hist(alt["C_pir4"], bins=bins, histtype="step", lw=1.6, color=ps.ORANGE, label="C：炮没用，还是 20 到 100")
+    ax.set_title("E4（4 门炮）里只挨一次海盗：掉的血", fontsize=8.8, color=ps.TEXT); ax.set_xlabel("掉的血"); ax.legend(fontsize=7.4)
+    return fig
