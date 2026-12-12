@@ -1,0 +1,335 @@
+---
+title: "随机打字数单词（二）：逐个揭开字符时怎么更新 0.2 宽的报价，以及用 3:1 的公平赌注把“单词数 + 赌注盈亏”锁定在 39/16"
+subtitle: '报价中心就是条件期望：已经出现的开头个数，加上“最后一位是空格时下一位成为开头的 3/4”，再加上后面每一位的 3/16。揭开一个字符，中心只有四种变化：字母后面又是字母 −3/16，字母后面是空格 +9/16，空格后面是字母 +1/16，空格后面是空格 −3/16（最后一位另算）。平均变化是 0，所以中心是鞅；0.2 宽的报价要在每次揭开后整个挪到新的中心。3:1 的赌注对每个键都公平（每个键 1/4），能做出任何“平均为 0”的盈亏；交易员挑字符时，把赌注下成“不管下一位是什么，赌注盈亏 + 新的中心都一样”，就把最后的总收益锁死在 39/16：字母之后每个字母押 3/16，空格之后（以及开头）押空格 1/16，最后一位前如果是空格押空格 1/4。'
+categories: [Five Rings, market making]
+---
+
+```{python}
+#| include: false
+import sys, subprocess
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+from fractions import Fraction as F
+from itertools import product
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import words as W
+
+PATH = "LLSLSSLLLS"
+ROWS = W.path_table(PATH)
+C = W.market_centres(PATH)
+SD = [W.conditional_sd(PATH[:k]) for k in range(11)]
+LOCK = {W.play_hedged("".join(s))[2] for s in product("LS", repeat=10)}
+fr = lambda x: f"{x.numerator}/{x.denominator}" if x.denominator != 1 else str(x.numerator)
+dec = lambda x: f"{float(x):.4f}".rstrip("0").rstrip(".")
+show = lambda s: s.replace("L", "字").replace("S", "空")
+```
+
+## 0 题目
+
+这是 Five Rings 第 02 题的最后两问（前面的 (a) 到 (i) 在[第一页](index.qmd)）。原题：
+
+> A monkey types on a keyboard with three letters (a, b, c) and one space key, each chosen independently with probability 1/4. A word is a nonempty run of letters separated by spaces. n = 10.
+>
+> (j) A trader reveals the characters one at a time. After each reveal, make a market with a total width of 0.2 on the final number of words. How should you update your market?
+>
+> (k) In another variant, you may place any-size, fair 3:1 bets on the identity of the next key (one or more keys, or none); the trader chooses the next character. Over 10 characters, how should you bet to maximise your final payoff, defined as betting winnings plus the number of words?
+
+**本页的读法。**
+
+- (j)：每揭开一个字符，你报一个“买价 = 中心 − 0.1、卖价 = 中心 + 0.1”的 market，标的是 10 个字符全部揭开以后的单词数。字符是随机打出来的。
+- (k)：3:1 的赌注：押 1 块在某个键上，那个键出现就赢 3 块（并拿回本金），否则输 1 块。每个键概率 1/4，所以每个单独的赌注都是公平的。“交易员挑字符”理解为：交易员可以任意（甚至对你最不利地）决定下一个字符，你要让最后的收益（单词数 + 赌注盈亏）在最坏情况下最大。
+
+**先问清楚的问题。**(j) 里交易员是否知道还没揭开的字符？成交的数量有没有上限？(k) 里赌注能不能押多个键、押的金额有没有上限（本页按任意金额、可以押几个键）？
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：报价中心 = 条件期望，每揭开一个字符只有四种变化；它的平均变化是 0。3:1 的公平赌注让你可以买卖“下一个字符”的任何风险：把赌注下成刚好抵消中心的变化，最后的总收益就等于一开始的条件期望 39/16，交易员怎么挑字符都没用
+
+**中心的四种变化（不是最后一位时）。**
+
+| 上一位 | 揭开的这一位 | 中心的变化 | 原因 |
+|---|---|---|---|
+| 字母 | 字母 | −3/16 | 少了一个以后可能的开头 |
+| 字母 | 空格 | +9/16 | 下一位成为开头的概率从 0 变成 3/4，减去少了的 3/16 |
+| 空格 | 字母 | +1/16 | 确定多了一个开头（+1），减去原来算的 3/4 和 3/16 |
+| 空格 | 空格 | −3/16 | 下一位仍然是 3/4，少了一个以后的位置 |
+
+**3:1 的对冲赌注。**
+
+| 揭开前的状态 | 押什么 | 金额 |
+|---|---|---|
+| 开头，或上一位是空格（不是最后一位） | 空格 | 1/16 |
+| 上一位是字母（不是最后一位） | 每个字母（a、b、c） | 各 3/16 |
+| 最后一位之前，上一位是空格 | 空格 | 1/4 |
+| 最后一位之前，上一位是字母 | 不押 | 0 |
+:::
+
+## 2 工具箱：从零讲起
+
+### 2.1 条件期望（报价中心）
+
+揭开前 k 位以后（k < 10）：
+
+$$
+c_k = (\text{前 } k \text{ 位里已经出现的开头个数}) + [\text{第 } k \text{ 位是空格}] \times \frac34 + (10 - k - 1) \times \frac{3}{16} .
+$$
+
+第二项是“第 k + 1 位成为开头”的概率（要第 k 位是空格），第三项是后面每一位的 3/16。全部揭开以后 c₁₀ 就是真实的单词数。
+
+### 2.2 鞅
+
+c_k 是条件期望，所以下一步变化的平均是 0。例如上一位是字母时：
+
+$$
+\frac34 \times \Big(-\frac{3}{16}\Big) + \frac14 \times \frac{9}{16} = -\frac{9}{64} + \frac{9}{64} = 0 .
+$$
+
+### 2.3 公平赌注能做出什么盈亏
+
+在键 j 上押 b_j。结果是键 i 时，赌注盈亏是
+
+$$
+v_i = 3 b_i - \sum_{j \ne i} b_j = 4 b_i - B, \qquad B = \sum_j b_j .
+$$
+
+四个结果加起来 Σ v_i = 4B − 4B = 0；反过来，任何加起来为 0 的 (v_i) 都能这样做出来（取 b_i = (v_i + B)/4，B 足够大）。
+
+### 2.4 锁定
+
+想让“赌注盈亏 + 下一步的中心”对每个结果都相等。设字母时盈亏 v_L、空格时 v_S，三个字母对称：
+
+$$
+3 v_L + v_S = 0, \qquad v_L + c_{\text{字母}} = v_S + c_{\text{空格}} \quad\Longrightarrow\quad v_L = \frac{c_{\text{空格}} - c_{\text{字母}}}{4} .
+$$
+
+v_L > 0 就在每个字母上押 v_L（字母时净赢 v_L，空格时输 3v_L）；v_L < 0 就在空格上押 −v_L（空格时赢 3 倍，字母时输它）。
+
+## 3 逐问对话
+
+### 3.1 (j)：逐个揭开字符时怎么报价
+
+#### 完整的问题
+
+交易员一个一个揭开字符。每揭开一个，你报一个总宽度 0.2 的 market（买价和卖价相差 0.2），标的是最后的单词数。怎么更新？
+
+#### 面试官可能怎么变
+
+- **交易员知道全部字符：**他只在对你不利时成交，0.2 的宽度远小于剩下的不确定性（开局时标准差约 0.85），你会被挑；要么加宽、要么只给很小的数量。
+- **要求每次报价都必须成交：**中心放在条件期望，期望盈亏是半宽 0.1。
+- **问“最后两步”：**最后一位的变化特殊（见下面）。
+
+#### 对话
+
+**面试官：**“开局你报多少？”
+
+**你：**“中心是期望 39/16 = 2.4375，报 2.3375 / 2.5375。”
+
+**面试官：**“第一个字符是字母。”
+
+**你：**“第 1 位是开头（+1），第 2 位不可能是开头，后面 8 位每位 3/16：
+
+$$
+c_1 = 1 + 8 \times \frac{3}{16} = \frac52 ,
+$$
+
+报 2.40 / 2.60。中心只动了 1/16。”
+
+**面试官：**“第二个也是字母。”
+
+**你：**“字母后面又是字母：没有新开头，后面少了一个可能的开头，中心 −3/16：37/16 = 2.3125，报 2.2125 / 2.4125。”
+
+**面试官：**“第三个是空格。”
+
+**你：**“字母后面是空格：第 4 位只要是字母就是开头（3/4），减去少掉的一个 3/16，中心 +9/16：23/8 = 2.875，报 2.775 / 2.975。这是最大的一种跳动，旧的报价完全过时了，必须整个挪过去。”
+
+```{python}
+#| echo: false
+#| output: asis
+rows = [["开局", "—", fr(C[0]), f"{dec(C[0] - F(1, 10))} / {dec(C[0] + F(1, 10))}", f"{SD[0]:.2f}"]]
+for r in ROWS:
+    k = r["k"]
+    rows.append([f"第 {k} 位", show(r["ch"]), fr(r["centre"]), f"{dec(r['bid'])} / {dec(r['ask'])}", f"{SD[k]:.2f}"])
+nb.table(["揭开到", "这一位", "中心（条件期望）", "买价 / 卖价", "剩下的标准差"], rows)
+```
+
+**你：**“表里是示例路径 `{python} show(PATH)` 的完整报价（字 = 字母，空 = 空格）。最后一列是还剩多少不确定性：越往后越小，最后一位揭开前如果上一位是字母，结果已经确定（中心不会再动）。”
+
+**追问：“最后一位有什么特别？”**
+
+**你：**“最后一位后面没有位置了。上一位是字母时，最后一位是什么都不改变单词数，中心不动；上一位是空格时，最后一位是字母就多一个单词（中心从 S + 3/4 变成 S + 1，+1/4），是空格就没有（变成 S，−3/4）。”
+
+**追问：“0.2 的宽度够吗？”**
+
+**你：**“如果交易员和我一样不知道后面的字符，中心放在条件期望，任何成交的期望都是 +0.1，够了。但每一步的跳动有 +9/16 ≈ 0.56 这么大，如果交易员能提前看到下一位（哪怕只看到一位），他在‘下一位是空格、我还没挪’时买，在‘下一位是字母字母’时卖，0.2 的宽度挡不住；这时我会只给很小的数量。”
+
+```{python}
+#| fig-cap: "示例路径上，每揭开一位以后的报价中心（蓝点）和 0.2 宽的报价（竖线），灰色带是正负一个条件标准差。最大的跳动是“字母后面出现空格”（+9/16）；中心最后停在真实的单词数 3。"
+fig, ax = plt.subplots(figsize=(8, 3.2), layout="constrained")
+ks = np.arange(11); cc = np.array([float(x) for x in C]); sd = np.array(SD)
+ax.fill_between(ks, cc - sd, cc + sd, color=ps.FILL_SOFT, alpha=0.6)
+ax.errorbar(ks, cc, yerr=0.1, fmt="o", color=ps.BLUE, ecolor=ps.ORANGE, capsize=4, ms=4)
+ax.set_xticks(ks, ["开局"] + [f"{k}\n{show(PATH[k - 1])}" for k in range(1, 11)], fontsize=8)
+ax.set_ylabel("单词数的条件期望"); ax.axhline(3, color=ps.MUTED, lw=0.6, ls="--")
+plt.show()
+```
+
+#### 这一问的得分点
+
+- 中心 = 条件期望，写出 c_k 的公式。
+- 四种变化：−3/16、+9/16、+1/16、−3/16；最后一位另算。
+- 每次揭开后整个挪动报价；对方有信息时 0.2 太窄。
+
+### 3.2 (k)：3:1 的公平赌注，交易员挑字符
+
+#### 完整的问题
+
+每揭开一个字符之前，你可以在下一个键上押任意金额（可以押几个键，也可以不押），赔率 3:1。字符由交易员决定。最后的收益 = 赌注盈亏 + 单词数。怎么下注让收益最大？
+
+#### 面试官可能怎么变
+
+- **字符是随机打出来的（不是交易员挑）：**赌注都是公平的，期望收益都是 39/16，下注只改变波动；对冲的下注让波动为 0。
+- **赔率改成 2:1（对你不利）：**每个赌注的期望是负的；交易员挑字符时，锁定的收益会低于 39/16。
+- **交易员想让单词多：**那你不用下注也有很多单词；最坏情况分析仍然给 39/16。
+
+#### 对话
+
+**面试官：**“交易员可以任意挑字符，你怎么押？”
+
+**你：**“先想清楚这些赌注能做什么。押在一个键上，那个键出现赢 3 倍、否则输掉；每个键的概率是 1/4，所以单个赌注是公平的。在几个键上同时押，能做出任何‘四种结果的盈亏加起来为 0’的组合（第 2.3 节）。
+
+我的目标：不管交易员挑什么，最后收益都一样高。做法是每一步都让‘赌注盈亏 + 新的条件期望’对每个可能的字符都相等。这样交易员挑哪个字符都改变不了我的总收益。”
+
+**面试官：**“开局押多少？”
+
+**你：**“下一位是字母时中心变成 5/2，是空格时变成 9/4。要
+
+$$
+v_L + \frac52 = v_S + \frac94, \qquad 3 v_L + v_S = 0 ,
+$$
+
+解得 v_L = −1/16、v_S = 3/16：在空格上押 1/16（空格时赢 3/16，字母时输 1/16）。两种情况下‘赌注 + 中心’都是 39/16。”
+
+**面试官：**“上一位是字母时呢？”
+
+**你：**“下一位是字母，中心 −3/16；是空格，中心 +9/16。差 12/16，所以 v_L = 3/16、v_S = −9/16：在 a、b、c 上各押 3/16（字母时一个赢 9/16、两个输 6/16，净 +3/16；空格时三个都输，−9/16）。”
+
+**面试官：**“上一位是空格？”
+
+**你：**“下一位是字母 +1/16，是空格 −3/16，差 −4/16，所以 v_L = −1/16、v_S = 3/16：在空格上押 1/16，和开局一样。
+
+最后一位要单独算：上一位是字母时，最后一位不影响单词数，不押；上一位是空格时，最后一位是字母多一个单词，所以在空格上押 1/4（空格时赢 3/4，字母时输 1/4），两边都是‘已有的开头数 + 3/4’。”
+
+```{python}
+#| echo: false
+#| output: asis
+rows = []
+for r in ROWS:
+    bet = (f"每个字母 {fr(r['bet_letters'])}" if r["bet_letters"] else "") + (f"空格 {fr(r['bet_space'])}" if r["bet_space"] else "")
+    rows.append([f"第 {r['k']} 位", bet or "不押", show(r["ch"]), fr(r["pnl"]), fr(r["centre"]), fr(r["total"])])
+nb.table(["揭开", "揭开前押", "揭开的字符", "累计赌注盈亏", "新的中心", "两者之和"], rows)
+```
+
+**你：**“示例路径上，‘累计赌注盈亏 + 中心’每一步都是 39/16。最后单词数是 3，赌注一共输了 9/16，合计 39/16。电脑把 2¹⁰ 种字母/空格的组合全试了一遍，最后的收益都是 `{python} ', '.join(fr(x) for x in LOCK)`。”
+
+**面试官：**“能不能比 39/16 更多？”
+
+**你：**“在交易员可以任意挑字符时不能。交易员只要随机挑（每个键 1/4），我的每个赌注期望都是 0，单词数的期望是 39/16，所以我的期望收益最多 39/16；锁定的策略保证拿到 39/16，所以这就是最好的保底。”
+
+**追问：“这和期权的定价有什么关系？”**
+
+**你：**“完全一样。3:1 的公平赔率定义了一个‘定价用的概率’（每个键 1/4），任何收益都可以用这些赌注复制，复制的成本就是它在这个概率下的期望。单词数这个‘收益’的价格就是 39/16；每一步的下注金额就是‘对冲比例’，等于中心在两种结果下的差除以 4。”
+
+#### 这一问的得分点
+
+- 公平赌注能做出任何平均为 0 的盈亏。
+- 每步让“赌注盈亏 + 新中心”相等：字母后各押 3/16，空格后押空格 1/16，最后一位另算。
+- 锁定 39/16，而且这是交易员能挑字符时的最好保底。
+
+## 4 考场上怎么想：一张纸写完
+
+| 问题 | 先说什么 | 关键数字 |
+|---|---|---|
+| (j) 中心 | 已有开头 + [上一位空格] × 3/4 + 剩下位置 × 3/16 | 开局 39/16 |
+| (j) 更新 | 四种变化 | −3/16、+9/16、+1/16、−3/16；最后一位 0 或 +1/4、−3/4 |
+| (j) 宽度 | 对方没信息：期望 +0.1；有信息：0.2 太窄 | 开局标准差约 0.85 |
+| (k) 赌注 | 公平 3:1 能做出任何平均为 0 的盈亏 | v_L = (c_空格 − c_字母)/4 |
+| (k) 下注 | 字母后各押 3/16，空格后押空格 1/16 | 最后一位：空格后押 1/4 |
+| (k) 结果 | 锁定，交易员挑什么都一样 | 39/16 |
+
+## 5 严格推导
+
+### 5.1 中心的公式
+
+前 k 位已知时，第 i 位（i ≤ k）是否是开头已经确定；第 k + 1 位是开头的条件概率是 [第 k 位是空格] × 3/4；第 i ≥ k + 2 位是开头的概率不受已知信息影响，是 3/16。按期望的线性相加。
+
+### 5.2 锁定的收益等于期望
+
+设 G_k = 前 k 步的累计赌注盈亏 + c_k。每一步的下注让 G_{k+1} 对每个结果都相同；又因为赌注在“每个键 1/4”下期望为 0、c_k 是鞅，G_{k+1} 的期望等于 G_k，相同的值只能等于 G_k。所以 G₁₀ = G₀ = c₀ = 39/16，而 G₁₀ 就是最后的收益。
+
+### 5.3 不能保证更多
+
+交易员随机挑字符（每个键 1/4）时，任何下注策略的期望收益都是 E[单词数] = 39/16，所以没有策略能在最坏情况下保证超过 39/16。
+
+## 6 文献和博客里的说法
+
+- **鞅和最优停止**：条件期望在新信息下更新，平均变化为 0（Williams, *Probability with Martingales*）。
+- **完备市场里的复制**：二叉树模型里用股票和债券复制期权，复制成本就是风险中性期望（Cox、Ross、Rubinstein 1979）；这里的“股票”是 3:1 的赌注。
+
+## 7 在高频交易和量化研究里的应用
+
+- **随信息更新报价**：每来一条消息，中心移动到新的条件期望，宽度按剩下的不确定性和对手的信息定。
+- **对冲比例 = 价值对风险因子的敏感度**：每一步的下注金额就是“中心在两种结果下的差”，和期权的 delta 一样。
+
+## 8 Python 代码
+
+```{python}
+#| output: asis
+nb.show_code("code/words.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `market_centres(s)` | 逐位揭开时的条件期望（报价中心） |
+| `hedge_bets(k, last, n)` | 揭开第 k + 1 位前的对冲赌注 |
+| `play_hedged(s)` | 交易员挑出 s 时，单词数 + 赌注盈亏 |
+| `conditional_sd(prefix)` | 已知前几位时，最终单词数的条件标准差 |
+| `path_table(s)` | 示例路径上的报价和下注 |
+
+## 9 C++ 代码
+
+C++ 版在[第一页第 9 节](index.qmd)：它枚举全部 4¹⁰ 个字符串，核对条件期望。这一页的报价中心就是那些条件期望一位一位地更新。
+
+## 10 考场上最简洁的写法
+
+```{python}
+#| output: asis
+nb.show_code("code/exam.py")
+```
+
+```{python}
+print(subprocess.run([sys.executable, "code/exam.py"], capture_output=True, text=True).stdout)
+```
+
+## 11 追问
+
+- **“(j) 里交易员每次成交以后你要不要偏移报价？”**交易员没有信息时只按库存偏移；他能提前看到字符时，把他的成交方向当成信号：他买，说明下一位更可能是空格。
+- **“(k) 里只能押一个键？”**那就不能做出任意的盈亏：比如字母之后要“字母时赢、空格时输”，只押一个字母做不到，只能部分对冲。
+- **“(k) 里赔率是 2:1？”**每押 1 块期望 −1/4。交易员挑字符时，最坏情况下你还是要对冲，代价是每步的赌注亏一点，锁定的收益低于 39/16。
+- **“n 很大时锁定多少？”**3(n + 3)/16。
+
+## 12 面试时一分钟
+
+::: {.oneliner}
+报价中心就是条件期望：已经出现的开头个数，加上“最后一位是空格时下一位成为开头的 3/4”，再加上后面每一位的 3/16；开局 39/16，报 2.3375 到 2.5375。每揭开一位只有四种变化：字母后字母 −3/16，字母后空格 +9/16，空格后字母 +1/16，空格后空格 −3/16，最后一位另算；平均变化是 0，所以每次揭开后把 0.2 宽的报价整个挪到新中心，对方有信息时 0.2 太窄、要少给数量。3:1 的赌注对每个键都公平，能做出任何四种结果加起来为 0 的盈亏；我每步让“赌注盈亏加新中心”对每个字符都相等：字母之后每个字母押 3/16，空格之后和开局押空格 1/16，最后一位前是空格押空格 1/4、是字母不押。这样不管交易员挑什么，最后收益都是 39/16；交易员随机挑时期望也只有 39/16，所以这就是最好的保底。
+:::
+
+**English version:** “The market center is the conditional expectation: word starts so far, plus 3/4 if the last character is a space (the next one starts a word if it's a letter), plus 3/16 for every later position; it starts at 39/16, so 2.3375 at 2.5375. Each reveal moves it one of four ways — letter then letter −3/16, letter then space +9/16, space then letter +1/16, space then space −3/16, with the last position handled separately; the average move is zero, so after each reveal I shift the whole 0.2-wide market to the new center, and if the trader can see ahead, 0.2 is too tight and I cut size. The 3:1 bets are fair for every key and can create any payoff that sums to zero across the four outcomes; each step I make ‘bet P&L plus new center’ equal for every character: after a letter, 3/16 on each letter; at the start or after a space, 1/16 on space; before the last character, 1/4 on space after a space and nothing after a letter. Whatever the trader picks, I end with exactly 39/16; a random trader would also hold me to 39/16 in expectation, so that is the best guarantee.”
+
+## 参考资料
+
+- J. C. Cox, S. A. Ross, M. Rubinstein (1979), *Option Pricing: A Simplified Approach*, Journal of Financial Economics 7(3), 229–263. <https://doi.org/10.1016/0304-405X(79)90015-1>
+- D. Williams (1991), *Probability with Martingales*, Cambridge University Press.
+- 本站：[第一页：期望和条件期望](index.qmd)；[第 122 题：基础做市](../card-mm-basic/index.qmd)（同样是边揭开边更新、用小赌注对冲）。

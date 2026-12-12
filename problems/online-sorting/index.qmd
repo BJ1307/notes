@@ -1,0 +1,496 @@
+---
+title: "n 个空格依次放随机数：放完要从左到右递增，n = 2 是 3/4、n = 3 是 377/726，以及“赢了拿 n²”时选几个空格"
+subtitle: '每抽一个 U(0,1) 的数就要马上放进一个空格，最后递增才赢。关键是：第一个数 x 放在第 k 格以后，左边 k − 1 格只能接 (0, x) 里的数，右边只能接 (x, 1) 里的数，两边各自是一个缩小的同样的游戏、互不影响。所以 P_n = ∫ max_k C(n−1, k−1) x^{k−1}(1−x)^{n−k} P_{k−1} P_{n−k} dx。n = 2：放在离 x 近的一头，赢的概率 max(x, 1 − x) 平均 3/4。n = 3：x < 3/11 放第 1 格，3/11 到 8/11 放中间，大于 8/11 放第 3 格，P_3 = 377/726 ≈ 0.519。n = 5：先抽到 0.1 和 0.9，赢的概率 0.8³ × P_3 ≈ 0.266；先抽到 0.5 放中间，27/128 ≈ 0.211，比平均的 0.221 还低。赢了拿 n²：n² P_n 在 n = 4、5 时最大，约 5.50 和 5.54，选 5。'
+categories: [Five Rings]
+---
+
+```{python}
+#| include: false
+import sys, subprocess
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import sorting as S
+
+PEX, CUTS = S.exact_probs(6)
+PN, CN = S.win_probs(20, grid=100001)
+PF = [float(p) for p in PEX]
+EV = {n: n * n * PN[n] for n in range(1, 21)}
+SIM5 = S.simulate(5, PF, games=60000, seed=2)
+f3 = lambda x: f"{x:.3f}"
+f4 = lambda x: f"{x:.4f}"
+```
+
+## 0 题目
+
+这是 Five Rings 的一道题。原题（英文）：
+
+> There are n spaces. You draw randomly from U(0,1) and choose a space to allocate the draw until all spaces are filled. You win if you can allocate all draws in increasing order from left to right. You lose otherwise.
+>
+> 1) What is the probability of winning for n = 2?
+>
+> Consider n = 3. 2) What is your strategy? (What's your probability of winning if you allocate your first draw to space 1? space 2?) ii) What's your probability of winning? (Describe how you could estimate vs find exact mathematical answer.)
+>
+> Consider n = 5. 3) You get 0.1 and 0.9 as your first draws. What is your probability of winning? ii) You get 0.5 as your first draw. What is your probability of winning?
+>
+> Now you have an offer to be paid out \$n² for the game you play. 4) What n do you pick? (estimations) ii) 80% confidence interval for max EV?
+
+中文：有 n 个空格。每次从 0 到 1 均匀抽一个数，马上选一个空格放进去，直到放满。放完从左到右递增就赢，否则输。
+
+**本页的读法。**每个数抽出来以后才放、放了不能挪；抽到的数是独立的；目标是让赢的概率最大。第 4 问“赢了拿 n² 美元、输了拿 0”，选 n 让期望 n² P_n 最大。
+
+**先问清楚的问题。**放了能不能挪（不能）？能不能看到后面的数（不能）？第 4 问是否要付钱参加、能玩几次（一次）？
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：一个数放下以后，就把区间切成了“左边几个空格配左边那段长度、右边几个空格配右边那段长度”；赢要求以后的数正好按格子数分到两边，而且每一边自己也赢。所以每一步都是在选“把数放在哪里，让两边的长度和格子数最匹配”
+
+**几个数先记住。**
+
+```{python}
+#| echo: false
+#| output: asis
+nb.table(["n"] + [str(n) for n in range(1, 9)], [["赢的概率 P_n"] + [f3(PN[n]) for n in range(1, 9)], ["n² P_n"] + [f"{EV[n]:.2f}" for n in range(1, 9)]])
+```
+
+**手算的线索。**
+
+- n = 2：第一个数小于 0.5 就放左边，否则放右边；第二个数落在另一边的概率是 max(x, 1 − x)，平均 3/4。
+- n = 3：放第 1 格时，后面两个数都要大于 x，再在 (x, 1) 里玩 n = 2，概率 (3/4)(1 − x)²；放中间时，后面两个数要一个比 x 小、一个比 x 大，概率 2x(1 − x)。两者相等在 x = 3/11。
+- 第一个数在正中间不一定好：n = 5 时抽到 0.5，赢的概率 0.211，比平均 0.221 还低；抽到很靠边的数（比如 0.01）反而好，几乎是“白放一格”。
+:::
+
+## 2 工具箱：从零讲起
+
+### 2.1 放下一个数以后，问题拆成两半
+
+第一个数 x 放在第 k 格。以后的 n − 1 个数：
+
+- 必须正好有 k − 1 个落在 (0, x)、n − k 个落在 (x, 1)，概率是二项概率
+
+$$
+\binom{n-1}{k-1} x^{k-1} (1-x)^{n-k} ;
+$$
+
+- 落在 (0, x) 的数，按比例缩放以后就是 k − 1 个格子的同样的游戏；右边同理。两边的输赢只取决于各自的数，互不影响。
+
+所以
+
+$$
+P_n = \int_0^1 \max_{k} \binom{n-1}{k-1} x^{k-1}(1-x)^{n-k} \, P_{k-1} \, P_{n-k} \, dx , \qquad P_0 = P_1 = 1 .
+$$
+
+### 2.2 一般的局面
+
+放了几个数以后，空格被分成几段：第 i 段有 m_i 个空格、对应的区间长度 L_i。剩下 M = Σ m_i 个数，赢的概率是
+
+$$
+\frac{M!}{\prod_i m_i!} \prod_i L_i^{m_i} \, P_{m_i} .
+$$
+
+（多项式系数乘长度的幂：数正好按格子数分到各段；再乘每段自己赢的概率。）
+
+### 2.3 相邻两个选择的切换点
+
+放第 k 格和第 k + 1 格的两个式子相除，比值是 x/(1 − x) 的一次式，所以切换点是一个确定的数（有理数），整个积分可以精确算出来。
+
+### 2.4 估计和精确的区别
+
+- **估计：**用模拟（按最优规则玩几十万局数赢的比例），或者用“比值 P_n/P_{n−1}”的趋势外推。
+- **精确：**按第 2.1 节分段积分，每段都是多项式。
+
+## 3 逐问对话
+
+### 3.1 第 1 问：n = 2
+
+#### 完整的问题
+
+两个空格，抽一个数放进去，再抽一个数放进剩下的格子。赢的概率是多少？
+
+#### 面试官可能怎么变
+
+- **第二个数可以看到再决定第一个放哪？**那必赢。
+- **第一个数随便放（比如总是放左边）：**赢的概率是 P(第二个数更大) = 1/2。
+
+#### 对话
+
+**面试官：**“n = 2，赢的概率多少？”
+
+**你：**“第一个数 x：放左边，要第二个数比 x 大，概率 1 − x；放右边，要第二个数比 x 小，概率 x。所以 x < 1/2 放左边，否则放右边，赢的概率 max(x, 1 − x)。对 x 平均：
+
+$$
+P_2 = \int_0^1 \max(x, 1 - x)\, dx = 2 \int_0^{1/2} (1 - x)\, dx = 2 \times \frac38 = \frac34 .
+$$
+”
+
+#### 这一问的得分点
+
+- 第一个数放在离它近的一头。
+- 平均 max(x, 1 − x) 得 3/4。
+
+### 3.2 第 2 问：n = 3 的策略
+
+#### 完整的问题
+
+第一个数放第 1 格、第 2 格时，赢的概率各是多少？怎么选？
+
+#### 面试官可能怎么变
+
+- **问“如果总放中间”：**赢的概率 ∫ 2x(1 − x) dx = 1/3。
+- **问“如果总放离它近的一头”：**7/16 ≈ 0.44。最优是 0.52。
+
+#### 对话
+
+**面试官：**“第一个数 x 放第 1 格，赢的概率多少？”
+
+**你：**“后面两个数都要比 x 大，概率 (1 − x)²；落进 (x, 1) 以后，它们就是一个 n = 2 的游戏（缩放到 (x, 1)），赢 3/4。所以
+
+$$
+\text{放第 1 格：} \quad \frac34 (1 - x)^2 .
+$$
+
+放第 3 格对称：(3/4)x²。”
+
+**面试官：**“放第 2 格呢？”
+
+**你：**“后面两个数要一个比 x 小、一个比 x 大，哪个先来都行：先来的放到它那一边，后来的放到另一边。概率
+
+$$
+\text{放第 2 格：} \quad 2x(1 - x) .
+$$
+”
+
+**面试官：**“那你的策略是？”
+
+**你：**“比较两个式子。放第 1 格比放中间好，当且仅当
+
+$$
+\frac34 (1 - x)^2 \ge 2x(1 - x) \quad\Longleftrightarrow\quad \frac34 (1 - x) \ge 2x \quad\Longleftrightarrow\quad x \le \frac{3}{11} \approx 0.27 .
+$$
+
+所以：x < 3/11 放第 1 格，3/11 到 8/11 放中间，x > 8/11 放第 3 格。”
+
+```{python}
+#| fig-cap: "n = 3 时第一个数 x 放在三个格子里各自的获胜概率。放第 1 格（蓝）是 (3/4)(1 − x)²，放中间（橙）是 2x(1 − x)，放第 3 格（青）是 (3/4)x²。最优是三条线的上包络（阴影），切换点在 3/11 和 8/11；包络下面的面积就是 P₃ = 377/726。"
+fig, ax = plt.subplots(figsize=(7.5, 3.2), layout="constrained")
+x = np.linspace(0, 1, 400)
+c1, c2, c3 = 0.75 * (1 - x) ** 2, 2 * x * (1 - x), 0.75 * x ** 2
+ax.plot(x, c1, color=ps.BLUE, label="放第 1 格"); ax.plot(x, c2, color=ps.ORANGE, label="放第 2 格"); ax.plot(x, c3, color=ps.AQUA, label="放第 3 格")
+ax.fill_between(x, np.maximum.reduce([c1, c2, c3]), color=ps.FILL_SOFT, alpha=0.6)
+for t in (3 / 11, 8 / 11):
+    ax.axvline(t, color=ps.MUTED, ls="--", lw=0.8)
+ax.set_xlabel("第一个数 x"); ax.set_ylabel("之后的获胜概率"); ax.legend(frameon=False, fontsize=8)
+plt.show()
+```
+
+#### 这一问的得分点
+
+- 放第 1 格：(3/4)(1 − x)²（用上 n = 2 的答案）；放中间：2x(1 − x)。
+- 切换点 3/11、8/11。
+
+### 3.3 第 2 问 ii：n = 3 赢的概率，估计和精确
+
+#### 完整的问题
+
+按上面的策略，赢的概率是多少？怎么估计、怎么精确算？
+
+#### 对话
+
+**面试官：**“赢的概率多少？”
+
+**你：**“先粗估：只放中间是 1/3，只放两头是 7/16 ≈ 0.44；两者组合起来更好，大约 0.5。
+
+精确算：按对称性算一半再乘 2。
+
+$$
+\int_0^{3/11} \frac34 (1 - x)^2 dx = \frac14 \Big(1 - \big(\tfrac{8}{11}\big)^3\Big) = \frac14 \cdot \frac{819}{1331} = \frac{819}{5324} ,
+$$
+
+$$
+\int_{3/11}^{1/2} 2x(1 - x)\, dx = \Big[x^2 - \tfrac23 x^3\Big]_{3/11}^{1/2} = \frac16 - \frac{81}{1331} = \frac{845}{7986} .
+$$
+
+加起来乘 2：
+
+$$
+P_3 = 2\Big(\frac{819}{5324} + \frac{845}{7986}\Big) = \frac{377}{726} \approx 0.519 .
+$$
+”
+
+**追问：“怎么用模拟估计？”**
+
+**你：**“按这个策略玩很多局，数赢的比例。玩 10 万局，标准误差约 √(0.5 × 0.5 / 100000) ≈ 0.0016，足够分辨 0.519 和 0.5。模拟的好处是规则复杂（比如 n = 5）时也能用；坏处是只能给近似值，而且要先知道策略。精确的办法是第 2.1 节的递推，每段积分都是多项式。”
+
+#### 这一问的得分点
+
+- 先用两个简单策略给范围，再精确积分得 377/726。
+- 说清楚模拟和精确计算各自的用法。
+
+### 3.4 第 3 问：n = 5，先抽到 0.1 和 0.9
+
+#### 完整的问题
+
+n = 5，前两个数是 0.1 和 0.9（按最优规则放），赢的概率是多少？
+
+#### 面试官可能怎么变
+
+- **前两个数是 0.1 和 0.2：**0.1 放第 1 格，0.2 放第 2 格（剩下 3 格配 (0.2, 1)），赢的概率 0.8³ × P_3 ≈ 0.266，和 0.1、0.9 一样。
+- **前两个数是 0.3 和 0.7：**0.3 放第 2 格、0.7 放第 4 格，三段各 1 格、长度 0.3、0.4、0.3：3! × 0.3 × 0.4 × 0.3 = 0.216。
+
+#### 对话
+
+**面试官：**“先抽到 0.1，你放哪？”
+
+**你：**“很靠左，放第 1 格：几乎没占用区间，剩下 4 格配 (0.1, 1)，长度 0.9。（n = 5 时第一个数小于约 0.142 就放第 1 格。）”
+
+**面试官：**“再抽到 0.9 呢？”
+
+**你：**“它在 (0.1, 1) 里很靠右，放第 5 格。这样剩下 3 格（第 2、3、4 格）配 (0.1, 0.9)，长度 0.8：”
+
+```{python}
+#| fig-cap: "n = 5，前两个数是 0.1 和 0.9：放在两头，中间三个空格对应区间 (0.1, 0.9)。以后的三个数都要落在这个区间里（概率 0.8³），再在里面赢一个 n = 3 的游戏（377/726）。"
+fig, ax = plt.subplots(figsize=(6.5, 1.6), layout="constrained")
+labels = ["0.1", "", "", "", "0.9"]
+for i, lab in enumerate(labels):
+    ax.add_patch(plt.Rectangle((i, 0), 0.92, 0.92, fill=bool(lab), color=ps.BLUE if lab else ps.EDGE, alpha=0.8 if lab else 1, lw=1.5))
+    ax.text(i + 0.46, 0.46, lab if lab else "?", ha="center", va="center", fontsize=14, color=ps.TEXT)
+ax.annotate("", xy=(1, -0.25), xytext=(3.92, -0.25), arrowprops=dict(arrowstyle="<->", color=ps.ORANGE))
+ax.text(2.46, -0.55, "三个空格，区间 (0.1, 0.9)，长度 0.8", ha="center", fontsize=10, color=ps.ORANGE)
+ax.set_xlim(-0.2, 5.1); ax.set_ylim(-0.8, 1.1); ax.axis("off")
+plt.show()
+```
+
+$$
+P(\text{赢}) = 0.8^3 \times P_3 = 0.512 \times \frac{377}{726} \approx 0.266 .
+$$
+
+**你：**“比较一下另一种放法：0.9 放第 4 格，剩下两段：(0.1, 0.9) 里 2 格、(0.9, 1) 里 1 格：
+
+$$
+\frac{3!}{2!\,1!} \times 0.8^2 \times 0.1 \times P_2 \times P_1 = 3 \times 0.064 \times 0.75 = 0.144 ,
+$$
+
+差很多。所以答案是 0.266，比游戏开始时的 P_5 ≈ `{python} f3(PN[5])` 还高：两个靠边的数几乎没浪费区间。”
+
+#### 这一问的得分点
+
+- 两个数各放一头，剩下就是 (0.1, 0.9) 里的 n = 3。
+- 0.8³ × 377/726 ≈ 0.266，并和别的放法比较。
+
+### 3.5 第 3 问 ii：n = 5，第一个数是 0.5
+
+#### 完整的问题
+
+n = 5，第一个数是 0.5，放哪、赢的概率多少？
+
+#### 对话
+
+**面试官：**“第一个数 0.5，你放哪？”
+
+**你：**“对称，放中间（第 3 格）。两边各 2 格、各长 0.5。以后 4 个数要正好两个在左、两个在右，再各自赢一个 n = 2：
+
+$$
+\binom{4}{2} \Big(\frac12\Big)^4 \times \Big(\frac34\Big)^2 = \frac{6}{16} \times \frac{9}{16} = \frac{27}{128} \approx 0.211 .
+$$
+
+放第 2 格：左边 1 格、右边 3 格：
+
+$$
+\binom41 \Big(\frac12\Big)^4 \times P_1 \times P_3 = \frac14 \times 0.519 \approx 0.130 ,
+$$
+
+更差。所以放中间，赢的概率 0.211。”
+
+**追问：“为什么比平均的 0.221 还低？”**
+
+**你：**“0.5 把区间切成两半，以后 4 个数必须正好 2 比 2，这个概率只有 6/16。靠边的数（比如 0.02）放第 1 格，几乎什么都没损失，剩下就是 (0.02, 1) 里的 n = 4，接近 P_4 ≈ 0.344。所以第一个数在中间反而是‘坏运气’。”
+
+```{python}
+#| fig-cap: "n = 5 时，第一个数 x 放在最优位置以后的获胜概率（实线）；虚线是平均值 P₅ ≈ 0.221。两头最高（接近 P₄ ≈ 0.344），正中间 0.211 低于平均；底下的颜色表示最优的格子（第 1 到第 5 格）。"
+fig, ax = plt.subplots(figsize=(7.5, 3.2), layout="constrained")
+x = np.linspace(0, 1, 801)
+from math import comb
+vals = np.array([comb(4, k - 1) * x ** (k - 1) * (1 - x) ** (5 - k) * PF[k - 1] * PF[5 - k] for k in range(1, 6)])
+ax.plot(x, vals.max(0), color=ps.BLUE)
+ax.axhline(PN[5], color=ps.TEXT2, ls="--", lw=0.8)
+cols = [ps.BLUE, ps.AQUA, ps.ORANGE, ps.AQUA, ps.BLUE]
+for a, b, k in CN[5]:
+    ax.axvspan(a, b, ymin=0, ymax=0.06, color=cols[k - 1], alpha=0.7)
+    ax.text((a + b) / 2, 0.015, f"第 {k} 格", ha="center", fontsize=8, color=ps.TEXT)
+ax.set_xlabel("第一个数 x"); ax.set_ylabel("放好以后的获胜概率")
+plt.show()
+```
+
+#### 这一问的得分点
+
+- 放中间，C(4,2)/16 × (3/4)² = 27/128。
+- 中间的数比平均差：要求以后正好 2 比 2。
+
+### 3.6 第 4 问：赢了拿 n²，选几个空格
+
+#### 完整的问题
+
+赢了拿 n² 美元，选 n 让期望最大。先估计，再给出“最大期望”的 80% 置信区间。
+
+#### 面试官可能怎么变
+
+- **赢了拿 2ⁿ：**期望 2ⁿ P_n，比值约 2 × 0.6 > 1，n 越大越好（越来越大）。
+- **赢了拿 n：**n P_n 是 1、1.5、1.56、1.37……在 n = 3 时最大。
+- **可以玩很多次：**还是选期望最大的 n，但要考虑方差（n = 5 时 78% 的局拿 0）。
+
+#### 对话
+
+**面试官：**“赢了拿 n²，你选几？”
+
+**你：**“期望是 n² P_n。n 加 1 时，n² 乘 (1 + 1/n)²，P_n 乘一个比值 r_n = P_{n+1}/P_n。只要 (1 + 1/n)² r_n > 1 就继续加。已知的比值：P_2/P_1 = 0.75，P_3/P_2 = 0.69，在慢慢下降。
+
+- n = 3 → 4：(4/3)² ≈ 1.78，乘 0.66 左右 ≈ 1.17 > 1，加；
+- n = 4 → 5：(5/4)² ≈ 1.56，乘 0.64 左右 ≈ 1.00，差不多；
+- n = 5 → 6：(6/5)² = 1.44，乘 0.63 左右 ≈ 0.91 < 1，不加。
+
+所以 n = 4 或 5，期望大约 5.5。”
+
+**追问：“能更准吗？”**
+
+**你：**“可以手算 P_4：放第 1 格是 P_3 (1 − x)³，放第 2 格是 3x(1 − x)² × (3/4)，切换点
+
+$$
+x = \frac{P_3}{P_3 + 9/4} \approx 0.1875 ,
+$$
+
+分段积分：
+
+$$
+P_4 = 2\Big[\int_0^{0.1875} 0.519 (1 - x)^3 dx + \int_{0.1875}^{0.5} \tfrac94 x (1 - x)^2 dx\Big] \approx 2 \times (0.0733 + 0.0985) \approx 0.344 ,
+$$
+
+16 × 0.344 ≈ 5.50。P_5 ≈ 0.344 × 0.645 ≈ 0.222，25 × 0.222 ≈ 5.55。精确值是 P_5 = `{python} f4(PN[5])`，n² P_n = `{python} f"{EV[5]:.3f}"`，比 n = 4 的 `{python} f"{EV[4]:.3f}"` 略高。我选 5。”
+
+**面试官：**“最大期望的 80% 置信区间？”
+
+**你：**“这是在问我对自己估计的把握。只手算到 P_3 时，我对比值只有大概的把握（0.6 到 0.7），给 [4.8, 6.3]。手算出 P_4 = 0.344 以后，最大期望至少是 16 × 0.344 ≈ 5.50（这是一个下界），而 n = 5 最多比它高一点（比值不会超过 0.66），给 [5.5, 5.8]。真实值 `{python} f"{max(EV.values()):.2f}"` 在两个区间里。”
+
+```{python}
+#| fig-cap: "左：最优的获胜概率 P_n（对数坐标），每加一个空格大约乘 0.6 到 0.7，比值在慢慢下降。右：赢了拿 n² 时的期望 n² P_n，n = 4、5 几乎一样高（5.50、5.54），之后下降。"
+fig, axs = plt.subplots(1, 2, figsize=(9.5, 3.2), layout="constrained")
+ns = np.arange(1, 16)
+axs[0].semilogy(ns, [PN[n] for n in ns], "o-", color=ps.BLUE, ms=4)
+axs[0].set_xlabel("n"); axs[0].set_ylabel("P_n")
+axs[1].bar(ns, [EV[n] for n in ns], color=[ps.ORANGE if n == 5 else ps.MUTED for n in ns])
+axs[1].set_xlabel("n"); axs[1].set_ylabel("n² P_n")
+plt.show()
+```
+
+#### 这一问的得分点
+
+- 用“(1 + 1/n)² × 比值是否大于 1”找最优 n。
+- 手算 P_4 ≈ 0.344 给出下界 5.50；选 n = 5，期望约 5.54。
+- 置信区间反映自己的不确定性：算得越多，区间越窄。
+
+## 4 考场上怎么想：一张纸写完
+
+| 问题 | 先说什么 | 关键数字 |
+|---|---|---|
+| n = 2 | 放离 x 近的一头 | max(x, 1 − x) 平均 3/4 |
+| n = 3 | 第 1 格 (3/4)(1−x)²，中间 2x(1−x) | 切换点 3/11、8/11；P₃ = 377/726 ≈ 0.519 |
+| 估计 | 只放中间 1/3、只放两头 7/16；模拟 10 万局 | 标准误差约 0.002 |
+| 0.1、0.9 | 放两头，剩 (0.1, 0.9) 里 3 格 | 0.8³ × 0.519 ≈ 0.266 |
+| 0.5 | 放中间，要正好 2 比 2 | 27/128 ≈ 0.211 < 平均 0.221 |
+| n² | (1 + 1/n)² × 比值 > 1 就加 | n = 4、5：5.50、5.54；选 5 |
+| 置信区间 | 下界 16 × P₄ | [5.5, 5.8] |
+
+## 5 严格推导
+
+### 5.1 拆成两半的公式
+
+设第一个数 x 放在第 k 格。以后的 n − 1 个数里，落在 (0, x) 的个数服从二项分布；只有正好 k − 1 个时才可能赢。在这个条件下，落在 (0, x) 的数是 (0, x) 上独立的均匀数，落在 (x, 1) 的同理，而且两组互相独立。左边的决定只影响左边的输赢，所以两边分别用最优策略，赢的概率是 P_{k−1} P_{n−k}（游戏和区间长度无关，按比例缩放）。对 k 取最大，再对 x 积分。
+
+### 5.2 切换点
+
+第 k 格和第 k + 1 格的式子之比是
+
+$$
+\frac{\binom{n-1}{k-1} x^{k-1}(1-x)^{n-k} P_{k-1}P_{n-k}}{\binom{n-1}{k} x^{k}(1-x)^{n-k-1} P_{k}P_{n-k-1}} = \frac{1 - x}{x} \cdot \frac{\binom{n-1}{k-1}P_{k-1}P_{n-k}}{\binom{n-1}{k}P_kP_{n-k-1}} ,
+$$
+
+随 x 单调递减，所以切换点唯一，是有理数。电脑用分数精确算出 P_4 = `{python} str(PEX[4])` ≈ `{python} f4(float(PEX[4]))`。
+
+### 5.3 n = 5 的第一个数为什么在中间最差（附近）
+
+放中间时赢的概率是
+
+$$
+\binom42 x^2(1-x)^2 P_2^2 ,
+$$
+
+在 x = 1/2 时达到最大 27/128，但这个最大值比“靠边放第 1 格”在 x → 0 时的极限 P_4 ≈ 0.344 小得多。所以 x 在中间时的获胜概率是两边的“谷底”。
+
+## 6 文献和博客里的说法
+
+- **在线排序 / 顺序放置**：这个游戏也叫 “sequential sorting” 或 “online sorting of random numbers”，最优策略用同样的递推；相关的经典问题是“顺序选择递增子序列”（Samuels 和 Steele）。
+- **动态规划和对称性**：问题能拆成独立的子问题，是因为均匀分布在子区间里仍然是均匀的。
+
+## 7 在量化研究里的应用
+
+- **顺序决策、不能反悔**：订单到达时就要决定放进哪个价格档，后面再来的订单只能放进剩下的位置。
+- **期望和赢的概率的取舍**：n² 的奖金让你愿意多冒一点险，但概率下降得比 n² 增长得快。
+
+## 8 Python 代码
+
+```{python}
+#| output: asis
+nb.show_code("code/sorting.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `value(gaps, P)` | 一般局面的获胜概率（第 2.2 节） |
+| `win_probs` | 数值积分算 P_n 和最优的切换点 |
+| `exact_probs` | 用分数精确算 P_n（切换点是有理数） |
+| `exact_p3` | n = 3 的精确值 377/726 |
+| `simulate` | 按最优规则玩很多局 |
+
+模拟核对：n = 5 按最优规则玩 6 万局，赢的比例 `{python} f3(SIM5)`，公式给 `{python} f3(PN[5])`。
+
+## 9 C++ 代码
+
+```{python}
+#| output: asis
+nb.show_code("cpp/sorting.cpp")
+```
+
+C++ 用同一个递推做数值积分，和 Python 的分数结果一致到 10⁻⁸（测试里检查）。
+
+## 10 考场上最简洁的写法
+
+```{python}
+#| output: asis
+nb.show_code("code/exam.py")
+```
+
+```{python}
+print(subprocess.run([sys.executable, "code/exam.py"], capture_output=True, text=True).stdout)
+```
+
+## 11 追问
+
+- **“数不是均匀分布，而是正态分布？”**先用分布函数 F 把每个数变成 F(x)，变完就是均匀分布，答案完全一样。
+- **“可以先看下一个数再放这一个？”**每一步多知道一个数，赢的概率更高；递推里要多一个状态。
+- **“目标是递减，或者允许一个位置放错？”**递减和递增对称，答案相同；允许错一次要另算。
+- **“n 很大时 P_n 怎么变？”**比值从 0.75 慢慢降到 0.6 以下，P_n 下降得比任何多项式都快。
+
+## 12 面试时一分钟
+
+::: {.oneliner}
+一个数放下以后，左边的格子只能接比它小的数、右边只能接比它大的数，两边各自是一个缩小的同样的游戏，所以 P_n 等于对第一个数 x 积分，取各个位置里“二项概率乘两边的 P”最大的那个。n = 2：放在离 x 近的一头，max(x, 1 − x) 平均 3/4。n = 3：放第 1 格是 3/4 乘 (1 − x) 平方，放中间是 2x(1 − x)，两者在 3/11 相等，所以小于 3/11 放第 1 格、3/11 到 8/11 放中间，积分得 377/726，约 0.519；也可以模拟 10 万局估计。n = 5 先抽到 0.1 和 0.9 就放两头，中间 3 格配长度 0.8，0.8 的立方乘 0.519 约 0.266；先抽到 0.5 放中间，6/16 乘 9/16 等于 27/128，约 0.211，比平均 0.221 还低。赢了拿 n 平方：每加一格奖金乘 (1 + 1/n) 平方、概率乘 0.6 到 0.7，n = 4 和 5 时期望约 5.50 和 5.54，选 5；手算出 P4 以后最大期望的 80% 区间是 5.5 到 5.8。
+:::
+
+**English version:** “Once a number is placed, the cells to its left can only take smaller numbers and those to its right larger ones, and each side is a scaled copy of the same game, so P_n integrates, over the first draw x, the best position's binomial probability times the two sub-game probabilities. For n = 2, put x at the nearer end: max(x, 1 − x) averages 3/4. For n = 3, cell 1 gives (3/4)(1 − x)² and the middle 2x(1 − x); they cross at 3/11, so below 3/11 use cell 1, between 3/11 and 8/11 the middle, and integrating gives 377/726 ≈ 0.519, which a 100,000-game simulation would also estimate. For n = 5, draws of 0.1 and 0.9 go to the two ends, leaving three cells on an interval of length 0.8: 0.8³ × 0.519 ≈ 0.266; a first draw of 0.5 goes in the middle: 6/16 × 9/16 = 27/128 ≈ 0.211, below the 0.221 average. Paying n²: each extra cell multiplies the prize by (1 + 1/n)² and the probability by 0.6 to 0.7, so n = 4 and 5 give about 5.50 and 5.54 and I pick 5; after computing P₄ by hand my 80% interval for the maximum EV is 5.5 to 5.8.”
+
+## 参考资料
+
+- S. M. Samuels, J. M. Steele (1981), *Optimal Sequential Selection of a Monotone Sequence from a Random Sample*, Annals of Probability 9(6), 937–947. <https://doi.org/10.1214/aop/1176994265>
+- 本站：[Five Rings 奖池题](../parimutuel-read/index.qmd)；[第 112 题：3×3 递增格子游戏](../grid-game-mm/index.qmd)（同样是“放下就不能挪”的递增约束）。
