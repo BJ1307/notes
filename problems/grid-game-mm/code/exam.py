@@ -1,4 +1,4 @@
-# 考场版：如果面试官给电脑，二十几行就能模拟“覆盖法”这种摆法的平均分，用来定 market 的中心
+# 考场版：如果面试官给电脑，二十几行就能模拟“纸笔规则”的平均分，用来核对手算
 import random
 
 import numpy as np
@@ -18,7 +18,7 @@ def score(g):
     return sum(sum(g[i] for i in l) for l in L if all(g[i] for i in l))
 
 
-def cover(g, left):                                      # 剩下的牌：有地方放 +1，有两个以上地方放再 +0.5
+def cover(g, left):                                      # 剩下的牌：有地方放 +1（A），有两个以上地方放再 +0.5（B）
     return sum(n * ((k >= 1) + 0.5 * (k >= 2)) for v, n in left.items() if n for k in [sum(ok(g, i, v) for i in range(9))])
 
 

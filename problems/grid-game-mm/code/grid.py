@@ -1,4 +1,4 @@
-"""3×3 递增格子游戏（Jane Street onsite 做市题）：规则、计分、几种摆法、模拟、小牌堆上的精确动态规划、做市的盈亏。
+"""3×3 递增格子游戏（Jane Street onsite 做市题）：规则、计分、每个空格的“窗口”、纸笔规则的每一项、几种摆法、模拟、做市的盈亏。
 
 格子按行编号：
     0 1 2
@@ -85,7 +85,34 @@ def coverage(g, nv=10, copies=4):
     return f
 
 
-def choose(policy, g, v, rng=None):
+CELL = ["左上", "上中", "右上", "左中", "中心", "右中", "左下", "下中", "右下"]
+
+
+def window(g, cell):
+    """空格 cell 现在能放哪些数：只看同一行、同一列已放的牌，结果是一段连续的数 (lo, hi)；放不了任何数返回 None。"""
+    ok = [u for u in range(1, 11) if legal(g, cell, u)]
+    return (ok[0], ok[-1]) if ok else None
+
+
+def explain(g, v, nv=10, copies=4):
+    """纸笔规则的每一项：对每个能放的格子，假装放下去，算
+    A = 剩下的牌里“至少有一个地方放”的张数，B = “至少有两个地方放”的张数，
+    离自然区的距离、马上得的分，以及总分 A + 0.5B − 3 × 距离 + 0.3 × 马上得的分。"""
+    rows = []
+    for i in legal_cells(g, v):
+        h = place(g, i, v)
+        A = B = 0
+        for u, c in remaining(h, nv, copies).items():
+            n = len(legal_cells(h, u))
+            A += c * (n >= 1)
+            B += c * (n >= 2)
+        d, gain = gap(BAND2, i, v), score(h) - score(g)
+        rows.append(dict(cell=i, name=CELL[i], A=A, B=B, dist=d, gain=gain, total=A + 0.5 * B - 3 * d + 0.3 * gain,
+                         windows={CELL[j]: window(h, j) for j in range(9) if not h[j]}))
+    return rows
+
+
+def choose(policy, g, v, rng=None, nv=10, copies=4):
     L = legal_cells(g, v)
     if not L:
         return None
@@ -96,9 +123,9 @@ def choose(policy, g, v, rng=None):
     elif policy == "band":          # 离自己的斜带最近
         key = lambda i: gap(BAND, i, v)
     elif policy == "lookahead":     # 下一张最容易放下；一样就按斜带
-        key = lambda i: -survive_next(place(g, i, v)) * 1000 + gap(BAND, i, v)
-    elif policy == "cover":         # 覆盖 − 3 × 离斜带的距离 + 0.3 × 现在的分数
-        key = lambda i: -coverage(place(g, i, v)) + 3 * gap(BAND2, i, v) - 0.3 * score(place(g, i, v))
+        key = lambda i: -survive_next(place(g, i, v), nv, copies) * 1000 + gap(BAND, i, v)
+    elif policy == "paper":         # 纸笔规则：覆盖 − 3 × 离自然区的距离 + 0.3 × 马上得的分
+        key = lambda i: -coverage(place(g, i, v), nv, copies) + 3 * gap(BAND2, i, v) - 0.3 * score(place(g, i, v))
     else:
         raise ValueError(policy)
     best = L[0]
@@ -133,44 +160,26 @@ def simulate(policy, n=20000, seed=0):
     return out
 
 
-# ---------------- 小牌堆上的精确动态规划（用来核对 C++） ----------------
-def solve_small(nv, copies, sign=1):
-    """V(g) = Σ_v P(下一张是 v) × max（或 min）_格子 V(g + v)；放不下就是现在的分数。"""
+# ---------------- 小牌堆上精确算一种摆法（用来核对 C++） ----------------
+def evaluate_small(policy, nv, copies):
+    """一种摆法的精确期望：E(g) = Σ_v P(下一张是 v) × E(g + 这种摆法选的格子)；放不下就是现在的分数。"""
     @lru_cache(maxsize=None)
-    def V(g):
+    def E(g):
         if all(g):
             return score(g)
         rem = remaining(g, nv, copies)
         left = sum(rem.values())
         tot = 0.0
         for v, c in rem.items():
-            vals = [V(place(g, i, v)) for i in legal_cells(g, v)]
-            tot += c / left * ((max(vals) if sign > 0 else min(vals)) if vals else score(g))
+            L = legal_cells(g, v)
+            if not L:
+                tot += c / left * score(g)
+            elif policy == "random":
+                tot += c / left * sum(E(place(g, i, v)) for i in L) / len(L)
+            else:
+                tot += c / left * E(place(g, choose(policy, g, v, nv=nv, copies=copies), v))
         return tot
-    return V((0,) * 9), V
-
-
-# ---------------- 读 C++ 写出的最优价值表 ----------------
-class ValueTable:
-    """C++ grid_dp 写出的二进制表：每条 8 字节状态（每格 4 位）+ 8 字节价值。用二分查找，省内存。"""
-
-    def __init__(self, path):
-        raw = np.fromfile(path, dtype=np.dtype([("k", "<u8"), ("v", "<f8")]))
-        order = np.argsort(raw["k"])
-        self.k, self.v = raw["k"][order], raw["v"][order]
-
-    @staticmethod
-    def key(g):
-        return sum(int(x) << (4 * i) for i, x in enumerate(g))
-
-    def __call__(self, g):
-        j = np.searchsorted(self.k, self.key(g))
-        assert self.k[j] == self.key(g)
-        return float(self.v[j])
-
-    def q(self, g, v):
-        """每个合法格子放下以后的最优价值。"""
-        return {i: self(place(g, i, v)) for i in legal_cells(g, v)}
+    return E((0,) * 9)
 
 
 # ---------------- 做市 ----------------

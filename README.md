@@ -131,7 +131,7 @@ problems/
   monopoly-doubling/    第 109 题：Monopoly 加倍（加倍方块）（index，code/ tests/）
   chip-portfolio/       第 110 题：筹码投资组合（index，code/ cpp/ tests/）
   spaceship-cargo/      第 111 题：太空飞船运货，三页（index 幸存者分析、deploy 试发与配置、exam 考场操作清单；code/data 是缓存的网格结果，cpp/ tests/）
-  grid-game-mm/         第 112 题：3×3 递增格子游戏做市（index，code/ cpp/ tests/；code/data 是 C++ 精确解的缓存结果）
+  grid-game-mm/         第 112 题：3×3 递增格子游戏做市（index，code/ cpp/ tests/；code/data 是 C++ 精确核对的缓存结果）
   online-selling/       第 113 题：在线销售，门槛 DP 与相关报价（index，code/ 含 C++，tests/）
   card-draft/           第 114 题：抽 3 留 1 的卡牌游戏与做市（index，code/ 含 C++ 和缓存的模拟结果 sim.npz，tests/）
   poly-reciprocal/      第 82 题：多项式在 1..100 上等于 1/n，求 p(101)（index，code/ tests/）
