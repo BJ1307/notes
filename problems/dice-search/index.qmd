@@ -1,0 +1,555 @@
+---
+title: "10 个一样的骰子找 60：每掷一次 1 块，第一次掷出 60 得 100 块"
+subtitle: '先看两个界：如果知道哪个是 d60，一次次掷平均 60 次出 60（或者直接 roll everything 付 60），所以游戏最多值 40。roll everything 在期望上从不比一次次掷好：对一个面数 N ≥ 60 的骰子，一次次掷到出 60 平均也要 N 次，而一次次掷还能看到结果、随时换骰子，它只是消除波动。真正的问题是“找骰子”：每个骰子可以用“掷过几次、最大的数落在哪一段”来描述，算出只玩它时每中一次的平均花费（指数），每次掷指数最小的那个。新骰子是 76；掷出 51–59 的一直掷（约 61），61–70 的也一直掷（约 71），71 以上的立刻换（至少是 d80，平均要 80 次以上，比重新找一个还贵）；41–50 再掷几次，1–10 立刻换。这样玩平均花约 75 块，游戏值约 25 块；把“10 个骰子正好是 d10 到 d100 各一个”的信息也用上，再多约 0.8。面经一开始估的“先找一个至少 d60 的骰子再 roll everything”只值约 12。'
+categories: [Jane Street, onsite]
+---
+
+```{python}
+#| include: false
+import sys
+from fractions import Fraction as Fr
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import dice as Dc
+
+EXE = cpprun.compile_cpp("code/dice.cpp")
+SIM = np.load("code/sim.npz")
+T = Dc.index_table()
+FRESH = T[0, 0]
+SPLIT = Dc.first_roll_split()
+P60 = Dc.p60_fresh()
+COST = {m: SIM[m + "_cost"] for m in ("naive", "myopic", "interview", "index", "cindex")}
+MEAN = {m: v.mean() for m, v in COST.items()}
+SE = {m: v.std() / np.sqrt(len(v)) for m, v in COST.items()}
+RENEW = {m: Dc.renewal_cost(m) for m in (6, 7, 8, 9)}
+S1 = Dc.renewal_cost(7, commit_forever=True)
+TR = Dc.trace(EXE, "index", 11)
+CLS = ["1–10", "11–20", "21–30", "31–40", "41–50", "51–59", "61–70", "71–80", "81–90", "91–100"]
+EXTRA = {L: int(np.sum(np.cumprod(T[L, 1:40] < FRESH))) for L in range(1, 6)}   # 结果一直落在这一段时，还值得再掷几次
+f1 = lambda x: f"{x:.1f}"
+pct = lambda x: f"{100 * float(x):.1f}%"
+```
+
+## 0 题目
+
+这是 Jane Street onsite 第三轮的题，在网页上玩。面经原文：
+
+> 一共 10 个骰子：d10、d20、d30……一直到 d100。骰子看起来都一样，分不出哪个是哪个。每次花 1 块钱选一个骰子掷，能看到结果。第一次掷出 60 的时候，得 100 块。还有一个 roll everything 选项：付和骰子面数一样多的钱，直接拿到它所有的数。比如 d10 付 10 块，1–10 全都拿到。所以对 d60 以上的骰子用 roll everything，一定能拿到 60。初始估值：先花 8–9 次找到一个 d60 以上的骰子，再 roll everything，平均花 80 多块（d60–d100 平均是 80），加起来大约 93–94 块，所以这个游戏大概只值 6–7 块。实际玩的时候要做的判断：每个骰子继续掷还是换一个；好几个骰子都只掷出小数时先掷哪个。最后的策略：先一个一个掷，目标是找到 d60 或 d70；怀疑某个骰子是 d60 或 d70 时，多掷几次验证并不亏；掷出 78 这种数，说明它至少是 d80，直接排除；剩下的骰子，按目前掷出的数从大到小依次掷；确认得差不多了，就 roll everything。
+
+English (my translation): There are 10 dice — d10, d20, …, d100 — that look identical. Each roll of a die of your choice costs \$1 and you see the result. The first time you roll a 60 you receive \$100. You may also “roll everything” on a die: pay its number of faces and receive all of its numbers (so on any die with at least 60 faces you are sure to get the 60). What is the game worth, and how do you play it?
+
+**最可能的完整题意。**
+
+- 10 个骰子的面数是 10、20、……、100 的一个随机排列，每个都是公平的（1 到 $N$ 等可能）。
+- 每掷一次付 1 块；掷出 60 就得 100 块，游戏结束。可以随时停。
+- roll everything 付的是这个骰子真实的面数（你不知道它是多少，付完才知道）。面数小于 60 的骰子 roll everything 拿不到 60，钱白花。
+- 游戏的价值 = 100 − 最优玩法下的期望总花费。
+
+**先问清楚的问题。**可以随时停吗（可以）？出了 60 游戏就结束吗（是）？roll everything 付的是真实面数吗（是）？掷出的数都能看到吗（能）？
+
+**答案。**
+
+| 问题 | 结论 |
+|---|---|
+| 最多值多少 | 40：知道哪个是 d60，平均 60 次出 60 |
+| roll everything 有用吗 | 期望上从不比一次次掷好（对面数 $N \ge 60$ 的骰子，一次次掷到 60 平均也是 $N$ 次，而且能随时换），只用来消除波动 |
+| 怎么掷 | 每次掷“指数”最小的骰子。换成规则：新骰子 `{python} f1(FRESH)`；掷出 51–59 的一直掷；61–70 的一直掷；71 以上立刻换；41–50 的最多再掷 `{python} EXTRA[5]` 次、31–40 的最多再掷 `{python} EXTRA[4]` 次（前提是掷出的数一直落在同一段）；1–30 立刻换 |
+| 游戏值多少 | 约 `{python} f1(100 - MEAN["index"])`；用上“正好各一个”的信息约 `{python} f1(100 - MEAN["cindex"])`。报价可以围着 25 |
+| 面经的两种做法 | 找到一个至少 d60 的就 roll everything：约 `{python} f1(100 - MEAN["naive"])`；面经最后的做法：约 `{python} f1(100 - MEAN["interview"])` |
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：一次次掷和 roll everything 一样贵，但能看到结果，所以只靠一次次掷；把每个骰子看成一个“项目”，算出只做它时每成功一次要花多少钱，每次做最便宜的那个
+
+**先想一个生活里的场景。**你在找一家能办事的窗口：10 个窗口看起来一样，有的根本办不了，能办的窗口快慢不同（最快的平均排 60 分钟，最慢的 100 分钟）。你每次可以去一个窗口排一会儿，看到一点信息（比如窗口前的人很多）。如果一个窗口显然很慢，你会换；如果看起来是快的，你会坚持。这道题就是这样：每个骰子是一个窗口，掷出的数就是你看到的信息。
+
+**手算最好的情况。**假设你知道哪个是 d60。每掷一次出 60 的概率是 1/60，平均要掷 60 次（等第一次成功的平均次数是概率的倒数）。花 60 块拿 100 块，赚 40。roll everything 也是付 60 块拿 100 块，一样。所以这个游戏最多值 40。
+
+**手算 roll everything 和一次次掷。**对一个面数 $N \ge 60$ 的骰子：
+
+- roll everything：付 $N$，一定拿到 60。
+- 一次次掷到出 60：每次成功概率 $1/N$，平均 $N$ 次，也是 $N$ 块。
+
+期望一样。但一次次掷时每次都能看到结果：一旦掷出 75，就知道它至少是 d80，可以换一个骰子；roll everything 是一次付清，不能反悔。所以 roll everything 在期望上从来不占优，它的好处只是花费确定。
+
+**为什么要“换骰子”。**一个新骰子掷一次出 60 的概率是
+
+$$
+\frac{1}{10}\Big(\frac1{60} + \frac1{70} + \frac1{80} + \frac1{90} + \frac1{100}\Big) \approx 0.0065 ,
+$$
+
+大约 155 次才出一次。所以不能盲目地掷，要先认出“好骰子”：掷出 51–59 的骰子至少是 d60，而且越常掷出不超过 60 的数，越可能正好是 d60。
+
+**这和题目有什么关系。**面经一开始的估计“先找到一个至少 d60 的骰子，再 roll everything”，等于一找到就死守：至少 d60 的骰子平均是 d80 多，所以只值 10 块左右。更好的玩法是：死守 d60 和 d70，发现是 d80 以上就换。
+
+**要小心的地方。**换不换的标准不是“它好不好”，而是“它比重新开始好不好”。重新开始平均要花 75 块左右，所以 d70（70 块）值得守，d80（80 块）不值得。
+
+**记住这一句。**roll everything 等于“死守这个骰子”；一次次掷的好处是可以反悔；守住比“重新开始”便宜的骰子，扔掉比它贵的。
+:::
+
+```{python}
+#| fig-cap: "新骰子掷一次以后，它是哪个骰子（横轴）的概率。每一行是第一次掷出的数落在哪一段。掷出的数越小，越可能是小骰子（掷出 1–10 时，d10 的概率最高，约 34%）；掷出 51–59 时，只可能是 d60 到 d100，其中 d60 只占约 26%，因为大骰子同样能掷出 51–59，只是概率低一点。"
+post = np.array([Dc.post_indep(L, 1)[1:] for L in range(1, 11)])
+fig, ax = plt.subplots(figsize=(8.6, 4.4), layout="constrained")
+im = ax.imshow(post, cmap="seq_blue_dark", vmin=0, vmax=0.45, aspect="auto")
+for i in range(10):
+    for j in range(10):
+        if post[i, j] > 0:
+            ax.text(j, i, f"{post[i, j]:.2f}", ha="center", va="center", fontsize=7, color=ps.TEXT if post[i, j] < 0.3 else "#0b0b0b")
+ax.set_xticks(range(10), [f"d{10 * (j + 1)}" for j in range(10)]); ax.set_yticks(range(10), CLS)
+ax.set_xlabel("这个骰子是"); ax.set_ylabel("第一次掷出的数"); ax.grid(False)
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 等第一次成功：平均次数是概率的倒数
+
+每次成功概率 $p$，独立重复，第一次成功平均要几次？记平均次数为 $E$。掷第一次：概率 $p$ 成功，用了 1 次；概率 $1 - p$ 失败，相当于从头再来，平均还要 $E$ 次：
+
+$$
+E = 1 + (1 - p) E \quad\Longrightarrow\quad pE = 1 \quad\Longrightarrow\quad E = \frac1p .
+$$
+
+d60 每次出 60 的概率是 1/60，平均 60 次。
+
+### 2.2 掷出的数告诉你什么：贝叶斯
+
+一个面数 $N$ 的骰子，每个数出现的概率是 $1/N$。看到 $k$ 次结果、最大的是 $m$：
+
+- 面数小于 $m$ 的骰子不可能；
+- 面数至少 $m$ 的骰子，掷出这 $k$ 个具体的数的概率是 $(1/N)^k$。
+
+所以后验概率正比于“先验 × $(1/N)^k$”，只保留 $N \ge m$。因为面数都是 10 的倍数，“$N \ge m$”只取决于 $m$ 落在哪一段（1–10、11–20、……）。所以一个骰子只要记两件事：**掷过几次 $k$**，**最大的数在第几段 $L$**（面数至少是 $10L$）。
+
+例子：第一次掷出 55。可能的骰子是 d60 到 d100，概率正比于 $1/60, 1/70, 1/80, 1/90, 1/100$。小骰子更可能，因为它掷出某个具体数的概率更高。
+
+### 2.3 一个骰子的“指数”：每中一次平均花多少
+
+只看一个骰子，你可以一直掷，也可以在任何时候放弃（比如掷出 75 就放弃）。不同的放弃规则，花的钱和成功的概率不同。定义这个骰子的指数为
+
+$$
+\text{指数} = \min_{\text{放弃规则}} \frac{\text{平均花费}}{\text{成功的概率}} ,
+$$
+
+也就是“用最好的放弃规则，每成功一次要花多少钱”。一个已知的 d60 指数是 60；已知的 d80 是 80。一个刚掷出 55 的骰子，指数大约 62：它很可能是 d60 或 d70，而且一旦掷出 70 以上就放弃。
+
+怎么算：假设成功能拿到奖金 $R$，问“这个骰子值不值得玩”（可以随时放弃，放弃得 0）。$R$ 越大越值得。刚好值得玩的那个 $R$ 就是指数。值不值得玩可以从“掷了很多次”往回倒推（第 5.3 节）。
+
+### 2.4 有很多骰子时：每次掷指数最小的
+
+如果各个骰子互相独立，“每次掷指数最小的那个”就是最优的。这是一个经典结论（第 6 节的“带两个球打高尔夫”）：每个骰子像一个只能一步步推进的项目，你只需要关心哪个项目现在“每成功一次最便宜”。掷一次之后这个骰子的指数会变（看到了新的数），再重新比较。
+
+本题的骰子不完全独立：10 个骰子正好是 d10 到 d100 各一个，认出一个 d100 就说明别的都不是 d100。把这个信息也用上，需要对所有可能的排列算后验（第 5.5 节），实际只多赚约 0.8。
+
+## 3 一步一步
+
+### 3.1 新骰子掷一次会怎样
+
+```{python}
+#| echo: false
+#| output: asis
+nb.table(["结果", "概率（精确）", "约"], [[k, str(v), pct(v)] for k, v in SPLIT.items()])
+```
+
+出 60 的概率是 $\frac{1627}{252000} \approx 0.65\%$；落在 51–59（至少是 d60）的概率约 5.8%；61–70（至少 d70）约 4.8%；71 以上（至少 d80）约 6.5%；剩下的 82% 落在 1–50，信息很少。
+
+### 3.2 每个状态的指数
+
+行是“最大的数在哪一段”，列是“掷过几次”：
+
+```{python}
+#| echo: false
+#| output: asis
+rows = []
+for L in range(1, 11):
+    rows.append([CLS[L - 1]] + [("—" if not np.isfinite(T[L, k]) else f"{T[L, k]:.1f}") for k in range(1, 9)])
+nb.table(["最大的数", "掷 1 次", "2 次", "3 次", "4 次", "5 次", "6 次", "7 次", "8 次"], rows)
+```
+
+新骰子的指数是 `{python} f1(FRESH)`。和它比：
+
+- 51–59：约 61，而且越掷越接近 60（掷得越多还没超过 60，越可能是 d60）。一直掷。
+- 61–70：约 72，比新骰子低。一直掷（它最好也就是 d70）。
+- 71–80 以上：80 以上，比新骰子贵。立刻换。
+- 41–50：约 70，掷几次还没超过 50 就越来越像 d50，再掷 `{python} EXTRA[5]` 次以后超过 76。
+- 31–40：最多再掷 `{python} EXTRA[4]` 次；21–30（约 76.2）、11–20（约 79.9）、1–10（约 84.4）：都比新骰子贵，立刻换。
+
+“—”表示这个骰子已经不值得再掷（指数超过 400）。
+
+```{python}
+#| fig-cap: "每种状态的指数随掷过的次数变化（掷出的数一直落在同一段）。虚线是新骰子的指数 76：线在虚线下面就继续掷，在上面就换一个新骰子。51–59 越掷越接近 60；61–70 接近 70；71–80 停在 80 附近，比新骰子贵；1–50 的线很快冲上去，因为掷了很多次都没超过 50，它多半是小骰子。"
+fig, ax = plt.subplots(figsize=(8.6, 4.0), layout="constrained")
+cols = {1: ps.MUTED, 2: ps.TEXT2, 3: ps.VIOLET, 4: ps.AQUA, 5: ps.ORANGE, 6: ps.BLUE, 7: "#9dc8f7", 8: ps.TEXT}
+ks = np.arange(1, 31)
+for L in range(1, 9):
+    y = T[L, 1:31].copy(); y[~np.isfinite(y)] = np.nan
+    ax.plot(ks, y, color=cols[L], label=CLS[L - 1], lw=1.6, ls=":" if L == 8 else "-")
+ax.axhline(FRESH, color=ps.TEXT, ls="--", lw=1)
+ax.text(30, FRESH + 1, "新骰子 76", ha="right", fontsize=8, color=ps.TEXT)
+ax.set_ylim(55, 110); ax.set_xlabel("掷过的次数"); ax.set_ylabel("指数（每中一次的平均花费）")
+ax.legend(title="最大的数", fontsize=7, title_fontsize=8, ncol=2, loc="upper right")
+plt.show()
+```
+
+### 3.3 一局完整的例子
+
+按指数玩的一局（真实面数只是为了说明，玩的时候看不到）：
+
+```{python}
+#| echo: false
+#| output: asis
+rows, seen = [], {}
+for i, (j, n, x) in enumerate(TR[:14]):
+    L0, k0 = seen.get(j, (0, 0))
+    L1, k1 = max(L0, (x + 9) // 10), k0 + 1
+    seen[j] = (L1, k1)
+    idx = T[L1, k1] if x != 60 else 0
+    act = "出 60，结束" if x == 60 else ("继续掷它" if idx < FRESH else "换一个")
+    rows.append([str(i + 1), f"骰子 {j + 1}", str(x), CLS[L1 - 1], str(k1), f"{idx:.1f}" if np.isfinite(idx) else "—", act, f"d{n}"])
+nb.table(["第几掷", "骰子", "掷出", "最大的数在", "掷过", "新的指数", "决定", "（真实）"], rows)
+```
+
+骰子 2 掷出 57，指数降到约 62，一直掷，直到掷出 78 才放弃；骰子 5 掷出 46（指数约 70，比新骰子低），再掷一次出 51，继续，再掷出 75 放弃；骰子 9 掷出 59 以后一直掷，第 `{python} len(TR)` 掷出了 60。这一局一共花 `{python} len(TR)` 块，赚 `{python} 100 - len(TR)`。
+
+### 3.4 各种玩法比较
+
+同样的 2 万局（同样的骰子排列、同样的点数序列），各玩法的平均花费：
+
+```{python}
+#| echo: false
+#| output: asis
+lab = {"naive": "面经的初始估计：一个个掷，第一次掷出 51 以上就对它 roll everything",
+       "myopic": "每次掷“这一掷出 60 的概率最大”的骰子",
+       "interview": "面经最后的做法：51–70 的一直掷、71 以上排除、掷满 8 次就 roll everything",
+       "index": "按指数掷（假设骰子互相独立）",
+       "cindex": "按指数掷，并用“正好各一个”的信息修正"}
+rows = [[lab[m], str(len(COST[m])), f"{MEAN[m]:.1f} ± {SE[m]:.1f}", f"{100 - MEAN[m]:.1f}", f"{COST[m].std():.0f}"] for m in lab]
+rows.append(["上界：知道哪个是 d60", "—", "60", "40", "60"])
+nb.table(["玩法", "局数", "平均花费", "游戏价值", "花费的标准差"], rows)
+```
+
+```{python}
+#| fig-cap: "各玩法的游戏价值（100 − 平均花费，竖线是 ±2 倍标准误），右边虚线是上界 40。“每次掷出 60 概率最大的骰子”看起来聪明，其实很差：一个掷出过 75 的骰子（至少 d80）每掷一次出 60 的概率约 1/90，比新骰子的 1/155 高，它就死守这个大骰子，忘了去找 d60。"
+fig, ax = plt.subplots(figsize=(8.6, 3.2), layout="constrained")
+names = ["初始估计", "出 60 概率最大", "面经最后的做法", "按指数", "按指数 + 排列信息"]
+for i, m in enumerate(lab):
+    ax.errorbar([100 - MEAN[m]], [i], xerr=[2 * SE[m]], fmt="o", color=ps.BLUE if m in ("index", "cindex") else ps.ORANGE, ecolor=ps.TEXT2, capsize=3)
+    ax.text(100 - MEAN[m] + 0.8, i - 0.2, f"{100 - MEAN[m]:.1f}", fontsize=8, color=ps.TEXT)
+ax.axvline(40, color=ps.MUTED, ls="--", lw=1); ax.text(39.5, 0.2, "上界 40", ha="right", fontsize=8, color=ps.TEXT2)
+ax.set_yticks(range(5), names); ax.invert_yaxis(); ax.set_xlim(0, 42); ax.set_xlabel("游戏价值（块）")
+plt.show()
+```
+
+### 3.5 花费的分布：roll everything 换来的是稳定
+
+```{python}
+#| fig-cap: "每局总花费的分布（2 万局，花费超过 300 的合并在最右边）。按指数掷平均更便宜，但尾巴很长：偶尔守着一个 d70、或者一直没认出 d60，会花两三百块。面经的做法掷满 8 次就 roll everything，花费更集中，代价是平均多花约 3 块。"
+fig, ax = plt.subplots(figsize=(8.6, 3.4), layout="constrained")
+bins = np.arange(0, 305, 5)
+for m, c, lab_ in (("index", ps.BLUE, "按指数"), ("interview", ps.ORANGE, "面经最后的做法")):
+    ax.hist(np.minimum(COST[m], 302), bins=bins, density=True, histtype="step", lw=1.8, color=c, label=f"{lab_}（平均 {MEAN[m]:.1f}，标准差 {COST[m].std():.0f}）")
+ax.set_xlabel("一局的总花费"); ax.set_ylabel("密度"); ax.legend(fontsize=8)
+plt.show()
+```
+
+## 4 考场上怎么想：用简单的数学现场想清楚
+
+下面从读完题开始，按考场上的顺序一步一步想，所有数都能用纸笔算出来。
+
+### 4.1 先定一个上界
+
+如果知道哪个是 d60：一次次掷，每次 1/60，平均 60 次；或者 roll everything 付 60。都是花 60 拿 100：
+
+$$
+100 - 60 = 40 .
+$$
+
+游戏最多值 40。
+
+### 4.2 roll everything 值不值
+
+对一个面数 $N \ge 60$ 的骰子，一次次掷，每次出 60 的概率 $1/N$，平均 $N$ 次，花 $N$ 块；roll everything 也是 $N$ 块。期望一样。但一次次掷能看到结果，看到 75 就知道它至少是 d80，可以换，所以一次次掷不会更差。结论：**只靠一次次掷**，roll everything 最多用来锁定结果、减少波动。
+
+### 4.3 新骰子掷一次会看到什么
+
+先算倒数和：
+
+$$
+\frac1{60} + \frac1{70} + \frac1{80} + \frac1{90} + \frac1{100} \approx 0.0167 + 0.0143 + 0.0125 + 0.0111 + 0.0100 = 0.0646 .
+$$
+
+一个新骰子是每种骰子的概率都是 1/10，所以：
+
+- 出 60：$\frac{1}{10} \times 0.0646 \approx 0.0065$；
+- 落在 51–59（9 个数）：$9 \times 0.0065 \approx 0.058$；
+- 落在 61–70（d70 以上才可能，10 个数）：$\frac{10}{10}\big(\frac1{70} + \frac1{80} + \frac1{90} + \frac1{100}\big) \approx 0.048$。
+
+所以掷一个新骰子，大约 $0.058 + 0.048 \approx 0.106$ 的概率能看到“51–70”这种有用的信号，平均
+
+$$
+\frac{1}{0.0065 + 0.106} \approx 8.9
+$$
+
+次就能看到一次（这就是面经说的“8–9 次”）。
+
+### 4.4 看到 55，这个骰子是什么
+
+只可能是 d60 到 d100，概率正比于 $1/N$：
+
+$$
+P(\text{d60}) = \frac{1/60}{0.0646} \approx 26\%, \quad P(\text{d70}) \approx 22\%, \quad P(\text{d80}) \approx 19\%, \quad P(\text{d90}) \approx 17\%, \quad P(\text{d100}) \approx 15\% .
+$$
+
+如果死守它，平均要掷的次数是面数的平均：
+
+$$
+\frac{60 \times \frac1{60} + 70 \times \frac1{70} + \dots + 100 \times \frac1{100}}{0.0646} = \frac{5}{0.0646} \approx 77 .
+$$
+
+### 4.5 最简单的策略：看到 51–70 就死守
+
+一个个掷新骰子，第一次看到 51–70 就死守这个骰子。看到 51–70 的骰子，面数的权重是：d60 只能来自 51–59（9 个数），权重 $\frac{9}{60} = 0.15$；d70 到 d100 可以来自 51–59 或 61–70（19 个数），权重 $\frac{19}{N}$：
+
+$$
+0.15 + 19\Big(\frac1{70} + \frac1{80} + \frac1{90} + \frac1{100}\Big) \approx 0.15 + 19 \times 0.0479 = 1.06 .
+$$
+
+死守的平均花费是面数的加权平均：
+
+$$
+\frac{60 \times 0.15 + 19 \times 4}{1.06} = \frac{9 + 76}{1.06} \approx 80 .
+$$
+
+找骰子平均 8.9 次，其中约 $\frac{0.0065}{0.1125} \approx 6\%$ 的时候直接掷出 60 不用守。合计
+
+$$
+8.9 + 0.94 \times 80 \approx 84.5 ,
+$$
+
+游戏值约 15.5。比面经一开始的 6–7 好，但还差得远。
+
+### 4.6 关键一步：什么时候该扔掉一个骰子
+
+死守一个 d80 要花 80，死守 d90 要 90。而“扔掉它、重新找”平均要花多少？记作 $C$。规则很简单：**守住比 $C$ 便宜的，扔掉比 $C$ 贵的**。
+
+$C$ 本身取决于规则，先猜一个：重新找大概要 75 到 80。那么 d60（60）和 d70（70）该守，d80 以上该扔。掷出 71 以上就说明至少是 d80，扔。
+
+### 4.7 改进后的策略：51–70 守，掷出 71 以上就扔
+
+看到 51–70 以后守着它，掷出 71 以上就扔掉重新找。候选骰子是哪个的概率（用 4.5 节的权重除以 1.06）：
+
+$$
+\text{d60}\ 14\%,\quad \text{d70}\ 26\%,\quad \text{d80}\ 22\%,\quad \text{d90}\ 20\%,\quad \text{d100}\ 18\% .
+$$
+
+如果是 d60 或 d70，守到出 60，花 60 或 70。如果是 d80：每掷一次，出 60 的概率 $\frac{1}{80}$，出 71–80 的概率 $\frac{10}{80}$，所以平均
+
+$$
+\frac{1}{11/80} \approx 7.3
+$$
+
+次就结束，其中 $\frac{1}{11}$ 的机会是出 60。d90、d100 同理：
+
+$$
+\text{d90}: \frac{90}{21} \approx 4.3 \text{ 次，赢 } \tfrac1{21}; \qquad \text{d100}: \frac{100}{31} \approx 3.2 \text{ 次，赢 } \tfrac1{31} .
+$$
+
+一个候选骰子平均花
+
+$$
+0.14 \times 60 + 0.26 \times 70 + 0.22 \times 7.3 + 0.20 \times 4.3 + 0.18 \times 3.2 \approx 29.5 ,
+$$
+
+成功的概率
+
+$$
+0.14 + 0.26 + \frac{0.22}{11} + \frac{0.20}{21} + \frac{0.18}{31} \approx 0.43 .
+$$
+
+一轮（找 8.9 次 + 94% 的时候守一个候选）平均花 $8.9 + 0.94 \times 29.5 \approx 36.7$，成功概率 $0.06 + 0.94 \times 0.43 \approx 0.47$。不成功就重来，所以总花费是
+
+$$
+\frac{36.7}{0.47} \approx 78.7 ,
+$$
+
+游戏值约 21。这和 4.6 节猜的 $C \approx 75$–80 自洽：d70 便宜于 78.7，该守；d80 贵于 78.7，该扔。
+
+### 4.8 再往前一点：41–50 的骰子
+
+掷出 41–50 的骰子至少是 d50。它是 d50 的概率是 $\frac{1/50}{1/50 + 0.0646} \approx 24\%$，其余 76% 是 d60 以上。再掷几次：每掷一次只要掷出 51 以上就升级成候选；如果一直不超过 50，就越来越像 d50（d50 掷出不超过 50 的概率是 1，d60 只有 5/6），几次以后扔掉。指数表算出来是再掷最多 6 次左右。同理，31–40 的再掷 2 次左右；1–30 的立刻换：掷出 21–30 的骰子是 d30 到 d50 的可能性已经超过一半，它的指数约 76.2，和新骰子差不多但略贵；掷出 1–10 的最可能是 d10。
+
+### 4.9 结论
+
+把这些规则都加上（就是“按指数掷”），平均花费约 75，游戏值约 25。用“10 个骰子正好各一个”的信息再多约 0.8。所以：
+
+- 报价围着 25；
+- 面经一开始的 6–7 太保守，原因是“找到一个至少 d60 的就死守”，平均守到一个 d80 多；
+- 面经最后的做法（守 51–70、排除 71 以上）已经接近最优，约 22。
+
+## 5 严格推导和证明
+
+### 5.1 roll everything 被一次次掷弱占优
+
+对面数 $N \ge 60$ 的骰子，“一次次掷到出 60”的花费 $X$ 服从几何分布，$\mathbb E[X] = N$（第 2.1 节）。所以任何在某个时刻对骰子 $j$ 用 roll everything 的策略，都可以换成“从这时起一直一次次掷骰子 $j$，直到出 60”，期望花费不变（面数未知时，对面数取期望也相同；面数小于 60 时 roll everything 白花钱，一次次掷则可以随时停）。新的策略还能在看到大于 60 的数时改变主意，所以最优策略可以只用一次次掷。
+
+### 5.2 后验只依赖 (L, k)
+
+骰子 $j$ 掷了 $k$ 次，得到 $x_1, \dots, x_k$（都不是 60，否则游戏已经结束）。似然是
+
+$$
+P(x_1, \dots, x_k \mid N) = \prod_{i=1}^k \frac{\mathbf 1\{x_i \le N\}}{N} = \frac{\mathbf 1\{\max_i x_i \le N\}}{N^k} .
+$$
+
+$N$ 只取 10 的倍数，所以 $\mathbf 1\{\max x_i \le N\} = \mathbf 1\{N \ge 10L\}$，$L = \lceil \max x_i / 10 \rceil$。似然只依赖 $(L, k)$。
+
+### 5.3 指数怎么算
+
+只看一个骰子，状态 $(L, k)$。给定奖金 $R$，定义 $W_R(L, k)$ 为“可以随时放弃时，玩这个骰子的最大期望净收益”：
+
+$$
+W_R(L, k) = \max\Big(0,\ -1 + p_{60}(L, k)\, R + \sum_{c} p_c(L, k)\, W_R\big(\max(L, c), k + 1\big)\Big) ,
+$$
+
+$p_{60}$ 是下一掷出 60 的后验概率，$p_c$ 是落在第 $c$ 段（不含 60）的概率。$k$ 很大时后验集中在最小的可能面数 $10L$，所以 $W_R(L, \infty) = \max(0, R - 10L)$（$L \ge 6$ 时），否则为 0。从 $k = 240$ 往回倒推。
+
+$W_R$ 随 $R$ 不减。指数是
+
+$$
+R^*(L, k) = \min\{R : W_R(L, k) > 0\} .
+$$
+
+可以证明它等于第 2.3 节的“最好的放弃规则下，平均花费 ÷ 成功概率”：$W_R > 0$ 当且仅当存在一个放弃规则使 $R \cdot P(\text{成功}) - \mathbb E[\text{花费}] > 0$。
+
+### 5.4 独立骰子时指数策略最优
+
+如果各骰子的面数互相独立，问题是“几个独立的马尔可夫链，每次推进一个、付 1 块，任何一个到达目标就结束，最小化期望花费”。Dumitriu、Tetali 和 Winkler (2003) 证明：每个链的状态有一个指数（他们叫 grade，就是第 5.3 节的 $R^*$），每次推进指数最小的那个就是最优的。证明的思路是“补贴”：给每个链一个随它的指数变化的补贴，使每个链单独玩都是公平的，再说明按指数推进不浪费任何补贴。
+
+### 5.5 本题的骰子不独立：排列的后验
+
+10 个面数是一个排列 $\sigma$。后验是
+
+$$
+P(\sigma \mid \text{观察}) \propto \prod_{j=1}^{10} \frac{\mathbf 1\{\sigma_j \ge 10 L_j\}}{\sigma_j^{k_j}} .
+$$
+
+第 $j$ 个骰子的边际 $P(\sigma_j = v)$ 要对其余 9 个骰子的所有分配求和。用“已经分配出去的面数集合”做动态规划：前 $j$ 个骰子用掉集合 $S$ 的权重和记作 $F_j(S)$，后面的骰子用剩下面数的权重和记作 $G_j(S)$。边际是
+
+$$
+P(\sigma_j = v) \propto \sum_{S} F_j(S)\, w_j(v)\, G_{j+1}\big(S \cup \{v\}\big) ,
+$$
+
+其中 $w_j(v)$ 是第 $j$ 个骰子自己的似然。集合一共 $2^{10}$ 个，所以一次大约 $2^{10} \times 10 \times 10 \approx 10^5$ 次运算。
+
+“按指数 + 排列信息”的做法：先用独立指数选出最小的 3 个骰子，再把它们的先验换成排列后验里的边际，重新算指数，选最小的。2 万局里它比独立指数平均少花 `{python} f"{MEAN['index'] - MEAN['cindex']:.2f}"`（配对比较）。我们没有求出这个排列问题的精确最优；把排列信息用上只改进这么一点，说明独立指数已经很接近最优（这是证据，不是证明）。
+
+## 6 文献和博客里的说法
+
+- **Gittins 指数**：Gittins (1979) 证明多臂老虎机里每个臂有一个只依赖自身状态的指数，每次拉指数最高的臂是最优的。本题是它的一个变形：没有折扣，目标是“任何一个先成功”。
+- **带两个球打高尔夫**：Dumitriu、Tetali 和 Winkler (2003) 研究的正是这种“几个独立的随机过程，每次推进一个、付费，谁先到终点就结束”的问题，证明了指数策略最优，并给出了指数的计算方法。
+- **潘多拉的盒子**：Weitzman (1979) 研究“依次打开盒子、每个付费、看到里面的奖品后决定是否继续”的搜索问题，最优解也是按一个“保留价格”排序。本题的骰子比盒子复杂：一个骰子可以反复掷，每次只得到一部分信息。
+- **面经里的说法**：面经的初始估计（找到至少 d60 就 roll everything）约 6–7；最后的策略是守 d60、d70，掷出 78 就排除，剩下的按掷出的数从大到小依次掷，认定后 roll everything。本页的模拟说明这套做法约值 22，只比按指数差约 3，主要差在没有给 41–50 的骰子更多机会，以及 roll everything 放弃了随时换的权利。
+
+## 7 在高频交易和量化研究里的应用
+
+- **研究资源怎么分**：手上有很多可能有效的信号，每个都要花时间验证，验证过程中逐渐看到它好不好。“每次做指数最低（每成功一次花费最小）的项目”，以及“比重新开始还贵的就放弃”，正是研究管理里的原则。
+- **执行和路由**：几个交易场所的成交率未知，每次发一点单子能看到一点信息；该继续用一个看起来还行的场所，还是去试新的？这是同样的“继续还是换”。
+- **放弃的门槛**：判断一个策略该不该停，不是看它有没有赚钱，而是看它比“把资源投到下一个候选”好不好；门槛是整体的机会成本（本题的 76）。
+- **一次付清和分期**：roll everything 相当于一次性投入全部成本；一次次掷相当于分期投入、保留退出的权利。期望成本相同时，分期更好，因为退出权有价值。
+
+## 8 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/dice.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `sum(Fr(1, 10) * Fr(1, n) for n in SIZES if n >= 60)` | 新骰子掷一次出 60 的概率 1627/252000 |
+| `pc[c] += post[v] * (9 if c == 6 else 10) / (10 * v)` | 落在第 c 段的概率；第 6 段去掉 60 |
+| `w = ... (lo / v) ** k` | 只看自己时的后验 ∝ $v^{-k}$（除以 $lo^{-k}$ 防止下溢） |
+| `nxt = np.maximum.outer(...)` | 下一状态的段 = max(L, 这次的段) |
+| `W = np.maximum(0, cont)` | 可以随时放弃，所以和 0 取大 |
+| `rgrid[np.argmax(pos, axis=0)]` | 第一个让 W > 0 的奖金就是指数 |
+| `F[j + 1][m \| 1 << (v - 1)] += f * w[j, v]` | 排列后验：前 j 个骰子用掉的面数集合 |
+| `renewal_cost(m)` | 第 4.7 节的手算：守 51..10m、掷出大于 10m 就扔 |
+
+## 9 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/dice.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `for (double R = 55.0; R <= 400.0; R += 0.05)` | 从小到大扫奖金，第一次 W > 0 时记下指数 |
+| `W[L][KMAX + 1] = (L >= 6) ? max(0, R − 10L) : 0` | 掷了很多次以后，面数已知 |
+| `marginals(s, post)` | 排列后验的边际（子集动态规划） |
+| `pick_index` | 指数最小的骰子 |
+| `pick_myopic` | 这一掷出 60 的后验概率最大的骰子 |
+| `pick_interview` | 面经的做法：守 51–70、排除 71 以上、轮流掷、8 次后 roll everything |
+| `index_from_prior` | 用排列后验的边际当先验，二分求指数 |
+| `std::shuffle(val, val + D, grng)` | 每局一个随机排列；点数序列预先生成，不同玩法用同样的牌局 |
+
+运行（指数表的前几行，以及 2000 局的平均花费）：
+
+```{python}
+import subprocess
+t = Dc.table(EXE)
+print("新骰子", t[0, 0], " 51–59 掷 1 次", t[6, 1], " 61–70 掷 1 次", t[7, 1], " 71–80 掷 1 次", t[8, 1])
+for m in ("naive", "interview", "index"):
+    c, _, _ = Dc.run(EXE, m, 2000, 7)
+    print(f"{m:10s} 平均花费 {c.mean():.1f}")
+```
+
+## 10 考场上最简洁的写法
+
+```{python}
+#| output: asis
+nb.show_code("code/exam.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `post(L, k)` | 只看自己的后验 |
+| `R = np.arange(55, 300, 0.1)[:, None]` | 对一串奖金同时倒推 |
+| `W = np.maximum(0, -1 + p60[:, k] * R + ...)` | 掷一次：付 1、可能拿 R、可能进入新状态；随时可以放弃 |
+| `idx[:, k] = ...` | 第一个让 W > 0 的奖金 |
+| `j = int(np.argmin(idx[L, np.minimum(k, K)]))` | 每次掷指数最小的骰子 |
+
+```{python}
+#| echo: false
+import subprocess
+print(subprocess.run([sys.executable, "code/exam.py"], capture_output=True, text=True).stdout.strip())
+```
+
+## 11 追问
+
+- **如果奖金不是 100，而是 70？**新骰子的指数 76 已经超过 70，单个新骰子不值得玩；但已经掷出 51–59 的骰子指数约 61，值得。游戏一开始就不值得玩（期望花费超过奖金），所以不玩。
+- **如果出了 60 以后可以继续玩、再出 60 再拿 100？**那第一次找到 d60 以后就一直掷它，每 60 次赚 100，游戏变成无限赚钱。题目说“第一次”，所以只有一次。
+- **如果 roll everything 只付 0.9 倍面数？**那它比一次次掷便宜 10%，认出 d60 或 d70 以后就该用：d60 付 54，d70 付 63。
+- **为什么不直接用“下一掷出 60 概率最大”？**它只看眼前：一个掷出过 75 的骰子（至少 d80）每掷一次出 60 的概率约 1/90，比新骰子的 1/155 高，它就会死守这个大骰子（第 3.4 节）。
+- **能不能用模拟做一步前瞻来改进？**试过：每一步对每个候选骰子模拟“先掷它、之后按指数玩”几百次，选平均花费最小的。但候选之间的差别通常只有一两块（多掷一次没用的骰子只浪费 1 块），而模拟的标准差约 70，几百次根本分不清，结果反而更差。
+- **只有 2 个骰子（d60 和 d100）呢？**掷一个：掷出 61 以上就知道它是 d100，换另一个；否则每掷一次不超过 60，它是 d60 的概率就乘以 100/60 的似然比。可以手算指数。
+
+## 12 面试时一分钟
+
+::: {.oneliner}
+先看上界：知道哪个是 d60，平均 60 次出 60，游戏最多值 40。roll everything 对面数 N 的骰子付 N，而一次次掷到出 60 平均也是 N 次，期望一样，但一次次掷能看到结果、随时换，所以 roll everything 只是减少波动。新骰子掷一次出 60 的概率约 0.65%，所以关键是认骰子：一个骰子只要记掷过几次、最大的数在哪一段。掷出 51 到 59 至少是 d60，d60 只占约四分之一，但越掷越确定；掷出 71 以上至少是 d80，死守要 80 块以上，比重新找还贵，扔掉。用“守住比重新开始便宜的、扔掉比它贵的”，手算一个简单版本：51 到 70 守、71 以上扔，平均花约 79，值 21。再精细一点，给每个状态算指数，也就是只玩它时每中一次的最小平均花费，新骰子 76，每次掷指数最小的，平均花约 75，游戏值约 25；用上“正好各一个”的信息再多不到 1。面经一开始的 6 到 7 是因为找到至少 d60 就死守，平均守到 d80 多。
+:::
+
+**English version:** “Upper bound first: if I knew which die is the d60, I'd need 60 rolls on average, so the game is worth at most 40. Roll-everything on an N-sided die costs N, and rolling one at a time until a 60 also takes N rolls on average, so they cost the same in expectation — but single rolls let me see results and switch, so roll-everything only reduces variance. A fresh die hits 60 only about 0.65% of the time, so the real work is identifying dice; for each die I only need how many times I've rolled it and which decade its maximum falls in. A roll of 51–59 means at least a d60 — only about a quarter of the time is it exactly the d60, but each further roll makes it clearer; a roll above 70 means at least a d80, which costs over 80 to grind out, more than starting over, so I drop it. Using ‘keep a die if it's cheaper than starting over, drop it otherwise’, a hand-computable version — keep 51–70, drop above 70 — costs about 79, so it's worth about 21. Done properly, each state gets an index, the minimal expected cost per success if I play only that die (76 for a fresh die), and I always roll the lowest index: about 75 in cost, so the game is worth about 25, and using the fact that there's exactly one of each die adds less than 1. The interviewee's initial 6–7 came from committing to the first die that's at least a d60, which on average is a d80-something.”
+
+## 参考资料
+
+- J. C. Gittins (1979), *Bandit Processes and Dynamic Allocation Indices*, Journal of the Royal Statistical Society B 41(2), 148–177.
+- I. Dumitriu, P. Tetali, P. Winkler (2003), *On Playing Golf with Two Balls*, SIAM Journal on Discrete Mathematics 16(4), 604–615. <https://doi.org/10.1137/S0895480102408341>
+- M. L. Weitzman (1979), *Optimal Search for the Best Alternative*, Econometrica 47(3), 641–654.
+- 本站：[第 107 题：Zany dice](../zany-dice/index.qmd)（同一场 onsite：看不到全部信息时的探索和利用）；[第 113 题：在线销售](../online-selling/index.qmd)（门槛 = 继续的价值）。
