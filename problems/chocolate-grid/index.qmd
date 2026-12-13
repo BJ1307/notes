@@ -51,6 +51,27 @@ def draw(ax, R, Cc, eaten, title=""):
                 ax.add_patch(plt.Rectangle((c, R - 1 - r), 0.92, 0.92, color=cols[(lab[(r, c)] - 1) % 4]))
     ax.set_xlim(-0.2, Cc + 0.1); ax.set_ylim(-0.2, R + 0.1); ax.set_aspect("equal"); ax.axis("off")
     ax.set_title(title, fontsize=9)
+
+
+def draw_mark(ax, R, Cc, eaten, marks, title="", mark_col=None):
+    """不按连通块上色：被吃掉的画虚线框，marks 里的格子高亮，其余是普通的格子。"""
+    mark_col = mark_col or ps.ORANGE
+    for r in range(R):
+        for c in range(Cc):
+            if (r, c) in eaten:
+                ax.add_patch(plt.Rectangle((c, R - 1 - r), 0.92, 0.92, fc=ps.BG, ec=ps.MUTED, lw=1, ls="--"))
+            elif (r, c) in marks:
+                ax.add_patch(plt.Rectangle((c, R - 1 - r), 0.92, 0.92, color=mark_col))
+            else:
+                ax.add_patch(plt.Rectangle((c, R - 1 - r), 0.92, 0.92, color=ps.NODE, ec=ps.EDGE, lw=0.6))
+    ax.set_xlim(-0.2, Cc + 0.1); ax.set_ylim(-0.2, R + 0.1); ax.set_aspect("equal"); ax.axis("off")
+    ax.set_title(title, fontsize=9)
+
+
+def pieces_label(R, Cc, eaten):
+    from collections import Counter
+    sizes = sorted(Counter(comps(R, Cc, set(eaten)).values()).values())
+    return " + ".join(map(str, sizes))
 ```
 
 ## 0 题目
@@ -183,6 +204,18 @@ $$
 \frac{26}{190} = \frac{13}{95} \approx 13.7\% .
 $$
 
+```{python}
+#| fig-cap: "2×10 吃 2 块的六种典型情况（虚线框是吃掉的，颜色是剩下的不同块，标题里是各块的大小）。上排三种切开：斜对角在中间、斜对角在一端（孤立一个角）、中间整列；下排三种切不开：整列在一端、同一行相邻、两列相隔 ≥ 2。"
+fig, axs = plt.subplots(2, 3, figsize=(10.0, 2.6), layout="constrained")
+cases = [({(0, 3), (1, 4)}, "斜对角在中间"), ({(0, 1), (1, 0)}, "斜对角在一端"), ({(0, 5), (1, 5)}, "中间整列"),
+         ({(0, 0), (1, 0)}, "整列在一端"), ({(0, 3), (0, 4)}, "同一行相邻"), ({(0, 3), (1, 5)}, "列差 2")]
+for ax, (e, t) in zip(axs.flat, cases):
+    draw(ax, 2, 10, e, f"{t}：剩 {pieces_label(2, 10, e)}")
+plt.show()
+```
+
+数的时候按图分组：斜对角每对相邻列 2 种 × 9 对 = 18；整列只算第 2 到 9 列 = 8；其余全都切不开。
+
 ### 4.3 3×10：先分类
 
 吃 3 块能做到的切法：孤立一个角（只要 2 块），孤立边上的一块或角上的两块（3 块），或者一道从上到下的斜墙（3 块，一行一块）。
@@ -195,14 +228,57 @@ $$
 
 所以“恰好孤立一个角、剩 2 块”的吃法是 108 − 2 × 2 = 104 种。
 
+```{python}
+#| fig-cap: "左：要孤立左上角，先吃掉它右边和下边两块（虚线）；第三块可以是橙色的 27 个格子中的任意一个。右：唯一会出问题的第三块——吃掉第 1 列中间，左上角和左下角同时被孤立，剩 3 块，而且这种吃法在“孤立左上角”和“孤立左下角”里各数了一次。"
+fig, axs = plt.subplots(1, 2, figsize=(10.0, 1.6), layout="constrained")
+corner_nb = {(0, 1), (1, 0)}
+third = {(r, c) for r in range(3) for c in range(10)} - corner_nb - {(0, 0)}
+draw_mark(axs[0], 3, 10, corner_nb, third, "第三块：27 个位置都可以")
+e = {(1, 0), (0, 1), (2, 1)}
+draw(axs[1], 3, 10, e, f"重复的情况：剩 {pieces_label(3, 10, e)}")
+plt.show()
+```
+
 ### 4.5 3×10：孤立边上的一块和角上的两块
 
 - 上边一行的第 2 到 9 列每块有 3 个邻居（左、右、下），下边一行同理：16 种；左右两列的中间一块各 1 种：共 18 种。
 - 角上的多米诺（横的：角和它右边；竖的：角和它下面）各有 3 个邻居：4 个角 × 2 = 8 种。
 
+```{python}
+#| fig-cap: "第一排：能被 3 块围住的单个边上格子（橙色），上下两行各 8 个、左右两列中间各 1 个，共 18 个，每个对应唯一一种吃法（吃掉它的 3 个邻居）。第二排：左端 4 个角上多米诺（橙色）和要吃掉的 3 个邻居（虚线），只画出左边 5 列；右端对称，再 4 个，共 8 个。"
+fig = plt.figure(figsize=(10.0, 3.4), layout="constrained")
+gs = fig.add_gridspec(2, 4, height_ratios=[1.2, 1])
+ax0 = fig.add_subplot(gs[0, :])
+edge = {(0, c) for c in range(1, 9)} | {(2, c) for c in range(1, 9)} | {(1, 0), (1, 9)}
+draw_mark(ax0, 3, 10, set(), edge, "18 个边上格子")
+doms = [({(0, 0), (0, 1)}, {(1, 0), (1, 1), (0, 2)}), ({(0, 0), (1, 0)}, {(2, 0), (0, 1), (1, 1)}),
+        ({(2, 0), (2, 1)}, {(1, 0), (1, 1), (2, 2)}), ({(2, 0), (1, 0)}, {(0, 0), (2, 1), (1, 1)})]
+for i, (dom, nb_) in enumerate(doms):
+    ax = fig.add_subplot(gs[1, i])
+    draw_mark(ax, 3, 10, nb_, dom, f"多米诺 {i + 1}：剩 {pieces_label(3, 10, nb_)}")
+    ax.set_xlim(-0.2, 5.1)
+plt.show()
+```
+
 ### 4.6 3×10：斜墙
 
 一行一块，中间那块在第 c 列，上面那块在 c − 1、c、c + 1 列之一，下面那块也一样：中间在第 2 到 9 列时 3 × 3 = 9 条，在两端时 2 × 2 = 4 条，共 8 × 9 + 2 × 4 = 80 条。每端有 7 条要扣掉：1 条整列（切不开）、2 条孤立一个角、1 条孤立边上的一块、2 条孤立多米诺（这 5 条已在前面数过）、1 条切成 3 块。所以真正切成两大块的是 80 − 14 = 66 条。
+
+```{python}
+#| fig-cap: "上面三排：中间那块在第 5 列时的 9 条斜墙（上面那块和下面那块各有 3 个选择），全都把巧克力切成左右两大块。最后 7 格：左端要扣掉的 7 条墙（每格只画出巧克力的一部分），标题写着剩下各块的大小——1 条切不开、2 条孤立一个角、1 条孤立边上一块、2 条孤立多米诺、1 条切成 3 块。"
+fig, axs = plt.subplots(4, 4, figsize=(10.0, 4.6), layout="constrained")
+mid = [((0, a), (1, 4), (2, b)) for a in (3, 4, 5) for b in (3, 4, 5)]
+end = [((0, 0), (1, 0), (2, 0)), ((0, 0), (1, 0), (2, 1)), ((0, 1), (1, 0), (2, 0)), ((0, 1), (1, 0), (2, 1)),
+       ((0, 0), (1, 1), (2, 0)), ((0, 0), (1, 1), (2, 1)), ((0, 1), (1, 1), (2, 0))]
+for ax, w in zip(axs.flat, mid + end):
+    e = set(w)
+    tag = "中间" if w in mid else "左端"
+    draw(ax, 3, 10, e, f"{tag}：{pieces_label(3, 10, e)}")
+    ax.set_xlim(1.8, 7.1) if w in mid else ax.set_xlim(-0.2, 5.1)
+plt.show()
+```
+
+左端和右端对称，各 7 条，共 14 条；80 − 14 = 66。
 
 ### 4.7 合起来
 

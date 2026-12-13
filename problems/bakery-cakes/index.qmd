@@ -1,0 +1,418 @@
+---
+title: "面包店烤蛋糕：每批烤几个，期望成本最低"
+subtitle: '每批 10 美元，多出一个合格蛋糕罚 30 美元，所以“多一个”比“多一批”还贵，原则是宁可不够、再烤一批。X = 1：一次烤 1 个，期望 20；每次烤 2 个是 70/3 ≈ 23.3。X = 2：第一批烤 3 个，期望 170/7 ≈ 24.3（烤 2 个是 80/3 ≈ 26.7）；之后 0 个成功再烤 3 个，1 个成功改成一次 1 个，2 个刚好，3 个交货并罚 30。X = 100：第一批 174 个（比 200 少 26，约 2 个标准差），之后每轮“还差 r 个就烤略少于 2r 个”，期望约 46。X = 10⁶：比 200 万少约 5,600 个。理由是成功数的标准差约 707，多烤到超出要罚 30 美元一个，而短缺时多一个蛋糕只值约 0.001 美元，所以要让超出的概率小到约 3×10⁻⁵，也就是退 4 个标准差：2 × 4 × 707 ≈ 5,660。'
+categories: [Jane Street, r1-r3]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import subprocess
+from fractions import Fraction as F
+from math import comb, sqrt, exp, pi
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import cakes as C
+
+EXE = cpprun.compile_cpp("code/cakes.cpp")
+OUT = subprocess.run([str(EXE), "12000", "1000000", "curve"], capture_output=True, text=True).stdout.split("\n")
+V1C, V2C, V100C, B100 = OUT[0].split()
+N1, SHORT, COST1 = OUT[1].split()
+CURVE = [tuple(map(float, l.split())) for l in OUT[2:] if l.strip()]
+VF, BF = C.solve(100, exact=False)
+CMP = C.x2_compare()
+```
+
+## 0 题目
+
+Jane Street 一面的题目。原文（中文面经）：
+
+> 你在一家面包店工作，需要为顾客制作 X 个合格蛋糕。每次可以自行决定放入烤箱的蛋糕数量，没有容量限制。每个蛋糕独立地以 1/2 的概率制作成功。每启动一次烤箱，固定花费 \$10，与该批蛋糕数量无关。每批结束后，你可以观察成功数量，再决定下一批制作多少个。成功的蛋糕必须保留，不能丢弃；失败的蛋糕不计入订单。必须最终交付至少 X 个合格蛋糕，每多出一个合格蛋糕，罚款 \$30。除烤箱费用和超额罚款外，没有其他成本。目标是最小化完成订单的期望总成本。
+>
+> X = 1：你会采用什么策略？期望总成本是多少？如果每次烤两个，全部失败后重复同样的策略，期望成本是多少？X = 2：你的策略是什么？如何比较烤两个和烤三个？根据每批成功的数量，接下来应该怎么做？X = 100：第一批应该烤多少个？之后如何调整？给出你的思路和计算期望成本的方程。X = 1,000,000：用直觉和口算提出策略。第一批应该接近 200 万个吗？应该比 200 万少还是多，大约差多少？为什么？
+
+**最可能的完整题意。**状态只有一个数：还差 r 个合格蛋糕。每批选 n，付 10 美元，成功数 K ~ Binomial(n, 1/2)。K < r 时还差 r − K；K = r 时完成；K > r 时完成并罚 30(K − r)。
+
+**先问清楚的问题。**蛋糕本身不花钱吗（是，只有烤箱费和罚款）？多出来的蛋糕不能留着下一单用吗（不能）？
+
+**答案。**
+
+| X | 策略 | 期望成本 |
+|---|---|---|
+| 1 | 一次烤 1 个，直到成功 | 20 |
+| 1（每次 2 个） | 每次烤 2 个 | 70/3 ≈ 23.3 |
+| 2 | 第一批 3 个；剩 1 个就一次 1 个 | 170/7 ≈ 24.3 |
+| 100 | 第一批 174 个；还差 r 就烤略少于 2r 个 | ≈ 46.0 |
+| 10⁶ | 第一批 ≈ 2,000,000 − 5,600 个 | ≈ 66 |
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：多一个蛋糕罚 30，多一批只要 10，所以宁可不够再烤一批；订单越大，越要按标准差往回退
+
+**先想一个生活里的场景。**你要凑够一笔钱交给别人，多交的部分拿不回来，而且还要被罚；少交了只要再跑一趟（花一点路费）。你一定会故意少带一点，宁可再跑一趟。这里“跑一趟”是 10 美元，“多交一个”是 30 美元。
+
+**X = 1。**一次烤 1 个：每批 1/2 成功，平均要 2 批，花 20，永远不会多。一次烤 2 个：每批成功的机会 3/4，平均 4/3 批，烤箱费约 13.3；但成功时有 1/3 的机会两个都成功，罚 30，平均罚 10，合计约 23.3。省下的烤箱费不够付罚款。
+
+**X = 2。**烤 2 个：两个都成功的机会只有 1/4，常常剩一个要补。烤 3 个：有 1/2 的机会正好拿到 2 个或以上，罚款的机会只有 1/8。算下来烤 3 个最好，比“刚好 2X”多烤一个，因为小订单时补一批的代价（一次 1 个平均 20）比罚款的期望还大。
+
+**大订单。**烤 n 个，成功数平均 n/2，上下波动一个标准差约 √n/2。烤 2X 个时，有一半的机会超出，平均超出约 0.4 个标准差个蛋糕：X = 10⁶ 时要罚约 8,000 美元。而短缺时，不管差 1,000 个还是 3,000 个，再烤几批就完了，成本只有几十美元。所以要往回退，退到“超出”几乎不可能。
+
+**这和题目有什么关系。**题目问 X = 10⁶ 时该不该接近 200 万：要少，少多少由“超出的罚款”和“短缺的代价”在边际上相等决定，大约退 4 个标准差，即少烤 5,000 到 6,000 个。
+
+**要小心的地方。**小订单（X = 2）反而要比 2X 多烤，大订单要比 2X 少烤，方向不同：小订单时补一批的代价相对很大，大订单时标准差很大、超出的罚款更可怕。
+
+**记住这一句。**宁可不够，不要超出；超出的概率要压到“罚款 × 概率 ≈ 多一个蛋糕的价值”。
+:::
+
+```{python}
+#| fig-cap: "X = 1 时每批烤 n 个的期望成本：蓝色是烤箱费，橙色是罚款。烤得越多，批数越少，但罚款增长得更快。"
+ns = [1, 2, 3, 4]
+fees = [10 / (1 - 0.5 ** n) for n in ns]
+pens = [30 * (n / 2 - 1 + 0.5 ** n) / (1 - 0.5 ** n) for n in ns]
+fig, ax = ps.small((6.4, 3.0))
+ax.bar(ns, fees, color=ps.BLUE, width=0.55, label="烤箱费")
+ax.bar(ns, pens, bottom=fees, color=ps.ORANGE, width=0.55, label="罚款")
+for n, f, p in zip(ns, fees, pens):
+    ax.text(n, f + p + 1, f"{f + p:.1f}", ha="center", color=ps.TEXT, fontsize=9.5)
+ax.set_xticks(ns); ax.set_xlabel("每批烤几个（X = 1）"); ax.set_ylabel("期望成本（美元）"); ax.set_ylim(0, 58)
+ax.legend(fontsize=9, loc="upper left"); ax.grid(axis="x", visible=False)
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 状态和“回到原地”的方程
+
+还差 r 个时的最小期望成本记作 V(r)，V(0) = 0。烤 n 个，0 个成功的概率是 2⁻ⁿ，这时还在原地。所以方程里 V(r) 两边都有，移项就能解。最简单的例子：X = 1、一次烤 1 个，
+
+$$
+V = 10 + \tfrac12 V + \tfrac12 \cdot 0 \quad\Longrightarrow\quad V = 20 .
+$$
+
+### 2.2 二项分布和正态近似
+
+n 个蛋糕的成功数 K 平均 n/2，方差 n/4，标准差 √n/2。n 很大时 K 近似正态。n = 2,000,000 时标准差约 √(500,000) ≈ 707。
+
+### 2.3 正态尾部要记住的几个数
+
+$$
+P(Z > 2) \approx 0.023, \quad P(Z > 3) \approx 1.3 \times 10^{-3}, \quad P(Z > 4) \approx 3.2 \times 10^{-5}, \quad P(Z > 4.5) \approx 3.4 \times 10^{-6} .
+$$
+
+另外，正态超出部分的平均值：$E[(K - \mu)^+] = \sigma/\sqrt{2\pi} \approx 0.4\sigma$。
+
+### 2.4 边际分析
+
+多烤一个蛋糕，期望多 1/2 个成功。这半个成功如果落在“已经够了”的情况，罚 30；如果落在“还不够”的情况，就让剩下的需求少一点，省下 V′(r)。最优的批量让两者相等。
+
+## 3 一步一步
+
+### 3.1 X = 1：每批烤 1 个或 2 个
+
+```{python}
+#| echo: false
+#| output: asis
+rows = [["1 个", "成功 1/2：完成；失败 1/2：重来", "V = 10 + V/2", "20"],
+        ["2 个", "0 个 1/4：重来；1 个 1/2：完成；2 个 1/4：罚 30", "V = 10 + V/4 + 30/4", str(C.x1_bake_two()) + " ≈ 23.3"]]
+nb.table(["每批", "结果", "方程", "期望成本"], rows)
+```
+
+### 3.2 X = 2：第一批烤 n 个
+
+V(1) = 20 已经知道。烤 3 个时各种结果：
+
+```{python}
+#| echo: false
+#| output: asis
+rows = []
+for k in range(4):
+    pk = F(comb(3, k), 8)
+    nxt = {0: "还差 2（回到原地）", 1: "还差 1，之后一次烤 1 个，平均再花 20", 2: "正好完成", 3: "完成，多 1 个罚 30"}[k]
+    rows.append([str(k), str(pk), nxt])
+nb.table(["成功数", "概率", "接下来"], rows)
+```
+
+$$
+V = 10 + \frac18 V + \frac38 \cdot 20 + \frac38 \cdot 0 + \frac18 \cdot 30 \quad\Longrightarrow\quad \frac78 V = 21.25 \quad\Longrightarrow\quad V = \frac{170}{7} \approx 24.3 .
+$$
+
+各种 n 的比较：
+
+```{python}
+#| echo: false
+#| output: asis
+rows = [[str(n), str(v), f"{float(v):.2f}"] for n, v in CMP.items()]
+nb.table(["第一批烤 n 个", "期望成本（精确）", "小数"], rows)
+```
+
+```{python}
+#| fig-cap: "X = 2 时第一批烤 n 个（之后最优）的期望成本。烤 3 个最好；烤 2 个太保守（常常要补），烤 4 个罚款太多。"
+fig, ax = ps.small((6.2, 2.9))
+ax.bar(list(CMP), [float(v) for v in CMP.values()], color=[ps.ORANGE if n == 3 else ps.BLUE for n in CMP], width=0.55)
+for n, v in CMP.items():
+    ax.text(n, float(v) + 0.8, f"{float(v):.1f}", ha="center", color=ps.TEXT, fontsize=9.5)
+ax.set_xlabel("第一批烤几个（X = 2）"); ax.set_ylabel("期望成本（美元）"); ax.set_ylim(0, 45); ax.grid(axis="x", visible=False)
+plt.show()
+```
+
+### 3.3 X = 100：还差 r 个时烤几个
+
+动态规划的结果（辅助核对），可以看出规律“烤 2r 个再往回退一点，退的量随 r 慢慢变大”：
+
+```{python}
+#| echo: false
+#| output: asis
+rows = []
+for r in (1, 2, 3, 4, 5, 6, 8, 10, 15, 20, 30, 50, 75, 100):
+    rows.append([str(r), str(BF[r]), str(2 * r - BF[r]), f"{(2 * r - BF[r]) / (sqrt(BF[r]) / 2) / 2:.2f}", f"{VF[r]:.2f}"])
+nb.table(["还差 r", "烤 n", "比 2r 少", "退了几个标准差", "期望成本 V(r)"], rows)
+```
+
+“退了几个标准差”是 (2r − n)/2 除以 √n/2：小的 r 是负的或很小，到 r = 100 约 2。
+
+### 3.4 X = 10⁶：少烤多少，期望成本怎么变
+
+```{python}
+#| fig-cap: "X = 10⁶ 时第一批少烤 d 个（n = 2,000,000 − d）的期望总成本（动态规划，辅助）。d 太小会超出、罚款急剧上升；d 太大只是多一两批，成本缓慢上升。最低点在 d ≈ 5,655，约 66.5 美元。"
+ds = [c[0] for c in CURVE]; cs = [c[1] for c in CURVE]
+fig, ax = ps.small((7.0, 3.1))
+ax.plot(ds, cs, color=ps.BLUE)
+ax.axvline(int(SHORT), color=ps.ORANGE, ls="--", lw=1.2)
+ax.text(int(SHORT) + 100, 150, f"d ≈ {int(SHORT):,}", color=ps.ORANGE, fontsize=9.5)
+ax.set_yscale("log"); ax.set_yticks([60, 100, 200, 400, 800]); ax.set_yticklabels(["60", "100", "200", "400", "800"]); ax.minorticks_off()
+ax.set_xlabel("第一批比 200 万少烤的个数 d"); ax.set_ylabel("期望总成本（美元，对数）")
+plt.show()
+```
+
+## 4 考场上怎么想：用简单的数学现场想清楚
+
+### 4.1 X = 1：一次 1 个最好
+
+一次烤 n 个，只要有一个成功就结束，多出来的 K − 1 个要罚。n = 1 时不会罚，平均 2 批：V = 20。n ≥ 2 时，烤箱费最少也要 10，而罚款的期望已经不少（n = 2 时 10），所以一次 1 个最好。
+
+### 4.2 X = 1：每次 2 个
+
+$$
+V = 10 + \frac14 V + \frac12 \cdot 0 + \frac14 \cdot 30 \quad\Longrightarrow\quad \frac34 V = 17.5 \quad\Longrightarrow\quad V = \frac{70}{3} \approx 23.3 .
+$$
+
+### 4.3 X = 2：比较烤 2 个和 3 个
+
+烤 2 个：
+
+$$
+V = 10 + \frac14 V + \frac12 \cdot 20 + \frac14 \cdot 0 \quad\Longrightarrow\quad V = \frac{80}{3} \approx 26.7 .
+$$
+
+烤 3 个（3.2 节）：V = 170/7 ≈ 24.3。烤 4 个：
+
+$$
+V = 10 + \frac1{16} V + \frac4{16} \cdot 20 + \frac4{16} \cdot 30 + \frac1{16} \cdot 60 \quad\Longrightarrow\quad V = 28 .
+$$
+
+所以第一批 3 个。之后：0 个成功再烤 3 个；1 个成功就是 X = 1 的问题，一次 1 个；2 个完成；3 个完成并罚 30。
+
+### 4.4 X = 100：方程
+
+$$
+V(r) = \min_{n} \frac{10 + \sum_{k=1}^{n} \binom nk 2^{-n}\, g_r(k)}{1 - 2^{-n}}, \qquad
+g_r(k) = \begin{cases} V(r-k), & k < r \\ 0, & k = r \\ 30(k - r), & k > r \end{cases}
+$$
+
+从 V(0) = 0、V(1) = 20、V(2) = 170/7 往上算到 V(100)。
+
+### 4.5 X = 100：第一批大约多少
+
+成功数的标准差约 √200/2 ≈ 7。按边际条件：多一个成功落在“够了”时罚 30，落在“不够”时只省下 V′(r)。r 在十几时 V 每多 10 个需求只多约 4 美元，V′ ≈ 0.4：
+
+$$
+30 \cdot P(Z > z) \approx 0.4 \quad\Longrightarrow\quad P(Z > z) \approx 0.013 \quad\Longrightarrow\quad z \approx 2.2 .
+$$
+
+$$
+n \approx 200 - 2 \times 2.2 \times 7 \approx 169 .
+$$
+
+精确的动态规划是 174（近似时把离散和小样本的效果都忽略了），量级完全对：少烤二十几个。
+
+### 4.6 X = 10⁶：为什么不能烤 200 万
+
+n = 2,000,000 时成功数 ≈ N(10⁶, 707²)，一半的机会超出。超出个数的期望（把没超出算 0）是
+
+$$
+E[(K - 10^6)^+] = \frac{707}{\sqrt{2\pi}} \approx 282 , \qquad 30 \times 282 \approx 8{,}460 \text{ 美元} .
+$$
+
+而如果退得足够多，整单只要几十美元。所以必须少烤，不能多烤。
+
+### 4.7 X = 10⁶：短缺的代价有多小
+
+还差 r 个（几千）时，再烤一批 ≈ 2r 个，下一轮只差几十到一百个，再一两轮就到个位数。所以 V(r) 大约是“10 × 剩下的轮数”，而轮数随 r 只按“取对数再取对数”的速度增长。r 从 2,800 变到 28,000，大约只多一轮的一部分，几美元。于是
+
+$$
+V'(r) \approx \frac{\text{几美元}}{\text{两万多个}} \approx 10^{-3} \text{ 美元/个} .
+$$
+
+### 4.8 X = 10⁶：退几个标准差
+
+$$
+30 \cdot P(Z > z) \approx 10^{-3} \quad\Longrightarrow\quad P(Z > z) \approx 3 \times 10^{-5} \quad\Longrightarrow\quad z \approx 4 .
+$$
+
+成功数的均值要比 10⁶ 低 4 × 707 ≈ 2,830，烤的个数就要少 2 × 2,830：
+
+$$
+n \approx 2{,}000{,}000 - 5{,}660 \approx 1{,}994{,}300 .
+$$
+
+### 4.9 这个估计对 V′ 不敏感
+
+V′ 差 10 倍，z 只变约 0.5：V′ = 10⁻⁴ 时 z ≈ 4.5（少烤 6,400），V′ = 3×10⁻³ 时 z ≈ 3.7（少烤 5,300）。所以考场上说“比 200 万少 5,000 到 6,000 个，约 4 个标准差”就够了。动态规划给出 1,994,345（少 5,655），期望总成本约 66.5 美元。
+
+```{python}
+#| fig-cap: "示意（正态近似）：横轴是成功数减 10⁶，单位是个。烤 200 万个时（虚线）一半的概率超出；烤 1,994,345 个时（实线）分布整体左移约 2,830，超出 10⁶ 的概率约 3×10⁻⁵，几乎看不到。"
+x = np.linspace(-6000, 3000, 600)
+s = 707
+fig, ax = ps.small((7.0, 2.9))
+ax.plot(x, np.exp(-x ** 2 / (2 * s * s)), "--", color=ps.MUTED, label="烤 200 万")
+m = -int(SHORT) / 2
+ax.plot(x, np.exp(-(x - m) ** 2 / (2 * s * s)), color=ps.BLUE, label=f"烤 {int(N1):,}")
+ax.axvline(0, color=ps.ORANGE, lw=1.3)
+ax.text(80, 0.9, "够了（再多要罚）", color=ps.ORANGE, fontsize=9)
+ax.set_yticks([]); ax.set_xlabel("成功数 − 1,000,000"); ax.legend(fontsize=9, loc="upper left")
+plt.show()
+```
+
+## 5 严格推导和证明
+
+**方程的来历。**还差 r 个、这批烤 n 个时，$K \sim \text{Bin}(n, 1/2)$。按 K 分情况取期望：
+
+$$
+W(r, n) = 10 + 2^{-n} W(r, n)\big|_{\text{之后最优}} + \sum_{k \ge 1} \binom nk 2^{-n} g_r(k) .
+$$
+
+“之后最优”意味着回到原地后会重新选最优的 n，所以 0 个成功那一项是 $2^{-n} V(r)$。在最优的 n 上 $W = V$，移项得到 4.4 节的方程（选同一个 n 重复是最优的，因为状态没变）。
+
+**边际条件。**把 n 看成连续变量。多烤一个，等于多加一个 Bernoulli(1/2)：
+
+$$
+\frac{\partial}{\partial n} E[\text{成本}] \approx \frac12\Big(30\,P(K \ge r) - E\big[V(r - K) - V(r - K - 1);\ K < r - 1\big] - V(1)\,P(K = r - 1)\Big) .
+$$
+
+r = 10⁶ 时最后一项是 $20 \cdot \varphi(4)/707 \approx 4 \times 10^{-6}$，可以忽略；中间一项约 $V'(2{,}800) \approx 8 \times 10^{-4}$（动态规划给出）。令导数为 0 就是 4.8 节的条件。
+
+**为什么短缺代价这么小。**最优策略下，从 r 出发下一轮的短缺约 z√(r/2)。于是剩下的轮数 T(r) 满足
+
+$$
+T(r) \approx 1 + T\big(z\sqrt{r/2}\big) \quad\Longrightarrow\quad T(r) \approx \log_2 \log r + \text{常数} .
+$$
+
+每轮 10 美元，所以
+
+$$
+V'(r) \approx 10 \cdot \frac{d}{dr}\log_2 \log r = \frac{10}{r \ln r \ln 2} .
+$$
+
+r = 2,800 时约 6 × 10⁻⁴，和动态规划的 8 × 10⁻⁴ 同一量级。
+
+## 6 文献和博客里的说法
+
+- **报童问题（newsvendor）**：短缺和超出的代价不对称时，最优订货量在需求分布的某个分位数上，分位数由两种代价的比例决定。这里超出的代价是 30，短缺的代价只有 V′ ≈ 0.001，所以分位数极端，退到 4 个标准差。
+- **动态规划**：Bellman 方程里“回到原地”的项用移项解决，是有限状态马尔可夫决策过程的标准写法。
+- **面经**：题目要的是 X = 10⁶ 时“少一点，少几个标准差”的口算，而不是精确数字。
+
+## 7 在高频交易和量化研究里的应用
+
+- **不对称的代价决定目标**：例如下单补仓位时，多买的部分要以较差价格卖回（像罚款），少买只是再发一单（像烤箱费），所以第一单应该故意少一点。
+- **大单拆小单**：第一批做大头，之后几轮按剩余量的平方根级别补，和算法交易里先执行大部分、再精细收尾的思路一样。
+- **尾部概率的量级**：4 个标准差对应 3×10⁻⁵，这种“罚款 × 概率 ≈ 边际收益”的分位数计算在风控限额里也常用。
+
+## 8 Python 代码（逐行注释）
+
+这一节和下一节只是核对纸笔推导。
+
+```{python}
+#| output: asis
+nb.show_code("code/cakes.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `batch_cost(r, n, V)` | 还差 r、烤 n 个时的期望成本（移项后） |
+| `solve(X)` | 从小到大算 V(r) 和最优批量 |
+| `x2_compare` | X = 2 时第一批烤 n 个的比较 |
+| `z_for(v)` | 解 30·P(Z > z) = V′ |
+| `first_batch_paper` | 纸笔近似的第一批 |
+
+## 9 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/cakes.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `cost(r, n)` | 只在均值 ±10 个标准差内求和 |
+| `prev + 2 ± 8` | r 加 1 时最优批量大约加 2，只在附近搜 |
+| `Vat` | 超出表格时按对数外推（只影响极远的尾巴） |
+
+运行（V(1)、V(2)、V(100)、X = 100 的第一批；X = 10⁶ 的第一批、少烤的个数、期望成本）：
+
+```{python}
+print("\n".join(OUT[:2]))
+```
+
+## 10 考场上最简洁的写法
+
+```{python}
+#| output: asis
+nb.show_code("code/exam.py")
+```
+
+```{python}
+#| echo: false
+print(subprocess.run([sys.executable, "code/exam.py"], capture_output=True, text=True).stdout.strip())
+```
+
+| 代码 | 意思 |
+|---|---|
+| `F(10) / F(1, 2)` | 解 V = 10 + V/2 |
+| `while 30 * Q(z) > 1e-3` | 找边际条件里的 z |
+
+## 11 追问
+
+**还差 r 个时的期望成本怎么随 r 增长？**非常慢：
+
+```{python}
+#| fig-cap: "还差 r 个时的最小期望成本 V(r)（动态规划，横轴对数）。r 每乘 10，成本只多四五美元；所以大订单里短缺几千个也不可怕。"
+rs = np.arange(1, 101)
+fig, ax = ps.small((6.8, 3.0))
+ax.plot(rs, [VF[r] for r in rs], color=ps.BLUE)
+ax.set_xscale("log"); ax.set_xticks([1, 2, 5, 10, 20, 50, 100]); ax.set_xticklabels(["1", "2", "5", "10", "20", "50", "100"])
+ax.set_xlabel("还差 r 个"); ax.set_ylabel("V(r)（美元）")
+plt.show()
+```
+
+**罚款从 30 变成 10 呢？**超出的代价和一批一样，边际条件变成 10·P(Z > z) ≈ V′，z 约 3.7，退得少一点。罚款变成 0 时，直接烤很多个，一批完成，成本 10。
+
+**成功概率不是 1/2 而是 p？**把 2r 换成 r/p，标准差换成 √(np(1 − p))，其余推理一样。
+
+## 12 面试时一分钟
+
+::: {.oneliner}
+状态是还差几个，V(r) 满足“10 + 各种成功数的加权”的方程，0 个成功时回到原地，移项就能解。X = 1：一次 1 个，V = 10 + V/2 = 20；每次 2 个是 70/3，因为罚款比省下的烤箱费多。X = 2：烤 3 个，V = 170/7 ≈ 24.3，比烤 2 个的 26.7 好；剩 1 个就一次 1 个。大订单：超出一个罚 30，而短缺时多一个蛋糕只值约 0.001 美元（再烤几批就完了），所以让 30 × P(超出) ≈ 0.001，P ≈ 3×10⁻⁵，退 4 个标准差。X = 10⁶ 时成功数标准差 707，所以少烤 2 × 4 × 707 ≈ 5,600 个，第一批约 199.4 万；X = 100 同样的思路是退约 2 个标准差，烤 174 个。
+:::
+
+**English version:** “The state is how many cakes are still needed; V(r) satisfies ‘10 plus the expected continuation over the number of successes’, and zero successes returns you to the same state, so you solve for V. X = 1: bake one at a time, V = 10 + V/2 = 20; baking two gives 70/3 because the penalty outweighs the saved oven fees. X = 2: bake three first, V = 170/7 ≈ 24.3, beating two (26.7); with one left, go one at a time. For big orders an extra good cake costs \$30, while being one cake short costs only about \$0.001 (a couple more batches), so set 30 × P(overshoot) ≈ 0.001, i.e. P ≈ 3×10⁻⁵, about 4 standard deviations. For X = 10⁶ the success count has SD 707, so bake about 2 × 4 × 707 ≈ 5,600 fewer than two million; for X = 100 the same logic gives about 2 SDs, i.e. 174.”
+
+## 参考资料
+
+- R. Bellman (1957). *Dynamic Programming*. Princeton University Press.
+- E. L. Porteus (2002). *Foundations of Stochastic Inventory Theory*, 第 1 章（报童问题）。Stanford University Press.
+- 本站：[第 152 题：99 个绿球 1 个红球](../marble-blue/index.qmd)（同样是边际分析：再多一步划不划算）。

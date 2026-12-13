@@ -1,0 +1,352 @@
+---
+title: "麦片盒里的玩具：买 7 盒平均集到几种"
+subtitle: '平均 5 × (1 − 0.8⁷) = 61741/15625 ≈ 3.95 种。不要去数“集到 k 种”的各种情况，而是对每一种玩具单独问一句：7 盒里它出现过吗？它一次都没出现的概率是 (4/5)⁷ ≈ 0.21，所以出现的概率约 0.79，5 种加起来约 3.95。另一种手算：每多买一盒，“新玩具”的概率是 1 − (已有种数)/5，于是 E(n+1) = 1 + 0.8·E(n)，从 1 开始算 7 步：1、1.8、2.44、2.95、3.36、3.69、3.95。'
+categories: [Jane Street, r1-r3]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import subprocess
+from fractions import Fraction as F
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import toys as T
+
+EXE = cpprun.compile_cpp("code/toys.cpp")
+E7 = T.expected_distinct()
+D = T.distribution()
+```
+
+## 0 题目
+
+Jane Street 一面的题目。原文：
+
+> Every box of cereal contains one toy from a group of five distinct toys, each of which is mutually independent from the others and is equally likely to be within a given box. How many distinct toys can you expect to collect if you buy 7 boxes?
+
+中文：每盒麦片里有一个玩具，一共 5 种，每盒是哪一种相互独立、等可能。买 7 盒，平均能集到几种不同的玩具？
+
+**最可能的完整题意。**每盒的玩具独立地、以 1/5 的概率是 5 种里的任意一种。问的是“不同种类数”的期望。
+
+**先问清楚的问题。**不同种类的玩具概率一样吗（是）？要的是期望还是“集齐 5 种”的概率（期望；集齐的概率也顺便算）？
+
+**答案。**
+
+| 问题 | 结果 |
+|---|---|
+| 平均集到几种 | 5 × (1 − (4/5)⁷) = 61741/15625 ≈ 3.95 |
+| 某一种玩具没出现的概率 | (4/5)⁷ ≈ 0.21 |
+| 7 盒就集齐 5 种的概率 | 16800/78125 ≈ 0.215 |
+| 集齐 5 种平均要买几盒 | 5 × (1 + 1/2 + 1/3 + 1/4 + 1/5) = 137/12 ≈ 11.4 |
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：别数“集到了哪些”，改成对每种玩具问“它出现过没有”，然后把 5 个答案加起来
+
+**先想一个生活里的场景。**把 5 种玩具想成 5 个抽屉，买一盒就是随手往一个抽屉里扔一个球。买 7 盒就是扔 7 个球。集到几种玩具，就是最后有几个抽屉不是空的。
+
+**最自然但很难的想法。**去数“正好 3 个抽屉有球”“正好 4 个抽屉有球”有多少种扔法。这要分很多情况，考场上容易出错。
+
+**换一个问法。**期望是可以拆开加的：
+
+$$
+\text{不同种数} = \mathbb{1}[\text{A 出现过}] + \mathbb{1}[\text{B 出现过}] + \cdots + \mathbb{1}[\text{E 出现过}] .
+$$
+
+每一项要么是 1 要么是 0，它的期望就是“出现过”的概率。5 种玩具地位一样，所以只要算一种。
+
+**手算。**某一盒不是玩具 A 的概率是 4/5。7 盒都不是 A 的概率是 (4/5)⁷。用平方来算：
+
+- 0.8² = 0.64；
+- 0.8⁴ = 0.64² = 0.4096；
+- 0.8⁶ = 0.4096 × 0.64 ≈ 0.2621；
+- 0.8⁷ ≈ 0.2621 × 0.8 ≈ 0.2097。
+
+所以 A 出现过的概率约 0.79，5 种加起来约 3.95。
+
+**先估一下合不合理。**种数不可能超过 5，也不可能超过 7；买 7 盒比 5 种还多，但会有重复，所以 4 左右是合理的。
+
+**这和题目有什么关系。**题目只问期望，期望的线性让我们完全不用管各种玩具之间的相关性（A 出现多了，B 就少了），直接相加。
+
+**要小心的地方。**这 5 个“出现过”并不独立，所以不能用它们去算“集齐 5 种”的概率（那不是 0.79⁵）；但算期望时独立不独立都没关系。
+
+**记住这一句。**“平均有几个不同的”= 种数 × “某一个出现过”的概率。
+:::
+
+```{python}
+#| fig-cap: "一个例子（手选的一组结果，不是统计）：7 盒依次开出 A、C、A、D、B、D、A。5 个抽屉里 4 个有球，E 是空的。期望的意思是：把这样的实验做很多次，平均有 3.95 个抽屉不空。"
+seq = ["A", "C", "A", "D", "B", "D", "A"]
+fig, ax = ps.small((7.2, 2.8))
+names = "ABCDE"
+for i, nm in enumerate(names):
+    ax.add_patch(plt.Rectangle((i * 1.4, 0), 1.1, 2.4, facecolor=ps.NODE, edgecolor=ps.EDGE, lw=1.4))
+    ax.text(i * 1.4 + 0.55, -0.35, nm, ha="center", color=ps.TEXT, fontsize=11)
+cnt = {nm: 0 for nm in names}
+for j, nm in enumerate(seq):
+    i = names.index(nm)
+    ax.add_patch(plt.Circle((i * 1.4 + 0.55, 0.35 + 0.55 * cnt[nm]), 0.22, color=ps.BLUE))
+    ax.text(i * 1.4 + 0.55, 0.35 + 0.55 * cnt[nm], str(j + 1), ha="center", va="center", color="white", fontsize=8)
+    cnt[nm] += 1
+ax.text(4 * 1.4 + 0.55, 1.2, "空", ha="center", color=ps.ORANGE, fontsize=13)
+ax.set_xlim(-0.3, 7.0); ax.set_ylim(-0.7, 2.6); ax.set_aspect("equal"); ax.axis("off")
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 指示变量
+
+$\mathbb{1}[\text{事件}]$ 在事件发生时等于 1，否则等于 0。它的期望就是事件的概率：
+
+$$
+E\big[\mathbb{1}[\text{事件}]\big] = 1 \cdot P(\text{事件}) + 0 \cdot P(\text{没发生}) = P(\text{事件}) .
+$$
+
+### 2.2 期望的线性
+
+不管随机变量之间有没有关系，和的期望都等于期望的和：
+
+$$
+E[X_1 + X_2 + \cdots + X_5] = E[X_1] + E[X_2] + \cdots + E[X_5] .
+$$
+
+### 2.3 独立事件的“都不发生”
+
+7 盒相互独立，每盒“不是 A”的概率都是 4/5，所以 7 盒“都不是 A”的概率是 4/5 连乘 7 次。
+
+### 2.4 小数的幂怎么手算
+
+用平方：$x^7 = x^4 \cdot x^2 \cdot x$。或者用对数：$\ln 0.8 \approx -0.223$，乘 7 得 $-1.56$，$e^{-1.56} \approx 0.21$。
+
+## 3 一步一步
+
+### 3.1 第二种手算：一盒一盒地加
+
+已经有 $E_n$ 种时（平均意义下），下一盒是新玩具的概率是 $1 - (\text{已有种数})/5$，取平均：
+
+$$
+E_{n+1} = E_n + \Big(1 - \frac{E_n}{5}\Big) = 1 + 0.8\,E_n .
+$$
+
+从 $E_1 = 1$ 开始，每一步都能在纸上算：
+
+```{python}
+#| echo: false
+#| output: asis
+rows = []
+e = F(1)
+for n in range(1, 8):
+    if n > 1:
+        prev = e
+        e = 1 + F(4, 5) * e
+        how = f"1 + 0.8 × {float(prev):.4f}"
+    else:
+        how = "第一盒一定是新的"
+    rows.append([str(n), how, f"{float(e):.4f}", f"{float(1 - e / 5):.4f}"])
+nb.table(["买第 n 盒后", "怎么算", "平均种数 E(n)", "下一盒是新玩具的概率"], rows)
+```
+
+两种方法得到同一个数：$5(1 - 0.8^7) \approx 3.9514$。
+
+### 3.2 分布：正好集到 k 种
+
+如果面试官追问分布，可以数“7 盒分成 k 组非空、再给每组配一种玩具”的方法数（第二类斯特林数 S(7, k)）：
+
+```{python}
+#| echo: false
+#| output: asis
+from math import comb, factorial
+rows = []
+for k, p in D.items():
+    cnt = comb(5, k) * factorial(k) * T.stirling2(7, k)
+    rows.append([str(k), str(T.stirling2(7, k)), f"C(5,{k}) × {k}! × S(7,{k}) = {cnt}", f"{float(p):.4f}"])
+nb.table(["k", "S(7, k)", "结果数（共 5⁷ = 78125）", "概率"], rows)
+```
+
+```{python}
+#| fig-cap: "不同玩具数的精确分布。最可能是 4 种（约 54%），集齐 5 种约 21.5%，平均 3.95。"
+fig, ax = ps.small((6.6, 3.0))
+ks = list(D)
+ax.bar(ks, [float(D[k]) for k in ks], color=ps.BLUE, width=0.6)
+for k in ks:
+    ax.text(k, float(D[k]) + 0.015, f"{float(D[k]):.3f}", ha="center", color=ps.TEXT, fontsize=9)
+ax.axvline(float(E7), color=ps.ORANGE, ls="--", lw=1.3)
+ax.text(4.36, 0.45, "平均 3.95", color=ps.ORANGE, fontsize=9.5)
+ax.set_xlabel("集到的不同玩具数"); ax.set_ylabel("概率"); ax.set_ylim(0, 0.62); ax.grid(axis="x", visible=False)
+plt.show()
+```
+
+## 4 考场上怎么想：用简单的数学现场想清楚
+
+### 4.1 先给一个范围
+
+最少 1 种，最多 5 种。7 盒比 5 种多，但重复不可避免（第一盒以后每盒都有可能重复），所以答案应该在 3.5 到 4.5 之间。
+
+### 4.2 拆成 5 个“出现过没有”
+
+$$
+E[\text{种数}] = 5 \times P(\text{A 出现过}) = 5\Big(1 - \big(\tfrac45\big)^7\Big) .
+$$
+
+### 4.3 算 0.8 的 7 次方
+
+$$
+0.8^2 = 0.64, \qquad 0.8^4 = 0.4096, \qquad 0.8^6 \approx 0.2621, \qquad 0.8^7 \approx 0.2097 .
+$$
+
+### 4.4 代回去
+
+$$
+5 \times (1 - 0.2097) = 5 \times 0.7903 \approx 3.95 .
+$$
+
+### 4.5 两种近似，哪一个可靠
+
+常见的捷径是把 0.8 换成 $e^{-0.2}$：
+
+$$
+\Big(1 - \frac15\Big)^7 \approx e^{-7/5} = e^{-1.4} \approx 0.247 \quad\Longrightarrow\quad 5 \times 0.753 \approx 3.77 .
+$$
+
+这偏低了约 0.18。原因是 $1 - x$ 总比 $e^{-x}$ 小，而 x = 0.2 并不算小。修正一下，带上二阶和三阶项：
+
+$$
+\ln(1 - x) \approx -x - \frac{x^2}{2} - \frac{x^3}{3} = -0.2 - 0.02 - 0.0027 = -0.2227 ,
+$$
+
+$$
+7 \times (-0.2227) = -1.559, \qquad e^{-1.559} \approx 0.210 .
+$$
+
+这样得到 3.95，和精确值一样。结论：x = 1/5 时用 $e^{-n/m}$ 会差 5%，要么直接平方计算，要么带上二阶项。
+
+### 4.6 用递推再核对一遍
+
+$E_{n+1} = 1 + 0.8E_n$ 的通解是 $E_n = 5 - 4 \times 0.8^{n-1}$：
+
+$$
+E_7 = 5 - 4 \times 0.8^6 = 5 - 4 \times 0.2621 = 5 - 1.0486 = 3.9514 .
+$$
+
+## 5 严格推导和证明
+
+记 $X_j = \mathbb{1}[\text{第 } j \text{ 种玩具在 } n \text{ 盒里至少出现一次}]$，$j = 1, \dots, m$。
+
+$$
+P(X_j = 0) = \prod_{i=1}^{n} P(\text{第 } i \text{ 盒不是第 } j \text{ 种}) = \Big(1 - \frac1m\Big)^n .
+$$
+
+由线性：
+
+$$
+E\Big[\sum_j X_j\Big] = \sum_j E[X_j] = m\Big(1 - \big(1 - \tfrac1m\big)^n\Big) .
+$$
+
+取 $m = 5$、$n = 7$：$5(1 - 16384/78125) = 5 \times 61741/78125 = 61741/15625$。
+
+分布：$n$ 盒里正好出现 $k$ 种的结果数 = 选哪 $k$ 种（$\binom{m}{k}$）× 把 $n$ 盒分成 $k$ 个非空组并给每组配一种（$k!\,S(n,k)$）。代码对 5⁷ 种结果全部列举核对过。
+
+## 6 文献和博客里的说法
+
+- **优惠券收集问题**：集齐 m 种平均要 $mH_m$ 盒（Feller, 1968）；本题问的是反过来：固定盒数，平均集到几种。
+- **占位问题**：n 个球扔进 m 个盒子，非空盒子数的期望 $m(1 - (1-1/m)^n)$，在哈希表、生日问题里都会出现。
+- **面经**：这是“指示变量 + 期望线性”的入门题，面试官常追问集齐的概率或集齐要几盒。
+
+## 7 在高频交易和量化研究里的应用
+
+- **覆盖率**：随机抽样 n 次，平均覆盖了多少种不同的股票、多少个不同的价格档位，都是同一个公式。
+- **哈希冲突**：n 个订单号哈希到 m 个桶，平均用到的桶数，决定内存和查询速度。
+- **方法论**：遇到“数不同的个数”，先拆成指示变量，期望往往一行就出来，不用管相关性。
+
+## 8 Python 代码（逐行注释）
+
+这一节和下一节只是核对纸笔结果，考场上用不到。
+
+```{python}
+#| output: asis
+nb.show_code("code/toys.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `expected_distinct` | 公式 m(1 − (1 − 1/m)^n) |
+| `stirling2` | 第二类斯特林数的递推 |
+| `distribution` | 正好集到 k 种的概率 |
+| `brute` | 列出全部 5⁷ 种结果核对 |
+| `approx_exp` / `approx_log` | 两种近似 |
+
+## 9 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/toys.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `std::pow(1 - 1.0 / m, n)` | 某种玩具一直没出现的概率 |
+| `if (!seen[x])` | 第一次见到这种玩具时种数加 1 |
+
+运行（公式、模拟一百万次）：
+
+```{python}
+print(subprocess.run([str(EXE), "5", "7", "1000000"], capture_output=True, text=True).stdout.strip())
+```
+
+## 10 考场上最简洁的写法
+
+```{python}
+#| output: asis
+nb.show_code("code/exam.py")
+```
+
+```{python}
+#| echo: false
+print(subprocess.run([sys.executable, "code/exam.py"], capture_output=True, text=True).stdout.strip())
+```
+
+| 代码 | 意思 |
+|---|---|
+| `5 * (1 - q)` | 5 种 × 出现过的概率 |
+
+## 11 追问
+
+**买 n 盒呢？**$5(1 - 0.8^n)$。买得越多越接近 5，但越来越慢：
+
+```{python}
+#| fig-cap: "买 n 盒时平均集到的种数（实线）和粗略近似 $5(1-e^{-n/5})$（虚线）。近似总是偏低；n = 7 时精确值 3.95，近似 3.77。"
+ns = np.arange(0, 31)
+fig, ax = ps.small((6.8, 3.0))
+ax.plot(ns, [float(T.expected_distinct(5, int(n))) for n in ns], color=ps.BLUE, label=r"精确 $5(1-0.8^n)$")
+ax.plot(ns, 5 * (1 - np.exp(-ns / 5)), "--", color=ps.ORANGE, label=r"近似 $5(1-e^{-n/5})$")
+ax.plot(7, float(E7), "o", color="white", ms=5)
+ax.axhline(5, color=ps.EDGE, lw=0.8)
+ax.set_xlabel("买的盒数 n"); ax.set_ylabel("平均种数"); ax.legend(fontsize=9, loc="lower right")
+plt.show()
+```
+
+**集齐 5 种平均要买几盒？**已经有 j 种时，下一盒是新的概率 (5 − j)/5，平均要等 5/(5 − j) 盒：5/5 + 5/4 + 5/3 + 5/2 + 5/1 = 137/12 ≈ 11.4。
+
+**7 盒集齐 5 种的概率？**用容斥：
+
+$$
+\sum_{j=0}^{5} (-1)^j \binom5j \Big(1 - \frac j5\Big)^7 = \frac{16800}{78125} \approx 0.215 .
+$$
+
+## 12 面试时一分钟
+
+::: {.oneliner}
+把种数拆成 5 个指示变量：每种玩具“7 盒里出现过”记 1。某种玩具 7 盒都没出现的概率是 0.8⁷，用平方算 0.64、0.4096、0.262、0.21，所以出现的概率约 0.79。期望线性不需要独立性，5 种加起来是 5(1 − 0.8⁷) ≈ 3.95。也可以递推：每多买一盒，平均种数 E → 1 + 0.8E，从 1 算 7 步得到同一个数。
+:::
+
+**English version:** “Write the number of distinct toys as a sum of five indicators, one per toy. A given toy is missing from all 7 boxes with probability 0.8⁷ ≈ 0.21 (square it: 0.64, 0.41, 0.26, 0.21), so it appears with probability about 0.79. Linearity doesn’t need independence, so the expectation is 5(1 − 0.8⁷) ≈ 3.95. As a check, each extra box updates the mean count E to 1 + 0.8E; seven steps from 1 give the same number.”
+
+## 参考资料
+
+- W. Feller (1968). *An Introduction to Probability Theory and Its Applications*, Vol. 1, 第 II、IV 章（占位问题、容斥）。
+- 本站：[第 153 题：三个盒子扔球](../three-boxes/index.qmd)（同样是“往盒子里扔球”的计数）。

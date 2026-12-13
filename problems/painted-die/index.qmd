@@ -1,0 +1,319 @@
+---
+title: "在空白骰子上画点：怎样最容易正好加到 10"
+subtitle: '画 0 个点的面等于“这次不算”，只有非零的面重要。8 个点：画成 2、2、2、2（两个面空着）必赢，因为和只会是 2、4、6、8、10，不可能跳过 10；没有别的必赢画法（有 1 就能先走到 9 再跳过，其余画法都能找到一条跳过 10 的路）。要必定超过 10：画成 4、4 或单独一个 8，和都是 4 的倍数，跳过 10。除此之外最难打中 10 的是 5、3：唯一的路是连掷两次 5，概率 1/4（7、1 是 1/4 + 1/1024，只差一点）。21 个点：画成 10、10、1，一掷就有 2/3 的机会打中，掷到 1 还要再连掷九次 1，总概率 2/3 + 3⁻¹⁰。'
+categories: [Jane Street, r1-r3]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import subprocess
+from fractions import Fraction as F
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import paint as P
+
+EXE = cpprun.compile_cpp("code/paint.cpp")
+T8 = P.table(8)
+T21 = P.table(21)
+
+```
+
+## 0 题目
+
+Jane Street 一面的题目。原文：
+
+> Painted Die Game: You have a blank six-sided die and must paint exactly 8 total spots on its faces. Roll repeatedly and add the outcomes. You win if the sum hits exactly 10 and lose if it exceeds 10. How should you distribute the 8 spots to maximize your probability of winning? Are there other strategies that guarantee hitting exactly 10? Now the objective is to overshoot 10. How should you distribute the 8 spots to guarantee overshooting? Excluding the 4 4 strategies and a 8 single, minimize the probability of hitting exactly 10 while keeping that probability positive. Return to the original objective of hitting exactly 10, but now you must paint 21 total spots. What is the optimal strategy?
+
+中文：一个空白的六面骰，你要在各面上一共画 8 个点。反复掷，把点数加起来；和正好是 10 你赢，超过 10 你输。怎么画赢的概率最大？还有别的必赢画法吗？现在目标改成超过 10（跳过 10），怎么画能保证？除了 4、4 和单独一个 8，让“正好打中 10”的概率最小但仍然大于 0。回到原来的目标，但要画 21 个点，最优画法是什么？
+
+**最可能的完整题意。**每个面可以画 0 个点。掷出 0 时和不变，继续掷。
+
+**先问清楚的问题。**面可以空着吗（可以，否则 8 个点画 6 个面必须每面至少 1）？掷出 0 算不算一次（不影响胜负）？
+
+**答案。**
+
+| 问题 | 画法（非零的面） | 结果 |
+|---|---|---|
+| 8 个点，最大化打中 10 | 2、2、2、2 | 概率 1 |
+| 其他必赢画法 | 没有 | — |
+| 保证跳过 10 | 4、4；或 8 | 概率 0 |
+| 除此之外最小的正概率 | 5、3 | 1/4 |
+| 21 个点，最大化打中 10 | 10、10、1 | 2/3 + 3⁻¹⁰ ≈ 0.66668 |
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：空着的面不起作用；要必中，就让每一步都停在通往 10 的格子上；要必不中，就让步长整除不了 10；要概率最大，就让一步到位
+
+**先想一个生活里的场景。**你在一条刻着 0 到 10 的尺子上跳格子，终点是 10，跳过头就输。骰子决定你每次跳几格。如果每次只能跳 2 格，从 0 出发一定会踩到 10。如果每次跳 4 格，你只会踩 4、8、12，永远踩不到 10。
+
+**空着的面。**掷到空面，等于什么都没发生，重掷。所以只有画了点的面重要，它们之间等可能。
+
+**8 个点必赢：2、2、2、2。**每次都跳 2，和是 2、4、6、8、10，必中。
+
+**其他画法为什么不行。**只要有一个面是 1、而且还有别的面：先连掷九次 1 到 9，再掷到别的面就跳过了（概率虽小但不是 0）。如果全是 1，要画 8 个 1，可骰子只有 6 个面。没有 1 的画法：2、2、4 可以先到 8 再跳 4；2、6 可以先到 6 再跳 6；3、5 可以 3、6、9 再跳；2、3、3 可以 3、6、9 再跳 2。都不保证。
+
+**保证跳过 10。**步长都是 4 的倍数（4、4 或 8）时，和只会是 4 的倍数，跳过 10。
+
+**最难打中但不是不可能。**路越少越好。5、3：能到 10 的路只有“5 然后 5”，概率 1/2 × 1/2 = 1/4。7、1：要 7 和三个 1（四种顺序，每种 1/16）再加上十个 1（1/1024），共 1/4 + 1/1024，只多一点点。
+
+**21 个点。**最好是一掷就到 10：画两个 10（用掉 20 个点），剩下 1 个点画在另一面上。掷到 10（概率 2/3）直接赢；掷到 1（1/3）以后，只要掷到 10 就跳过，必须再连掷九次 1，几乎不可能。所以约 2/3。
+
+**这和题目有什么关系。**五个小问分别考：画 0 的面的作用、整除、路径计数、一步到位。
+
+**要小心的地方。**不要把 1 留在 10 的旁边画成 11：11 一掷就输。也不要以为 5、5、5、5、1 更好：要掷两次 5，(4/5)² = 0.64 < 2/3。
+
+**记住这一句。**打中一个目标数，就是“从 0 跳到 10 有几条路、每条多大概率”。
+:::
+
+```{python}
+#| fig-cap: "四种画法（每个方块是一个面，蓝点是画的点）。从上到下：2、2、2、2 必赢；4、4 必定跳过；5、3 打中的概率最小（1/4）；21 个点的最优画法 10、10、1。"
+fig, ax = ps.small((7.4, 4.6))
+for row, (faces, title) in enumerate([((2, 2, 2, 2, 0, 0), "必赢"), ((4, 4, 0, 0, 0, 0), "必跳过"),
+                                       ((5, 3, 0, 0, 0, 0), "最难打中"), ((10, 10, 1, 0, 0, 0), "21 点最优")]):
+    ax_y = 3.6 - row * 1.25
+    for i, v in enumerate(faces):
+        x = i * 1.15
+        ax.add_patch(plt.Rectangle((x, ax_y), 1, 1, facecolor=ps.NODE, edgecolor=ps.EDGE, lw=1.2))
+        cols = 3 if v <= 9 else 4
+        for j in range(v):
+            r, c = divmod(j, cols)
+            ax.add_patch(plt.Circle((x + (c + 0.5) / cols, ax_y + 1 - (r + 0.5) / 4), 0.07, color=ps.BLUE))
+    ax.text(-0.25, ax_y + 0.5, title, ha="right", va="center", color=ps.TEXT, fontsize=10)
+ax.set_xlim(-2.0, 7.0); ax.set_ylim(-0.2, 4.8); ax.set_aspect("equal"); ax.axis("off")
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 空面等于重掷
+
+非零的面有 m 个，每次“有效”的一掷在这 m 个面里等可能。例：2、2、2、2、0、0 等价于一个每次都出 2 的骰子。
+
+### 2.2 从终点往回算
+
+记 f(s) 为当前和是 s 时最终正好到 10 的概率：f(10) = 1，s > 10 时 f(s) = 0，s < 10 时
+
+$$
+f(s) = \frac1m \sum_{\text{非零面 } v} f(s + v) .
+$$
+
+从 s = 9 往下算到 s = 0。例：只有 5、3 两个面时，f(9) = f(8) = f(6) = 0，f(5) = ½f(10) = ½，f(7) = ½f(10) = ½……一直算到 f(0)。
+
+### 2.3 路径计数
+
+打中 10 的概率 = 所有“和正好是 10、中途不超过 10”的序列的概率之和。两个面时每条长度为 L 的路径概率是 (1/2)ᴸ。
+
+### 2.4 整除
+
+如果所有步长都是 d 的倍数，和永远是 d 的倍数。d 不整除 10 时（例如 d = 4），一定跳过 10；d 整除 10 且每步正好是 d 时，一定踩到 10。
+
+## 3 一步一步
+
+### 3.1 手算 5、3：从 10 往回填表
+
+```{python}
+#| echo: false
+#| output: asis
+from functools import lru_cache
+def ftab(nz):
+    f = {}
+    for s in range(10, -1, -1):
+        if s == 10:
+            f[s] = F(1)
+        else:
+            f[s] = sum((f[s + v] for v in nz if s + v <= 10), F(0)) / len(nz)
+    return f
+f53 = ftab((5, 3))
+f71 = ftab((7, 1))
+f1010 = ftab((10, 10, 1))
+rows = [[str(s), str(f53[s]), str(f71[s]), str(f1010[s])] for s in range(10, -1, -1)]
+nb.table(["当前的和 s", "5、3 的 f(s)", "7、1 的 f(s)", "10、10、1 的 f(s)"], rows)
+```
+
+最后一行就是从 0 出发的概率：5、3 是 1/4，7、1 是 257/1024，10、10、1 是 39367/59049。
+
+### 3.2 8 个点的所有画法
+
+```{python}
+#| fig-cap: "8 个点的全部 20 种画法（只列非零的面）打中 10 的概率，从小到大。最下面两种（4 4；8）是 0，接着是 5 3 的 1/4，最上面 2 2 2 2 是 1。"
+fig, ax = ps.small((7.0, 5.6))
+labels = [" ".join(map(str, k)) for pr, k in T8]
+vals = [float(pr) for pr, k in T8]
+cols = [ps.ORANGE if k in ((5, 3), (2, 2, 2, 2)) else (ps.MUTED if pr == 0 else ps.BLUE) for pr, k in T8]
+ax.barh(range(len(vals)), vals, color=cols, height=0.7)
+for i, (v, (pr, k)) in enumerate(zip(vals, T8)):
+    ax.text(v + 0.01, i, str(pr) if pr.denominator < 2000 else f"{v:.3f}", va="center", color=ps.TEXT, fontsize=8)
+ax.set_yticks(range(len(vals))); ax.set_yticklabels(labels, fontsize=8.5)
+ax.set_xlabel("打中 10 的概率"); ax.set_xlim(0, 1.15); ax.grid(axis="y", visible=False)
+plt.show()
+```
+
+### 3.3 21 个点：前几名
+
+```{python}
+#| echo: false
+#| output: asis
+rows = [["、".join(map(str, k)), str(pr), f"{float(pr):.5f}"] for pr, k in T21[::-1][:6]]
+nb.table(["画法（非零的面）", "打中 10 的概率", "小数"], rows)
+```
+
+## 4 考场上怎么想：用简单的数学现场想清楚
+
+### 4.1 必赢
+
+2、2、2、2：每一步都是 2，和依次是 2、4、6、8、10，概率 1。这显然是最大的。
+
+### 4.2 没有其他必赢画法
+
+分两种情况。
+
+- **有面是 1。**全是 1 要 8 个面，做不到；所以一定还有一个面 w ≥ 2。先连掷九次 1 到 9（概率 > 0），再掷到 w 就超过 10。
+- **没有 1。**每个非零面 ≥ 2，和为 8 的画法只有：8；6、2；5、3；4、4；4、2、2；3、3、2；2、2、2、2。除了最后一个，每个都能找到跳过 10 的路：8 → 16；2、2、2、6 → 12；3、3、3、3 → 12；4、4、4 → 12；2、2、2、2、4 → 12；3、3、3、2 → 11。
+
+### 4.3 保证跳过
+
+要让“和 = 10”的路一条都没有：
+
+- 有 1：十个 1 就到 10；有 2：五个 2 就到 10；有 5：两个 5 就到 10。所以不能有 1、2、5。
+- 剩下的面只能是 3、4、6、7、8，和为 8：8；或 4、4（3 + 5、6 + 2、7 + 1 都含有被排除的数）。
+
+两种都只走 4 的倍数，跳过 10。
+
+### 4.4 最小的正概率
+
+两个非零面 {a, 8 − a}：
+
+$$
+\{7, 1\}: \ \underbrace{4 \cdot \tfrac1{16}}_{7\text{ 和三个 }1} + \underbrace{\tfrac1{1024}}_{\text{十个 }1} = \frac14 + \frac1{1024}, \qquad
+\{6, 2\}: \ 3 \cdot \tfrac18 + \tfrac1{32} = \frac{13}{32}, \qquad
+\{5, 3\}: \ \tfrac14 .
+$$
+
+5、3 只有一条路（5、5），因为 3 的倍数 3、6、9 和 5 + 3 = 8 都到不了 10。三个或更多的面会有更多的路：例如 3、3、2 有 3、3、2、2 的六种顺序，每种 (2/3)²(1/3)² = 4/81，已经有 24/81 ≈ 0.30。所以最小的是 5、3 的 1/4（电脑把 20 种全部算了一遍核对）。
+
+### 4.5 21 个点
+
+想要“一掷就中”：面上画 10。21 个点最多画两个 10，剩 1 个点：
+
+- 画成 11（加在一个 10 上）：掷到 11 直接输，变成 10、11，概率 1/2；
+- 单独画成 1：10、10、1。
+
+10、10、1 的计算：
+
+$$
+f(9) = \tfrac13, \quad f(s) = \tfrac13 f(s+1) \ (1 \le s \le 9) \quad\Longrightarrow\quad f(1) = \big(\tfrac13\big)^9 ,
+$$
+
+$$
+f(0) = \tfrac23 + \tfrac13 f(1) = \tfrac23 + \big(\tfrac13\big)^{10} \approx 0.66668 .
+$$
+
+最接近的对手 5、5、5、5、1：掷两次 5 的概率 (4/5)² = 0.64，加上用 1 的路也只有约 0.6415。所以 10、10、1 最优。
+
+## 5 严格推导和证明
+
+**模型。**非零面构成多重集 $\{v_1, \dots, v_m\}$，有效的一掷在其中均匀。f 满足 2.2 节的方程，从 $s = 10$ 往回唯一确定。
+
+**必赢的刻画。**$f(0) = 1$ 当且仅当从 0 出发每一条可能的路都踩到 10。4.2 节的分情况讨论说明：有 1 时存在跳过的路；没有 1 时逐一列举 7 种画法，只有 2、2、2、2 每条路都踩到 10。
+
+**必不中的刻画。**$f(0) = 0$ 当且仅当不存在由 $v_i$ 组成、和为 10 的序列（中途不会超过 10，因为每一步都是正的，部分和单调）。4.3 节的排除法给出只有 {8}、{4, 4}。
+
+**最小正概率与 21 点最优。**8 个点的画法只有 20 种（6 个面上至多 6 个非零数、和为 8 的分拆），21 个点有 331 种；代码对每一种精确计算 f(0)，确认 4.4、4.5 节的结论。
+
+## 6 文献和博客里的说法
+
+- **首达概率**：“随机游走首次到达某个点”的概率，用从终点往回的递推求解，是马尔可夫链的基本技巧。
+- **分拆数**：8 分成至多 6 个部分的分拆有 20 种，可以手工列出。
+- **面经**：这道题的每个追问都在一个小的有限集合里找极值，关键是先用直觉排除大部分情况。
+
+## 7 在高频交易和量化研究里的应用
+
+- **设计步长**：订单拆分时每一笔的大小决定能不能“正好”凑到目标仓位；用整除的思路可以保证不超过也不剩零头。
+- **一步到位 对比 多步积累**：多步积累会叠加失败的风险（这里是跳过的风险），能一步完成就一步完成。
+- **从终点往回算**：很多“到达目标”的概率问题，从终点往回递推比从起点往前枚举简单得多。
+
+## 8 Python 代码（逐行注释）
+
+这一节和下一节只是核对纸笔推导。
+
+```{python}
+#| output: asis
+nb.show_code("code/paint.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `partitions` | 把 S 分成至多 6 个非负整数 |
+| `p_hit` | 从终点往回的递推 |
+| `table` | 所有画法的概率 |
+| `guaranteed_hit` / `guaranteed_miss` / `min_positive` / `best` | 各个小问 |
+
+## 9 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/paint.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `rec(left, k, maxv)` | 递归枚举分拆 |
+| `phit` | f(s) 从 10 往回算 |
+
+运行（8 个点、21 个点）：
+
+```{python}
+for s in ("8", "21"):
+    print(s, "|", subprocess.run([str(EXE), s], capture_output=True, text=True).stdout.strip().replace("\n", " | "))
+```
+
+## 10 考场上最简洁的写法
+
+```{python}
+#| output: asis
+nb.show_code("code/exam.py")
+```
+
+```{python}
+#| echo: false
+print(subprocess.run([sys.executable, "code/exam.py"], capture_output=True, text=True).stdout.strip())
+```
+
+| 代码 | 意思 |
+|---|---|
+| `f[s] = sum(...) / len(nz)` | 2.2 节的递推 |
+
+## 11 追问
+
+**画 S 个点，S 是别的数呢？**能必中的条件是：把点平均画在至多 6 个面上，每面都是 10 的约数（1、2、5 或 10）。所以 S = 1 到 6、S 是不超过 12 的偶数、S 是不超过 30 的 5 的倍数、或 S 是不超过 60 的 10 的倍数时都必中。21 = 3 × 7 不属于任何一种，这正是题目选 21 的原因。电脑核对的几个例子：
+
+```{python}
+#| echo: false
+#| output: asis
+rows = []
+for S in (6, 7, 9, 12, 15, 17, 20, 21, 22):
+    pr, k = P.best(S)
+    rows.append([str(S), "、".join(map(str, k)), f"{float(pr):.4f}"])
+nb.table(["点数 S", "最优画法", "打中 10 的概率"], rows)
+```
+
+**目标改成 12 呢？**8 个点画成 4、4 就必中 12（4、8、12），画成 2、2、2、2 也必中；思路一样：步长整除目标就必中。
+
+## 12 面试时一分钟
+
+::: {.oneliner}
+空面等于重掷，只看画了点的面。8 个点画 2、2、2、2，和只走偶数，一定踩到 10。别的都不行：有 1 就能先到 9 再跳过，没有 1 的六种画法都能找到跳过的路。要必定跳过 10，步长都是 4 的倍数：4、4 或 8。除此之外最难打中的是 5、3：唯一的路是 5、5，概率 1/4；7、1 是 1/4 + 1/1024。21 个点画 10、10、1：一掷 2/3 打中，掷到 1 还要连掷九次 1，总共 2/3 + 3⁻¹⁰，比 5、5、5、5、1 的 0.64 好。
+:::
+
+**English version:** “Blank faces are just rerolls, so only painted faces matter. With 8 spots, paint 2, 2, 2, 2: the sum moves through even numbers and must land on 10. Nothing else guarantees it: with a 1 you can reach 9 and then jump past; each of the six 1-free paintings has a path that skips 10. To guarantee overshooting, make every step a multiple of 4: 4, 4 or a single 8. Otherwise the hardest to hit is 5, 3: the only path is 5, 5, probability 1/4 (7, 1 gives 1/4 + 1/1024). With 21 spots paint 10, 10, 1: two-thirds of the time you hit on the first roll; after a 1 you’d need nine more 1s, so the total is 2/3 + 3⁻¹⁰, beating 5, 5, 5, 5, 1 at about 0.64.”
+
+## 参考资料
+
+- J. R. Norris (1997). *Markov Chains*, 第 1.3 节（首达概率）。Cambridge University Press.
+- 本站：[第 138 题：掷到平方数就出局](../square-bust/index.qmd)（同样是“累加到某些数”的掷骰子问题）。
