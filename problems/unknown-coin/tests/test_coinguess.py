@@ -22,3 +22,11 @@ def test_cpp_simulation():
     u = float(subprocess.run([str(exe), "300000"], capture_output=True, text=True, check=True).stdout)
     h = float(subprocess.run([str(exe), "300000", "0.5"], capture_output=True, text=True, check=True).stdout)
     assert abs(u - 47.557) < 0.3 and abs(h) < 0.1
+
+
+def test_more_followups():
+    from math import log
+    assert abs(G.learning_loss(100) - (50 - float(G.ev_uniform()))) < 1e-9
+    loss = G.learning_loss(10**6)
+    assert abs(loss - 7.0429) < 1e-3 and abs(loss - 0.5 * log(10**6)) < 0.2     # 约 ½ ln n
+    assert abs(G.ev_given_p(2 / 3) - 30.3366) < 1e-3                               # p = 2/3 但不知道：跟多数

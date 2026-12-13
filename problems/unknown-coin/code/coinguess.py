@@ -70,3 +70,12 @@ def simulate(trials=100_000, n=100, seed=1, p=None):
             t += 1
         tot += s
     return tot / trials
+
+
+def learning_loss(n):
+    """p 均匀、n 次时“知道 p”比“跟多数”多赚多少：n/2 − Σ_{t=1}^{n−1} k/(2k+1)，k = ⌈t/2⌉（浮点数，n 可以到 10⁶）。"""
+    s = 0.0
+    for t in range(1, n):
+        k = (t + 1) // 2
+        s += k / (2 * k + 1)
+    return n / 2 - s

@@ -74,3 +74,22 @@ def play(S, a, n=6):
     r1 = payoff(S, a, n)
     T = S if r1 > 0 else ((1 << n) - 1) ^ S
     return r1, payoff(T, a, n)
+
+
+# ---------- 追问：每个按钮独立地一半好、一半坏 ----------
+
+def iid_dist(s):
+    """第一轮按 s 个按钮，X = s 个独立 ±1 的和：返回 {X: 概率}（分数）。"""
+    from fractions import Fraction as F
+    from math import comb
+    return {2 * h - s: F(comb(s, h), 2 ** s) for h in range(s + 1)}
+
+
+def iid_value(s):
+    """独立版本：第二轮在 X > 0 时再按同样 s 个，否则不按。两轮总收益 T = X + X·1{X>0}，返回 (E[T], Var[T])。
+    没按过的按钮期望是 0，按不按都不改变期望，只加方差，所以不按。"""
+    d = iid_dist(s)
+    t = {x: (2 * x if x > 0 else x) for x in d}
+    m = sum(p * t[x] for x, p in d.items())
+    v = sum(p * t[x] ** 2 for x, p in d.items()) - m * m
+    return m, v

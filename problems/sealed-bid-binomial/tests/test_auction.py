@@ -40,3 +40,12 @@ def test_cpp_matches_python():
     assert r["uniform_rob"][2:] == ["0", "86"] and r["uniform_opt"][2:] == ["1", "86"]
     assert r["two"][2:] == ["0", "50"] and abs(float(r["two"][1]) - 25) < 1e-9
     assert r["bound"][1] == "36" and abs(float(r["bound"][2]) - float(A.commit_bound(36))) < 1e-7
+
+
+def test_followups_round3():
+    assert A.vs_uniform(1, 100) == (50, 25) and A.vs_uniform(1, 200) == (50, F(25, 2))
+    assert A.vs_uniform(1, 100, 2) == (67, F(148137, 10000))
+    assert [A.informed(n, 99) for n in range(1, 8)] == [F(1, 4), 0, F(1, 8), F(-1, 16), F(1, 32), F(-1, 8), F(-3, 64)]
+    assert A.informed(10, 99) == F(-244, 1024) and A.informed_best(10) == (95, 0)
+    assert A.informed_best(10, strict=True) == (98, F(142, 1024))
+    assert A.smallest_n() == (2, 4, 6)

@@ -1,0 +1,262 @@
+---
+title: "20 台老虎机，一半好一半坏：怎么找到最赚钱的那台"
+subtitle: '坏机器永远不吐钱，所以只要吐过一次就确定是好的。好的 N 号机每次平均赚 N/2 − 1，所以目标是找到编号最大的好机器然后一直投它：从 20 号往下试，每台连续 k 次不吐钱就换下一台。连续 k 次不吐钱后还是好机器的概率只有 1/(1 + 2^k)。次数无限时试探的成本可以忽略，长期每次平均赚 E[最大的好编号]/2 − 1 ≈ 19/2 − 1 = 8.5。总次数是 T 时，多试一次的收益约 2^{−k}·T/4、成本约 5，所以每台试 k ≈ log₂(T/20) 次（T = 10⁶ 时约 16 次）。已知正好 10 好 10 坏时，最大的好编号平均是 10 × 21/11 ≈ 19.09（长期 8.55），而且判定一台是坏的以后，其余每台是好的概率略高于一半，所以可以试得更少。'
+categories: [Jane Street, r1-r3]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import subprocess
+from fractions import Fraction as F
+from math import log2
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import slots as S
+
+EXE = cpprun.compile_cpp("code/slots.cpp")
+```
+
+## 第一部分：问题
+
+### 题目（整理版）
+
+1. **规则：**房间里有 20 台机器，编号 1 到 20。每台机器独立地一半概率是好的、一半是坏的。每投一次花 1 元：坏机器什么都不给；好机器以 1/2 的概率给 N 元（N 是机器编号）。
+2. **主问题：**钱无限、每台都可以无限次投，最佳的赚钱策略是什么？
+3. **追问：**如果已知正好 10 台好、10 台坏，策略怎么变（说思路）？
+
+### 面经原文
+
+Jane Street R1（去年九月初）：
+
+> 房间里面 20 个机器编号 1-20，每台机器 1/2 好 1/2 坏，每次投硬币一块钱，如果坏的就无事发生，如果是好的 1/2 的概率给 N 块钱（N 为机器的编号）。问最佳赚钱策略，假如有无限的钱，所有机器都无限投。follow up 说出思路就行了，given 10 台好 10 台坏，问策略怎么变化（需要描述思路）。
+
+### 题意的补充
+
+- “无限投”下总收益是无限的，所以比较的是长期每次的平均收益；再讨论总次数为 T（很大但有限）时具体每台试几次。
+- 投之前不知道哪台好；每次投完看得到有没有吐钱。
+
+### 先问清楚的问题
+
+目标是长期平均收益，还是有限次数里的总收益？吐钱的金额是 N 还是 N 减去投的 1 元（本页按“给 N 元，投币另付 1 元”）？
+
+### 答案一览
+
+| 问题 | 结果 |
+|---|---|
+| 好的 N 号机每次的期望 | N/2 − 1（N ≥ 3 才赚钱） |
+| 没试过的 N 号机投一次 | N/4 − 1（N ≥ 5 才为正） |
+| 策略 | 从 20 号往下试；吐过一次就一直投它；连续 k 次不吐就换下一台 |
+| 连续 k 次不吐后仍是好机器 | 1/(1 + 2^k) |
+| 长期每次平均 | E[最大好编号]/2 − 1 ≈ 8.5 |
+| 总次数 T 时每台试几次 | k ≈ log₂(T/20)：T = 10³ 约 6，10⁴ 约 10，10⁶ 约 16 |
+| 正好 10 好 10 坏 | 最大好编号平均 210/11 ≈ 19.09，长期约 8.55；判定一台坏后，其余更可能是好的 |
+
+## 第二部分：解答
+
+### 统一记号
+
+- 好的 N 号机：每次以 1/2 给 N 元，投币 1 元，期望 N/2 − 1。
+- 一台机器连续 k 次没吐钱：如果它是好的，概率是 2^{−k}；如果是坏的，概率是 1。
+
+**最简单的例子。**20 号机投了 3 次都没吐钱。好机器连续 3 次不吐的概率 1/8，坏机器是 1。用贝叶斯：
+
+$$
+P(\text{好} \mid 3 \text{ 次不吐}) = \frac{\frac12 \cdot \frac18}{\frac12 \cdot \frac18 + \frac12 \cdot 1} = \frac19 .
+$$
+
+### 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：吐一次钱就证明是好机器；先从最大的编号试，几次不吐就放弃；次数越多，越值得多试几次
+
+**先想一个生活里的场景。**一排餐馆，越往后的越好吃，但有一半是关门的（不管你敲多少次门都没人）。开着的那家你敲门也只有一半机会有人应。你一定从最好的那家开始敲；有人应门，就知道它开着，以后天天去；敲了几次都没人，多半是关门了，去下一家。
+
+**手算长期收益。**次数无限时，试探花掉的有限次数不影响平均。所以平均收益就是“编号最大的好机器”每次的期望。20 号是好的概率 1/2；否则 19 号（1/4）……最大的好编号平均约 19：
+
+$$
+\frac{19}{2} - 1 = 8.5 .
+$$
+
+**为什么不能试一次就走。**好机器每次只有 1/2 吐钱，试一次不吐就走，会有一半的好机器被错过。连续 k 次不吐后还是好机器的概率 1/(1 + 2^k)：k = 3 时 1/9，k = 10 时约 1/1000。
+
+**这和题目有什么关系。**最佳策略 = 从高往低、每台试若干次。“试几次”由“错过一台好机器的损失”和“多试一次的成本”决定。
+
+**要小心的地方。**不要从 1 号开始，也不要随机挑：低编号的机器就算是好的也赚得少（1、2 号好的也不赚钱）。
+
+**记住这一句。**吐过就留下，没吐就按 2^{−k} 降低信心；剩下的时间越长，越要多试几次再走。
+:::
+
+```{python}
+#| fig-cap: "一台机器连续 k 次不吐钱后，仍是好机器的概率 1/(1 + 2^k)。三次以后就只剩约 11%，十次以后约千分之一。"
+ks = np.arange(0, 13)
+fig, ax = ps.small((6.6, 3.0))
+ax.bar(ks, [float(S.posterior_good(int(k))) for k in ks], color=ps.BLUE, width=0.6)
+for k in (1, 3, 5, 10):
+    ax.text(k, float(S.posterior_good(k)) + 0.02, f"{float(S.posterior_good(k)):.3f}", ha="center", fontsize=8.5, color=ps.TEXT)
+ax.set_xlabel("连续不吐钱的次数 k"); ax.set_ylabel("仍是好机器的概率"); ax.grid(axis="x", visible=False)
+plt.show()
+```
+
+### 2 工具箱：从零讲起
+
+#### 2.1 贝叶斯更新
+
+先验 P(好) = 1/2。观察到 k 次不吐后，P(好) 按“好机器产生这个观察的概率 2^{−k}”和“坏机器产生它的概率 1”的比例更新。
+
+#### 2.2 长期平均
+
+T 次里前面花掉有限次试探，平均收益 → 最后锁定的那台机器的期望。
+
+#### 2.3 边际分析
+
+多试一次：收益是“万一它是好的、这一次吐钱、以后一直赚更多”，成本是“这一次可能白投、而且推迟了去下一台”。
+
+### 3 一步一步
+
+#### 3.1 有限次数：每台试几次最好
+
+```{python}
+#| fig-cap: "总次数 T 时，按“每台最多试 k 次”的策略，平均每次的收益（精确计算，辅助）。最优的 k 随 T 增加：10³ 时 6、10⁴ 时 10、10⁶ 时 16，和 log₂(T/20) 很接近；曲线在最优点附近很平。"
+fig, ax = ps.small((7.0, 3.2))
+for T, col in ((10**3, ps.ORANGE), (10**4, ps.BLUE), (10**6, ps.FILL)):
+    kk = np.arange(1, 25)
+    ax.plot(kk, [S.expected_profit(T, int(k)) / T for k in kk], color=col, label=f"T = {T:,}")
+    kb = S.best_k(T)
+    ax.plot(kb, S.expected_profit(T, kb) / T, "o", color=col)
+ax.set_xlabel("每台最多试 k 次"); ax.set_ylabel("平均每次收益"); ax.set_ylim(8.0, 8.55); ax.legend(fontsize=8.5)
+plt.show()
+```
+
+```{python}
+#| echo: false
+#| output: asis
+rows = [[f"{T:,}", str(S.best_k(T)), f"{S.rule_of_thumb(T):.1f}", f"{S.expected_profit(T, S.best_k(T)) / T:.4f}"] for T in (10**3, 10**4, 10**5, 10**6)]
+nb.table(["总次数 T", "最优 k（精确）", "log₂(T/20)", "平均每次收益"], rows)
+```
+
+### 4 考场上怎么想：用简单的数学现场想清楚
+
+#### 4.1 先算每台机器值多少
+
+好的 N 号机每次 N/2 − 1：20 号 9，10 号 4，2 号 0，1 号 −0.5。所以只关心高编号。
+
+#### 4.2 长期平均
+
+最大的好编号：20（1/2）、19（1/4）、18（1/8）……
+
+$$
+E[\max] = 20 - \Big(\frac14 \cdot 1 + \frac18 \cdot 2 + \cdots\Big) \approx 20 - 1 = 19, \qquad \frac{19}{2} - 1 = 8.5 .
+$$
+
+#### 4.3 每台试几次
+
+正在试 20 号，已经 k 次不吐。再试一次：
+
+- 收益：它是好的、前 k 次都没吐、这次吐了：概率约 ½ · 2^{−k} · ½。之后剩下的 T 次每次多赚约 1（不然只能退到下一台好的，平均低 2 个编号，每次少 1 元），所以约 2^{−k}·T/4。
+- 成本：走到这一步的概率约 1/2（主要是坏机器），白投一次约 1 元，加上推迟一次锁定好机器（约 9 元），合计约 ½ × 10 = 5。
+
+$$
+\frac{2^{-k}\,T}{4} = 5 \quad\Longrightarrow\quad 2^k = \frac{T}{20} \quad\Longrightarrow\quad k \approx \log_2\frac{T}{20} .
+$$
+
+T = 10⁶ 时 k ≈ 15.6，精确的最优是 16。
+
+#### 4.4 正好 10 好 10 坏
+
+- 最大的好编号平均是 10 × 21/11 ≈ 19.09（随机选 10 个数，最大值平均 g(n + 1)/(g + 1)），长期平均约 8.55。
+- 机器之间不再独立：判定 20 号是坏的以后，剩下 19 台里有 10 台好，19 号是好的概率 10/19 > 1/2，所以对 19 号可以少试一点就“相信”；反过来，已经发现了好机器，就知道剩下的好机器少了。
+- 策略结构不变：从高往低试，吐过就留下；只是每台的放弃门槛按“剩下几台、其中几台好”的超几何概率调整。
+
+### 5 严格推导和证明
+
+**坏机器永不吐钱。**所以“吐过钱”⇔“是好的”，找到的第一台吐钱的机器一定是好的。
+
+**从高往低的最优性（长期平均）。**任何策略的长期平均不超过“最大的好编号”的 N/2 − 1；从高往低、每台试 k_T 次（k_T → ∞ 但 k_T/T → 0）可以以趋于 1 的概率找到它，而试探的总次数 ≤ 20 k_T，对平均的影响 → 0。所以长期平均的最优值就是 E[max]/2 − 1。
+
+**有限 T。**代码对每个 k 精确计算了“从高往低、每台最多 k 次”的期望总收益（按已用次数的分布逐台递推），最优 k 和 log₂(T/20) 相差不到 1。
+
+### 6 文献和博客里的说法
+
+- **多臂老虎机**：探索与利用的权衡；有折现时 Gittins 指数给出最优策略，无折现、长期平均时“试够了就锁定”就是最优。
+- **遗憾的对数增长**：好的算法在 T 次里的损失约 log T，本题的“每台试 log₂ T 次”就是这个规律（Lai and Robbins, 1985）。
+- **面经**：说清“吐一次就确定好”“从高往低”“几次不吐就走”和 log T 的量级即可。
+
+### 7 在高频交易和量化研究里的应用
+
+- **试新策略**：一个新信号有一半概率是假的；真信号也不是每次都赚。小仓位试几次、没有效果就放弃，试的次数随资金规模和持有时间的对数增长。
+- **一次成功就足够证明**：有些机制（比如某个对手方会不会和你成交）一次成交就能证明存在，几次没成交就应该大幅降低信心。
+
+### 8 Python 代码（逐行注释）
+
+这一节和下一节只是核对纸笔推导。
+
+```{python}
+#| output: asis
+nb.show_code("code/slots.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `posterior_good(k)` | 连续 k 次不吐后仍是好机器的概率 |
+| `expected_max_good_iid` / `_fixed` | 最大好编号的期望（独立 / 正好 10 台） |
+| `expected_profit(T, k)` | 有限 T 时策略的精确期望 |
+| `rule_of_thumb(T)` | log₂(T/20) |
+
+### 9 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/slots.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `good[N] = U(rng) < 0.5` | 每局随机决定哪些机器是好的 |
+| `prof += (T - used) * (found / 2.0 - 1)` | 找到以后的收益用期望代替 |
+
+运行（T = 10⁴，每个 k 模拟 2 万局）：
+
+```{python}
+print(subprocess.run([str(EXE), "10000", "20000"], capture_output=True, text=True).stdout.strip())
+```
+
+### 10 考场上最简洁的写法
+
+```{python}
+#| output: asis
+nb.show_code("code/exam.py")
+```
+
+```{python}
+#| echo: false
+print(subprocess.run([sys.executable, "code/exam.py"], capture_output=True, text=True).stdout.strip())
+```
+
+| 代码 | 意思 |
+|---|---|
+| `log2(T / 20)` | 每台试几次 |
+
+### 11 追问
+
+**如果钱有限（比如只有 100 元本金）？**要考虑破产：先试的机器连续不吐会耗光本金；应该优先试“单次期望”高的机器（N/4 − 1 大），并控制每台的试探次数。
+
+**如果有折现（越早的钱越值钱）？**每台的放弃门槛按 Gittins 指数算：折现越重，越不愿意长时间试探。
+
+### 12 面试时一分钟
+
+::: {.oneliner}
+坏机器永远不吐钱，所以吐过一次就确定是好的；好的 N 号机每次赚 N/2 − 1，只有高编号值钱。所以从 20 号往下试，吐钱就一直投它；连续 k 次不吐，它还是好机器的概率只有 1/(1 + 2^k)，就换下一台。次数无限时试探成本可以忽略，长期平均是 E[最大好编号]/2 − 1 ≈ 8.5。有限 T 次时，多试一次的收益约 2^{−k} T/4、成本约 5，所以每台试 log₂(T/20) 次左右。已知 10 好 10 坏时，机器不再独立：排除一台坏的以后其余更可能是好的，可以少试一点，长期平均约 8.55。
+:::
+
+**English version:** “Bad machines never pay, so a single payout proves a machine good; a good machine N earns N/2 − 1 per play, so only high numbers matter. Start at 20 and work down; stick with the first machine that pays; after k straight misses the chance it’s good is 1/(1 + 2^k), so move on. With unlimited plays exploration is negligible and the long-run average is E[highest good number]/2 − 1 ≈ 8.5. With T plays, one more test is worth about 2^{−k}T/4 against a cost of about 5, so test each machine about log₂(T/20) times. With exactly 10 good and 10 bad, ruling one out makes the others more likely good, so you can test a bit less; the long-run average is about 8.55.”
+
+## 参考资料
+
+- T. L. Lai, H. Robbins (1985). Asymptotically efficient adaptive allocation rules. *Advances in Applied Mathematics* 6(1), 4–22.
+- J. C. Gittins (1979). Bandit processes and dynamic allocation indices. *JRSS B* 41(2), 148–177.
+- 本站：[第 158 题：不知道偏差的硬币猜 100 次](../unknown-coin/index.qmd)（同样是边学边赚）。

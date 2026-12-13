@@ -1,0 +1,258 @@
+---
+title: "绿皮书的掷骰子题：掷出大的就继续，以及倒推最多掷几次"
+subtitle: '面经只记得“绿皮书、倒回去算、大于几继续投、算收益”，绿皮书里对得上的有两道。版本一：每次都拿点数，掷出 4、5、6 可以再掷，掷出 1、2、3 结束：E = 3.5 + ½E，所以 E = 7（每次平均 3.5，平均掷 2 次）。版本二：最多掷 3 次、可以随时停、拿最后一次：从最后一次倒推，E₁ = 3.5；还剩 2 次时比 3.5 大（4、5、6）就留下，E₂ = 4.25；还剩 3 次时比 4.25 大（5、6）就留下，E₃ = 14/3 ≈ 4.67。规律是“留下的门槛 = 后面还能拿到的期望”。'
+categories: [Jane Street, r1-r3]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import subprocess
+from fractions import Fraction as F
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import gbdice as G
+
+EXE = cpprun.compile_cpp("code/gbdice.cpp")
+EU, KEEP = G.up_to(8)
+```
+
+## 第一部分：问题
+
+### 题目（整理版）
+
+1. **版本一（继续条件）：**掷一颗骰子，每次都拿到点数那么多的钱。掷出 4、5、6 可以再掷一次，掷出 1、2、3 游戏结束。期望收益是多少？
+2. **版本二（倒推）：**最多掷 3 次，每次掷完可以停下拿这次的点数，也可以继续（继续就放弃这次的点数）。什么时候停？期望收益是多少？
+3. **追问：**最多掷 n 次时的门槛和期望；骰子换成 [0, 1] 上的均匀数。
+
+### 面经原文
+
+面经里的记录（一面问到的题之一）：
+
+> 绿皮书是那个什么倒回去算的 大于几继续投 收益那个
+
+这句话对得上绿皮书（Zhou, *A Practical Guide to Quantitative Finance Interviews*）里的两道掷骰子题：“掷出 4、5、6 可以继续，每次拿点数，求期望收益”，以及“最多掷几次、拿最后一次、从后往前算”。本页两道都讲。
+
+### 先问清楚的问题
+
+版本一：掷出 4、5、6 时是“可以”继续还是“必须”继续（每次掷的期望为正，所以总是继续，结果一样）？版本二：继续时是不是放弃这一次的点数（是）？
+
+### 答案一览
+
+| 题 | 策略 | 期望 |
+|---|---|---|
+| 版本一 | 能继续就继续 | 7 |
+| 版本二，最多 2 次 | 第一次 ≥ 4 就停 | 17/4 = 4.25 |
+| 版本二，最多 3 次 | 第一次 ≥ 5 停；否则第二次 ≥ 4 停 | 14/3 ≈ 4.67 |
+| 版本二，最多 n 次 | 门槛 = 后面还能拿到的期望 | 4、5 次时 89/18 ≈ 4.94、277/54 ≈ 5.13 |
+
+## 第二部分：解答
+
+### 统一记号
+
+- 版本一：E 是整个游戏的期望。
+- 版本二：E_k 是“还剩 k 次可以掷”时的期望。掷出 v 后，停下得 v，继续得 E_{k−1}；所以 v > E_{k−1} 就停。
+
+**最简单的例子。**版本二只剩 1 次：只能接受结果，E₁ = 3.5。还剩 2 次：第一次掷出 3，停下得 3，继续得 3.5，所以继续；掷出 4，停下得 4 > 3.5，停。
+
+### 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：版本一里“再掷一次”的价值和整个游戏一样大；版本二里，比后面还能拿到的期望大就停
+
+**先想一个生活里的场景。**版本一像一个自动续约的奖励：每拿一次奖金（平均 3.5），有一半机会续约，续约以后的未来和现在一模一样。所以总价值 = 这一次 + 一半的总价值。
+
+**手算版本一。**设总期望是 E。第一次平均拿 3.5；有 1/2 的机会（4、5、6）继续，继续以后又是一个一模一样的游戏：
+
+$$
+E = 3.5 + \frac12 E \quad\Longrightarrow\quad E = 7 .
+$$
+
+另一种看法：掷的次数是“直到第一次掷出 1、2、3”，平均 2 次，每次平均 3.5，合计 7。
+
+**手算版本二。**从最后一次往前推：只剩 1 次，3.5。剩 2 次：掷出 4、5、6 停（平均 5），1、2、3 继续（得 3.5）：
+
+$$
+E_2 = \frac12 \cdot 5 + \frac12 \cdot 3.5 = 4.25 .
+$$
+
+剩 3 次：比 4.25 大的只有 5、6（平均 5.5），否则继续得 4.25：
+
+$$
+E_3 = \frac13 \cdot 5.5 + \frac23 \cdot 4.25 = \frac{14}{3} \approx 4.67 .
+$$
+
+**这和题目有什么关系。**“倒回去算”就是版本二：先算最后一步，再一步步往前；“大于几继续投”是版本一的规则（或者版本二的门槛）。
+
+**要小心的地方。**版本二里门槛不是固定的 3.5：剩的次数越多，门槛越高（4、5、5、5、6……）。
+
+**记住这一句。**停不停只看“停下的钱”和“继续的期望”谁大；继续的期望要从后往前算。
+:::
+
+```{python}
+#| fig-cap: "版本二：最多掷 n 次时的期望 E_n（点）和第一次掷出多少就该停（柱子上的数字）。n 越大，门槛越高，期望趋向 6。"
+ns = np.arange(1, 9)
+fig, ax = ps.small((6.6, 3.0))
+ax.plot(ns, [float(e) for e in EU], "o-", color=ps.BLUE)
+for n, e, k in zip(ns, EU, [None] + KEEP[1:]):
+    if k:
+        ax.text(n, float(e) + 0.12, f"≥{k} 停", ha="center", fontsize=8.5, color=ps.TEXT)
+ax.axhline(6, color=ps.EDGE, ls="--", lw=1)
+ax.set_xlabel("最多掷 n 次"); ax.set_ylabel("期望 E_n"); ax.set_ylim(3.2, 6.3)
+plt.show()
+```
+
+### 2 工具箱：从零讲起
+
+#### 2.1 自相似的期望
+
+如果继续以后的局面和开始时完全一样，就可以写 E = (这一步的期望) + P(继续) × E，解一个一元方程。
+
+#### 2.2 倒推（逆向归纳）
+
+有最后期限的停止问题，从最后一步开始算：最后一步没有选择；倒数第二步比较“停”和“最后一步的期望”；依次往前。
+
+#### 2.3 几何分布
+
+每次以概率 q 结束，掷的次数平均 1/q。版本一 q = 1/2，平均 2 次。
+
+### 3 一步一步
+
+#### 3.1 版本二的倒推表
+
+```{python}
+#| echo: false
+#| output: asis
+rows = []
+for k in range(1, 7):
+    if k == 1:
+        rows.append(["1", "—", "全部接受", "3.5"])
+    else:
+        prev = EU[k - 2]
+        rows.append([str(k), f"{float(prev):.3f}", f"≥ {KEEP[k - 1]} 停", f"{EU[k - 1]} ≈ {float(EU[k - 1]):.3f}"])
+nb.table(["还剩 k 次", "继续的期望 E_{k−1}", "第一次掷出多少停", "E_k"], rows)
+```
+
+#### 3.2 版本一按次数加起来
+
+第 j 次掷发生的概率是 (1/2)^{j−1}：
+
+$$
+E = 3.5\Big(1 + \frac12 + \frac14 + \cdots\Big) = 3.5 \times 2 = 7 .
+$$
+
+### 4 考场上怎么想：用简单的数学现场想清楚
+
+#### 4.1 版本一
+
+$$
+E = 3.5 + \frac12 E \quad\Longrightarrow\quad \frac12 E = 3.5 \quad\Longrightarrow\quad E = 7 .
+$$
+
+能继续时要不要继续？每次掷的期望 3.5 > 0，没有亏钱的可能，所以一定继续。
+
+#### 4.2 版本二
+
+$$
+E_1 = 3.5, \qquad E_2 = \frac{4 + 5 + 6}{6} + \frac36 \cdot 3.5 = 2.5 + 1.75 = 4.25 ,
+$$
+
+$$
+E_3 = \frac{5 + 6}{6} + \frac46 \cdot 4.25 = \frac{11}{6} + \frac{17}{6} = \frac{28}{6} = \frac{14}{3} .
+$$
+
+#### 4.3 规律
+
+门槛就是“后面还能拿到的期望”，所以剩的次数越多越挑剔；E_n 越来越接近 6，但每多一次的提升越来越小。
+
+### 5 严格推导和证明
+
+**版本一。**掷的次数 N 是几何分布，P(N = j) = (1/2)^j，E[N] = 2。每次的点数和“是否继续”相关（4、5、6 才继续），但总收益 = 前面每次的点数之和，用全期望：E = E[第一次] + P(继续)·E，得到 7。也可以用 Wald 等式的思路验证：最后一次一定是 1、2、3（平均 2），之前的每次一定是 4、5、6（平均 5），平均有 1 次，所以 E = 5 × 1 + 2 = 7。
+
+**版本二。**有限期限的最优停止，逆向归纳给出最优策略：E_k = E[max(V, E_{k−1})]。因为 max(v, c) 关于 c 单调，E_k 单调增加，门槛也单调增加。
+
+### 6 文献和博客里的说法
+
+- **绿皮书**：Xinfeng Zhou, *A Practical Guide to Quantitative Finance Interviews*（2008），第 4、5 章有这两道掷骰子题。
+- **最优停止**：有限期限的倒推是 Chow、Robbins、Siegmund（1971）的标准方法。
+- **连续版本**：[0, 1] 上均匀时 a_{k+1} = (1 + a_k²)/2，a_k ≈ 1 − 2/k。
+
+### 7 在高频交易和量化研究里的应用
+
+- **“继续”的价值是自相似的**：一个可以续期的机会，价值 = 这一期 + 续期概率 × 总价值。
+- **门槛 = 继续的期望**：挂单等待更好的价格，只有当前价格比“继续等能拿到的期望”好时才成交；离截止时间越远，门槛越高。
+
+### 8 Python 代码（逐行注释）
+
+这一节和下一节只是核对纸笔推导。
+
+```{python}
+#| output: asis
+nb.show_code("code/gbdice.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `continue_game` | E = 3.5/(1 − P(继续)) |
+| `up_to(n)` | E_{k+1} = 平均 max(点数, E_k) |
+| `continuous(n)` | 连续版本的递推 |
+
+### 9 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/gbdice.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `do { ... } while (x >= 4)` | 版本一：4–6 继续 |
+| `std::max(double(v), E)` | 版本二：比继续的期望大就停 |
+
+运行：
+
+```{python}
+print(subprocess.run([str(EXE), "6", "1000000"], capture_output=True, text=True).stdout.strip())
+```
+
+### 10 考场上最简洁的写法
+
+```{python}
+#| output: asis
+nb.show_code("code/exam.py")
+```
+
+```{python}
+#| echo: false
+print(subprocess.run([sys.executable, "code/exam.py"], capture_output=True, text=True).stdout.strip())
+```
+
+| 代码 | 意思 |
+|---|---|
+| `F(7, 2) / (1 - F(1, 2))` | 解 E = 3.5 + E/2 |
+
+### 11 追问
+
+**版本一如果掷出 6 才能继续？**E = 3.5/(1 − 1/6) = 4.2。
+
+**版本一如果掷出 1 就把之前的钱全部清零（其余继续）？**那就变成“什么时候停”的问题，做法见本站第 138 题（掷到平方数就出局）和第 152 题。
+
+**版本二换成 [0, 1] 上的均匀数？**a₁ = 1/2，a₂ = 5/8，a₃ ≈ 0.695；一般 a_{k+1} = (1 + a_k²)/2。
+
+### 12 面试时一分钟
+
+::: {.oneliner}
+版本一：每次平均拿 3.5，有一半机会继续，继续以后的游戏和开始时一样，所以 E = 3.5 + E/2，E = 7；也可以说平均掷 2 次，每次 3.5。版本二是倒推：只剩一次时 3.5；剩两次时掷出比 3.5 大（4、5、6）就停，E₂ = 4.25；剩三次时比 4.25 大（5、6）就停，E₃ = 14/3。门槛就是继续的期望，剩的次数越多越挑剔。
+:::
+
+**English version:** “Version one: each roll pays 3.5 on average and half the time you continue into an identical game, so E = 3.5 + E/2, E = 7 — equivalently, two rolls on average at 3.5 each. Version two is backward induction: with one roll left it’s 3.5; with two, stop on anything above 3.5 (4, 5, 6), giving 4.25; with three, stop above 4.25 (5 or 6), giving 14/3. The threshold is always the continuation value, so you get pickier when more rolls remain.”
+
+## 参考资料
+
+- X. Zhou (2008). *A Practical Guide to Quantitative Finance Interviews*. Chapters 4–5.
+- Y. S. Chow, H. Robbins, D. Siegmund (1971). *Great Expectations: The Theory of Optimal Stopping*. Houghton Mifflin.
+- 本站：[第 152 题：99 个绿球 1 个红球](../marble-blue/index.qmd)（同样的“停”与“继续”比较）。

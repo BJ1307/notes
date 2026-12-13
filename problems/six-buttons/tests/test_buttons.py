@@ -23,3 +23,10 @@ def test_cpp_matches_python():
         cpp = {int(l.split()[0]): float(l.split()[1]) for l in out if l and not l.startswith("best")}
         py = B.by_size(n, g)
         assert all(abs(cpp[k] - py[k]) < 1e-6 for k in py)
+
+
+def test_iid_followup():
+    from fractions import Fraction as F
+    means = [B.iid_value(s)[0] for s in range(1, 7)]
+    assert means == [F(1, 2), F(1, 2), F(3, 4), F(3, 4), F(15, 16), F(15, 16)]
+    assert B.iid_value(5)[1] == F(25, 2) - F(15, 16) ** 2 and B.iid_value(6)[1] == 15 - F(15, 16) ** 2

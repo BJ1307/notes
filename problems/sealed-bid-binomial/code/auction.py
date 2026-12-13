@@ -2,6 +2,7 @@
 你报 b、对手报 c（非负整数）。b ≥ c 你赢，得 100 − b；c > b 对手赢，得 100 − c。
 承诺问题里你公布报价分布（字典：报价 → 概率），对手看到分布后选一个报价。所有概率用分数精确算。"""
 from fractions import Fraction as F
+from math import comb
 
 V = 100
 BIDS = range(0, V + 2)                       # 0 到 101；报 101 以上对任何人都只亏
@@ -117,3 +118,46 @@ def stackelberg_lp():
         if r.status == 0 and -r.fun > best[0]:
             best = (-r.fun, cs, r.x)
     return best
+
+
+# ---------- 面经 3 的追问 ----------
+
+def vs_uniform(lo, hi, k=1):
+    """k 个对手各自独立报 U(lo, hi)（整数）。你报 a 的收益 (100 − a)·P(每个对手 ≤ a)，同价你赢。
+    返回 (最优报价, 期望收益)。"""
+    best = None
+    for a in range(0, V + 1):
+        p = F(min(max(a - lo + 1, 0), hi - lo + 1), hi - lo + 1) ** k
+        val = (V - a) * p
+        if best is None or val > best[1]:
+            best = (a, val)
+    return best
+
+
+def informed(n, bid, strict=False):
+    """对手先看到 n 枚硬币（h 个正面），他眼里奖品值 e = 100 + h − n/2。
+    他知道你报 bid：e − (bid + 1) ≥ 0（strict=True 时要 > 0）就报 bid + 1 抢走，否则让你赢。
+    返回你的期望收益 E[(e − bid)·1{你赢}]。"""
+    tot = F(0)
+    for h in range(n + 1):
+        e = V + F(2 * h - n, 2)
+        grab = e - (bid + 1) > 0 if strict else e - (bid + 1) >= 0
+        if not grab:
+            tot += comb(n, h) * (e - bid)
+    return tot / 2 ** n
+
+
+def informed_best(n, strict=False):
+    """知道你报价的知情对手：所有报价里你的最好期望收益，以及达到它的最高报价。"""
+    vals = {b: informed(n, b, strict) for b in range(0, V + 1)}
+    m = max(vals.values())
+    return max(b for b in vals if vals[b] == m), m
+
+
+def smallest_n(limit=400):
+    """你报 99、对手看到 n 枚：第一次 EV ≤ 0 的 n，第一次 EV < 0 的 n，以及从哪个 n 起一直为负。"""
+    ev = {n: informed(n, 99) for n in range(1, limit + 1)}
+    first_le = min(n for n in ev if ev[n] <= 0)
+    first_lt = min(n for n in ev if ev[n] < 0)
+    always = min(n for n in ev if all(ev[m] < 0 for m in range(n, limit + 1)))
+    return first_le, first_lt, always

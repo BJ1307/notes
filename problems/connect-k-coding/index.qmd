@@ -1,0 +1,262 @@
+---
+title: "上半平面的“从底部插入”连 k 子：写一个游戏模拟（coding 面）"
+subtitle: '规则：列 x 可以是任意整数，黑白轮流选一列，把棋子插到这一列最底下，这一列原来的棋子整体上移一格；横着或竖着连成 k 个就赢。写代码的关键是想清楚“一步棋改变了什么”：只有这一列变了，所以新连线一定经过这一列。竖线只看最底下那一段（上面整体平移，原来的竖线不变）；横线要检查这一列的每一行，因为这一列每个棋子都换了行，可能在高处突然连成线，也可能同时替对手连成线（要事先约定这时谁赢）。数据结构用“列号 → 从下到上的列表”的字典，插入用 list.insert(0, …)，每步检查是 O(高度 × k)。'
+categories: [Jane Street, r1-r3]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import subprocess
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import connectk as C
+
+EXE = cpprun.compile_cpp("code/connectk.cpp")
+
+
+def draw(ax, g, xmin, xmax, hmax, title="", mark=None):
+    for x in range(xmin, xmax + 1):
+        for y in range(hmax):
+            ax.add_patch(plt.Rectangle((x - 0.5, y - 0.5), 1, 1, fill=False, ec=ps.EDGE, lw=0.4))
+            c = g.at(x, y)
+            if c:
+                ax.add_patch(plt.Circle((x, y), 0.36, color=ps.TEXT if c == "W" else ps.BLUE, ec=ps.EDGE, lw=0.8))
+    if mark is not None:
+        ax.add_patch(plt.Rectangle((mark - 0.5, -0.5), 1, hmax, fill=False, ec=ps.ORANGE, lw=1.6))
+    ax.set_xlim(xmin - 0.6, xmax + 0.6); ax.set_ylim(-0.6, hmax - 0.4); ax.set_aspect("equal"); ax.axis("off")
+    ax.set_title(title, fontsize=9)
+```
+
+## 第一部分：问题
+
+### 题目（整理版）
+
+1. **规则：**棋盘是上半平面：列 x 可以是任意整数，行 y ≥ 0。黑白双方轮流下棋，每次选一列，在这一列的**底部**加入自己的棋子，这一列原来的棋子整体往上平移一格。一方横着或者竖着连成一排 k 个就赢。
+2. **任务（coding）：**实现这个游戏的模拟。不在意性能和时间复杂度，但代码结构要清楚。
+3. **追问：**怎么判断输赢？一步棋可能同时让两个人都连成 k 个吗？怎么测试？
+
+### 面经原文
+
+Jane Street R2（coding，去年九月初）：
+
+> coding：不在意代码的性能和时间复杂度，结构层面很清楚，simulation，实现一个游戏。游戏：两个人下棋，棋盘是上半平面，X 随机，Y>=0，黑白双方交替下棋，每一个选择一列，在列的底部加上棋子（其他平移往上）。一方横着或者竖着一排 k 个就赢了。
+
+### 题意的补充
+
+- “X 随机”理解为：列号不限范围（任意整数），模拟时玩家可以随机选列。
+- 只看横、竖两个方向（不看斜线）。
+
+### 先问清楚的问题
+
+斜线算不算（不算）？一次插入让两人同时连成 k 个时谁赢（要约定：下这一步的人赢，或者平局）？列号有没有范围（没有，所以用字典而不是二维数组）？
+
+### 答案一览
+
+| 设计点 | 做法 |
+|---|---|
+| 存储 | 字典：列号 → 从下到上的棋子列表 |
+| 插入 | `col.insert(0, 颜色)`，其余自动上移 |
+| 竖线检查 | 只看这一列最底下连续同色的长度 |
+| 横线检查 | 这一列的每一行 y，向左右数同色的格子 |
+| 同时连成 | 事先约定（本页默认下这一步的人赢） |
+| 复杂度 | 每步 O(高度 × k) |
+
+## 第二部分：解答
+
+### 统一记号
+
+- `cols[x]` 是第 x 列从下到上的列表，`cols[x][y]` 是 (x, y) 的棋子；不存在就是空。
+- 一步棋 = 在 `cols[x]` 的下标 0 插入一个棋子。
+
+**最简单的例子。**k = 2。第 1 列原来是 [白]（只有一个白子在 y = 0），第 0 列是 [黑, 白]。黑在第 1 列插入：第 1 列变成 [黑, 白]。第 0 行是“黑 黑”，第 1 行是“白 白”：一步棋同时让两个人都连成了 2 个。
+
+### 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：一步棋只改变一列，但这一列的每个棋子都换了行；所以只检查这一列，竖线看底部、横线看每一行
+
+**先想一个生活里的场景。**一排书架，你只能往某一格的最下层塞书，这一格原来的书都被顶上去一层。整排书架里，只有这一格的书换了位置，其他格子一本没动。所以“有没有出现一排同色的书”，只需要看经过这一格的那些行和这一格本身。
+
+**为什么竖线只看底部。**这一列原来的棋子整体上移，彼此之间的上下关系不变，原来的竖线还在（只是高了一格）。新出现的竖线只可能包含新插入的那一颗，也就是从底部开始的那一段。
+
+**为什么横线要看每一行。**这一列的每一颗棋子都换了一行：原来在 y 的现在在 y + 1。它在新的一行里，左右邻居完全变了，可能突然连成线。
+
+**这和题目有什么关系。**题目要的是结构清楚的模拟：数据结构（字典 + 列表）、一步棋（插入）、判胜（只看这一列），三块分开写。
+
+**要小心的地方。**一次插入可能替对手连成线，甚至两人同时连成线，必须在代码里处理并说明规则。
+
+**记住这一句。**先问“这一步改变了什么”，只检查被改变的部分。
+:::
+
+```{python}
+#| fig-cap: "k = 3 的一局（蓝是黑方，白是白方，橙框是这一步插入的列）。第 7 步黑方在第 1 列底部插入，第 1 列原来那颗黑子被顶到第 1 行，和左右两颗黑子连成横线，黑方赢。新连线不在插入的那一行，而在上面一行。"
+moves = [0, 0, 2, 2, 1, 5, 1]
+fig, axs = plt.subplots(1, 7, figsize=(10.4, 2.2), layout="constrained")
+g = C.Game(3)
+for i, (ax, x) in enumerate(zip(axs, moves)):
+    who = "黑" if g.turn == "B" else "白"
+    w = g.play(x)
+    draw(ax, g, 0, 5, 3, f"{i + 1}. {who}下第 {x} 列" + ("\n黑赢" if w else ""), mark=x)
+plt.show()
+```
+
+### 2 工具箱：从零讲起
+
+#### 2.1 为什么用字典
+
+列号可以是任意整数（负数、很大的数），用二维数组要先定范围；字典只存有棋子的列，查不到就是空。
+
+#### 2.2 列表的头部插入
+
+`list.insert(0, v)` 把 v 放到最前面，其余元素下标都加 1，正好对应“整体上移一格”。
+
+#### 2.3 只检查改变的部分
+
+一步之前没人连成（否则游戏已经结束），所以一步之后的连线一定是这一步造成的，一定经过被改变的那一列。
+
+### 3 一步一步
+
+#### 3.1 判胜的两个循环
+
+1. 竖线：从 y = 0 往上数，和底部同色就加 1，长度 ≥ k 就赢。
+2. 横线：对这一列每个 y，记 c = cols[x][y]，从 x − 1 往左、x + 1 往右数同色的格子，加上自己 ≥ k 就赢。
+
+#### 3.2 一步棋同时让两人连成
+
+```{python}
+#| fig-cap: "k = 2：黑方在第 1 列底部插入（第 5 步），第 0 行黑黑相连，第 1 行白白相连，两人同时连成。本页的约定是下这一步的人（黑）赢；也可以约定为平局。"
+moves = [9, 0, 0, 1, 1]
+fig, axs = plt.subplots(1, 2, figsize=(5.6, 2.2), layout="constrained")
+g = C.Game(2)
+for x in moves[:-1]:
+    g.play(x)
+draw(axs[0], g, 0, 2, 2, "插入前")
+g.play(moves[-1])
+draw(axs[1], g, 0, 2, 2, "黑插入第 1 列后：两人都连成", mark=1)
+plt.show()
+```
+
+#### 3.3 随机对局的统计（辅助）
+
+```{python}
+#| echo: false
+#| output: asis
+rows = []
+for k in (3, 4):
+    out = subprocess.run([str(EXE), str(k), "random", "7", "20000"], capture_output=True, text=True).stdout.split()
+    rows.append([str(k), "7", out[1], out[2]])
+nb.table(["k", "可选的列数", "平均步数", "黑方胜率"], rows)
+```
+
+### 4 考场上怎么想：用简单的数学现场想清楚
+
+#### 4.1 先说结构
+
+- `Game` 类：`cols`（字典）、`turn`（轮到谁）、`play(x)`（下一步并返回结果）、`lines_through(x)`（判胜）。
+- 测试：手写几个局面（竖线、横线、高处的横线、同时连成）。
+
+#### 4.2 每步的代价
+
+这一列高 h，横线每行最多往左右各走 k − 1 步（多了就已经赢了），所以每步 O(h·k)。不在意性能时完全够用；在意的话可以记录每行的连续段。
+
+#### 4.3 想清楚边界
+
+- 新列：`setdefault(x, [])`。
+- 查不存在的格子：返回空。
+- 两人同时连成：返回约定的结果。
+
+### 5 严格推导和证明
+
+**只检查第 x 列就够了。**设插入前没有任何 k 连。插入后，不在第 x 列的格子位置和颜色都没变；一条 k 连如果完全不经过第 x 列，它在插入前就存在，矛盾。所以每条新的 k 连都包含第 x 列的某个格子。
+
+**竖线只看底部。**第 x 列中 y ≥ 1 的格子是原来 y − 1 的格子，它们之间的相对位置不变，所以不含 y = 0 的竖线在插入前已经存在（不可能）；只剩包含 y = 0 的那一段。
+
+### 6 文献和博客里的说法
+
+- **增量检查**：游戏和模拟里常用的技巧：只在状态改变的地方重新检查（类似数据库的增量索引）。
+- **四子棋（Connect Four）**：普通版本是从上往下落子、棋子不移动，只需检查新棋子所在的行列；本题的“底部插入”让整列移动，是这道题的考点。
+
+### 7 在高频交易和量化研究里的应用
+
+- **订单簿的增量更新**：一笔订单只改变一个价位（或一小段），检查触发条件（比如价差、深度）时只看被改变的部分。
+- **代码结构**：数据结构、状态更新、条件检查分开写，测试时手写边界情况（这里的“高处连线”“同时连成”）。
+
+### 8 Python 代码（逐行注释）
+
+这一节和下一节是这道 coding 题的参考实现。
+
+```{python}
+#| output: asis
+nb.show_code("code/connectk.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `self.cols = {}` | 列号 → 从下到上的列表 |
+| `insert(0, self.turn)` | 插到底部，其余上移 |
+| `lines_through(x)` | 竖线看底部，横线看每一行 |
+| `tie_rule` | 两人同时连成时的约定 |
+| `random_game` | 两个随机玩家对下 |
+
+### 9 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/connectk.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `std::map<long, std::vector<char>>` | 列号 → 列 |
+| `col.insert(col.begin(), turn)` | 插到底部 |
+| `found.size() == 1 ? ... : mover` | 同时连成时下这一步的人赢 |
+
+运行（按给定的列下棋；以及随机对局统计）：
+
+```{python}
+print(subprocess.run([str(EXE), "3", "0", "0", "2", "2", "1", "5", "1"], capture_output=True, text=True).stdout.strip())
+print(subprocess.run([str(EXE), "4", "random", "7", "20000"], capture_output=True, text=True).stdout.strip())
+```
+
+### 10 考场上最简洁的写法
+
+```{python}
+#| output: asis
+nb.show_code("code/exam.py")
+```
+
+```{python}
+#| echo: false
+print(subprocess.run([sys.executable, "code/exam.py"], capture_output=True, text=True).stdout.strip())
+```
+
+| 代码 | 意思 |
+|---|---|
+| `col.insert(0, turn[0])` | 一步棋 |
+| 两个 `while` | 横线向左、向右数 |
+
+### 11 追问
+
+**加上斜线？**斜线也要经过第 x 列：对这一列每个 y，沿两个斜方向数同色格子。注意斜线上的其他列没有移动，只有 (x, y) 换了颜色。
+
+**怎么让它更快？**为每一行维护“连续段”的区间（并查集或有序结构），插入时整列上移会改变很多行，所以这个题里增量维护并不简单；不在意性能时直接扫描最清楚。
+
+**怎么测试？**手写局面：竖线刚好 k 个、横线刚好 k 个、插入后高处出现横线、插入后两人同时连成、插入破坏了对手原来差一个的连线。
+
+### 12 面试时一分钟
+
+::: {.oneliner}
+我用字典存列：列号到从下到上的列表，这样列号可以是任意整数。下一步就是 insert(0, 颜色)，其余棋子自动上移。判胜只看被插入的那一列：别的列没变，新连线一定经过它。竖线只看底部那一段，因为上面整体平移、原来没有竖线；横线要看这一列的每一行，因为每颗棋子都换了行，可能在高处连成线，也可能同时替对手连成，这时要约定谁赢。每步 O(高度 × k)。测试就手写这几种局面。
+:::
+
+**English version:** “I store columns in a dict from column index to a bottom-to-top list, so columns can be any integer. A move is insert(0, colour); everything above shifts up automatically. To check for a win I only look at the column that changed, since any new line must pass through it. Vertically only the bottom run matters, because the rest shifted together and had no line before; horizontally I check every row of that column, because every stone changed rows — a line can appear high up, possibly for the opponent too, so we need a rule for simultaneous lines. Each move costs O(height × k). Tests are hand-built positions for each of these cases.”
+
+## 参考资料
+
+- L. V. Allis (1988). *A Knowledge-Based Approach of Connect-Four*. Vrije Universiteit Amsterdam.
+- 本站：[第 183 题：4×4 棋盘上的马](../knight-4x4/index.qmd)（同一组面试里的另一道棋盘题）。
