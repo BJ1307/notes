@@ -1,0 +1,392 @@
+---
+title: "秘书问题：先放过 k 个再接受第一个新高，选中最大值的概率 (k/N)(1/k + ⋯ + 1/(N − 1))，k ≈ N/e 时趋于 1/e；改成按名次付钱后最优规则完全不同，期望只比 N 少约 2.87"
+subtitle: '只有“目前最好”的数才可能是全局最大。放过前 k 个、接受之后第一个新高，成功当且仅当最大值在第 i 个（i > k，概率 1/N）且前 i − 1 个里最好的在前 k 个里（概率 k/(i − 1)）：P = (k/N) Σ_{i=k+1}^{N} 1/(i − 1) ≈ x ln(1/x)，x = k/N，x = 1/e 时最大，1/e ≈ 36.8%。N = 10000、k = 100 时约 0.01 × ln 100 ≈ 4.6%。按名次付钱（最大的付 N）时，第 i 个在前 i 个里排第 j 的期望名次是 (N + 1)(i + 1 − j)/(i + 1)，最优规则是“越往后越不挑”：先全部放过，再只收目前最好的，再收前两名……期望 N − 2.87 左右；经典的 1/e 规则只有约 0.816N，因为有 1/e 的概率被迫拿最后一个。'
+categories: [Five Rings]
+---
+
+```{python}
+#| include: false
+import sys
+from fractions import Fraction as F
+from math import e, log, sqrt
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+from matplotlib.patches import Rectangle
+import plotstyle as ps
+import nb
+import secretary as S
+```
+
+## 0 题目
+
+这是 Five Rings 的一道题（面经原文）：
+
+> A host reveals N distinct numbers from an unknown distribution, in uniformly random order. At each step you may accept the current number and stop, or reject it permanently and see the next. You must accept the final number if you have not stopped earlier. You know only the relative rankings of values seen so far.
+> (a) What rule maximises the probability of selecting the overall maximum?
+> (b) If you reject the first k numbers and then accept the first new record, derive the exact success probability as a function of N and k.
+> (c) For large N, choose asymptotically optimal k and find the limiting success probability.
+> (d) Estimate the success probability, without a calculator, for N = 10,000 and k = 100.
+> (e) Now the selected number pays its absolute rank among the N numbers: 1 for the smallest, N for the largest. How should you stop to maximise expected payout, and how does that rule differ from part (a)?
+> (f) Explain why maximising the probability of the best choice differs from maximising expected rank. Can the latter approach an expected rank asymptotically equivalent to N?
+
+中文：主持人按随机顺序一个个亮出 N 个互不相同的数（分布未知）。每看到一个，你可以接受并结束，或者永久放弃、看下一个；看到最后一个时必须接受。你只知道目前看过的数之间谁大谁小。(a) 怎样最大化选中全局最大值的概率？(b) 放过前 k 个、之后接受第一个“新高”，成功概率是多少？(c) N 很大时 k 怎么取、成功概率趋于多少？(d) 不用计算器估计 N = 10000、k = 100 的成功概率。(e) 现在选中的数按它在 N 个数里的名次付钱（最小的付 1、最大的付 N），怎样最大化期望？和 (a) 的规则有什么不同？(f) 解释两个目标为什么不同；后者的期望能不能渐近于 N？
+
+### 0.1 先玩三局
+
+N = 5，规则是“放过前 2 个，之后第一个比前面都大的就接受”。用 1 到 5 表示名次（5 最大），你看不到这些名次，只看得到谁比谁大。
+
+```{python}
+#| fig-cap: "N = 5、放过前 2 个（灰色底）的三局。柱子高度是名次（5 最大）。第一局 1、3、2、5、4：第 3 个（2）不是新高，第 4 个（5）是新高，接受，正好是最大值，成功。第二局 3、1、4、2、5：第 3 个（4）比 3、1 都大，接受，但最大值 5 在后面，失败。第三局 2、5、3、1、4：最大值 5 在被放过的前 2 个里，之后再也没有新高，被迫拿最后一个（4），失败。"
+games = [(1, 3, 2, 5, 4), (3, 1, 4, 2, 5), (2, 5, 3, 1, 4)]
+titles = ["成功：拿到 5", "失败：拿到 4（太早）", "失败：被迫拿最后一个"]
+fig, axs = plt.subplots(1, 3, figsize=(9.6, 2.7), layout="constrained", sharey=True)
+for ax, g, t in zip(axs, games, titles):
+    ax.add_patch(Rectangle((0.5, 0), 2, 5.6, facecolor=ps.FILL_SOFT, alpha=0.7))
+    best, pick = max(g[:2]), None
+    for i in range(2, 5):
+        if g[i] > best:
+            pick = i; break
+    if pick is None:
+        pick = 4
+    for i, v in enumerate(g):
+        col = ps.ORANGE if i == pick else (ps.MUTED if i < 2 else ps.BLUE)
+        ax.bar(i + 1, v, color=col, width=0.7)
+        ax.text(i + 1, v + 0.1, str(v), ha="center", fontsize=9, color=ps.TEXT)
+    ax.set_title(t, fontsize=9); ax.set_xticks(range(1, 6)); ax.set_ylim(0, 6); ax.set_xlabel("第几个")
+axs[0].set_ylabel("名次（5 最大）")
+plt.show()
+```
+
+**先问清楚的问题。**
+
+1. **“新高”是比之前看过的所有数都大？**是。
+2. **(e) 的名次是绝对名次？**是：在全部 N 个数里从小到大排，最大的付 N。
+3. **只知道相对大小，不知道数值分布？**是。这让问题只依赖排列，和具体分布无关。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：要“最好的那一个”，就先看一段（约 37%）当参照，再要第一个超过参照的；要“尽量好”，就不能冒“被迫拿最后一个”的险，越往后越不挑
+
+| 问题 | 答案 |
+|---|---|
+| (a) 规则 | 放过前 r − 1 个（r 是使 1/r + ⋯ + 1/(N − 1) ≤ 1 的最小 r，约 N/e），之后接受第一个新高 |
+| (b) 成功概率 | (k/N)(1/k + 1/(k + 1) + ⋯ + 1/(N − 1))；k = 0 时 1/N |
+| (c) N 很大 | k ≈ N/e，成功概率 → 1/e ≈ 0.368 |
+| (d) N = 10000，k = 100 | ≈ 0.01 × ln 100 ≈ 4.6% |
+| (e) 按名次付钱 | 门槛随时间放宽：开头全放过，然后只收“目前最好”，再收“目前前两名”……最后什么都收 |
+| (f) 期望能否接近 N | 能：最优约 N − 2.87；连“放过 √N 个再收新高”都有 N − √N |
+:::
+
+## 2 工具箱：从最简单的例子讲起
+
+### 2.1 相对名次：第 i 个在前 i 个里排第几，等可能、互相独立
+
+只有 2 个数时，第 2 个比第 1 个大的概率 1/2。一般地，前 i 个数的相对顺序是随机的，第 i 个是其中最大的概率 1/i，是第 j 大的概率也都是 1/i，而且和前面 i − 1 个之间的顺序无关。
+
+### 2.2 只有新高才可能是全局最大
+
+如果当前这个数连目前看过的都比不过，它不可能是全部 N 个里的最大值。所以 (a) 里只需要在“新高”出现时做决定。
+
+### 2.3 在第 i 个接受一个新高，赢的概率是 i/N
+
+第 i 个是前 i 个里的最大值。它是全局最大值，当且仅当全局最大值落在前 i 个里：i/N。
+
+### 2.4 调和级数约等于对数
+
+1 + 1/2 + ⋯ + 1/n ≈ ln n + 0.577。所以 1/k + 1/(k + 1) + ⋯ + 1/(N − 1) ≈ ln(N/k)。检查：1/10 + ⋯ + 1/19 ≈ 0.718，ln(20/10) ≈ 0.693，接近。
+
+### 2.5 相对名次换成期望的绝对名次
+
+前 i 个数是 N 个数里随机的 i 个。它们里面排第 j 大的那一个，期望的绝对名次（最大的是 N）是
+
+$$
+(N + 1)\,\frac{i + 1 - j}{i + 1} .
+$$
+
+检查两个极端：i = 1 时（只看了一个），(N + 1)/2，就是随机一个数的平均名次；i = N、j = 1 时（看完了、是最大的），N。直觉：i 个随机点把 0 到 N + 1 分成 i + 1 段，平均每段一样长，第 j 大的点平均在从上往下第 j 个分点。
+
+## 3 逐问对话
+
+### 3.1 (a) 最大化选中最大值的规则
+
+#### 对话
+
+**面试官：**“什么规则能最大化选中最大值的概率？”
+
+**你：**“只有新高才值得考虑（2.2）。假设在第 i 个出现了新高：
+
+- **现在接受**：赢的概率 i/N（2.3）。
+- **放弃，等下一个新高再接受**：赢当且仅当全局最大值在某个 j > i，而且第 i + 1 到 j − 1 之间没有新高，也就是前 j − 1 个里最大的就是第 i 个（概率 i/(j − 1)）。合计
+
+$$
+\sum_{j=i+1}^{N} \frac1N \cdot \frac{i}{j-1} = \frac iN \Big(\frac1i + \frac{1}{i+1} + \cdots + \frac{1}{N-1}\Big) .
+$$
+
+比较两边，现在接受更好当且仅当
+
+$$
+\frac1i + \frac{1}{i+1} + \cdots + \frac{1}{N-1} \le 1 .
+$$
+
+左边随 i 增大而变小，所以一旦某个时刻值得接受，以后的新高也都值得接受。最优规则是一个门槛：放过前 r − 1 个，r 是满足上式的最小的 i，之后接受第一个新高。N 大时左边 ≈ ln(N/i) ≤ 1，i ≥ N/e。
+
+小例子 N = 3：i = 2 时 1/2 ≤ 1，i = 1 时 1 + 1/2 > 1，所以 r = 2：放过第 1 个，之后接受第一个新高。成功概率 1/2（比随便拿一个的 1/3 好）。”
+
+#### 这一问的得分点
+
+- 只在新高时决定；接受的价值 i/N，等下一个新高的价值 (i/N) Σ_{j=i}^{N−1} 1/j。
+- 门槛规则；r 由 Σ 1/j ≤ 1 决定，约 N/e。
+
+### 3.2 (b) 放过 k 个、接受第一个新高的精确成功概率
+
+#### 对话
+
+**面试官：**“放过前 k 个，成功概率的精确公式？”
+
+**你：**“成功当且仅当两件事同时发生：
+
+1. 全局最大值在第 i 个，i > k（每个位置概率 1/N）；
+2. 第 k + 1 到第 i − 1 个里没有新高，也就是前 i − 1 个里最大的那个落在前 k 个里，概率 k/(i − 1)（2.1）。
+
+这时第 i 个是第一个新高，正好被接受。加起来：
+
+$$
+P(k) = \sum_{i=k+1}^{N} \frac1N \cdot \frac{k}{i-1} = \frac kN \Big(\frac1k + \frac{1}{k+1} + \cdots + \frac{1}{N-1}\Big), \qquad k \ge 1 ;
+$$
+
+k = 0 时第一个就接受，P = 1/N。
+
+N = 4 代进去：k = 1：(1/4)(1 + 1/2 + 1/3) = 11/24；k = 2：(2/4)(1/2 + 1/3) = 10/24；k = 3：(3/4)(1/3) = 6/24；k = 0：6/24。最好是 k = 1，11/24 ≈ 0.458。”
+
+```{python}
+#| fig-cap: "成功的条件，画成一条时间线。前 k 个（灰）只看不选。全局最大值在第 i 个（橙）。第 k + 1 到 i − 1 个（浅蓝）里不能有新高，等价于前 i − 1 个里最大的（紫）落在灰色区域里，概率 k/(i − 1)。"
+N, k, i = 14, 5, 10
+fig, ax = plt.subplots(figsize=(7.4, 1.9), layout="constrained")
+for t in range(1, N + 1):
+    col = ps.FILL_SOFT if t <= k else (ps.ORANGE if t == i else (ps.AQUA if t < i else ps.MUTED))
+    ax.add_patch(Rectangle((t - 0.45, 0), 0.9, 1, facecolor=col, edgecolor=ps.EDGE, lw=0.6, alpha=0.9))
+ax.add_patch(Rectangle((3 - 0.45, 0), 0.9, 1, facecolor=ps.VIOLET, edgecolor=ps.EDGE, lw=0.6))
+ax.text(3, 0.5, "前 i−1\n最大", ha="center", va="center", fontsize=7, color="white")
+ax.text(i, 0.5, "全局\n最大", ha="center", va="center", fontsize=7, color="white")
+ax.text((1 + k) / 2, 1.25, "放过前 k 个", ha="center", fontsize=8.5, color=ps.TEXT)
+ax.text((k + 1 + i - 1) / 2, 1.25, "不能有新高", ha="center", fontsize=8.5, color=ps.TEXT)
+ax.text(i, -0.35, "第 i 个", ha="center", fontsize=8.5, color=ps.TEXT)
+ax.set_xlim(0.3, N + 0.7); ax.set_ylim(-0.6, 1.5); ax.axis("off")
+plt.show()
+```
+
+#### 这一问的得分点
+
+- 拆成“最大值在 i”和“前 i − 1 个的最大值在前 k 个”，概率 (1/N) × k/(i − 1)。
+- 写出 (k/N) Σ_{i=k+1}^{N} 1/(i − 1)，并用 N = 4 核对。
+
+### 3.3 (c) N 很大时的最优 k 和极限
+
+#### 对话
+
+**面试官：**“N 很大呢？”
+
+**你：**“令 x = k/N。括号里的调和和 ≈ ln(N/k) = ln(1/x)（2.4），所以
+
+$$
+P \approx x \ln\frac1x .
+$$
+
+对 x 求导：ln(1/x) − 1 = 0，x = 1/e。代回去 P = (1/e) × 1 = 1/e ≈ 0.368。也就是先看大约 37% 的数，之后接受第一个新高，成功概率约 37%，不随 N 变小。”
+
+```{python}
+#| fig-cap: "左：N = 10 时不同 k 的精确成功概率，k = 3 最好（3349/8400 ≈ 0.3987），k = 4 几乎一样（0.3983）。右：N = 100 的精确值（点）和极限曲线 x ln(1/x)（线），x = k/N。最高点在 x = 1/e ≈ 0.368，高度 1/e。"
+fig, axs = plt.subplots(1, 2, figsize=(8.6, 2.9), layout="constrained")
+ks = list(range(0, 10))
+v = [float(S.success(10, kk)) for kk in ks]
+axs[0].bar(ks, v, color=[ps.ORANGE if kk == 3 else ps.BLUE for kk in ks])
+axs[0].set_xticks(ks); axs[0].set_xlabel("k（N = 10）"); axs[0].set_ylabel("选中最大值的概率")
+xs = np.linspace(0.001, 1, 300)
+axs[1].plot(xs, xs * np.log(1 / xs), color=ps.MUTED, lw=1.4)
+kk = np.arange(1, 100)
+axs[1].plot(kk / 100, [S.success_float(100, int(a)) for a in kk], "o", ms=2.5, color=ps.BLUE)
+axs[1].axvline(1 / e, color=ps.ORANGE, ls="--", lw=0.9); axs[1].text(1 / e + 0.02, 0.05, "1/e", color=ps.ORANGE, fontsize=8.5)
+axs[1].set_xlabel("x = k/N"); axs[1].set_ylim(0, 0.42)
+plt.show()
+```
+
+#### 这一问的得分点
+
+- 调和和换成 ln，P ≈ x ln(1/x)，求导得 x = 1/e，极限 1/e。
+
+### 3.4 (d) N = 10000、k = 100，不用计算器
+
+#### 对话
+
+**面试官：**“N = 10000、k = 100？”
+
+**你：**“x = 100/10000 = 0.01，调和和 ≈ ln(10000/100) = ln 100 = 2 ln 10 ≈ 2 × 2.303 = 4.605。
+
+$$
+P \approx 0.01 \times 4.6 \approx 4.6\% .
+$$
+
+更细一点，括号里是 1/100 + ⋯ + 1/9999，比 ln(9999/99) ≈ 4.615 再小一点点，所以 4.6% 左右。k 取得太小：最优的 k ≈ 3679 能到 36.8%。直觉是只看了 1% 当参照，参照太弱，很早就会遇到一个‘新高’，但它多半不是全局最大。”
+
+#### 这一问的得分点
+
+- ln 100 = 2 ln 10 ≈ 4.6，P ≈ 4.6%；指出 k 偏小。
+
+### 3.5 (e) 按名次付钱：最大化期望
+
+#### 完整的问题
+
+选中的数付它的绝对名次（最小 1、最大 N）。怎样停才能让期望最大？和 (a) 有什么不同？
+
+#### 对话
+
+**面试官：**“现在按名次付钱。”
+
+**你：**“现在不只是新高有价值，第二名、第三名也值钱。在第 i 个、它在前 i 个里排第 j 大时，现在接受的期望收入是（2.5）
+
+$$
+s(i, j) = (N + 1)\,\frac{i + 1 - j}{i + 1} .
+$$
+
+记 V_{i+1} 为放弃第 i 个、之后最优地玩的期望。最优规则：s(i, j) ≥ V_{i+1} 就接受，也就是
+
+$$
+j \le (i + 1)\Big(1 - \frac{V_{i+1}}{N + 1}\Big) .
+$$
+
+V 从后往前算：最后一个必须接受，V_N = (N + 1)/2；V_i = (1/i) Σ_{j=1}^{i} max(s(i, j), V_{i+1})（第 i 个排第几等可能）。
+
+**先手算 N = 3：**V_3 = 2。第 2 个：排第 1 时 s = 4 × 2/3 = 8/3 > 2，接受；排第 2 时 s = 4/3 < 2，放弃。V_2 = (8/3 + 2)/2 = 7/3。第 1 个：s = 4 × 1/2 = 2 < 7/3，放弃。期望 7/3 ≈ 2.33（最大可能是 3）。N = 3 时和 (a) 的规则一样。
+
+**N 大了就不一样了。**门槛 j_i 随时间放宽：开头一段全部放过，然后只收‘目前最好’，再往后收‘目前前两名’、‘前三名’……最后一个什么都收。N = 10 时：前 3 个放过；第 4、5 个收目前最好；第 6、7 个收前两名；第 8 个前三名；第 9 个前五名；第 10 个都收。期望 8.44。
+
+和 (a) 比有两点不同：(a) 永远只收新高，按名次付钱时后面会收第二、第三名；(a) 的观察期是 37%，这里开始收新高的时刻更早（N = 100 时第 28 个、N = 1000 时第 261 个，约 26%），因为错过最大值不再是全输。”
+
+```{python}
+#| fig-cap: "N = 100 时第 i 个数的接受门槛：它在前 i 个里排前 j_i 名就接受（蓝色阶梯）。前 27 个全部放过，第 28 个起收“目前最好”，第 48 个起收前两名……最后几步急剧放宽，第 100 个什么都收。橙色是 (a) 的规则：放过前 37 个，之后只收目前最好（最后一个被迫收）。"
+c100, th100 = S.rank_dp_float(100)
+fig, ax = plt.subplots(figsize=(6.8, 3.0), layout="constrained")
+ii = np.arange(1, 101)
+ax.step(ii, th100, where="mid", color=ps.BLUE, lw=1.6, label=f"按名次付钱的最优规则（期望 {c100:.1f}）")
+cl = [0] * 37 + [1] * 62 + [100]
+ax.step(ii, cl, where="mid", color=ps.ORANGE, lw=1.2, ls="--", label=f"(a) 的规则（期望 {S.classical_expected_rank_float(100, 37):.1f}）")
+ax.set_yscale("symlog", linthresh=5); ax.set_yticks([0, 1, 2, 3, 5, 10, 30, 100]); ax.set_yticklabels(["0", "1", "2", "3", "5", "10", "30", "100"])
+ax.set_xlabel("第 i 个"); ax.set_ylabel("排前几名就接受"); ax.legend(fontsize=8, frameon=False, loc="upper left")
+plt.show()
+```
+
+#### 这一问的得分点
+
+- 写出 s(i, j) = (N + 1)(i + 1 − j)/(i + 1) 和倒推 V_i；手算 N = 3 得 7/3。
+- 最优规则是“相对名次门槛随时间放宽”；和 (a) 的差别：收非新高、开始收新高得更早。
+
+### 3.6 (f) 两个目标为什么不同；期望能不能接近 N
+
+#### 对话
+
+**面试官：**“为什么两个目标的规则不同？期望能接近 N 吗？”
+
+**你：**“(a) 的目标是全有或全无：拿到第二名和拿到最差的一样，都算输。所以它敢冒险：观察期长达 37%，而且有约 1/e 的概率最大值就在观察期里，之后再也没有新高，被迫拿最后一个，平均只值 N/2。
+
+用 (a) 的规则按名次算期望：接受到的新高在很靠后的位置，期望名次几乎是 N；被迫拿最后一个的概率 x = 1/e，得到 N/2。所以
+
+$$
+E \approx N(1 - x) + \frac N2 x = N\Big(1 - \frac{1}{2e}\Big) \approx 0.816N .
+$$
+
+按名次付钱时，‘被迫拿最后一个’代价很大，所以要缩短观察期、放宽标准。
+
+**能不能接近 N？能。**先给一个简单规则证明 E/N → 1：放过前 k = √N 个，之后接受第一个新高。
+
+- 之后没有新高（被迫拿最后一个）的概率 k/N = 1/√N，损失约 N/2 × 1/√N = √N/2；
+- 在第 i 个接受新高，期望名次 (N + 1) i/(i + 1)，比 N 少约 N/i，i 至少是 √N，平均损失约 N/(2k) = √N/2。
+
+合计 E ≈ N − √N，E/N → 1。N = 10000、k = 100（就是 (d) 的数字）时 E ≈ 9900：选中最大值的概率只有 4.6%，期望名次却有 99%！
+
+最优规则更好：经典结果（Chow、Moriguti、Robbins、Samuels，1964）是最小期望名次（最好记为 1）趋于 3.8695，换成本题就是 E ≈ N + 1 − 3.87 = N − 2.87，差距是一个常数。”
+
+```{python}
+#| fig-cap: "期望收入比 N 少多少（对数坐标）。橙：(a) 的 1/e 规则，差距约 0.184N，随 N 线性增长；紫：放过最好的 k 个（约 √N）再收新高，差距约 √N；蓝：按名次付钱的最优规则，差距趋于常数 2.87（灰虚线）。"
+Ns = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000]
+g_cl = [n - S.classical_expected_rank_float(n, round(n / e)) for n in Ns]
+g_sq = [n - max(S.classical_expected_rank_float(n, kk) for kk in range(1, min(n, 4 * int(sqrt(n)) + 3))) for n in Ns]
+g_op = [n - S.rank_dp_float(n)[0] for n in Ns]
+fig, ax = plt.subplots(figsize=(6.6, 3.0), layout="constrained")
+ax.loglog(Ns, g_cl, "o-", color=ps.ORANGE, ms=4, label="(a) 的 1/e 规则")
+ax.loglog(Ns, g_sq, "o-", color=ps.VIOLET, ms=4, label="最好的单门槛新高规则（k ≈ √N）")
+ax.loglog(Ns, g_op, "o-", color=ps.BLUE, ms=4, label="最优规则")
+ax.axhline(2.8695, color=ps.MUTED, ls="--", lw=0.9)
+ax.set_xlabel("N"); ax.set_ylabel("N − 期望收入"); ax.legend(fontsize=8, frameon=False, loc="upper left")
+plt.show()
+```
+
+#### 这一问的得分点
+
+- 全有全无 vs 平均：1/e 规则约 0.816N，因为有 1/e 的概率被迫拿最后一个。
+- 用“放过 √N 个”证明 E/N → 1（损失约 √N）；知道最优差距是常数约 2.87。
+
+## 4 考场上怎么想：一张纸写完
+
+| 问题 | 先写什么 | 关键数字 |
+|---|---|---|
+| (a) | 只看新高；接受 i/N vs 等下一个 (i/N)Σ 1/j | 门槛 Σ_{j=r}^{N−1} 1/j ≤ 1 |
+| (b) | 最大值在 i、前 i − 1 的最大值在前 k | (k/N) Σ 1/(i − 1) |
+| (c) | x ln(1/x) | x = 1/e，1/e |
+| (d) | 0.01 × ln 100 | 4.6% |
+| (e) | s(i, j) = (N + 1)(i + 1 − j)/(i + 1)，倒推 | 门槛逐步放宽 |
+| (f) | 1/e 规则 0.816N；√N 规则 N − √N | 最优 N − 2.87 |
+
+## 5 严格推导
+
+(a) 是单调停止问题：在新高处“现在停”和“再等一个新高”的比较，一旦倾向于停就永远倾向于停，所以一步前瞻规则最优。(b) 用相对名次的独立性：P(第 i 个是全局最大且前 i − 1 个的最大值在前 k 个) = (1/N)(k/(i − 1))。(e) 是有限期动态规划，状态是时刻 i 和相对名次 j；s(i, j) 用的是“随机 i 子集里第 j 大的期望值”，等于 (N + 1)(i + 1 − j)/(i + 1)。CMRS（1964）证明最小期望名次的极限是 ∏_{j≥1} ((j + 2)/j)^{1/(j+1)} ≈ 3.8695。
+
+## 6 文献和博客里的说法
+
+- **秘书问题**：Lindley（1961）、Dynkin（1963）给出 1/e 规则；Ferguson（1989）的综述讲了它的历史和各种变体。
+- **期望名次版本**：Chow、Moriguti、Robbins、Samuels（1964），最优规则是随时间放宽的相对名次门槛，极限 3.8695。
+
+## 7 在量化研究里的应用
+
+- **目标函数决定规则**：“只要最好的”和“平均要好”给出完全不同的停止规则。执行算法里，“一定要拿到最好价”和“平均价格好”是两种目标，前者会等太久、承担被迫成交的风险。
+- **观察期**：招聘、卖资产、等报价都是“先看一段当参照”，但观察期的长度要看错过的代价有多大。
+
+## 8 代码核对（只用来核对）
+
+```{python}
+#| output: asis
+nb.show_code("code/secretary.py")
+```
+
+```{python}
+for n in (3, 4, 10, 100):
+    kb, pb = S.best_k(n)
+    print(f"N = {n}：最优 k = {kb}，成功概率 {float(pb):.4f}")
+print(f"N = 10000、k = 100：{S.success_float(10000, 100):.4f}；k = 3679：{S.success_float(10000, 3679):.4f}")
+for n in (3, 10, 100):
+    c, th = S.rank_dp_float(n)
+    print(f"按名次付钱 N = {n}：最优期望 {c:.3f}，1/e 规则 {S.classical_expected_rank_float(n, max(1, round(n / e))):.3f}")
+print("N = 3 精确：", S.rank_dp(3)[0], "；N = 10 门槛：", S.rank_dp(10)[1], "；模拟 N = 10：", S.simulate_rank_rule(10, S.rank_dp(10)[1], 40000, 1))
+print(f"N = 10000、k = 100 的单门槛规则按名次的期望：{S.classical_expected_rank_float(10000, 100):.1f}")
+```
+
+## 9 追问
+
+- **“如果能看到数值、而且知道是均匀分布呢？”**那是完全信息版本，最优是随时间下降的数值门槛，选中最大值的概率趋于约 0.580，比 1/e 高。
+- **“允许选两次、只要其中有最大值呢？”**两个门槛，成功概率约 0.591。
+- **“N 不知道呢？”**规则要改成按时间（比如到达过程）设门槛，经典的 1/e 换成别的常数。
+
+## 10 面试时一分钟
+
+::: {.oneliner}
+只有新高才可能是最大值。在第 i 个遇到新高，现在接受赢 i/N，等下一个新高再接受赢 (i/N)(1/i + ⋯ + 1/(N − 1))，所以括号不超过 1 时就该接受；括号随 i 变小，最优是门槛规则，放过约 N/e 个再收第一个新高。放过 k 个时，成功当且仅当最大值在某个 i > k、且前 i − 1 个的最大值在前 k 个里，所以 P = (k/N) Σ_{i=k+1}^{N} 1/(i − 1)。N 大时约 x ln(1/x)，x = 1/e 时最大，1/e。N = 10000、k = 100 时约 0.01 × ln 100 ≈ 4.6%。按名次付钱时，第 i 个在前 i 个里排第 j 大的期望名次是 (N + 1)(i + 1 − j)/(i + 1)，和“继续”的价值从后往前比，得到随时间放宽的门槛：先全放过，再收目前最好、前两名……最后什么都收。和 (a) 不同，因为 1/e 规则有 1/e 的概率被迫拿最后一个，只值 N/2，期望只有约 0.816N；按名次时连“放过 √N 个再收新高”都有约 N − √N，最优是 N − 2.87，所以期望渐近于 N。
+:::
+
+**English version:** “Only a running maximum can be the overall maximum. At a record in position i, accepting wins with probability i/N, while waiting for the next record and taking it wins with (i/N)(1/i + ⋯ + 1/(N − 1)), so accept once that bracket is at most 1; it shrinks with i, so the optimal rule is a threshold: skip about N/e and take the first record. Skipping k, you win exactly when the maximum is at some i > k and the best of the first i − 1 is among the first k, so P = (k/N) Σ_{i=k+1}^{N} 1/(i − 1). For large N that's x ln(1/x), maximised at x = 1/e with value 1/e. For N = 10,000 and k = 100 it's about 0.01 × ln 100 ≈ 4.6%. If the payout is the absolute rank, an item that is j-th best of the first i has expected rank (N + 1)(i + 1 − j)/(i + 1); comparing that with the continuation value backwards gives thresholds that relax over time — skip everything at first, then take only the current best, then the top two, and finally anything. It differs from (a) because the 1/e rule is forced to take the last item with probability 1/e, worth only N/2, so it averages about 0.816N; for expected rank even ‘skip √N then take a record’ gets about N − √N, and the optimum is about N − 2.87, so yes, the expected rank is asymptotically N.”
+
+## 参考资料
+
+- T. S. Ferguson (1989), “Who solved the secretary problem?”, *Statistical Science* 4(3), 282–289.
+- Y. S. Chow, S. Moriguti, H. Robbins and S. M. Samuels (1964), “Optimal selection based on relative rank (the ‘secretary problem’)”, *Israel Journal of Mathematics* 2, 81–90.
+- 本站：[第 99 题：拿走还是重抽](../take-or-regenerate/index.qmd)（另一个最优停止问题）。

@@ -1,0 +1,322 @@
+---
+title: "教皇选举：133 人随机投票要 89 票，约 2100 天（用正态手算约 1850 天，笔记的 500 天错在“3.8 个标准差外是千分之一”）；10 人 3 候选人投自己 5/243；加上淘汰规则 41309/4699 ≈ 8.79 次投票"
+subtitle: '133 人每人随机投两名候选人之一，某人拿到 89 票（三分之二）才当选。一个人的票数平均 66.5、标准差 √33.25 ≈ 5.77，89 票（连续性修正用 88.5）离平均 3.8 个标准差。正态尾巴手算 φ(z)/z × (1 − 1/z²) ≈ 6.7 × 10⁻⁵，两个人都可能当选，每次投票约 1/7400；第一天 1 次、之后每天 4 次，期望约 1 + 7400/4 ≈ 1850 天。精确的二项分布是 1/8433，约 2109 天。10 人 3 名候选人、候选人投自己：要 7 票，某人要拿到其余 7 票里的至少 6 票，3 × 15/2187 = 5/243。得票不超过 1（只有自己那票）就出局时：两人状态每次 37/128 当选；三人状态每次 5/243 当选、112/729 淘汰一人，期望 41309/4699 ≈ 8.79 次投票。'
+categories: [Five Rings]
+---
+
+```{python}
+#| include: false
+import sys
+from fractions import Fraction as F
+from math import comb, sqrt
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+from matplotlib.patches import FancyBboxPatch
+import plotstyle as ps
+import nb
+import conclave as C
+
+P_EXACT = C.big_p()
+P_NORM, Z = C.normal_p()
+W3, E3P, S3, EXP3, EXP2, W2 = C.elimination_chain()
+```
+
+## 0 题目
+
+这是 Five Rings 的一道题（面经原文，含记录者的笔记）：
+
+> Scenario 1: Initial Model. Setup: 133 cardinals, 2 candidates. Win Condition: A candidate needs ⅔ of the total votes to win. Schedule: 1 ballot on the first day; 4 ballots on every subsequent day. Voter Behavior: Each candidate votes randomly.
+> Question 1: What is the expected number of days for a cardinal to win?
+> Question 2: How would you use the normal distribution to estimate p?
+>
+> （笔记）You need 89/133 votes. Std is sqrt(133 × 0.5 × 0.5) = sqrt(33) = 5.8. Mean is 66.5. So 22.5 votes above std, so 3.8 stds. 99.7% are within 3 stds, so maybe 99.9 are within 3.8 stds. So probability is 1 in 2000. So 500 days.
+>
+> Scenario 2: Small Conclave (Simple Vote). Setup: 10 cardinals, 3 candidates. Voter Behavior: Each candidate votes for themselves. Question: What is the probability that someone wins?
+>
+> （笔记）3 × (⅓)^7 + 6 × 7 × (⅓)^7 = 45/2187 = 5/243 = 0.0205, so about 49 needed.
+>
+> Scenario 3: Small Conclave (Elimination Rules). Setup: 10 cardinals, 3 candidates. Voter Behavior: Each candidate still votes for themselves. Elimination Rule: If one candidate gets ≤ 1 vote, they are out. Question: What is the expected number of days until a candidate wins?
+>
+> （笔记）If 2 candidates left, probability of win is one side getting at least 6 out of 8 random votes, 2 × (28 + 8 + 1)/256 = 37/128, so 128/37 rounds. E_3 = 1 + s_3 E_3 + p(3→2) E_2. p(3→2) = 336/2187 = 112/729, s_3 = 1806/2187 = 602/729, E_3 = 41309/4699 ≈ 8.791.
+
+中文：
+
+- **情形 1**：133 名枢机主教，2 名候选人，要拿到总票数的三分之二才当选。第一天投 1 次，之后每天投 4 次。每人随机投。期望几天选出？怎么用正态分布估计每次投票选出的概率 p？
+- **情形 2**：10 人、3 名候选人，候选人投自己（其余 7 人随机投）。一次投票有人当选的概率？
+- **情形 3**：同上，但如果某名候选人只得到 ≤ 1 票，他出局（之后他也随机投票）。期望多久选出？
+
+### 0.1 先投一次票
+
+用情形 2 的小选举看一次投票长什么样：候选人 A、B、C 各投自己一票，其余 7 人各自在 A、B、C 里随机挑一个。假设这 7 票是 A 4 票、B 2 票、C 1 票，加上自己那票，总数 5、3、2：
+
+```{python}
+#| fig-cap: "情形 2 的一次投票：每名候选人先有自己那 1 票（深色），其余 7 票随机分给三人（浅色）。这次是 5、3、2，没人到 7 票（虚线，10 的三分之二向上取整），重投。要当选，一个人必须拿走随机 7 票里的至少 6 票。"
+fig, ax = plt.subplots(figsize=(5.2, 2.6), layout="constrained")
+names = ["A", "B", "C"]; rnd = [4, 2, 1]
+ax.bar(names, [1, 1, 1], color=ps.VIOLET, label="自己那票")
+ax.bar(names, rnd, bottom=[1, 1, 1], color=ps.BLUE, alpha=0.6, label="随机的 7 票")
+ax.axhline(7, color=ps.ORANGE, ls="--", lw=1); ax.text(2.45, 7.1, "7 票当选", color=ps.ORANGE, fontsize=8.5, ha="right")
+for i, v in enumerate(rnd):
+    ax.text(i, 1 + v + 0.15, str(1 + v), ha="center", fontsize=9, color=ps.TEXT)
+ax.set_ylim(0, 8.2); ax.set_ylabel("票数"); ax.legend(fontsize=8, frameon=False, loc="upper right", bbox_to_anchor=(1.0, 0.85))
+plt.show()
+```
+
+**先问清楚的问题。**
+
+1. **三分之二怎么取整？**133 × 2/3 = 88.67，要 89 票；10 × 2/3 = 6.67，要 7 票。
+2. **情形 1 里“随机”是每人独立、两名候选人各一半？**是（原文写成 each candidate votes randomly，指每个投票人）。
+3. **情形 3 里出局的候选人之后怎么投？**笔记按“他也随机投”算：两人状态有 8 张随机票。
+4. **情形 2、3 问的“天数”还按第一天 1 次、之后每天 4 次吗？**笔记按投票次数算；下面两种都给。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：每次投票选出的概率 p 很小时，等待的投票次数平均 1/p，再按每天 4 次换成天数；情形 1 的 p 在正态分布 3.8 个标准差以外，要会手算这么远的尾巴
+
+| 问题 | 答案 |
+|---|---|
+| 情形 1：每次投票选出的概率 | 精确 1/8433；正态手算约 1/7400 |
+| 情形 1：期望天数 | 精确约 2109 天（5.8 年）；正态约 1850 天；笔记的 500 天偏小约 4 倍 |
+| 情形 2：每次有人当选 | 5/243 ≈ 2.06%，平均 48.6 次投票（按 1 + 4 的日程约 13.3 天） |
+| 情形 3：期望 | 41309/4699 ≈ 8.79 次投票（按 1 + 4 的日程约 3.3 天） |
+:::
+
+## 2 工具箱：从最简单的例子讲起
+
+### 2.1 等到第一次成功：平均 1/p 次
+
+每次独立、成功概率 p，平均要试 1/p 次。最简单的例子：抛硬币等正面，p = 1/2，平均 2 次。推导：记平均次数为 E，试一次（1 次），成功就停，失败（1 − p）就回到原样：E = 1 + (1 − p)E，所以 E = 1/p。
+
+### 2.2 把次数换成天数
+
+第一天只有 1 次。第一天失败（1 − p）以后，每天 4 次，一天里至少成功一次的概率 q = 1 − (1 − p)⁴ ≈ 4p（p 很小时）。按 2.1，失败以后平均还要 1/q 天：
+
+$$
+E[\text{天数}] = 1 + \frac{1 - p}{q} \approx 1 + \frac{1}{4p} .
+$$
+
+### 2.3 二项分布的正态近似
+
+n 人各自以 1/2 投给 A，A 的票数平均 n/2，方差 n × 1/2 × 1/2 = n/4，标准差 √n/2。“至少 89 票”在整数上，近似成连续分布时用 88.5 作为分界（连续性修正）。
+
+### 2.4 离平均很远的正态尾巴：手算
+
+要记两个数：Φ(−3) ≈ 0.00135，Φ(−4) ≈ 3.2 × 10⁻⁵。中间的值用
+
+$$
+\Phi(-z) \approx \frac{\varphi(z)}{z}\Big(1 - \frac{1}{z^2}\Big), \qquad \varphi(z) = \frac{e^{-z^2/2}}{\sqrt{2\pi}} \approx \frac{e^{-z^2/2}}{2.507} .
+$$
+
+检查：z = 3 时 φ(3) = e^{−4.5}/2.507 ≈ 0.0111/2.507 ≈ 0.00443，除以 3 乘 (1 − 1/9) ≈ 0.00131，和 0.00135 很接近。
+
+### 2.5 首步分析
+
+有几个状态（3 名候选人、2 名候选人）时，记 E_3、E_2 为从这个状态出发平均还要几次投票。投一次（1 次），然后按概率走到各个状态：E_3 = 1 + (不变的概率) E_3 + (淘汰一人的概率) E_2。
+
+## 3 逐问对话
+
+### 3.1 情形 1：133 人、要 89 票
+
+#### 完整的问题
+
+133 人各自随机投两名候选人之一。某人得到 ≥ 89 票就当选。第一天 1 次、之后每天 4 次。期望几天？怎么用正态估计每次的当选概率 p？
+
+#### 对话
+
+**面试官：**“期望几天？”
+
+**你：**“先算一次投票有人当选的概率 p。A 的票数平均 66.5，标准差 √(133/4) = √33.25 ≈ 5.77。A 要 ≥ 89 票，连续性修正后用 88.5：
+
+$$
+z = \frac{88.5 - 66.5}{5.77} = \frac{22}{5.77} \approx 3.81 .
+$$
+
+3.81 个标准差以外的单边尾巴：φ(3.81) = e^{−7.26}/2.507。e^{−7} ≈ 0.000912，e^{−0.26} ≈ 0.77，乘起来约 0.000702，除以 2.507 约 0.00028。再除以 z、乘 (1 − 1/z²) ≈ 0.93：
+
+$$
+\Phi(-3.81) \approx \frac{0.00028}{3.81} \times 0.93 \approx 6.8 \times 10^{-5} .
+$$
+
+这在 Φ(−3) = 0.00135 和 Φ(−4) = 3.2 × 10⁻⁵ 之间，靠近 4 那头，合理。A 或 B 都可能当选（两件事不会同时发生），p ≈ 2 × 6.8 × 10⁻⁵ ≈ 1.35 × 10⁻⁴，约 1/7400。
+
+每天 4 次，平均要 7400/4 ≈ 1850 天，再加第一天：约 1850 天，五年多。”
+
+**面试官：**“笔记里说 3.8 个标准差以外大约千分之一，500 天。”
+
+**你：**“那一步错了。‘99.7% 在 3 个标准差以内’是对的，但 3 个标准差以外已经只有 0.27%，到 3.8 个标准差会再小 20 倍左右，不是 0.1%。0.1% 对应的大约是 3.3 个标准差。所以 1/2000 偏大了约 4 倍，天数偏小了约 4 倍。
+
+精确的二项分布算出来 p = 1/8433，期望约 2109 天。正态近似比精确值大一点，因为二项分布有上限（最多 133 票），远处的尾巴比正态更薄。”
+
+```{python}
+#| fig-cap: "A 的票数分布（对数纵轴）：133 人各以 1/2 投 A。中间 66.5 附近最多；橙色是 ≥ 89 票（A 当选），紫色是 ≤ 44 票（B 拿到 ≥ 89 票）。两块加起来约 1.19 × 10⁻⁴。灰线是正态近似：越往外越高于真实的二项分布，所以正态估计的 p 偏大一点。"
+n = 133
+k = np.arange(0, n + 1)
+pm = np.array([comb(n, int(i)) for i in k], dtype=float) / 2.0 ** n
+fig, ax = plt.subplots(figsize=(6.8, 3.0), layout="constrained")
+ax.semilogy(k, pm, color=ps.BLUE, lw=1.2, label="二项分布")
+ax.fill_between(k[k >= 89], pm[k >= 89], 1e-30, color=ps.ORANGE, alpha=0.8, label="A ≥ 89")
+ax.fill_between(k[k <= 44], pm[k <= 44], 1e-30, color=ps.VIOLET, alpha=0.8, label="A ≤ 44（B ≥ 89）")
+xs = np.linspace(20, 113, 300); sd = sqrt(n / 4)
+ax.semilogy(xs, np.exp(-(xs - 66.5) ** 2 / (2 * sd * sd)) / (sd * sqrt(2 * np.pi)), color=ps.MUTED, lw=1, ls="--", label="正态近似")
+ax.set_ylim(1e-12, 0.1); ax.set_xlim(20, 113); ax.set_xlabel("A 的票数"); ax.set_ylabel("概率")
+ax.legend(fontsize=7.5, frameon=False, loc="upper right")
+plt.show()
+```
+
+#### 这一问的得分点
+
+- 均值 66.5、标准差 5.77、z ≈ 3.81；会手算 3.8 个标准差的尾巴（约 7 × 10⁻⁵），两边相加 p ≈ 1/7400。
+- 换成天数：1 + 1/(4p) ≈ 1850 天；指出“1/2000、500 天”的错误；知道精确值约 2109 天。
+
+### 3.2 情形 2：10 人、3 名候选人、投自己
+
+#### 完整的问题
+
+10 人里 3 人是候选人，各投自己；其余 7 人各自在三人里随机投。一次投票有人得到 ≥ 7 票的概率？
+
+#### 对话
+
+**面试官：**“有人当选的概率？”
+
+**你：**“A 自己有 1 票，要到 7 票，就得拿走随机 7 票里的至少 6 票。
+
+- 7 票全给 A：(1/3)⁷ = 1/2187；
+- 恰好 6 票给 A：哪一票不给 A 有 7 种选法，那一票给 B 或 C 有 2 种：14/2187。
+
+A 当选 15/2187。三个人不可能同时当选（两人都要 7 票就要 14 票），所以
+
+$$
+P(\text{有人当选}) = 3 \times \frac{15}{2187} = \frac{45}{2187} = \frac{5}{243} \approx 0.0206 .
+$$
+
+平均要 243/5 = 48.6 次投票。按第一天 1 次、之后每天 4 次，约 1 + 48/4 ≈ 13 天（精确 13.3 天）。”
+
+#### 这一问的得分点
+
+- 自己 1 票 + 随机 7 票里 ≥ 6；1 + 14 = 15 种（每 2187 种）。
+- 5/243，平均 48.6 次投票。
+
+### 3.3 情形 3：加上淘汰规则
+
+#### 完整的问题
+
+同情形 2，但某名候选人如果总共只有 ≤ 1 票（随机票一张都没拿到），他出局，之后他也随机投。期望多少次投票（多少天）选出？
+
+#### 对话
+
+**面试官：**“加上淘汰呢？”
+
+**你：**“两个状态：还剩 3 名候选人、还剩 2 名候选人。
+
+**先算 2 人状态。**两名候选人各投自己，其余 8 人（7 个普通人加上出局的那位）各以 1/2 随机投。要 7 票，就是拿到 8 张随机票里的至少 6 张：
+
+$$
+P = 2 \times \frac{\binom86 + \binom87 + \binom88}{2^8} = 2 \times \frac{28 + 8 + 1}{256} = \frac{37}{128} \approx 0.29 ,
+$$
+
+E_2 = 128/37 ≈ 3.46 次。
+
+**再算 3 人状态的一次投票。**随机 7 票分成 (x, y, z)：
+
+- 当选：某人 ≥ 6 票，概率 45/2187（情形 2）。
+- 淘汰一人：有人 0 票、但没人 ≥ 6，只能是 (0, 2, 5) 或 (0, 3, 4) 这两种分法（不分顺序）。(0, 2, 5)：7!/(0! 2! 5!) = 21 种分票方式，三个人的顺序 6 种，共 126；(0, 3, 4)：35 × 6 = 210。合计 336/2187 = 112/729。（(0, 1, 6) 和 (0, 0, 7) 已经算在当选里。）
+- 不变：1 − 45/2187 − 336/2187 = 1806/2187 = 602/729。
+
+首步分析：
+
+$$
+E_3 = 1 + \frac{602}{729} E_3 + \frac{112}{729} E_2
+\quad\Longrightarrow\quad
+E_3 = \frac{1 + \frac{112}{729} \cdot \frac{128}{37}}{\frac{127}{729}} .
+$$
+
+分子：112 × 128 = 14336，729 × 37 = 26973，1 + 14336/26973 = 41309/26973。除以 127/729，而 26973 = 729 × 37：
+
+$$
+E_3 = \frac{41309}{37 \times 127} = \frac{41309}{4699} \approx 8.79 .
+$$
+
+比情形 2 的 48.6 次快得多：一旦淘汰到两人，每次就有 29% 的机会选出。”
+
+**面试官：**“换成天数呢？”
+
+**你：**“如果每天 1 次就是 8.79 天。按第一天 1 次、之后每天 4 次：第一天之后平均还剩约 7.8 次投票，除以 4 约 1.95 天，再加上‘最后一天往往投不满’的向上取整（平均多出约 3/8 天），约 1 + 1.95 + 0.38 ≈ 3.3 天。精确算是 3.33 天。”
+
+```{python}
+#| fig-cap: "情形 3 的状态图。三人状态每次投票：5/243 直接选出、112/729 淘汰一人进入两人状态、其余 602/729 留在原地。两人状态每次 37/128 选出。从三人出发平均 41309/4699 ≈ 8.79 次投票。"
+fig, ax = plt.subplots(figsize=(6.8, 2.6), layout="constrained")
+def box(x, y, txt, col):
+    ax.add_patch(FancyBboxPatch((x - 0.75, y - 0.3), 1.5, 0.6, boxstyle="round,pad=0.03", facecolor=col, edgecolor=ps.EDGE))
+    ax.text(x, y, txt, ha="center", va="center", color="white", fontsize=9)
+box(0, 0, "3 名候选人", ps.BLUE); box(3, 0, "2 名候选人", ps.VIOLET); box(1.5, -1.5, "选出", ps.ORANGE)
+ax.annotate("", xy=(2.2, 0), xytext=(0.8, 0), arrowprops=dict(arrowstyle="->", color=ps.EDGE)); ax.text(1.5, 0.1, "112/729", ha="center", fontsize=8.5, color=ps.TEXT)
+ax.annotate("", xy=(1.2, -1.2), xytext=(0.2, -0.32), arrowprops=dict(arrowstyle="->", color=ps.EDGE)); ax.text(0.35, -0.85, "5/243", fontsize=8.5, color=ps.TEXT)
+ax.annotate("", xy=(1.8, -1.2), xytext=(2.8, -0.32), arrowprops=dict(arrowstyle="->", color=ps.EDGE)); ax.text(2.45, -0.85, "37/128", fontsize=8.5, color=ps.TEXT)
+ax.annotate("", xy=(-0.4, 0.32), xytext=(0.4, 0.32), arrowprops=dict(arrowstyle="->", color=ps.EDGE, connectionstyle="arc3,rad=1.6")); ax.text(0, 0.95, "602/729", ha="center", fontsize=8.5, color=ps.TEXT)
+ax.annotate("", xy=(2.6, 0.32), xytext=(3.4, 0.32), arrowprops=dict(arrowstyle="->", color=ps.EDGE, connectionstyle="arc3,rad=1.6")); ax.text(3, 0.95, "91/128", ha="center", fontsize=8.5, color=ps.TEXT)
+ax.set_xlim(-1, 4); ax.set_ylim(-2, 1.3); ax.axis("off")
+plt.show()
+```
+
+#### 这一问的得分点
+
+- 两人状态 37/128；三人状态的淘汰只来自 (0, 2, 5)、(0, 3, 4)，336/2187。
+- 首步分析得 41309/4699 ≈ 8.79 次投票；按日程换算约 3.3 天。
+
+## 4 考场上怎么想：一张纸写完
+
+| 问题 | 先写什么 | 关键数字 |
+|---|---|---|
+| 情形 1 | 均值 66.5、标准差 5.77、z = 3.81 | 单边 ≈ 6.8 × 10⁻⁵，p ≈ 1/7400 |
+| 情形 1 天数 | 1 + 1/(4p) | ≈ 1850（精确 2109） |
+| 情形 2 | 自己 1 票 + 随机 7 票里 ≥ 6 | 5/243，48.6 次 |
+| 情形 3 | 两人 37/128；三人淘汰 112/729 | 41309/4699 ≈ 8.79 次 |
+
+## 5 严格推导
+
+情形 1：p = 2 Σ_{k ≥ 89} C(133, k)/2¹³³（A ≥ 89 和 B ≥ 89 互斥）。天数 D = 1{G = 1} + (1 + ⌈(G − 1)/4⌉)1{G > 1}，G 是几何分布，E D = 1 + (1 − p)/(1 − (1 − p)⁴)。情形 3：两状态吸收马尔可夫链，E_2 = 1/w_2，E_3 = (1 + e_3 E_2)/(w_3 + e_3)，w_3 = 45/2187、e_3 = 336/2187、w_2 = 37/128。
+
+## 6 文献和博客里的说法
+
+- **正态尾巴的 Mills 比**：Φ(−z) ≈ φ(z)/z，z 越大越准；加上 (1 − 1/z²) 修正后 z ≥ 3 时误差在几个百分点以内。
+- **教皇选举的三分之二规则**：真实的选举里票不是随机的，三分之二门槛的意义正是要求很强的共识；随机投票模型说明，没有共识时几乎不可能达到门槛。
+
+## 7 在量化研究里的应用
+
+- **“3.8 个标准差”有多罕见**：风险管理里常说“几个 sigma 的事件”，要会把它换成概率：3σ 约千分之一（单边），4σ 约三万分之一，5σ 约三百五十万分之一。估错一个量级，资本准备就差一个量级。
+- **有上限的分布尾巴更薄**：二项分布（和第 164 题的均匀和）远处比正态薄；收益分布通常相反，比正态厚，正态会低估极端亏损。
+
+## 8 代码核对（只用来核对）
+
+```{python}
+#| output: asis
+nb.show_code("code/conclave.py")
+```
+
+```{python}
+print(f"情形 1：精确 p = {float(P_EXACT):.3e}（1/{1 / float(P_EXACT):.0f}），正态 p = {P_NORM:.3e}，z = {Z:.3f}")
+print(f"期望天数：精确 {C.expected_days(float(P_EXACT)):.0f}，正态 {C.expected_days(P_NORM):.0f}，笔记的 p = 1/2000 给 {C.expected_days(1 / 2000):.0f}")
+print("情形 2：", C.small_win(), f"，平均 {1 / float(C.small_win()):.1f} 次，按日程 {C.expected_days(float(C.small_win())):.2f} 天")
+print("情形 3：", W3, E3P, S3, "E3 =", EXP3, f"≈ {float(EXP3):.3f}；按日程 {C.elimination_days():.2f} 天")
+```
+
+## 9 追问
+
+- **“情形 1 改成过半数（67 票）呢？”**133 是奇数，两人的票不可能相等，每次投票总有一个人过半，第一天就选出。门槛从 50% 提到 67%，等待时间从 1 次变成几千次，说明门槛离平均几个标准差有多要紧。
+- **“情形 2 里候选人不投自己、也随机投呢？”**10 张随机票里某人 ≥ 7，3 × Σ_{k ≥ 7} C(10, k) 2^{10−k}/3¹⁰，约 0.06。
+- **“怎么让情形 1 更快？”**降低门槛或引入淘汰（像情形 3），每一轮的成功概率会从万分之一跳到百分之几十。
+
+## 10 面试时一分钟
+
+::: {.oneliner}
+情形 1：133 人随机投，一个人的票数平均 66.5、标准差约 5.77，89 票用连续性修正取 88.5，离平均 3.81 个标准差。正态尾巴用 φ(z)/z 乘 (1 − 1/z²) 手算，约 6.8 × 10⁻⁵，两名候选人都可能当选，每次投票约 1/7400。第一天 1 次、之后每天 4 次，期望约 1 + 7400/4 ≈ 1850 天，精确的二项分布是 1/8433、约 2109 天。笔记说 3.8 个标准差外是千分之一不对，那是 3.3 个标准差的水平，所以 500 天偏小约 4 倍。情形 2：候选人自己 1 票，要拿走随机 7 票里至少 6 票，15/2187，三人合计 5/243，平均 48.6 次投票。情形 3：两人状态每次 37/128 选出；三人状态每次 5/243 选出、(0, 2, 5) 和 (0, 3, 4) 两种分票淘汰一人共 112/729；首步分析得 41309/4699 ≈ 8.79 次投票，按日程约 3.3 天。
+:::
+
+**English version:** “Scenario 1: with 133 random voters a candidate's count has mean 66.5 and standard deviation about 5.77; 89 votes, using 88.5 for continuity, is 3.81 standard deviations out. I estimate the tail by hand as φ(z)/z times (1 − 1/z²), about 6.8 × 10⁻⁵, and either candidate can win, so about 1 in 7,400 per ballot. With one ballot on day one and four a day after, that's about 1 + 7400/4 ≈ 1,850 days; the exact binomial gives 1 in 8,433 and about 2,109 days. The note's ‘one in a thousand beyond 3.8 sigma’ is wrong — that's the 3.3-sigma level — so 500 days is about four times too small. Scenario 2: a candidate has his own vote and needs at least 6 of the 7 random votes, 15/2187, so 5/243 for someone, 48.6 ballots on average. Scenario 3: with two left each ballot elects someone with probability 37/128; with three, 5/243 elects and the splits (0, 2, 5) and (0, 3, 4) eliminate one, 112/729 in total; first-step analysis gives 41309/4699 ≈ 8.79 ballots, about 3.3 days on that schedule.”
+
+## 参考资料
+
+- W. Feller (1968), *An Introduction to Probability Theory and Its Applications*, Vol. 1, 3rd ed., Wiley, Chapter VII（二项分布的正态近似和尾巴估计）。
+- 本站：[第 164 题：均匀数之和](../uniform-sum-quarter/index.qmd)（有上限的分布尾巴比正态薄）。
