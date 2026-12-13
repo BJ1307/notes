@@ -1,0 +1,231 @@
+---
+title: "抛硬币到第一次反面、每个正面 5 美元：玩一次期望 5；能免费重玩一次 7.5；每次重玩 1 美元、无限次时“至少 3 个正面才收”，期望 13；每个正面 100 美元时门槛 7、期望 673"
+subtitle: '正面数 X：P(X = j) = 1/2^{j+1}，E X = 1。免费重玩一次：第一局收入不到 5（也就是 0 个正面）就重玩，E[max(5X, 5)] = 5 × 1.5 = 7.5。无限次重玩、每次 1 美元：只看“至少 m 个正面才收”这类规则，一次达标的概率 1/2^m，平均要玩 2^m 局、付 2^m − 1 美元；达标时正面数平均 m + 1（无记忆性）。期望 5(m + 1) − (2^m − 1)：m = 0、1、2、3、4 依次 5、9、12、13、10，m = 3 最好。每个正面 n 美元时，把门槛从 m 提到 m + 1 多赚 n、多付 2^m，所以门槛是使 2^m ≥ n 的最小 m：n = 100 时 m = 7，期望 800 − 127 = 673。'
+categories: [Five Rings]
+---
+
+```{python}
+#| include: false
+import sys
+from fractions import Fraction as F
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import replay as R
+```
+
+## 0 题目
+
+这是 Five Rings 的一道题（面经原文）：
+
+> Flip a fair coin until the first tail appears; collect \$5 for each head before that tail.
+> (a) What is the expected payout of one game?
+> (b) You may play once, then either accept that payout or discard it and replay once for free. What is the new expected value?
+> (c) The first game is free, but every subsequent replay costs \$1, with unlimited replays. Find the optimal strategy and its expected value.
+> (d) Repeat when each head pays \$100, and more generally when each head pays n dollars.
+
+中文：一直抛公平硬币，直到第一次出现反面；反面之前每个正面付 5 美元。(a) 玩一次的期望收入？(b) 玩一次后可以收下，或者作废、免费再玩一次（第二次的结果必须收下），新的期望是多少？(c) 第一局免费，之后每重玩一次付 1 美元，可以无限次重玩。最优策略和期望？(d) 每个正面付 100 美元、以及一般地付 n 美元时重做。
+
+### 0.1 先玩几局
+
+- 抛出 正、正、反：2 个正面，收入 10 美元。
+- 抛出 反：0 个正面，收入 0。
+- 抛出 正、正、正、正、反：4 个正面，收入 20 美元。
+
+正面数 X 恰好是 j 的概率：前 j 次都是正面、第 j + 1 次是反面，(1/2)^{j+1}。
+
+```{python}
+#| fig-cap: "一局的正面数 X 的分布：0 个正面 1/2、1 个 1/4、2 个 1/8……每多一个正面概率减半。收入是 5X 美元。平均 1 个正面、5 美元。"
+fig, ax = plt.subplots(figsize=(6.2, 2.6), layout="constrained")
+js = np.arange(0, 8)
+ax.bar(js, 0.5 ** (js + 1), color=ps.BLUE)
+for j in js:
+    ax.text(j, 0.5 ** (j + 1) + 0.01, f"1/{2 ** (j + 1)}", ha="center", fontsize=8, color=ps.TEXT)
+ax.set_xticks(js); ax.set_xticklabels([f"{j}\n{5 * j}$" for j in js])
+ax.set_xlabel("正面数（下面是收入）"); ax.set_ylabel("概率"); ax.set_ylim(0, 0.58)
+plt.show()
+```
+
+**先问清楚的问题。**
+
+1. **(c) 里重玩的 1 美元在作废上一局之后付？**是：看完一局，要么收下结束，要么付 1 美元作废它、再玩一局。
+2. **作废的局的钱拿不到？**是，只拿最后收下的那一局。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：一局平均 1 个正面；能重玩时，只收“好局”。门槛每提高一个正面，达标时多拿一个正面的钱，但平均要多玩一倍的局——提到“再提就不划算”为止
+
+| 问题 | 每个正面 5 美元 | 每个正面 100 美元 | 每个正面 n 美元 |
+|---|---|---|---|
+| (a) 玩一次 | 5 | 100 | n |
+| (b) 免费重玩一次 | 7.5 | 150 | 1.5n |
+| (c) 每次重玩 1 美元 | 至少 3 个正面才收，13 | 至少 7 个，673 | 至少 m 个（2^m ≥ n 的最小 m），n(m + 1) − 2^m + 1 |
+:::
+
+## 2 工具箱：从最简单的例子讲起
+
+### 2.1 E X = 1
+
+E X = 0 × 1/2 + 1 × 1/4 + 2 × 1/8 + 3 × 1/16 + ⋯。一个不用求和的办法：第一次抛，反面（1/2）就是 0；正面（1/2）就得到 1 个正面，然后“从头再来”。所以 E X = (1/2)(1 + E X)，E X = 1。
+
+### 2.2 无记忆：已知至少 m 个正面，平均还多 1 个
+
+“已经抛出 m 个正面”以后，后面的硬币和一开始一样，还能再多出的正面数平均 1 个。所以 E[X | X ≥ m] = m + 1。
+
+### 2.3 等到第一次成功：平均 1/p 次
+
+每局独立、达标概率 p，平均要玩 1/p 局（第一局免费，所以付 1/p − 1 次重玩费）。“至少 m 个正面”的概率 p = 1/2^m（前 m 次都是正面）。
+
+## 3 逐问对话
+
+### 3.1 (a) 玩一次
+
+**你：**“正面数平均 1 个（第 2.1 节），所以期望 5 美元。”
+
+### 3.2 (b) 能免费重玩一次
+
+#### 对话
+
+**面试官：**“玩一次后可以作废、免费重玩一次？”
+
+**你：**“第二局的期望是 5。所以第一局收入低于 5 就重玩，高于 5 就收下，等于 5 无所谓。收入低于 5 只有一种情况：0 个正面（概率 1/2）。
+
+$$
+E = \frac12 \times 5 + \frac12 \times E[5X \mid X \ge 1] = \frac12 \times 5 + \frac12 \times 5 \times 2 = 2.5 + 5 = 7.5 .
+$$
+
+（X ≥ 1 时平均 2 个正面，第 2.2 节。）”
+
+#### 这一问的得分点
+
+- 和“重玩的期望 5”比；只有 0 个正面时重玩；7.5。
+
+### 3.3 (c) 无限次重玩、每次 1 美元
+
+#### 对话
+
+**面试官：**“每次重玩 1 美元、可以无限次。”
+
+**你：**“每次重玩面对的局面都一样，所以最优规则只看这一局的正面数：至少 m 个就收，否则付钱重玩。
+
+固定 m：
+
+- 每局达标概率 1/2^m，平均玩 2^m 局，付 2^m − 1 次重玩费；
+- 收下的那一局，正面数平均 m + 1（第 2.2 节），收入 5(m + 1)。
+
+$$
+E(m) = 5(m + 1) - (2^m - 1) .
+$$
+
+| m | 收入 5(m + 1) | 重玩费 2^m − 1 | 期望 |
+|---|---|---|---|
+| 0 | 5 | 0 | 5 |
+| 1 | 10 | 1 | 9 |
+| 2 | 15 | 3 | 12 |
+| 3 | 20 | 7 | **13** |
+| 4 | 25 | 15 | 10 |
+
+所以‘至少 3 个正面（15 美元）才收’，期望 13 美元。”
+
+**面试官：**“怎么确定只看门槛规则就够了？”
+
+**你：**“记最优期望为 V。看完一局有两个选择：收下（5X），或者付 1 美元回到开头（V − 1）。所以收下当且仅当 5X ≥ V − 1。V = 13 时就是 5X ≥ 12，X ≥ 3，和上面的门槛一致：2 个正面（10 美元）小于 12，重玩；3 个正面（15 美元）大于 12，收下。V = E[max(5X, V − 1)] 只有这一个解。”
+
+```{python}
+#| fig-cap: "门槛 m（至少 m 个正面才收）和期望收入。左：每个正面 5 美元，m = 3 时最高 13。右：每个正面 100 美元，m = 7 时最高 673。门槛太低常收小钱，太高重玩费爆炸（2^m − 1 翻倍增长）。"
+fig, axs = plt.subplots(1, 2, figsize=(8.6, 2.8), layout="constrained")
+for ax, a, mm in ((axs[0], 5, range(0, 6)), (axs[1], 100, range(3, 10))):
+    vals = [R.ev_threshold(m, a) for m in mm]
+    best = max(vals)
+    ax.bar(list(mm), vals, color=[ps.ORANGE if v == best else ps.BLUE for v in vals])
+    for m, v in zip(mm, vals):
+        ax.text(m, v + (0.3 if a == 5 else 8), str(v), ha="center", fontsize=8, color=ps.TEXT)
+    ax.set_xticks(list(mm)); ax.set_xlabel("门槛 m"); ax.set_title(f"每个正面 {a} 美元", fontsize=9)
+axs[0].set_ylabel("期望收入（扣掉重玩费）"); axs[0].set_ylim(-3, 15.5); axs[1].set_ylim(400, 720)
+plt.show()
+```
+
+#### 这一问的得分点
+
+- 门槛规则：达标概率 1/2^m、重玩费 2^m − 1、达标时平均 m + 1 个正面。
+- 列表得 m = 3、13 美元；用 V = E[max(5X, V − 1)] 核对。
+
+### 3.4 (d) 每个正面 100 美元，以及 n 美元
+
+#### 对话
+
+**面试官：**“每个正面 100 美元呢？一般的 n？”
+
+**你：**“(a)、(b) 按比例放大：100 和 150；一般 n 和 1.5n。
+
+(c) 的期望 E(m) = n(m + 1) − (2^m − 1)。门槛从 m 提到 m + 1：收入多 n，重玩费多 2^{m+1} − 2^m = 2^m。所以只要 2^m < n 就该继续提高，最优门槛是使 2^m ≥ n 的最小 m（相等时两个门槛一样好）。
+
+- n = 5：2² = 4 < 5，2³ = 8 ≥ 5，m = 3，E = 20 − 7 = 13。
+- n = 100：2⁶ = 64 < 100，2⁷ = 128 ≥ 100，m = 7，E = 100 × 8 − 127 = 673。
+- 一般：m* = ⌈log₂ n⌉，E ≈ n log₂ n + n − 2^{m*} + 1。
+
+重玩费只有 1 美元时，赔付越大越值得挑：n = 100 时平均玩 128 局、付 127 美元，换来平均 8 个正面。”
+
+#### 这一问的得分点
+
+- 边际分析：多赚 n、多付 2^m，门槛 = ⌈log₂ n⌉。
+- n = 100：门槛 7、期望 673。
+
+## 4 考场上怎么想：一张纸写完
+
+| 问题 | 写什么 | 结果（5 美元 / 100 美元） |
+|---|---|---|
+| (a) | E X = (1/2)(1 + E X) = 1 | 5 / 100 |
+| (b) | 0 个正面就重玩 | 7.5 / 150 |
+| (c) | E(m) = n(m + 1) − (2^m − 1) | m = 3：13 / m = 7：673 |
+| (d) | 提门槛：+n 对 +2^m | m* = ⌈log₂ n⌉ |
+
+## 5 严格推导
+
+最优停止：状态只有“刚玩完一局、正面数 X”，可以停（得 nX）或付 1 继续（得 V − 1）。V 满足 V = E[max(nX, V − 1)]，右边对 V 是斜率小于 1 的凸函数（斜率 = P(nX < V − 1) < 1），所以不动点唯一，最优规则是“nX ≥ V − 1 就停”，即门槛规则。门槛 m 时 V(m) = E[nX; X ≥ m] + (1 − 2^{−m})(V(m) − 1)，E[X; X ≥ m] = (m + 1)/2^m，解得 V(m) = n(m + 1) − (2^m − 1)。
+
+## 6 文献和博客里的说法
+
+- **圣彼得堡问题的近亲**：本题的收入是线性的（每个正面 5 美元），期望有限；圣彼得堡问题的收入是 2^X，期望无穷大。
+- **带成本的最优停止**：“付费抽样、直到抽到够好的”是经典的序贯搜索问题，最优规则总是一个保留价（门槛），门槛满足“继续的边际收益 = 边际成本”。
+
+## 7 在量化研究里的应用
+
+- **等更好的价格要付成本**：挂单等更好成交价，每多等一段时间有成本（风险、机会成本）；门槛定在“再等一步的期望改善 = 一步的成本”。
+- **重复抽样的期望**：门槛 m 时的“平均要试 2^m 次”提醒我们，要求越苛刻，搜索成本指数增长。
+
+## 8 代码核对（只用来核对）
+
+```{python}
+#| output: asis
+nb.show_code("code/replay.py")
+```
+
+```{python}
+print("(a)", R.ev_once(5), "；(b)", R.ev_one_free_replay(5))
+print("(c) 门槛：", R.best_threshold(5), "；值迭代：", round(R.value_iteration(5), 6), "；模拟：", round(R.simulate(3, 5, 1, 100000, 1), 3))
+print("(d) 100 美元：", R.best_threshold(100), "；值迭代：", round(R.value_iteration(100), 4))
+print("一般 n：", {n: R.best_threshold(n) for n in (1, 2, 4, 8, 10, 50, 1000)})
+```
+
+## 9 追问
+
+- **“重玩费 c 美元呢？”**门槛是使 c·2^m ≥ n 的最小 m，期望 n(m + 1) − c(2^m − 1)。
+- **“(b) 里能免费重玩两次呢？”**最后一次期望 5；倒数第二次 0 个正面就重玩，期望 7.5；第一次收入低于 7.5（0 或 1 个正面，概率 3/4）就重玩：E = (3/4)(7.5) + (1/4) × 5 × 3 = 5.625 + 3.75 = 9.375。
+- **“如果每个正面翻倍（2^X 美元）呢？”**期望无穷大（圣彼得堡），门槛问题要重新定义。
+
+## 10 面试时一分钟
+
+::: {.oneliner}
+正面数 X 满足 P(X = j) = 1/2^{j+1}，E X = (1/2)(1 + E X) 所以等于 1，玩一次期望 5 美元。免费重玩一次：第二局期望 5，所以只有 0 个正面时重玩，E = (1/2)(5) + (1/2)(5 × 2) = 7.5。无限次重玩、每次 1 美元：最优是门槛规则，至少 m 个正面才收；达标概率 1/2^m，平均付 2^m − 1 美元重玩费，达标时平均 m + 1 个正面，期望 5(m + 1) − (2^m − 1)，m = 0 到 4 是 5、9、12、13、10，所以至少 3 个正面才收，期望 13；核对：V − 1 = 12，10 < 12 重玩、15 > 12 收下。每个正面 n 美元时，门槛提高一级多赚 n、多付 2^m，所以门槛是 2^m ≥ n 的最小 m；n = 100 时门槛 7、期望 800 − 127 = 673，(a)、(b) 分别是 100 和 150。
+:::
+
+**English version:** “The number of heads X has P(X = j) = 1/2^{j+1}, and E X = (1/2)(1 + E X), so it's 1 and one game is worth \$5. With one free replay, the second game is worth 5, so I replay only after zero heads: E = (1/2)(5) + (1/2)(5 × 2) = 7.5. With unlimited \$1 replays the optimal rule is a threshold, keep once I see at least m heads; that happens with probability 1/2^m, so I pay 2^m − 1 in replays, and given at least m heads I average m + 1, so the value is 5(m + 1) − (2^m − 1): 5, 9, 12, 13, 10 for m = 0 to 4, so keep at three or more heads, worth 13; check: V − 1 = 12, so \$10 is rejected and \$15 kept. With n dollars per head, raising the threshold by one gains n and costs 2^m more, so the threshold is the smallest m with 2^m ≥ n; for n = 100 that's 7, worth 800 − 127 = 673, and (a), (b) become 100 and 150.”
+
+## 参考资料
+
+- T. S. Ferguson, *Optimal Stopping and Applications*（UCLA 讲义；带成本抽样和保留价的例子）。
+- 本站：[第 170 题：秘书问题](../secretary-rank/index.qmd)（另一个最优停止问题）。

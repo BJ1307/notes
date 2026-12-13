@@ -3,6 +3,7 @@ import pytest
 
 # 每个都要好几秒（大规模模拟、真实行情回放、编译很多变体）；改到这些题时 tools/test_changed.py 会自动带上 --all
 SLOW = (
+    "problems/sandwich-split/tests/test_sandwich.py::test_milp_small",
     "problems/machine-allocation-debug/tests/test_machine_alloc.py::test_stages_match_python_model_and_known_failures",
     "problems/machine-allocation-debug/tests/test_machine_alloc.py::test_lab_and_key_mutants",
     "problems/lob-code-test/tests/test_book.py::test_real_days",
