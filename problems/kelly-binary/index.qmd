@@ -1,0 +1,365 @@
+---
+title: "赢 55%、一赔一的赌局：只玩一次押 10%（Kelly，谨慎点押 5%）；玩十次每次押当前资金的 10%；每次固定押初始资金的一半时，十次后平均 137 块、44% 的路径中途破产"
+subtitle: '只看期望的话，每押 1 块平均赚 0.1，应该全押；但全押十次后活下来的概率只有 0.55¹⁰ = 0.25%。Kelly 最大化每局的对数增长 g(f) = 0.55 ln(1 + f) + 0.45 ln(1 − f)，最优 f* = 0.55 − 0.45 = 10%，每局增长 0.5%；押 20% 增长就降到零，押 5% 还保留 75% 的增长、只有一半的波动。玩十次：Kelly 对每一局都一样，所以第一局押 10 块，以后押“当前资金的 10%”（赢了押 11、输了押 9），不是固定 10 块。题目给的规则“每局押初始资金的一半（50 块）”：资金只能是 50 的倍数，从 100 出发，每局 ±50，到 0 就停。十次后分布是 0、100、200、…、600，概率 44.0%、12.3%、18.7%、15.3%、7.5%、2.1%、0.25%，平均 137.2（不破产的话是 150，破产让平均少了 12.8），标准差 147。头两局都输（概率 20.25%）就直接出局。'
+categories: [Flow Traders]
+---
+
+```{python}
+#| include: false
+import sys
+from fractions import Fraction as F
+from math import log, comb
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+plt.rcParams["axes.axisbelow"] = True
+import nb
+import kellybin as KB
+```
+
+## 0 题目
+
+这是 Flow Traders 的一道题（面经原文，三问连着问）：
+
+> Suppose you can bet on a binary outcome. You win with probability 0.55 and lose with probability 0.45. Assume even-money odds for now. You only get to play once. How much of your bankroll would you actually bet, and why that amount?
+>
+> What if I let you play the same game ten independent times? How much would you bet on the first round? After a win or a loss, would you bet the same dollar amount again, or the same fraction of whatever bankroll you have left?
+>
+> Now I'll give you the sizing rule: on every round, you bet half of your initial bankroll. Make me a market on how much money you'll have after ten rounds. What happens along a path where you lose early and can no longer afford the next bet?
+
+中文：
+
+1. 有一个二元赌局：赢的概率 0.55、输的概率 0.45，先假设一赔一（押 1 块，赢了赚 1 块，输了亏 1 块）。只能玩一次。你实际会押本金的多少？为什么是这个数？
+2. 如果让你独立地玩十次呢？第一局押多少？赢了或输了以后，你是押同样的金额，还是押剩下资金的同样比例？
+3. 现在规则由我定：每一局押初始资金的一半。给我做一个市场：十局以后你有多少钱？如果一条路径早早输了、押不起下一注，会怎样？
+
+### 0.1 先玩十局
+
+本金 100 块。设这十局的输赢是：赢 赢 输 赢 输 输 赢 赢 赢 输（6 赢 4 输）。三种押法：
+
+- **全押**：第 1 局 100 → 200，第 2 局 → 400，第 3 局输光，以后什么都没有。最后 0。
+- **每局押初始资金的一半（50 块）**：100 → 150 → 200 → 150 → 200 → 150 → 100 → 150 → 200 → 250 → 200。最后 200。
+- **每局押当前资金的 10%（Kelly）**：每赢一局乘 1.1，每输一局乘 0.9。最后 100 × 1.1⁶ × 0.9⁴ ≈ 116.2。
+
+下图画出这三条路径。同样的运气，三种押法的结局完全不同：全押在第一次输的时候就结束了；押 50 块的路径上下跳动很大（中间两次掉到 100，再输两局就出局）；Kelly 的路径平缓地往上走。后面三问就是在量化这三种押法各自的好坏。
+
+```{python}
+#| fig-cap: "同一串输赢（赢 赢 输 赢 输 输 赢 赢 赢 输）下三种押法的资金。灰：全押，第 3 局归零；橙：每局固定押 50 块，最后 200，但中途两次只剩 100；蓝：每局押当前资金的 10%，最后约 116.2。"
+seq = [1, 1, 0, 1, 0, 0, 1, 1, 1, 0]
+allin, fixed, kel = [100], [100], [100]
+for w in seq:
+    allin.append(allin[-1] * 2 if w and allin[-1] > 0 else 0)
+    fixed.append(fixed[-1] + (50 if w else -50) if fixed[-1] > 0 else 0)
+    kel.append(kel[-1] * (1.1 if w else 0.9))
+r = np.arange(11)
+fig, ax = plt.subplots(figsize=(6.8, 3.1), layout="constrained")
+ax.plot(r, allin, color=ps.MUTED, marker="o", ms=3.5, lw=1.6, label="全押")
+ax.plot(r, fixed, color=ps.ORANGE, marker="o", ms=3.5, lw=1.8, label="每局固定押 50")
+ax.plot(r, kel, color=ps.BLUE, marker="o", ms=3.5, lw=2, label="每局押当前的 10%")
+for i, w in enumerate(seq):
+    ax.text(i + 0.5, 425, "赢" if w else "输", ha="center", fontsize=8, color=ps.TEXT2)
+ax.set_xticks(r); ax.set_xlabel("局数"); ax.set_ylabel("资金"); ax.set_ylim(-15, 450)
+ax.legend(fontsize=8, frameon=False, loc="upper right", bbox_to_anchor=(1.0, 0.9))
+plt.show()
+```
+
+**先问清楚的问题。**
+
+1. **一赔一的意思：押 x，赢了拿回 2x（净赚 x），输了亏 x？**是。
+2. **我的目标是什么？**只关心期望（风险中性）、还是关心长期增长或者不破产？答案完全取决于这个，所以先说清楚两种情况都会讲。
+3. **能押任意金额吗？**能，包括零。
+4. **第 3 问的“押不起”是什么意思？**每局押 50 块，资金总是 50 的倍数，所以“押不起”只发生在资金为 0 的时候；那条路径就停在 0。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：期望最大就全押，但全押几乎一定破产；长期增长最大的押法是 Kelly：押“优势”那么多，这里 2 × 0.55 − 1 = 10%，而且每局按当前资金的比例押
+
+| 问题 | 答案 |
+|---|---|
+| 只看期望 | 全押（每块赚 0.1），但十局后只有 0.25% 不破产 |
+| Kelly 比例 | 2p − 1 = 10%，每局对数增长 0.5% |
+| 谨慎一点 | 半 Kelly 5%：增长保留 75%，波动减半 |
+| 玩十次 | 每局押当前资金的 10%（比例不变，金额跟着变） |
+| 每局固定押 50 | 十局后平均 137.2，44% 破产，标准差 147 |
+| 头两局都输 | 资金归零，后面的局都不能玩（概率 20.25%） |
+:::
+
+## 2 工具箱：从最简单的例子讲起
+
+### 2.1 期望最大：全押
+
+每押 1 块，期望赚 0.55 × 1 − 0.45 × 1 = 0.1。押得越多期望越大，所以只看期望就全押。玩十次全押：期望 100 × (2 × 0.55)¹⁰ = 100 × 1.1¹⁰ ≈ 259 块，但这几乎全来自“十局全赢”这一条路径（概率 0.55¹⁰ ≈ 0.25%，资金 102400）。99.75% 的时候你最后是 0。
+
+### 2.2 重复下注时，看的是乘积，所以看对数
+
+最简单的例子：每局押一半资金（f = 50%）。赢一局乘 1.5，输一局乘 0.5。赢一输一以后是 1.5 × 0.5 = 0.75：虽然每局都有优势，赢输各半时却亏了 25%。
+
+原因：资金是一串乘数的乘积，乘积的长期增长率由对数的平均决定：
+
+$$
+g(f) = p \ln(1 + f) + (1 - p)\ln(1 - f) .
+$$
+
+f = 0.5 时 g = 0.55 ln 1.5 + 0.45 ln 0.5 = 0.223 − 0.312 = −0.089 < 0：长期必然亏光。
+
+### 2.3 Kelly：让 g(f) 最大
+
+对 g 求导：
+
+$$
+g'(f) = \frac{p}{1+f} - \frac{1-p}{1-f} = 0 \;\Longrightarrow\; f^* = p - (1-p) = 2p - 1 = 0.1 .
+$$
+
+数一下 g 的几个值（用 ln(1 + x) ≈ x − x²/2 心算）：
+
+- f = 0.1：g ≈ 0.55(0.1 − 0.005) − 0.45(0.1 + 0.005) = 0.05225 − 0.04725 = 0.0050，每局增长 0.5%。
+- f = 0.05：g ≈ 0.0038，是最大值的 75%。
+- f = 0.2：g ≈ −0.0001，几乎为零。押 Kelly 的两倍，增长就没了。
+
+g 在最大值附近很平（是一个开口向下的抛物线，近似 g ≈ f(2p − 1) − f²/2），所以押少一点损失很小，押多一点损失大得快。
+
+### 2.4 简单随机游走和吸收
+
+第 3 问每局固定押 50 块，资金以 50 为单位：从 2 个单位出发，每局 +1（概率 0.55）或 −1（0.45），到 0 就停下（“吸收”）。最简单的例子：从 1 个单位出发玩一局，0.45 的概率到 0、停住，0.55 的概率到 2。
+
+## 3 逐问对话
+
+### 3.1 第 1 问：只玩一次，押多少
+
+#### 完整的问题
+
+55% 赢、一赔一、只玩一次，押本金的多少？为什么？
+
+#### 面试官可能怎么变
+
+赢率 0.6（Kelly 20%）；赔率 2 赔 1（f = p − q/2 = 0.325）；“你确定 p 是 0.55 吗”。
+
+#### 对话
+
+**面试官：**“押多少？”
+
+**你：**“取决于我要最大化什么。如果真的只关心这一局的期望、而且这笔钱输光也无所谓，那就全押，因为每块钱期望赚 0.1。
+
+但我会押 10% 左右，理由是：这一局不是我一生中唯一的赌局。只要以后还有机会下注，资金就会在一局一局之间相乘，该最大化的是对数增长，最优比例是 Kelly：f* = p − q = 0.55 − 0.45 = 0.1。
+
+实际上我可能押 5%，也就是半 Kelly：
+
+- 优势很薄：每押 1 块期望赚 0.1，标准差却是 1，单局的‘夏普’只有 0.1。
+- 我对 0.55 这个数不完全确定；如果真实是 0.52，Kelly 只有 4%，押 10% 就押多了。g(f) 在最优点附近左边平、右边陡，押少的代价远小于押多。
+- 半 Kelly 保留 75% 的增长，波动只有一半。”
+
+下图是 g(f)：最高点在 10%（每局 0.5%），5% 处还有 0.375%，20% 处已经掉到零以下。全押（f = 1）在图外，是负无穷。
+
+```{python}
+#| fig-cap: "每局的对数增长 g(f) = 0.55 ln(1 + f) + 0.45 ln(1 − f)。最高点 f* = 10%（g = 0.50%）；半 Kelly 5% 保留 0.375%（75%）；押 20%（两倍 Kelly）增长约为零，再多就是负增长。"
+f = np.linspace(0, 0.27, 300)
+g = 0.55 * np.log1p(f) + 0.45 * np.log1p(-f)
+fig, ax = plt.subplots(figsize=(6.4, 2.9), layout="constrained")
+ax.plot(f * 100, g * 100, color=ps.BLUE, lw=2)
+ax.axhline(0, color=ps.EDGE, lw=0.8)
+for f0, lab, dx, dy in ((0.05, "半 Kelly 5%：0.375%", -1, 0.06), (0.10, "Kelly 10%：0.50%", 0.6, 0.04), (0.20, "20%：≈ 0", 0.6, 0.05)):
+    g0 = KB.growth(f0)
+    ax.plot([f0 * 100], [g0 * 100], "o", color=ps.ORANGE, ms=6)
+    ax.text(f0 * 100 + dx, g0 * 100 + dy, lab, fontsize=8.5, color=ps.ORANGE, ha="left" if dx > 0 else "right")
+ax.set_xlabel("每局押当前资金的百分比 f"); ax.set_ylabel("每局对数增长 g（%）"); ax.set_ylim(-0.35, 0.65)
+plt.show()
+```
+
+#### 这一问的得分点
+
+- 先区分目标：风险中性就全押；关心长期增长就 Kelly。
+- f* = 2p − 1 = 10%，能推导或解释“对数增长”。
+- 说出半 Kelly 和理由（参数不确定、g 不对称）。
+
+### 3.2 第 2 问：玩十次，押同样金额还是同样比例
+
+#### 完整的问题
+
+同样的赌局独立玩十次。第一局押多少？之后押同样的金额，还是剩余资金的同样比例？
+
+#### 面试官可能怎么变
+
+“玩 1000 次呢？”；“输了以后想翻本，押多一点？”；“赢了以后押少一点锁定利润？”
+
+#### 对话
+
+**面试官：**“第一局押多少？”
+
+**你：**“还是 10 块。Kelly 有一个好性质：最大化最终财富的对数时，每一局的问题是一样的、互相独立的。最终财富 = 100 × ∏(1 + f_i ε_i)，取对数变成求和，每一项单独最大化，答案都是 f = 10%，和还剩几局、之前输赢如何都没关系。”
+
+**面试官：**“赢了以后呢？”
+
+**你：**“押当前资金的 10%：赢了是 110，押 11；输了是 90，押 9。同样的比例，不是同样的金额。
+
+固定金额的问题是：输了以后，同样的 10 块占资金的比例变大了，相当于押得比 Kelly 多；连输几次，比例越来越大，最后可能押不起。固定比例永远不会归零：最坏十连输，也还有 100 × 0.9¹⁰ ≈ 34.9 块。
+
+十局下来两种押法的平均差不多（固定比例 100 × 1.01¹⁰ ≈ 110.5，固定 10 块是 100 + 10 × 10 × 0.1 = 110），差别在形状：固定比例输的路径亏得少、赢的路径赚得多。局数越多，这个差别越大。”
+
+下图横轴是十局里赢了几次（W），柱子是 W 的概率；两条线是最后的资金。橙线（固定 10 块）是直线 20W；蓝线（固定 10%）是 100 × 1.1^W × 0.9^(10−W)，向上弯。左边坏运气的那几根柱子上，蓝线高于橙线（亏得少）；右边好运气时蓝线也更高。中间 W = 5、6 附近两者几乎一样，而那里正是概率最大的地方，所以十局的平均差不多。
+
+```{python}
+#| fig-cap: "灰柱（右轴）：十局里赢 W 次的概率，二项分布 B(10, 0.55)。橙线（左轴）：每局固定押 10 块的最终资金 20W；蓝线：每局押当前资金的 10% 的最终资金 100 × 1.1^W × 0.9^(10−W)。固定比例在坏运气时亏得少（W = 0 时 34.9 对 0），好运气时赚得多。"
+W = np.arange(11)
+fig, ax = plt.subplots(figsize=(6.6, 3.1), layout="constrained")
+ax2 = ax.twinx()
+ax2.bar(W, [comb(10, w) * 0.55 ** w * 0.45 ** (10 - w) for w in W], color=ps.MUTED, alpha=0.55, width=0.6)
+ax2.set_ylabel("概率", color=ps.TEXT2); ax2.set_ylim(0, 0.75); ax2.grid(False)
+ax.plot(W, 20 * W, color=ps.ORANGE, marker="o", ms=4, lw=1.8, label="固定押 10 块")
+ax.plot(W, 100 * 1.1 ** W * 0.9 ** (10 - W), color=ps.BLUE, marker="o", ms=4, lw=2, label="押当前资金的 10%")
+ax.set_zorder(ax2.get_zorder() + 1); ax.patch.set_visible(False)
+ax.set_xticks(W); ax.set_xlabel("十局里赢的次数 W"); ax.set_ylabel("最终资金")
+ax.legend(fontsize=8, frameon=False, loc="upper left")
+plt.show()
+```
+
+#### 这一问的得分点
+
+- 第一局 10 块；之后按比例，赢了 11、输了 9。
+- 解释为什么 Kelly 和局数无关（对数把乘积变成和）。
+- 固定金额在连输后相当于超押，固定比例永不归零。
+
+### 3.3 第 3 问：每局押初始资金的一半，给十局后的资金做市
+
+#### 完整的问题
+
+规则：每局押 50 块（初始 100 的一半）。十局后有多少钱？做一个市场。早早输了押不起下一注的路径怎么办？
+
+#### 面试官可能怎么变
+
+“给中位数做市”；“给‘破产’这个事件做市”；“玩无限局，最终破产的概率”。
+
+#### 对话
+
+**面试官：**“先说平均。”
+
+**你：**“如果永远押得起，每局期望赚 0.1 × 50 = 5，十局 50，平均 150。但有的路径会掉到 0 停下来，停下以后那些局的 +5 就没了，所以平均比 150 少。
+
+精确地算：平均 = 100 + 5 × (平均实际玩了几局)。资金在第 n 局第一次归零的概率（从 2 个单位出发、每步 ±1）是
+
+$$
+P(\text{第 } n \text{ 局破产}) = \frac{2}{n}\binom{n}{\frac{n}{2}-1} p^{\frac n2 - 1} q^{\frac n2 + 1}, \quad n = 2, 4, 6, 8, 10 ,
+$$
+
+（这是‘反射原理’给的首次到达公式）。代进去：
+
+| n | 公式 | 概率 | 少玩的局数 |
+|---|---|---|---|
+| 2 | q² | 0.2025 | 8 |
+| 4 | 2pq³ | 0.1002 | 6 |
+| 6 | 5p²q⁴ | 0.0620 | 4 |
+| 8 | 14p³q⁵ | 0.0430 | 2 |
+| 10 | 42p⁴q⁶ | 0.0319 | 0 |
+
+破产概率合计 0.4397。少玩的局数平均 8 × 0.2025 + 6 × 0.1002 + 4 × 0.0620 + 2 × 0.0430 = 2.556，实际平均玩 7.444 局，平均资金 100 + 5 × 7.444 = 137.2。”
+
+**面试官：**“分布长什么样？给我一个市场。”
+
+**你：**“资金只能是 0、100、200、…、600（十步以后单位数和起点 2 同奇偶）：
+
+| 十局后资金 | 0 | 100 | 200 | 300 | 400 | 500 | 600 |
+|---|---|---|---|---|---|---|---|
+| 概率 | 44.0% | 12.3% | 18.7% | 15.3% | 7.5% | 2.1% | 0.25% |
+
+平均 137.2，标准差 147，中位数 100。如果合约按资金结算，我报 130 @ 145，围着 137 对称一点。宽度给 15：分布很分散（标准差 147），而且是两头的形状，44% 落在 0，对方很难有信息优势（输赢是独立的公平抽签），所以不用报得太宽，但一张合约的风险很大，量要小。”
+
+**面试官：**“早早输了的路径呢？”
+
+**你：**“头两局都输（0.45² = 20.25%），资金 100 → 50 → 0，后面八局都不能玩。这些路径错过了八局、每局 +5 的正期望，就是平均从 150 掉到 137 的主要原因：只这一种情况就贡献了 8 × 0.2025 × 5 = 8.1 块的损失。这也是固定押初始资金一半的根本问题：它在资金变少以后不减注，押的比例从 50% 变成 100%，远远超过 Kelly 的 10%。”
+
+下图是十局后资金的分布：0 那一根最高（44%）。白线是平均 137.2，灰虚线是“永远押得起”时的 150。
+
+```{python}
+#| fig-cap: "每局固定押 50 块、十局后资金的分布。0 那根（44.0%）是中途破产的路径。白实线：平均 137.2；灰虚线：如果永不破产，平均是 150；两者差 12.8 来自破产后没玩的局。中位数是 100。"
+d = KB.fixed_dollar_final()
+vals = np.array([50 * k for k in d]); probs = np.array([float(v) for v in d.values()])
+fig, ax = plt.subplots(figsize=(6.4, 2.9), layout="constrained")
+ax.bar(vals, probs, width=60, color=[ps.ORANGE if v == 0 else ps.FILL for v in vals])
+for v, pr in zip(vals, probs):
+    ax.text(v, pr + 0.01, f"{pr:.1%}", ha="center", fontsize=8, color=ps.TEXT)
+mean, sd, ruin = KB.summary_fixed_dollar()
+ax.axvline(mean, color=ps.TEXT, lw=1.3); ax.axvline(150, color=ps.EDGE, ls="--", lw=1.1)
+ax.text(mean + 8, 0.40, f"平均 {mean:.1f}", fontsize=8.5, color=ps.TEXT)
+ax.text(158, 0.33, "不破产时 150", fontsize=8.5, color=ps.TEXT2)
+ax.set_xticks(vals); ax.set_xlabel("十局后的资金"); ax.set_ylabel("概率"); ax.set_ylim(0, 0.5)
+plt.show()
+```
+
+#### 这一问的得分点
+
+- 先用“每局 +5”给 150 的上界，再解释破产让平均变小。
+- 算出分布或至少平均 137 和破产概率约 44%；头两局都输就出局（20.25%）。
+- 报一个围着 137 的市场，并说明分布的形状（0 处很重、中位数 100）。
+
+## 4 考场上怎么想：一张纸写完
+
+| 问 | 写什么 | 结果 |
+|---|---|---|
+| 一次 | 目标？Kelly 2p − 1 | 10%（谨慎 5%） |
+| 十次 | ln 把乘积变成和 | 每局押当前的 10% |
+| 固定 50：上界 | 10 × 5 | 150 |
+| 固定 50：破产 | 首次到达 q²、2pq³、5p²q⁴、14p³q⁵、42p⁴q⁶ | 合计 0.44 |
+| 固定 50：平均 | 100 + 5 × 7.444 | 137.2，报 130 @ 145 |
+
+## 5 严格推导
+
+**Kelly 与局数无关。**终值 W_n = W_0 ∏_{i=1}^n (1 + f_i ε_i)，ε_i = ±1 独立，f_i 可以依赖前面的结果。E[ln W_n] = ln W_0 + Σ E[ln(1 + f_i ε_i)]。第 i 项在给定前面结果的条件下，只依赖 f_i，最大化得 f_i = 2p − 1，与 i、与历史都无关。
+
+**首次到达公式。**从 a > 0 出发的简单随机游走，第 n 步第一次到 0 的路径数是 (a/n) C(n, (n − a)/2)（反射原理 / 投票定理），每条路径有 (n − a)/2 个 +1 和 (n + a)/2 个 −1。a = 2 时得到上表。
+
+**平均资金。**令 τ 为破产时刻（不破产记 τ = 10），实际玩的局数是 min(τ, 10)。每一局在“还没破产”的条件下期望增加 5，由可选停止定理，E[W_10] = 100 + 5 E[min(τ, 10)] = 100 + 5 × 7.4445 = 137.22。
+
+**无限局的破产概率。**从 2 个单位出发、向上概率 p > 1/2，最终破产概率是 (q/p)² = (9/11)² ≈ 0.669。十局里已经实现了其中的 0.44。
+
+## 6 文献和博客里的说法
+
+- **Kelly (1956)** 提出最大化对数增长率；**Breiman (1961)** 证明 Kelly 策略长期上几乎必然超过任何本质不同的策略。
+- **Samuelson 的批评**：对数效用只是一种偏好，最大化期望效用不等于最大化增长率；MacLean、Thorp、Ziemba 的综述（“Good and bad properties of the Kelly criterion”）总结了：Kelly 增长最快，但短期波动大，所以实践中常用分数 Kelly。
+- **一个有趣的细节**：十局里，资金的中位数对应 W = 6 的路径（P(W ≤ 5) = 0.496 < 0.5），中位数 (1 + f)⁶(1 − f)⁴ 在 f = 0.2 时最大。只有局数很多时，中位路径的胜率才趋于 0.55，中位数最大化才回到 Kelly 的 10%。所以“Kelly 最大化中位数”只是长期的说法。
+
+## 7 在量化研究里的应用
+
+- **仓位大小**：一个策略的期望收益 μ、方差 σ²，Kelly 杠杆约为 μ/σ²（第 202 题的线性版本）。实际基金几乎都用远小于全 Kelly 的杠杆，因为 μ 的估计误差很大。
+- **固定金额 vs 固定比例**：按固定名义金额交易的策略在回撤后风险占比上升，容易在最差的时候押得最多；波动率目标、按净值比例调仓都是“固定比例”的思想。
+- **破产风险和存活偏差**：固定押 50 的平均 137 看起来比 Kelly 的 110 好，但 44% 的路径归零。回测里只看平均收益，会系统性地选出这种“平均好看、经常爆仓”的策略。
+
+## 8 代码核对（只用来核对）
+
+```{python}
+#| output: asis
+nb.show_code("code/kellybin.py")
+```
+
+```{python}
+print("Kelly 比例：", KB.kelly(), "；g(10%) =", round(KB.growth(0.1), 5), "；g(5%) =", round(KB.growth(0.05), 5), "；g(20%) =", round(KB.growth(0.2), 5))
+d = KB.fixed_fraction_final(0.1)
+print("押当前资金的 10%，十局后平均：", round(100 * sum(v * p for v, p in d), 2))
+print("固定押 50，十局后分布：", {50 * k: round(float(v), 4) for k, v in KB.fixed_dollar_final().items()})
+mean, sd, ruin = KB.summary_fixed_dollar()
+print(f"平均 {mean:.2f}，标准差 {sd:.1f}，破产 {ruin:.4f}；模拟 20 万次：", KB.simulate_fixed_dollar())
+```
+
+## 9 追问
+
+- **“赔率是 2 赔 1 呢？”**f* = p − q/b = 0.55 − 0.45/2 = 0.325。
+- **“你不确定 p，可能是 0.5 到 0.6 均匀？”**对 p 取平均后 Kelly 只依赖 E[p] = 0.55，仍是 10%；但如果担心估计偏乐观，押一半。
+- **“十局里你想最大化中位数呢？”**见第 6 节：十局时是 20%。说明目标不同、答案不同。
+- **“固定押 50 的游戏，给‘破产’做市？”**概率 0.44，报 40 @ 48（按 100 块支付）。
+- **“固定押 50，无限局？”**最终破产概率 (9/11)² ≈ 0.67；不破产的路径资金趋于无穷。
+
+## 10 面试时一分钟
+
+::: {.oneliner}
+只看期望就全押（每块赚 0.1），但全押十局后只有 0.25% 不破产。重复下注时资金是乘积，该最大化对数增长 g(f) = 0.55 ln(1 + f) + 0.45 ln(1 − f)，最优是 Kelly f* = 2p − 1 = 10%，每局增长 0.5%；押 20% 增长就归零，所以我押 10%，对 p 不确定时押 5%。玩十次：对数把乘积变成和，每局问题一样，第一局押 10，之后押当前资金的 10%（赢了 11、输了 9），固定比例永不归零。每局固定押 50：每局 +5，不破产时平均 150；但从 2 个单位出发的随机游走有 44% 在十局内归零（头两局都输就占 20%），平均实际只玩 7.44 局，十局后平均 137.2、标准差 147、中位数 100，我报 130 @ 145。
+:::
+
+**English version:** “If I only care about expectation I bet everything, since each dollar makes ten cents, but going all-in ten times leaves only a 0.25% chance of not being wiped out. With repeated bets wealth multiplies, so I maximise log growth, 0.55 ln(1 + f) + 0.45 ln(1 − f), which peaks at the Kelly fraction 2p − 1 = 10%, about 0.5% growth per round; at 20% growth is already zero. So I'd bet 10%, or 5% if I'm unsure about the 55%. Over ten rounds the log turns the product into a sum, so every round is the same problem: bet 10 first, then 10% of whatever I have, 11 after a win and 9 after a loss. With a fixed $50 bet each round, the expected gain is $5 a round, so 150 if I could always play, but the walk from two units hits zero within ten rounds 44% of the time, losing the first two rounds alone is 20%. I only play 7.44 rounds on average, so the mean is 137.2 with a standard deviation of 147 and a median of 100; I'd quote 130 at 145.”
+
+## 参考资料
+
+- J. L. Kelly Jr., “A New Interpretation of Information Rate”（1956）。
+- Leo Breiman, “Optimal gambling systems for favorable games”（1961）。
+- L. C. MacLean, E. O. Thorp, W. T. Ziemba, “Good and bad properties of the Kelly criterion”（2010）。
+- William Feller, *An Introduction to Probability Theory and Its Applications*, Vol. 1, 第 3 章（反射原理、首次到达）。
+- 本站第 202 题（线性合约的 Kelly：优势 ÷ 方差）。

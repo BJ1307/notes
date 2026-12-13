@@ -1,0 +1,382 @@
+---
+title: "三颗骰子之和的合约：开局公允 10.5、报 10 @ 11；押“小于 14”先要知道价格；看到第一颗是 4 以后公允 11、胜率 0.838 → 0.833、标准差 2.96 → 2.42，价差收窄，但盘口已经跟上时不该加仓"
+subtitle: '合约结算 = 三颗之和，掷之前大家知道的一样多，公允价就是期望 10.5，报价围着它对称、比如 10 @ 11（宽 1，约三分之一个标准差）。押“和小于 14”：P(和 ≤ 13) = 1 − 35/216 = 181/216 ≈ 0.838，但押多少取决于赔率：Kelly 比例 = (p − c)/(1 − c)，c 是“成立就付 1 块”的价格；一赔一（c = 0.5）时押 67.6%，按公允价 0.838 买就是 0。第一颗是 4：公允价 4 + 7 = 11；“小于 14”要后两颗之和 ≤ 9，概率 30/36 = 0.833，几乎没变（4 很接近第一颗的平均）。只剩两颗，标准差从 √(35/4) ≈ 2.96 降到 √(35/6) ≈ 2.42：中间价移到 11、价差按 0.82 倍收窄，同样风险下能做大约 1.5 倍的量；但如果盘口已经移到 11，价格里没有优势，Kelly 仓位 ∝ 优势/方差 = 0，不加仓。'
+categories: [Flow Traders]
+---
+
+```{python}
+#| include: false
+import sys
+from fractions import Fraction as F
+from itertools import product
+from math import sqrt
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+plt.rcParams["axes.axisbelow"] = True
+import nb
+import dicemarket as DM
+```
+
+## 0 题目
+
+这是 Flow Traders 的一道题（面经原文，接在三颗骰子之和的统计题后面，见第 200 题）：
+
+> Let's turn the three-dice problem into a market. There's a contract that settles at the sum of the three rolls, and you can trade it in an order book. Before any dice are rolled, where's your fair value? Give me a bid and an offer. How wide do you want your market to be?
+>
+> Now suppose you have $100 available and you can bet that the sum will be below 14. How much of the $100 would you put on that trade? What price or payout odds would you need to know before you could give me a Kelly bet size?
+>
+> I roll the first die and show you a 4. How do you feel about that result? Where's your fair value for the sum now? How does seeing the 4 change the probability that your below-14 bet pays off?
+>
+> There are only two dice left to roll, so there's less uncertainty. Would you actually trade more now? Would you move the middle of your market, tighten your spread, or change your size? Suppose the order book has already adjusted to the 4. Do you still want a bigger position?
+
+中文：
+
+1. 把三颗骰子的题变成一个市场：有一个合约，结算价 = 三颗之和，可以在订单簿里交易。掷之前你的公允价在哪？给一个买价和卖价。你想报多宽？
+2. 你有 100 块，可以押“和小于 14”。100 块里押多少？要给出 Kelly 仓位，你需要先知道什么价格或赔率？
+3. 我掷了第一颗，给你看：是 4。你对这个结果感觉怎样？现在和的公允价在哪？看到 4 以后，“小于 14”这一注赢的概率怎么变？
+4. 只剩两颗没掷，不确定性小了。你会交易得更多吗？会移动报价中间、收窄价差、还是改变仓位大小？假设订单簿已经根据 4 调整好了，你还想要更大的仓位吗？
+
+### 0.1 先做一轮
+
+- **开局**：公允 10.5，我报 10 @ 11。对方在 11 买了 1 张，我卖空 1 张。
+- **第一颗是 4**：公允价变成 4 + 3.5 + 3.5 = 11。我的空头现在按公允价算亏了 0（卖在 11、公允 11）。剩下两颗之和的标准差变小，我把报价收窄并整体上移到 10.6 @ 11.4。
+- **第二颗 3、第三颗 2**：结算 4 + 3 + 2 = 9。我卖在 11，结算 9，赚 2 块。
+
+赚这 2 块是运气，不是优势：卖在 11 时公允价是 10.5，平均每张只赚 0.5，标准差却有 2.96。下图把这一轮画出来：白线是每一步的公允价，蓝带是“公允 ± 1 个标准差”，橙色横线是我的报价。可以看到三件事：公允价随掷出的骰子跳动；蓝带一步比一步窄（剩下的骰子越少越确定）；报价跟着公允价走，宽度也跟着带子缩。
+
+```{python}
+#| fig-cap: "一轮完整的做市。白线：每一步的公允价（10.5 → 11 → 10.5 → 9）；蓝带：公允 ± 剩余标准差（2.96、2.42、1.71、0）；橙色短线：每一步的买价和卖价。橙点：开局时对方在 11 买入。最后结算 9。"
+stages = ["开局", "第一颗 = 4", "第二颗 = 3", "结算"]
+fair = [10.5, 11, 10.5, 9]
+sdv = [sqrt(35 / 4), sqrt(35 / 6), sqrt(35 / 12), 0]
+quotes = [(10, 11), (10.6, 11.4), (10.2, 10.8), None]
+x = np.arange(4)
+fig, ax = plt.subplots(figsize=(6.8, 3.1), layout="constrained")
+ax.fill_between(x, np.array(fair) - sdv, np.array(fair) + sdv, color=ps.FILL, alpha=0.55, label="公允 ± 1 个剩余标准差")
+ax.plot(x, fair, color=ps.TEXT, marker="o", lw=1.6, label="公允价")
+for i, q in enumerate(quotes):
+    if q:
+        for v in q:
+            ax.plot([i - 0.12, i + 0.12], [v, v], color=ps.ORANGE, lw=2.4)
+ax.plot([0.12], [11], "o", color=ps.ORANGE, ms=7)
+ax.annotate("对方在 11 买入", xy=(0.12, 11), xytext=(0.35, 13.2), fontsize=8.5, color=ps.ORANGE,
+            arrowprops=dict(arrowstyle="->", color=ps.ORANGE, lw=0.8))
+ax.text(3.05, 9.1, "结算 9", fontsize=9, color=ps.TEXT)
+ax.set_xticks(x, stages); ax.set_ylabel("价格"); ax.set_ylim(6.5, 14.5)
+ax.plot([], [], color=ps.ORANGE, lw=2.4, label="买价 / 卖价")
+ax.legend(fontsize=8, frameon=False, loc="upper right")
+plt.show()
+```
+
+**先问清楚的问题。**
+
+1. **合约每张结算多少？**等于三颗之和（元），可以做多也可以做空。
+2. **对手知道得比我多吗？**掷之前没人知道任何东西，第一颗是当众掷的，信息是公开的。
+3. **有没有仓位上限？**问清楚；Kelly 那一问给了 100 块的本金。
+4. **“小于 14”是严格小于？**是，和 ≤ 13 才赢。
+5. **这一注的赔率是多少？**题目故意没给，下面会说为什么必须先知道。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：公允价 = 期望；报价宽度看风险和信息；押多少 = 优势 ÷ 风险，没有价格就没有优势可言；看到一颗骰子以后，期望移动、风险变小，但优势只来自“价格还没跟上”
+
+| 时刻 | 公允价 | 剩余标准差 | P(和 < 14) | 示例报价 |
+|---|---|---|---|---|
+| 开局 | 10.5 | 2.96 | 181/216 ≈ 0.838 | 10 @ 11 |
+| 第一颗 = 4 | 11 | 2.42 | 30/36 ≈ 0.833 | 10.6 @ 11.4 |
+| Kelly 押“小于 14”（一赔一） | | | | 押 67.6 块 |
+| Kelly 押“小于 14”（按 0.838 的公允价） | | | | 押 0 |
+| 盘口已移到 11 时加仓？ | | | | 不加：没有优势 |
+:::
+
+## 2 工具箱：从最简单的例子讲起
+
+### 2.1 公允价 = 期望
+
+一颗骰子的合约（结算 = 点数），公允价 3.5：如果你按 3.5 买卖很多次，平均不赚不亏。三颗之和是 10.5（第 200 题）。
+
+### 2.2 价差宽度：补偿什么
+
+做市商的报价宽度主要补偿两样东西：
+
+1. **对手比你知道得多**（逆向选择）。最简单的例子：一枚硬币的合约，正面付 1、反面付 0，公允 0.5。如果对方偷看过硬币，你报 0.45 @ 0.55，他只在对他有利时成交，你每次亏 0.45。对方越可能知情，你报得越宽。
+2. **持仓的风险**（库存风险）。即使没人知情，你成交后手里有了仓位，结算前价格会波动；波动越大（方差越大），越需要宽一点来补偿。
+
+掷骰子之前，第一项是零（没人知道任何东西），只剩第二项，所以可以报得很窄。
+
+### 2.3 Kelly：押多少取决于赔率
+
+“成立就付 1 块、不成立付 0”的赌注，价格 c（等价于赔率 b = (1 − c)/c：押 c 块，赢了拿回 1 块，净赚 1 − c）。赢的概率 p。每次押本金的 f，使长期的对数增长最大：
+
+$$
+f^* = \frac{p - c}{1 - c} \quad\Big(\text{等价写法：} f^* = p - \frac{1-p}{b}\Big).
+$$
+
+最简单的例子：p = 0.6，一赔一（c = 0.5），f* = 0.1/0.5 = 0.2，押 20%。如果价格 c = 0.6，等于 p，f* = 0：价格已经是公允的，没有优势，不押。
+
+所以“押多少”这个问题，没有价格就答不了：同一个 p = 0.838，价格 0.5 时押 67.6%，价格 0.8 时押 19%，价格 0.838 时押 0。
+
+### 2.4 看到一部分结果：条件期望和条件方差
+
+第一颗是 4 以后，和 = 4 + 剩下两颗。期望 4 + 7 = 11；方差只剩两颗的 2 × 35/12 = 35/6。最简单的例子：两枚硬币之和，看到第一枚是 1，期望从 1 变成 1.5，方差从 1/2 变成 1/4。
+
+### 2.5 线性合约的 Kelly：优势 ÷ 方差
+
+合约收益是线性的（买在 c，结算 S，赚 S − c）。本金 W，买 n 张，对数财富近似
+
+$$
+E\big[\ln(W + n(S - c))\big] \approx \ln W + \frac{n\,(\mu - c)}{W} - \frac{n^2 \sigma^2}{2W^2},
+$$
+
+对 n 求导等于零：n* ≈ W(μ − c)/σ²。仓位和**优势**成正比、和**方差**成反比。优势是零，仓位就是零，不管方差多小。
+
+## 3 逐问对话
+
+### 3.1 第 1 问：开局的公允价和报价
+
+#### 完整的问题
+
+合约结算 = 三颗之和。掷之前公允价、买价、卖价、宽度？
+
+#### 面试官可能怎么变
+
+“要是我能偷看第一颗呢？”（要报宽很多）；“你只能报整数呢？”（10 @ 11 正好）；“我要你报 50 张的量呢？”（宽一点）。
+
+#### 对话
+
+**面试官：**“公允价？”
+
+**你：**“10.5，三颗期望之和。”
+
+**面试官：**“给我一个市场。”
+
+**你：**“10 @ 11。宽 1，大约是标准差 2.96 的三分之一。
+
+为什么可以这么窄：掷之前没人有信息优势，我不担心对方知道得比我多。宽度只用来补偿持仓的风险：成交一张以后，结算价围着 10.5 上下大约 3 块地波动。如果只做 1 张，风险很小，10.25 @ 10.75 也可以；量大了我会宽一点。报价要围着 10.5 对称，因为分布是对称的，没有理由偏向一边。”
+
+**面试官：**“有人在 10 卖给你 1 张，你赚多少？”
+
+**你：**“期望赚 0.5，但标准差 2.96，单笔的‘夏普’只有 0.17。做市的钱是靠很多笔这样的小优势加起来的。”
+
+#### 这一问的得分点
+
+- 公允价 10.5；报价对称、紧（例如 10 @ 11）。
+- 说出宽度补偿什么：这里没有信息不对称，只有持仓风险，所以可以窄。
+
+### 3.2 第 2 问：100 块押“小于 14”，押多少
+
+#### 完整的问题
+
+100 块，押“三颗之和小于 14”。押多少？Kelly 之前需要知道什么？
+
+#### 面试官可能怎么变
+
+给出一赔一；给出价格 0.8；问“只能押一次，你会押 Kelly 吗”（半 Kelly）。
+
+#### 对话
+
+**面试官：**“先说赢的概率。”
+
+**你：**“小于 14 就是 ≤ 13。反过来数 ≥ 14：18、17、16、15、14 分别有 1、3、6、10、15 种（14 的 15 种：{6,6,2} 3 种、{6,5,3} 6 种、{6,4,4} 3 种、{5,5,4} 3 种），合计 35 种。所以 P(赢) = 1 − 35/216 = 181/216 ≈ 0.838。”
+
+**面试官：**“押多少？”
+
+**你：**“要先知道赔率，也就是这一注的价格。Kelly 比例是 (p − c)/(1 − c)，c 是‘赢了付 1 块’的价格：
+
+- 一赔一（押 1 块赢 1 块，等于 c = 0.5）：f* = (0.838 − 0.5)/0.5 = 0.676，押 67.6 块。
+- 价格 0.8：f* = 0.038/0.2 = 0.19，押 19 块。
+- 价格 0.838（公允）：f* = 0，不押。
+
+所以光知道 84% 的胜率不够：胜率高不等于值得押，要看付出的价格。一赔一的时候是非常好的赌注，按公允价就是零优势。实际操作我会押 Kelly 的一半左右，因为我对价格和概率的估计有误差，而押多了比押少了伤害大。”
+
+下图是 Kelly 比例随价格变化的直线：价格越接近 0.838，该押的越少；价格高于 0.838 就该反过来押“≥ 14”。
+
+```{python}
+#| fig-cap: "“和小于 14”（p = 181/216 ≈ 0.838）的 Kelly 比例随价格 c 的变化：f* = (p − c)/(1 − c)。橙点：一赔一（c = 0.5）押 67.6%；价格 0.8 押 19%；价格等于公允的 0.838 时押 0（灰竖线）。"
+cs = np.linspace(0.3, 0.86, 200)
+p = 181 / 216
+fig, ax = plt.subplots(figsize=(6.4, 2.9), layout="constrained")
+ax.plot(cs, np.maximum((p - cs) / (1 - cs), 0), color=ps.BLUE, lw=2)
+for c0, lab, dx, dy, ha in ((0.5, "一赔一：67.6%", 0.01, 0.05, "left"), (0.8, "c = 0.8：19%", -0.012, 0.03, "right")):
+    f0 = (p - c0) / (1 - c0)
+    ax.plot([c0], [f0], "o", color=ps.ORANGE, ms=7)
+    ax.text(c0 + dx, f0 + dy, lab, fontsize=8.5, color=ps.ORANGE, ha=ha)
+ax.axvline(p, color=ps.EDGE, ls="--", lw=1)
+ax.text(p - 0.005, 0.85, "公允 0.838", ha="right", fontsize=8.5, color=ps.TEXT2)
+ax.set_xlabel("“赢了付 1 块”的价格 c"); ax.set_ylabel("Kelly 比例 f*"); ax.set_ylim(0, 1.0)
+plt.show()
+```
+
+#### 这一问的得分点
+
+- P(和 ≤ 13) = 181/216 ≈ 0.838，能数出 14 的 15 种。
+- 说清楚 Kelly 需要价格或赔率，给出 (p − c)/(1 − c) 或 p − q/b。
+- 一赔一时 67.6 块；按公允价 0；实际会押更少（半 Kelly）。
+
+### 3.3 第 3 问：第一颗是 4
+
+#### 完整的问题
+
+看到第一颗是 4。感觉如何？公允价现在在哪？“小于 14”赢的概率怎么变？
+
+#### 面试官可能怎么变
+
+第一颗是 6（概率降到 7/12）；第一颗是 1（必赢）；“只有你看到了 4，盘口还没动”。
+
+#### 对话
+
+**面试官：**“4，感觉怎样？”
+
+**你：**“比平均 3.5 高一点点，对和来说是轻微的好消息，对‘小于 14’是轻微的坏消息。公允价从 10.5 移到 4 + 7 = 11。”
+
+**面试官：**“‘小于 14’的概率呢？”
+
+**你：**“现在要后两颗之和 ≤ 9。两颗之和 ≥ 10 的有 10：3 种、11：2 种、12：1 种，共 6 种，所以 ≤ 9 的概率 30/36 = 5/6 ≈ 0.833。只从 0.838 降到 0.833，几乎没变：4 就在平均附近。”
+
+下图把第一颗的六种可能都画出来：第一颗是 1 必赢，是 6 只剩 7/12。4 这根柱子几乎就在 0.838 的平均线上。六根柱子的平均正好是 181/216，这就是“全概率”：先看第一颗再算，平均回来等于不看的概率。
+
+```{python}
+#| fig-cap: "第一颗为 d 时“和小于 14”的概率：36/36、35/36、33/36、30/36、26/36、21/36。橙色是这次看到的 4（5/6 ≈ 0.833）；白虚线是不看第一颗时的 181/216 ≈ 0.838，正好是六根柱子的平均。"
+d = np.arange(1, 7)
+pb = [float(DM.p_below(14, (k,))) for k in d]
+fig, ax = plt.subplots(figsize=(6.2, 2.9), layout="constrained")
+ax.bar(d, pb, color=[ps.ORANGE if k == 4 else ps.FILL for k in d], width=0.6)
+for k, v in zip(d, pb):
+    ax.text(k, v + 0.015, f"{round(v * 36)}/36", ha="center", fontsize=8.5, color=ps.TEXT)
+ax.axhline(181 / 216, color=ps.TEXT, ls="--", lw=1)
+ax.text(6.45, 181 / 216 + 0.012, "181/216", ha="right", fontsize=8.5, color=ps.TEXT2)
+ax.set_xticks(d); ax.set_xlabel("第一颗的点数"); ax.set_ylabel("P(和 < 14)"); ax.set_ylim(0, 1.12)
+plt.show()
+```
+
+#### 这一问的得分点
+
+- 公允价 11；P(赢) = 30/36 ≈ 0.833，几乎不变。
+- 能说出“4 接近平均，所以变化很小”，并知道第一颗是 6 时会大降。
+
+### 3.4 第 4 问：只剩两颗，交易得更多吗
+
+#### 完整的问题
+
+只剩两颗，不确定性小了。会交易更多吗？移动中间价、收窄价差、还是改变仓位？如果盘口已经调整到 4 了，还想要更大的仓位吗？
+
+#### 面试官可能怎么变
+
+“只有你看到了 4”；“剩最后一颗呢”（标准差 1.71）；“对方在 11.4 一直买呢”。
+
+#### 对话
+
+**面试官：**“现在会交易更多吗？”
+
+**你：**“分两件事说：做市和方向性仓位。
+
+**做市：会。**中间价移到 11。剩余标准差从 √(35/4) ≈ 2.96 降到 √(35/6) ≈ 2.42，同样的一张合约风险小了，价差可以按 2.42/2.96 ≈ 0.82 收窄，比如从宽 1 收到宽 0.8：10.6 @ 11.4。方差从 8.75 降到 5.83，同样的风险预算下可以多做 8.75/5.83 = 1.5 倍的量。
+
+**方向性仓位：要看价格。**仓位 ∝ 优势 ÷ 方差。方差小了确实让同样的优势值更多的仓位，但优势是‘我的公允价减去能成交的价格’。盘口如果已经移到 11，这个差是零，零除以任何方差都是零。所以不会因为‘不确定性变小’而加仓。”
+
+**面试官：**“要是盘口还没跟上，还能在 10.5 买到呢？”
+
+**你：**“那就有 0.5 的优势。100 块本金，按线性 Kelly n ≈ W × 优势/方差 = 100 × 0.5/5.83 ≈ 8.6 张；精确地最大化 E[ln 资金] 是 8.4 张（近似公式在亏损接近本金时略高估）。对比开局：同样 0.5 的优势（比如在 10 买到），方差是 8.75，只该买 5.6 张。这才是‘不确定性变小所以做更多’的正确含义：同样的优势，方差小，仓位大。”
+
+下图对比开局和看到 4 以后“剩下的和”的分布：蓝色（开局）中心 10.5、摊得宽；橙色（4 + 两颗）中心 11、更窄。优势是两者中心和成交价之间的距离，方差是宽度。
+
+```{python}
+#| fig-cap: "蓝：开局时三颗之和的分布（中心 10.5，标准差 2.96）。橙：看到第一颗是 4 以后的分布，4 + 两颗之和（中心 11，标准差 2.42）。看到一颗以后分布右移 0.5、变窄。"
+s_all = np.arange(3, 19)
+p3 = np.zeros(len(s_all)); p4 = np.zeros(len(s_all))
+for r in product(range(1, 7), repeat=3):
+    p3[sum(r) - 3] += 1 / 216
+for r in product(range(1, 7), repeat=2):
+    p4[4 + sum(r) - 3] += 1 / 36
+fig, ax = plt.subplots(figsize=(6.6, 2.9), layout="constrained")
+ax.bar(s_all - 0.19, p3, width=0.38, color=ps.BLUE, label=r"开局：均值 10.5，$\sigma\approx 2.96$")
+ax.bar(s_all + 0.19, p4, width=0.38, color=ps.ORANGE, label=r"第一颗 = 4：均值 11，$\sigma\approx 2.42$")
+ax.axvline(10.5, color=ps.BLUE, ls="--", lw=1); ax.axvline(11, color=ps.ORANGE, ls="--", lw=1)
+ax.set_xticks(s_all); ax.set_xlabel("三颗之和"); ax.set_ylabel("概率"); ax.legend(fontsize=8, frameon=False, loc="upper left")
+plt.show()
+```
+
+#### 这一问的得分点
+
+- 区分做市（价差收窄、量变大）和方向性仓位（只看优势）。
+- 中间价 11，价差按 2.42/2.96 收窄，同样风险能做约 1.5 倍的量。
+- 盘口已调整：没有优势，不加仓；盘口没跟上：仓位 ≈ W × 优势/方差。
+
+## 4 考场上怎么想：一张纸写完
+
+| 问 | 写什么 | 结果 |
+|---|---|---|
+| 公允价 | 3 × 3.5 | 10.5，报 10 @ 11 |
+| P(和 < 14) | 1 − (1 + 3 + 6 + 10 + 15)/216 | 181/216 ≈ 0.838 |
+| Kelly | (p − c)/(1 − c) | 一赔一 67.6%，公允价 0 |
+| 第一颗 4 | 4 + 7；两颗 ≤ 9 | 公允 11；30/36 |
+| 剩余风险 | √(2 × 35/12) | 2.42，价差 × 0.82 |
+| 加仓？ | 优势 ÷ 方差 | 盘口已跟上则 0 |
+
+## 5 严格推导
+
+**二元赌注的 Kelly。**本金按比例 f 押在价格 c 的赌注上：赢时财富乘 1 + f(1 − c)/c，输时乘 1 − f。最大化 g(f) = p ln(1 + f(1 − c)/c) + (1 − p) ln(1 − f)：
+
+$$
+g'(f) = \frac{p\,(1-c)/c}{1 + f(1-c)/c} - \frac{1-p}{1-f} = 0
+\;\Longrightarrow\; f^* = \frac{p - c}{1 - c} .
+$$
+
+g 是凹函数，所以这是最大值；p ≤ c 时 f* ≤ 0，不押（或押反方向）。
+
+**线性合约的 Kelly 近似。**ln(1 + x) ≈ x − x²/2，x = n(S − c)/W，取期望：E[x] = n(μ − c)/W，E[x²] = n²(σ² + (μ − c)²)/W²。优势小时忽略 (μ − c)²，得 n* = W(μ − c)/σ²。精确值要直接最大化 Σ ln(W + n(s − c))P(S = s)，本题是 8.44 张对近似的 8.57 张。
+
+**条件分布。**第一颗 = 4 时 S = 4 + X_2 + X_3，E = 11，Var = 35/6。P(S ≤ 13) = P(X_2 + X_3 ≤ 9) = 1 − 6/36 = 5/6。对第一颗的六种值平均：(36 + 35 + 33 + 30 + 26 + 21)/216 = 181/216，与不看第一颗时一致（全概率公式）。
+
+## 6 文献和博客里的说法
+
+- **Kelly (1956)**，“A New Interpretation of Information Rate”：最大化对数财富的增长率。Thorp 把它用到二十一点和投资上。
+- **Glosten & Milgrom (1985)**：价差来自逆向选择，知情交易者越多价差越宽。掷骰子前没有知情者，这一项为零。
+- **Avellaneda & Stoikov (2008)**：做市商的最优价差含一项和波动率平方（方差）成正比的库存风险补偿；方差变小，价差收窄。题里“只剩两颗”正是方差变小。
+
+## 7 在量化研究里的应用
+
+- **信息公布前后的价差**：财报、宏观数据公布前，做市商报宽（不确定性大、可能有知情交易）；公布后不确定性骤降，价差收窄、挂单量回来。三颗骰子掷掉一颗就是一次小型“信息公布”。
+- **仓位 = 优势 ÷ 方差**：均值—方差框架和 Kelly 的近似给出同样的结论。方差小不是加仓的理由，优势才是；方差只决定“同样的优势值多大仓位”。
+- **到期前的期权**：离到期越近、剩余的不确定性越小，gamma 风险集中，做市商的报价和对冲频率都要相应调整，思路和这里的“剩余标准差”一样。
+
+## 8 代码核对（只用来核对）
+
+```{python}
+#| output: asis
+nb.show_code("code/dicemarket.py")
+```
+
+```{python}
+print("开局 P(和 < 14) =", DM.p_below(), "≈", round(float(DM.p_below()), 4), "；看到 4 以后 =", DM.p_below(14, (4,)))
+print("公允价：", DM.fair(), "→", DM.fair((4,)), "；剩余标准差：", round(DM.sd_remaining(), 3), "→", round(DM.sd_remaining((4,)), 3))
+for c in (0.5, 0.8, 181 / 216):
+    print(f"价格 {c:.3f}：Kelly 比例 {DM.kelly_from_price(181 / 216, c):.4f}")
+print("看到 4、能在 10.5 买：精确 Kelly", round(DM.kelly_contracts(100, 10.5, (4,)), 2), "张；在 11 买：", DM.kelly_contracts(100, 11, (4,)))
+print("开局、能在 10 买：", round(DM.kelly_contracts(100, 10, ()), 2), "张")
+```
+
+## 9 追问
+
+- **“只有你看到了 4，盘口还在 10 @ 11？”**盘口的卖价 11 正好等于你的新公允价，买它没有优势；盘口的买价 10 比公允低 1，绝不能卖给它。你应该把自己的报价整体上移到 10.6 @ 11.4：别人在 10.6 卖给你、在 11.4 买你，平均都对你有利。只要还有人挂着低于 11 的卖单，就按线性 Kelly 买进。
+- **“第一颗是 6 呢？”**公允 13；“小于 14”要两颗 ≤ 7，概率 21/36 ≈ 0.58，大降。
+- **“剩最后一颗呢？”**标准差 1.71，价差再收到原来的 0.58 倍左右。
+- **“对方在 11.4 一直买？”**掷骰子的信息是公开的，他不可能比我知道得多（除非骰子有问题）；我会继续卖，同时检查自己的仓位上限。
+
+## 10 面试时一分钟
+
+::: {.oneliner}
+开局公允价 10.5，没人有信息优势，报紧一点、对称：10 @ 11。押“小于 14”：P(和 ≤ 13) = 181/216 ≈ 0.838，但 Kelly 要价格：f* = (p − c)/(1 − c)，一赔一押 67.6%，按公允价押 0，实际押一半。第一颗是 4：公允 11，“小于 14”要两颗 ≤ 9，概率 30/36 ≈ 0.833，几乎不变。只剩两颗，标准差从 2.96 降到 2.42：中间价移到 11、价差收窄约 0.82 倍、同样风险能做 1.5 倍的量；但方向性仓位 ∝ 优势/方差，盘口已经跟到 11 就没有优势，不加仓；盘口没跟上时 100 块大约买 8.4 张。
+:::
+
+**English version:** “Before the roll the fair value is 10.5 and nobody has an information edge, so I'd quote tight and symmetric, say 10 at 11. For the below-14 bet, the probability is 181/216 ≈ 0.838, but I can't size it without a price: Kelly is (p − c)/(1 − c), so at even money I'd bet 67.6%, at the fair price nothing, and in practice about half Kelly. After a 4, fair value is 11 and the bet needs the last two dice to sum to at most 9, which is 30/36 ≈ 0.833, barely changed. With two dice left the standard deviation drops from 2.96 to 2.42, so I move my mid to 11, tighten by about 0.82 and can quote about 1.5 times the size for the same risk. But directional size is edge over variance: if the book has already moved to 11 there is no edge, so no bigger position. If it hasn't, I'd buy about 8.4 contracts with $100.”
+
+## 参考资料
+
+- J. L. Kelly Jr., “A New Interpretation of Information Rate”, *Bell System Technical Journal*（1956）。
+- Lawrence R. Glosten, Paul R. Milgrom, “Bid, ask and transaction prices in a specialist market with heterogeneously informed traders”, *Journal of Financial Economics*（1985）。
+- Marco Avellaneda, Sasha Stoikov, “High-frequency trading in a limit order book”, *Quantitative Finance*（2008）。
+- 本站第 200 题（三颗骰子之和的分布）。
