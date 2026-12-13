@@ -33,7 +33,7 @@ def rationalizable():
 
 
 def against(dist_opp):
-    """追问 1：对手按分布报价，你每个报价的期望收益。"""
+    """第 3 题：对手按分布报价，你每个报价的期望收益。"""
     return {b: sum(p * you(b, c) for c, p in dist_opp.items()) for b in BIDS}
 
 
@@ -57,7 +57,7 @@ def respond(dist):
 
 
 def best_uniform():
-    """追问 2：在所有 U(a, b) 里找最好的。返回 (乐观最优, 稳健最优)，每个是 (你的收益, a, b, 对手最优报价)。
+    """第 4(1) 题：在所有 U(a, b) 里找最好的。返回 (乐观最优, 稳健最优)，每个是 (你的收益, a, b, 对手最优报价)。
     乐观：对手在一样好的报价里挑对你好的；稳健：挑对你差的（等价于要求最优报价唯一时不吃亏）。"""
     opt = rob = None
     for a in range(0, V + 1):
@@ -71,7 +71,7 @@ def best_uniform():
 
 
 def best_two_point():
-    """追问 3：两个不同报价 x < y 各 1/2。"""
+    """第 4(2) 题：两个不同报价 x < y 各 1/2。"""
     opt = rob = None
     for x in range(0, V + 1):
         for y in range(x + 1, V + 1):
@@ -84,7 +84,7 @@ def best_two_point():
 
 
 def indifference(K, delta=F(0)):
-    """追问 4 的最优形状：P(你的报价 < c) = min(1, K/(100 − c))（c ≥ 1），所以 0 上有 K/99 的概率，
+    """Extra 的最优形状：P(你的报价 < c) = min(1, K/(100 − c))（c ≥ 1），所以 0 上有 K/99 的概率，
     对手报 1 到 100 − K 都得 K。delta > 0 时 c ≥ 2 改用 (1 − delta)K，让“报 1”成为对手唯一的最优报价。"""
     K = F(K)
     G = {0: F(0)}
@@ -103,7 +103,7 @@ def commit_bound(K):
 
 
 def stackelberg_lp():
-    """线性规划验证追问 4：对每个“对手的最优报价”c*，在“c* 是最优反应”的约束下最大化你的收益，再取最大。"""
+    """线性规划验证 Extra：对每个“对手的最优报价”c*，在“c* 是最优反应”的约束下最大化你的收益，再取最大。"""
     import numpy as np
     from scipy.optimize import linprog
     X = list(range(0, V + 1))

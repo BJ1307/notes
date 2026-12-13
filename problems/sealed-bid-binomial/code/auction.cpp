@@ -39,7 +39,7 @@ int main() {
             if (ok) std::printf(" %d,%d", b, c);
         }
     std::printf("\n");
-    // 追问 1：对手 U(50,100)，你的收益 × 51 = Σ_c you(b, c)
+    // 第 3 题：对手 U(50,100)，你的收益 × 51 = Σ_c you(b, c)
     int bestS = -1;
     for (int b = 0; b <= MAXB; ++b) {
         int s = 0;
@@ -51,7 +51,7 @@ int main() {
         for (int c = 50; c <= 100; ++c) s += you(b, c);
         if (s == bestS) std::printf("fu1 %d %.9f\n", b, s / 51.0);
     }
-    // 追问 2：所有 U(a, b)
+    // 第 4(1) 题：所有 U(a, b)
     double oh = -1, rh = -1; int oa = 0, ob = 0, ra = 0, rb = 0;
     for (int a = 0; a <= V; ++a)
         for (int b = a; b <= V; ++b) {
@@ -63,7 +63,7 @@ int main() {
             if (lo > rh + 1e-12) { rh = lo; ra = a; rb = b; }
         }
     std::printf("uniform_opt %.9f %d %d\nuniform_rob %.9f %d %d\n", oh, oa, ob, rh, ra, rb);
-    // 追问 3：两个报价各 1/2
+    // 第 4(2) 题：两个报价各 1/2
     double th = -1; int tx = 0, ty = 0;
     for (int x = 0; x <= V; ++x)
         for (int y = x + 1; y <= V; ++y) {
@@ -72,7 +72,7 @@ int main() {
             if (lo > th + 1e-12) { th = lo; tx = x; ty = y; }
         }
     std::printf("two %.9f %d %d\n", th, tx, ty);
-    // 追问 4：U(K) = Σ_{c=2}^{100} [min(1, K/(100 − c)) − K/99]
+    // Extra：U(K) = Σ_{c=2}^{100} [min(1, K/(100 − c)) − K/99]
     double bu = -1; int bk = 0;
     for (int K = 1; K < 100; ++K) {
         double u = 0;
