@@ -1,0 +1,310 @@
+---
+title: "Trader Joe’s 的两排购物车：每排 10 辆，最少 10 个顾客能推空一排；放回对面时期望 100 个、随机放回时 200 个；一般 (A, B) 是 A × B 和 2AB"
+subtitle: '每个顾客随机挑一排推走一辆，再放回一排。只看第一排有几辆 k：放回对面时，k 每次以一半一半的概率加 1 或减 1，是一个对称的随机游走，从 10 走到 0 或 20 就停。期望步数 E_k 满足 E_k = 1 + (E_{k−1} + E_{k+1})/2：相邻两项的差每走一步少 2，解出 E_k = k(20 − k)，E₁₀ = 100。随机放回时一半的顾客放回原来那排，什么都没变，等于每一步只有一半的机会动，时间翻倍：200。一般两排 A、B 辆：最少 min(A, B)，放回对面 A × B，随机放回 2AB。'
+categories: [Five Rings]
+---
+
+```{python}
+#| include: false
+import sys
+from fractions import Fraction as F
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+from matplotlib.patches import Rectangle
+import plotstyle as ps
+import nb
+import carts as C
+
+EHR = C.ehrenfest_time(20, 10)
+```
+
+## 0 题目
+
+这是 Five Rings 第一轮的一道题（面经原文是记录者的笔记）：
+
+> 2 rows of 10 carts at Trader Joe's. A customer walks in, randomly takes a cart, then randomly puts it back in one of the rows. How many minimum customers to deplete a row? How many expected if you put it back in the opposite row guaranteed? How many expected if you put it back randomly? Generalize for (A, B). 1) 10 2) 100 3) 200 4) A·B
+
+中文：Trader Joe's 门口有两排购物车，每排 10 辆。每来一个顾客，随机推走一辆，用完再随机放回某一排。最少几个顾客能让某一排空掉？如果每个人都放回对面那一排，期望几个顾客？如果随机放回，期望几个？推广到两排分别有 A、B 辆。面经记下的答案：10、100、200、A·B。
+
+### 0.1 先把过程弄清楚
+
+“随机推走一辆”有两种理解，面经的答案（100、200）对应的是：**每个顾客先随机选一排（各 1/2），从那一排推走一辆**。我们只需要记一个数：第一排有几辆，记作 k（第二排就是 20 − k）。
+
+举一个“放回对面”的例子，k 从 10 开始：
+
+| 顾客 | 从哪排推 | 放回哪排 | 第一排变成 |
+|---|---|---|---|
+| 1 | 第一排 | 第二排 | 9 |
+| 2 | 第一排 | 第二排 | 8 |
+| 3 | 第二排 | 第一排 | 9 |
+| 4 | 第一排 | 第二排 | 8 |
+| …… | | | |
+
+每个顾客让 k 加 1 或减 1，各一半的概率；k 变成 0（第一排空了）或 20（第二排空了）就结束。这就是数轴上的**对称随机游走**。另一种理解（“从全部 20 辆里随机推一辆”，车多的那排更容易被推）放在第 9 节，答案完全不同。
+
+```{python}
+#| fig-cap: "放回对面时，第一排车数 k 的三条随机路径（每一步加 1 或减 1，各一半）。从 10 出发，碰到 0 或 20（虚线）就停：有的几十步就到了，有的要几百步，平均 100 步。"
+rng = np.random.default_rng(4)
+fig, ax = plt.subplots(figsize=(7.4, 2.9), layout="constrained")
+for col in (ps.BLUE, ps.ORANGE, ps.AQUA):
+    k, path = 10, [10]
+    while 0 < k < 20:
+        k += 1 if rng.random() < 0.5 else -1
+        path.append(k)
+    ax.plot(path, color=col, lw=1.1)
+    ax.plot([len(path) - 1], [path[-1]], "o", color=col, ms=5)
+for y in (0, 20):
+    ax.axhline(y, color=ps.MUTED, ls="--", lw=0.8)
+ax.set_xlabel("第几个顾客"); ax.set_ylabel("第一排的车数 k"); ax.set_ylim(-1, 21)
+plt.show()
+```
+
+**先问清楚的问题。**
+
+1. **“随机推走一辆”是先随机选排吗？**按面经的答案，是：两排各一半。
+2. **“推空一排”什么时候算？**某一排车数变成 0 的那一刻，数到这个顾客为止。
+3. **随机放回是两排各一半？**是。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：第一排的车数每次加 1 或减 1，像一个醉汉在 0 到 20 之间来回走，碰到墙就停。离两边各 10 步，平均要走 10 × 10 = 100 步——随机游走走 n 步大约只走出 √n 那么远，要走出 10 步需要 100 步左右。随机放回时一半的顾客“白来”，时间翻倍
+
+| 问题 | 答案 |
+|---|---|
+| 最少几个顾客 | 10（每人都从同一排推、放到另一排） |
+| 放回对面 | 期望 100 |
+| 随机放回 | 期望 200 |
+| 一般 (A, B) | 最少 min(A, B)；放回对面 A × B；随机放回 2AB |
+:::
+
+## 2 工具箱：从最简单的例子讲起
+
+### 2.1 首步分析
+
+设 E_k 是“第一排现在有 k 辆时，还要几个顾客才结束”的期望。下一个顾客来了，先算上他这 1 个，然后 k 变成 k − 1 或 k + 1，各一半：
+
+$$
+E_k = 1 + \frac12 E_{k-1} + \frac12 E_{k+1}, \qquad E_0 = E_{20} = 0 .
+$$
+
+### 2.2 先用最小的例子试
+
+**每排 1 辆**（一共 2 辆，k = 1）：第一个顾客一推一放，某一排就空了：E₁ = 1。
+
+**每排 2 辆**（一共 4 辆，从 k = 2 开始）：第一个顾客以后 k 一定变成 1 或 3，两者对称：
+
+$$
+E_2 = 1 + E_1, \qquad E_1 = 1 + \frac12 E_0 + \frac12 E_2 = 1 + \frac12 E_2 .
+$$
+
+代进去：E₂ = 2 + E₂/2，所以 E₂ = 4。
+
+1 × 1 = 1，2 × 2 = 4——猜每排 10 辆时是 10 × 10 = 100。下面证明。
+
+### 2.3 解递推：看相邻两项的差
+
+把 2.1 的式子乘 2、移项：
+
+$$
+E_{k+1} - E_k = (E_k - E_{k-1}) - 2 .
+$$
+
+也就是说，相邻两项的差 d_k = E_k − E_{k−1} 每往右一步就少 2：d₁、d₁ − 2、d₁ − 4……一共 20 个差，加起来要等于 E₂₀ − E₀ = 0。等差数列的和为 0，中间的差是 0，所以 d₁ = 19，差依次是 19、17、15、……、1、−1、……、−19。于是
+
+$$
+E_k = d_1 + d_2 + \cdots + d_k = 19 + 17 + \cdots + (21 - 2k) = k(20 - k) .
+$$
+
+检查：E₁ = 19，E₁₀ = 10 × 10 = 100，E₁₉ = 19。
+
+```{python}
+#| fig-cap: "左：相邻两项的差 d_k = E_k − E_{k−1}，从 19 开始每步少 2，到 −19 结束；正的一半和负的一半正好抵消（E₂₀ = E₀ = 0）。右：把左图的柱子从左往右累加就是 E_k，前 10 根柱子 19 + 17 + ⋯ + 1 = 100 是最高点。"
+fig, axs = plt.subplots(1, 2, figsize=(7.4, 2.7), layout="constrained")
+k = np.arange(1, 21)
+d = 21 - 2 * k
+axs[0].bar(k, d, color=[ps.BLUE if v > 0 else ps.ORANGE for v in d])
+axs[0].axhline(0, color=ps.EDGE, lw=0.7)
+axs[0].set_xlabel("k"); axs[0].set_ylabel(r"相邻的差 $d_k = E_k - E_{k-1}$"); axs[0].set_xticks([1, 5, 10, 15, 20])
+axs[0].set_ylim(-24, 24)
+E = np.concatenate([[0], np.cumsum(d)])
+axs[1].plot(np.arange(0, 21), E, "o-", color=ps.BLUE, ms=3.5)
+axs[1].text(10, 104, "E₁₀ = 100", ha="center", fontsize=8)
+axs[1].set_xlabel("k"); axs[1].set_ylabel(r"$E_k$"); axs[1].set_ylim(0, 115); axs[1].set_xticks([0, 5, 10, 15, 20])
+plt.show()
+```
+
+## 3 逐问对话
+
+### 3.1 最少几个顾客
+
+#### 完整的问题
+
+每排 10 辆。最少几个顾客，某一排就空了？
+
+#### 对话
+
+**面试官：**“最少几个？”
+
+**你：**“每个顾客最多让一排少一辆（推走一辆、放到另一排）。一排有 10 辆，至少要 10 个顾客；10 个顾客都从第一排推、放到第二排，正好 10 个就空了。答案 10。一般是 min(A, B)。”
+
+#### 这一问的得分点
+
+- 每个顾客最多让一排少 1；10 个正好做到。
+
+### 3.2 放回对面：期望几个
+
+#### 完整的问题
+
+每个顾客随机选一排推走一辆，一定放回另一排。期望几个顾客后某一排空了？
+
+#### 面试官可能怎么变
+
+- **两排是 3 和 7：**E₃ = 3 × (10 − 3) = 21。
+- **问“第一排先空的概率”：**对称随机游走从 k 出发先到 0 的概率是 (N − k)/N；从 3 出发（3 和 7）是 7/10。
+
+#### 对话
+
+**面试官：**“放回对面，期望几个？”
+
+**你：**“第一排的车数 k：顾客从第一排推、放到第二排，k 减 1；从第二排推、放到第一排，k 加 1；各一半。从 10 出发，到 0 或 20 停。
+
+先试小的：每排 1 辆，1 个顾客就结束；每排 2 辆，首步分析得 4。猜是 10 × 10。
+
+一般地，E_k = 1 + (E_{k−1} + E_{k+1})/2，相邻两项的差每步少 2，从 19 一直减到 −19，加起来：
+
+$$
+E_k = k(20 - k), \qquad E_{10} = 100 .
+$$
+”
+
+**面试官：**“直觉上为什么是平方？”
+
+**你：**“随机游走走 n 步，平均离出发点大约 √n 远（方差是 n）。要走出 10 步，需要 n ≈ 10² = 100 步。”
+
+#### 这一问的得分点
+
+- 车数是对称随机游走，到 0 或 20 停。
+- 先用 1、2 辆的小例子猜出 A × B，再用“差每步少 2”证明：E₁₀ = 100。
+
+### 3.3 随机放回：期望几个
+
+#### 完整的问题
+
+每个顾客随机选一排推走一辆，再随机选一排放回去。期望几个？
+
+#### 对话
+
+**面试官：**“随机放回呢？”
+
+**你：**“有一半的顾客放回原来那一排，车数不变。另一半放回另一排，效果和‘放回对面’一样。所以每个顾客以 1/2 的概率‘动一步’（加 1 或减 1 各 1/4），1/2 的概率不动。
+
+首步分析：
+
+$$
+E_k = 1 + \frac12 E_k + \frac14 E_{k-1} + \frac14 E_{k+1} .
+$$
+
+两边减去 E_k/2 再乘 2：
+
+$$
+E_k = 2 + \frac12 E_{k-1} + \frac12 E_{k+1} .
+$$
+
+和放回对面的式子一样，只是每步的‘1’变成了‘2’，所以答案也翻倍：E_k = 2k(20 − k)，E₁₀ = 200。直觉：平均每两个顾客才有一个真的让车数动了一下。”
+
+```{python}
+#| fig-cap: "从第一排有 k 辆开始，期望还要几个顾客。蓝：放回对面，k(20 − k)；橙：随机放回，2k(20 − k)，每个 k 都正好是蓝线的两倍。k = 10（两排各 10 辆）时 100 和 200；k = 3（两排 3 和 17 辆）时 51 和 102。"
+fig, ax = plt.subplots(figsize=(6.6, 2.8), layout="constrained")
+k = np.arange(0, 21)
+ax.plot(k, k * (20 - k), "o-", color=ps.BLUE, ms=3.5, label="放回对面 k(20 − k)")
+ax.plot(k, 2 * k * (20 - k), "o-", color=ps.ORANGE, ms=3.5, label="随机放回 2k(20 − k)")
+for kv in (3, 10):
+    for m, col in ((1, ps.BLUE), (2, ps.ORANGE)):
+        ax.text(kv, m * kv * (20 - kv) + 7, f"{m * kv * (20 - kv)}", ha="center", fontsize=8, color=col)
+ax.set_xlabel("第一排的车数 k"); ax.set_ylabel("期望还要几个顾客"); ax.set_xticks(range(0, 21, 2)); ax.set_ylim(0, 230)
+ax.legend(fontsize=8, frameon=False, loc="upper right")
+plt.show()
+```
+
+#### 这一问的得分点
+
+- 一半顾客不改变车数；每步动的概率 1/2，时间翻倍：200。
+
+### 3.4 推广到 (A, B)
+
+#### 完整的问题
+
+两排分别有 A、B 辆，三个问题的一般答案。
+
+#### 对话
+
+**面试官：**“一般的 A、B 呢？”
+
+**你：**“总数 N = A + B，从 k = A 出发，到 0 或 N 停。同样的推导：差每步少 2，从 N − 1 减到 −(N − 1)，
+
+$$
+E_k = k(N - k) \quad\Longrightarrow\quad E_A = A \times B .
+$$
+
+随机放回翻倍：2AB。最少的顾客数是 min(A, B)。代进 A = B = 10：10、100、200，正是面经的 1)、2)、3)，4) 是 A × B。”
+
+#### 这一问的得分点
+
+- 放回对面 A × B，随机放回 2AB，最少 min(A, B)。
+
+## 4 考场上怎么想：一张纸写完
+
+| 问题 | 先写什么 | 关键数字 |
+|---|---|---|
+| 最少 | 每人最多让一排少 1 | 10 |
+| 放回对面 | E_k = 1 + (E_{k−1} + E_{k+1})/2；小例子 1、4 | k(20 − k) → 100 |
+| 随机放回 | 一半顾客不动，时间翻倍 | 200 |
+| (A, B) | 同样的递推 | A × B，2AB，min(A, B) |
+
+## 5 严格推导
+
+E_k = 1 + (E_{k−1} + E_{k+1})/2，E_0 = E_N = 0。令 d_k = E_k − E_{k−1}，则 d_{k+1} = d_k − 2，d_k = d₁ − 2(k − 1)。由 Σ_{k=1}^{N} d_k = 0 得 N d₁ − N(N − 1) = 0，d₁ = N − 1，于是 E_k = Σ_{j ≤ k} d_j = k(N − 1) − k(k − 1) = k(N − k)。随机放回时把 1 换成 2，E_k = 2k(N − k)。另一个证明：对称随机游走的位置 S_t 满足 S_t² − t 是鞅，停在 0 或 N 时 E[S_T²] = N² × P(到 N) = N² × k/N = Nk，所以 E[T] = Nk − k² = k(N − k)。
+
+## 6 文献和博客里的说法
+
+- **赌徒破产**：手里有 k 块、对手有 N − k 块，每局公平地赢输 1 块，期望玩 k(N − k) 局才有人破产。本题的两排车就是两个赌徒的钱。
+- **Ehrenfest 罐子模型**：如果顾客是“从全部车里随机推一辆”，车多的一排更容易被推，车数被拉回中间，这就是 Ehrenfest 模型（本站第 146 题），一排推空需要的时间会长得多。
+
+## 7 在量化研究里的应用
+
+- **库存在两个上限之间随机游走**：做市商的库存每次成交加 1 或减 1，期望多久碰到风险上限，就是 k(N − k)；把上限放宽一倍，时间变成四倍。
+- **平方律**：随机波动走出距离 d 需要约 d² 的时间，这是很多“多久会触发止损”的估算基础。
+
+## 8 代码核对（只用来核对）
+
+```{python}
+#| output: asis
+nb.show_code("code/carts.py")
+```
+
+```{python}
+print("放回对面 (10,10)：", C.expected_time(10, 10), "；随机放回：", C.expected_time(10, 10, True), "；(3,7)：", C.expected_time(3, 7))
+print("模拟 2 万次：放回对面", round(C.simulate(10, 10, False, 20000, 1), 1), "；随机放回", round(C.simulate(10, 10, True, 20000, 1), 1))
+print("另一种理解（从全部 20 辆里随机推，放回对面）：", round(float(EHR), 1))
+```
+
+## 9 追问
+
+- **“如果顾客从全部 20 辆里随机推一辆呢？”**第一排有 k 辆时，被推的是第一排的概率是 k/20：车多的那排更容易被推，车数被拉回中间。放回对面时这是 Ehrenfest 模型，推空一排的期望约 `{python} f"{float(EHR):,.0f}"` 个顾客，比 100 大得多——要等车数“逆着拉力”走到一头。
+- **“第一排先空的概率？”**对称随机游走从 k 出发先到 0 的概率是 (N − k)/N；每排 10 辆时是 1/2。
+- **“顾客推走以后不还回来？”**那每个顾客都让某一排少 1，最多 19 个顾客就会有一排空（两排都还剩车的最长情形是 10 + 9）。
+
+## 10 面试时一分钟
+
+::: {.oneliner}
+只看第一排有几辆 k。每个顾客随机选一排推一辆、放回对面，k 就以一半一半的概率加 1 或减 1，是对称随机游走，从 10 走到 0 或 20 就停。最少要 10 个顾客，每人都从同一排推。期望步数满足 E_k = 1 + (E_{k−1} + E_{k+1})/2，先试每排 1 辆得 1、每排 2 辆得 4，猜是 A 乘 B；证明是相邻两项的差每步少 2，从 19 减到 −19，加起来 E_k = k(20 − k)，所以是 100。直觉是随机游走走 n 步只走出约 √n 远，走出 10 步要 100 步。随机放回时一半的顾客放回原排、什么也没变，等于每步只有一半的机会动，时间翻倍，200。一般两排 A、B 辆：最少 min(A, B)，放回对面 A × B，随机放回 2AB。
+:::
+
+**English version:** “Track only k, the number of carts in the first row. If each customer picks a row at random, takes a cart and returns it to the other row, k moves up or down by one with probability 1/2 — a symmetric random walk from 10 that stops at 0 or 20. The minimum is 10 customers, all taking from the same row. The expected time satisfies E_k = 1 + (E_{k−1} + E_{k+1})/2; one cart per row gives 1 and two per row gives 4, suggesting A times B, and indeed the consecutive differences drop by 2 each step, from 19 down to −19, which sums to E_k = k(20 − k), so 100. Intuitively a random walk covers only about √n in n steps, so reaching distance 10 takes about 100. With random returns, half the customers put the cart back where it came from and nothing changes, so the walk moves only half the time and the answer doubles to 200. In general, with A and B carts: minimum min(A, B), opposite-row returns A × B, random returns 2AB.”
+
+## 参考资料
+
+- W. Feller (1968), *An Introduction to Probability Theory and Its Applications*, Vol. 1, 3rd ed., Wiley, Chapter XIV（赌徒破产和随机游走的持续时间）。
+- 本站：[第 146 题：玩具成对抵消](../toy-cancel/index.qmd)（Ehrenfest 模型）。
