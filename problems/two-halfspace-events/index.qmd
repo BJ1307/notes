@@ -1,0 +1,708 @@
+---
+title: "X + Y > 0 且 X + 2Y > 0 的概率：只知道均值、方差和独立定不下来；联合正态时约 0.449；X、Y 相关时怎么变，ρ = ±1 时发生什么"
+subtitle: '只给均值 0、方差 1、独立，答案可以是 $(0,1)$ 里的任何数。联合正态时，$X+Y$ 和 $X+2Y$ 的相关系数是 $r=\tfrac{3}{\sqrt{10}}$，概率 $\tfrac14+\tfrac{\arcsin r}{2\pi}=\tfrac12-\tfrac{\arctan(1/3)}{2\pi}\approx0.449$：旋转对称让概率等于楔形张角除以 $2\pi$。$\operatorname{Cov}(X,Y)=\rho$ 时 $r=\tfrac{3\sqrt{1+\rho}}{\sqrt{2(5+4\rho)}}$；$\rho=1$ 时是 $\tfrac12$，$\rho\to-1$ 时趋于 $\tfrac14$，而 $\rho=-1$ 本身是 0。'
+categories: [GQS, onsite]
+---
+
+```{python}
+#| include: false
+import sys
+from fractions import Fraction as F
+from math import acos, asin, atan, atan2, pi, sqrt, degrees
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+from matplotlib.patches import Wedge, Arc
+import plotstyle as ps
+plt.rcParams["axes.axisbelow"] = True
+import nb
+import halfspace as H
+
+
+def wedge_plot(ax, normals, S=None, lim=3.2, shade=True, label_angle=True):
+    """在平面上画两条直线 n·z = 0、它们的正侧交出的楔形、以及（可选）协方差 S 的等高线。"""
+    S = np.eye(2) if S is None else S
+    w, V = np.linalg.eigh(S)
+    t = np.linspace(0, 2 * np.pi, 300)
+    for k in (1, 2, 3):
+        circ = np.c_[np.cos(t), np.sin(t)] * k
+        ell = circ @ np.diag(np.sqrt(np.maximum(w, 1e-12))) @ V.T
+        ax.plot(ell[:, 0], ell[:, 1], color=ps.MUTED, lw=0.8)
+    angs = []
+    for n in normals:
+        n = np.asarray(n, float)
+        d = np.array([-n[1], n[0]]) / np.hypot(*n)
+        ax.plot([-lim * 2 * d[0], lim * 2 * d[0]], [-lim * 2 * d[1], lim * 2 * d[1]], color=ps.TEXT2, lw=1.0)
+        a = degrees(atan2(n[1], n[0]))
+        angs.append((a - 90, a + 90))
+    lo = max(a[0] for a in angs); hi = min(a[1] for a in angs)
+    if shade:
+        ax.add_patch(Wedge((0, 0), lim * 3, lo, hi, color=ps.BLUE, alpha=0.28, lw=0))
+    if label_angle:
+        ax.add_patch(Arc((0, 0), 1.3, 1.3, theta1=lo, theta2=hi, color=ps.ORANGE, lw=1.6))
+    ax.set_xlim(-lim, lim); ax.set_ylim(-lim, lim); ax.set_aspect("equal")
+    ax.axhline(0, color=ps.EDGE, lw=0.5); ax.axvline(0, color=ps.EDGE, lw=0.5)
+    return lo, hi
+```
+
+## 题目
+
+GQS onsite 的一组题（面经原文）里的两问：
+
+> Bivariate normal quadrant probability：X,Y ~ N(0,1) independent，求 P(X + Y > 0, X + 2Y > 0)。先算 effective correlation，再用 bivariate Gaussian quadrant formula。
+>
+> Geometric intuition + correlated X,Y：为什么 P(U > 0, V > 0) = 1/4 + arcsin ρ / (2π)？用 rotational symmetry / cone angle 解释。如果 X,Y 本身 correlated，答案怎么变？
+
+另一份面经里是同一道题（GQ27），多了"只给矩够不够"和"奇异的 ρ"两问：
+
+> GQ27 – Two Half-Space Events from Linear Combinations. Random variables X and Y have mean zero and variance one. The interviewer first states that they are independent and asks for Pr(X + Y > 0, X + 2Y > 0); then independence is replaced by Cov(X, Y) = ρ.
+> a. Decide whether the stated moments and independence alone determine the probability. If not, construct or describe two admissible distributions giving different answers.
+> b. Under the additional assumption that (X, Y) is jointly Gaussian, compute the probability geometrically or from the correlation of X + Y and X + 2Y.
+> c. Repeat the Gaussian calculation for general ρ in the feasible range.
+> d. Identify singular values of ρ and interpret the limiting events.
+
+$X$、$Y$ 的均值都是 0、方差都是 1。记
+
+$$
+U=X+Y,\qquad V=X+2Y
+$$
+
+要求的是 $P(U>0,\ V>0)$。两份合在一起，一共五件事：
+
+1. 只知道均值、方差、独立，能确定这个概率吗？不能的话，给出两个都满足条件、答案不同的分布。
+2. 假设 $X$、$Y$ 是独立的标准正态。先算 $U$、$V$ 的相关系数，再用二元正态的象限公式求概率；也用几何方法算一遍。
+3. 为什么相关系数为 $r$ 的标准二元正态满足下面这个公式？用旋转对称和锥（楔形）的张角解释。
+$$
+P(U>0,\ V>0)=\frac14+\frac{\arcsin r}{2\pi}
+$$
+4. 把独立换成 $\operatorname{Cov}(X,Y)=\rho$（仍然联合正态），在 $\rho$ 的可行范围里重算。
+5. 哪些 $\rho$ 是奇异的？极限情况下这两个事件变成了什么？
+
+## 答案一览
+
+| 问 | 答案 |
+|---|---|
+| 第 1 问 | 不能。各自等可能取 ±1：$\tfrac14$；在 $[-\sqrt3,\sqrt3]$ 上均匀：$\tfrac{7}{16}$；用两点分布可以得到 $(0,1)$ 里的任何值 |
+| 第 2 问 | $\operatorname{Var}U=2$，$\operatorname{Var}V=5$，$\operatorname{Cov}(U,V)=3$，$r=\tfrac{3}{\sqrt{10}}$；$P=\tfrac14+\tfrac{\arctan3}{2\pi}=\tfrac12-\tfrac{\arctan(1/3)}{2\pi}\approx0.4488$ |
+| 第 3 问 | 写成 $U=Z_1$、$V=rZ_1+\sqrt{1-r^2}\,Z_2$；$(Z_1,Z_2)$ 的方向在圆周上均匀，两个半平面交出张角 $\pi-\arccos r$ 的楔形，概率是张角除以 $2\pi$ |
+| 第 4 问 | $r(\rho)=\tfrac{3\sqrt{1+\rho}}{\sqrt{2(5+4\rho)}}$，$P=\tfrac14+\tfrac{\arcsin r(\rho)}{2\pi}$，随 $\rho$ 单调上升；例如 $\rho=-\tfrac12$ 时恰好 $\tfrac{5}{12}$ |
+| 第 5 问 | 可行范围 $[-1,1]$，奇异点 $\rho=\pm1$。$\rho=1$：两个事件都变成 $X>0$，概率 $\tfrac12$，和公式连续；$\rho=-1$：$X+Y\equiv0$，概率 0，但 $\rho\to-1$ 的极限是 $\tfrac14$ |
+
+## 需要的背景
+
+### 背景 1：线性组合的方差和协方差
+
+协方差对每个位置都是线性的。$X$、$Y$ 方差都是 1、协方差 $\rho$ 时：
+
+$$
+\operatorname{Var}(aX+bY)=a^2\operatorname{Var}X+b^2\operatorname{Var}Y+2ab\operatorname{Cov}(X,Y)=a^2+b^2+2ab\rho
+$$
+
+$$
+\operatorname{Cov}(aX+bY,\ cX+dY)=ac+bd+(ad+bc)\,\rho
+$$
+
+用矩阵写，记 $\Sigma$ 为 $(X,Y)$ 的协方差矩阵：
+
+$$
+\Sigma=\begin{pmatrix}1&\rho\\ \rho&1\end{pmatrix},\qquad \operatorname{Cov}(a^\top W,\ b^\top W)=a^\top\Sigma\,b,\qquad W=\begin{pmatrix}X\\Y\end{pmatrix}
+$$
+
+### 背景 2：标准二元正态的方向是均匀的
+
+$Z_1$、$Z_2$ 独立标准正态，联合密度是
+
+$$
+f(z_1,z_2)=\frac{1}{2\pi}\,e^{-(z_1^2+z_2^2)/2}
+$$
+
+它只依赖于到原点的距离，所以图像绕原点转多少度都不变。换成极坐标：
+
+$$
+z_1=R\cos\Theta,\qquad z_2=R\sin\Theta,\qquad dz_1\,dz_2=R\,dR\,d\Theta
+$$
+
+代进去：
+
+$$
+f_{R,\Theta}(R,\Theta)=\frac{1}{2\pi}\cdot R\,e^{-R^2/2}
+$$
+
+右边拆成"只和 $\Theta$ 有关的常数 $\tfrac{1}{2\pi}$"乘"只和 $R$ 有关的部分"。所以 $\Theta$ 在 $[0,2\pi)$ 上均匀，而且和 $R$ 独立。推论：**任何一个以原点为顶点的楔形，概率就是它的张角除以 $2\pi$。**
+
+### 背景 3：两个半平面交出一个楔形
+
+$\{z:\ w\cdot z>0\}$ 是过原点的一个半平面：和 $w$ 的夹角小于 $\tfrac\pi2$ 的方向都在里面，它的张角是 $\pi$。两个这样的半平面相交：
+
+$$
+\{w_1\cdot z>0\}\cap\{w_2\cdot z>0\}
+$$
+
+是一个楔形。$w_1$ 的半平面盖住 $w_1$ 方向左右各 $\tfrac\pi2$，$w_2$ 的一样；两个法向量夹角是 $\theta$ 时，重叠部分的张角是
+
+$$
+\Big(\frac\pi2+\frac\pi2\Big)-\theta=\pi-\theta
+$$
+
+最简单的例子：$w_1=(1,0)$、$w_2=(0,1)$，$\theta=\tfrac\pi2$，交出来的是第一象限，张角 $\tfrac\pi2$。由背景 2，两个独立标准正态都为正的概率是
+
+$$
+\frac{\pi/2}{2\pi}=\frac14
+$$
+
+### 背景 4：用两个独立的标准正态造出相关系数为 $r$ 的一对
+
+$$
+U=Z_1,\qquad V=r\,Z_1+\sqrt{1-r^2}\,Z_2
+$$
+
+检查：
+
+$$
+\operatorname{Var}V=r^2+(1-r^2)=1,\qquad \operatorname{Cov}(U,V)=r\operatorname{Var}Z_1=r
+$$
+
+正态的线性组合还是正态，而二元正态由均值和协方差矩阵完全决定，所以任何相关系数为 $r$ 的标准二元正态 $(U,V)$ 都可以这样写。
+
+## 第 1 问：只知道均值、方差和独立，定得下来吗
+
+### 直觉
+
+均值和方差只描述"中心在哪、散得多开"，而 $P(X+Y>0,\ X+2Y>0)$ 关心的是概率质量具体落在平面的哪一块。同样的均值和方差，质量可以集中在几个点上，可以均匀铺开，也可以是钟形：落进那个楔形的比例当然可以不同。只有正态分布是"知道均值和方差就知道一切"。
+
+### 推导
+
+**例子 1：各自等可能取 ±1。** 均值 0、方差 1、独立。四种情况各 $\tfrac14$：
+
+| $X$ | $Y$ | $X+Y$ | $X+2Y$ | 两个都 $>0$ |
+|---|---|---|---|---|
+| 1 | 1 | 2 | 3 | 是 |
+| 1 | −1 | 0 | −1 | 否 |
+| −1 | 1 | 0 | 1 | 否（$X+Y=0$ 不大于 0） |
+| −1 | −1 | −2 | −3 | 否 |
+
+$$
+P=\frac14
+$$
+
+**例子 2：在 $[-\sqrt3,\sqrt3]$ 上均匀。** 方差是 $\tfrac{(2\sqrt3)^2}{12}=1$。概率只和形状有关，先把正方形缩成 $[-1,1]^2$，面积 4。直线 $y=-x$ 上方是正方形的一半，面积 2。从里面去掉"在 $y=-x$ 上方、但在 $y=-x/2$ 下方"的部分：这要求
+
+$$
+-x<y<-\frac x2
+$$
+
+只有 $x>0$ 时这个区间才非空，长度是 $\tfrac x2$，而且 $x\le1$ 时整段都在正方形里：
+
+$$
+\int_0^1\frac x2\,dx=\frac14
+$$
+
+$$
+P=\frac{2-\frac14}{4}=\frac{7}{16}=0.4375
+$$
+
+**例子 3：标准正态。** 第 2 问算出 0.4488。三个分布、三个答案。
+
+**更强的结论：任何 $(0,1)$ 里的数都可以。** 让 $X$ 以概率 $q$ 取 $a$、以概率 $1-q$ 取 $-b$。均值 0、方差 1 要求
+
+$$
+qa-(1-q)b=0,\qquad qa^2+(1-q)b^2=1
+$$
+
+解出
+
+$$
+a=\sqrt{\frac{1-q}{q}},\qquad b=\sqrt{\frac{q}{1-q}}
+$$
+
+$Y$ 和 $X$ 独立同分布。四种情况：
+
+- $(a,a)$：两个和都是正的，概率 $q^2$。
+- $(a,-b)$：要 $a-b>0$ 且 $a-2b>0$。第二个更严：
+$$
+a>2b\iff\frac{1-q}{q}>\frac{4q}{1-q}\iff(1-q)^2>4q^2\iff q<\frac13
+$$
+- $(-b,a)$：要 $a-b>0$ 且 $2a-b>0$。第一个更严：
+$$
+a>b\iff\frac{1-q}{q}>\frac{q}{1-q}\iff q<\frac12
+$$
+- $(-b,-b)$：两个和都是负的。
+
+合起来：
+
+$$
+P(q)=q^2+q(1-q)\Big(\mathbb 1\big\{q<\tfrac13\big\}+\mathbb 1\big\{q<\tfrac12\big\}\Big)
+$$
+
+$q\to0$ 时 $P\to0$，$q\to1$ 时 $P\to1$，$q=\tfrac12$ 就是例子 1 的 $\tfrac14$。
+
+```{python}
+#| fig-cap: "两点分布族（均值 0、方差 1，X、Y 独立同分布）下的概率 P(q)。q 从 0 到 1，P 走遍 (0, 1)，在 q = 1/3 和 1/2 处跳。横线是均匀分布 7/16 和正态 0.449，点是 ±1 分布（q = 1/2）的 1/4。"
+qs = np.linspace(0.002, 0.998, 2000)
+P_ = np.array([H.two_point_formula(q) for q in qs])
+fig, ax = plt.subplots(figsize=(6.4, 3.1), layout="constrained")
+for seg in [(qs < 1 / 3), (qs >= 1 / 3) & (qs < 0.5), (qs >= 0.5)]:
+    ax.plot(qs[seg], P_[seg], color=ps.BLUE, lw=1.8)
+ax.axhline(7 / 16, color=ps.AQUA, ls="--", lw=1.1, label="均匀分布 7/16")
+ax.axhline(H.EXACT0, color=ps.ORANGE, ls="--", lw=1.1, label="正态 0.449")
+ax.plot([0.5], [0.25], "o", color=ps.VIOLET, ms=6, label="±1 分布 1/4")
+ax.set_xlabel("q = P(X 取正值)"); ax.set_ylabel("P(X + Y > 0, X + 2Y > 0)"); ax.set_ylim(0, 1); ax.legend(fontsize=8, loc="upper left")
+plt.show()
+```
+
+**为什么永远到不了 0 和 1。** 均值 0、方差 1 的 $X$ 必须有一部分概率在正数上、一部分在负数上：
+
+$$
+P(X>0)>0,\qquad P(X<0)>0
+$$
+
+$X$、$Y$ 都为正时两个和都为正，都为负时两个和都为负，所以
+
+$$
+P\ \ge\ P(X>0)\,P(Y>0)>0,\qquad P\ \le\ 1-P(X<0)\,P(Y<0)<1
+$$
+
+### 结论
+
+均值、方差和独立定不下来这个概率：±1 分布给 $\tfrac14$，均匀分布给 $\tfrac{7}{16}$，两点分布族能取遍 $(0,1)$。要得到确定的答案，必须假设分布的形状，最自然的是联合正态。
+
+## 第 2 问：独立标准正态时的概率
+
+### 直觉
+
+$U=X+Y$ 和 $V=X+2Y$ 共用同一对 $X$、$Y$，系数也差不多，所以高度正相关：一个为正时，另一个多半也为正。答案应该比独立时的 $\tfrac14$ 大很多，接近完全相同时的 $\tfrac12$。
+
+### 推导
+
+**方法一：有效相关系数 + 象限公式。**
+
+**步骤 1：算 $U$、$V$ 的方差和协方差。** 由背景 1，$\rho=0$：
+
+$$
+\operatorname{Var}U=1+1=2,\qquad \operatorname{Var}V=1+4=5,\qquad \operatorname{Cov}(U,V)=1\cdot1+1\cdot2=3
+$$
+
+**步骤 2：相关系数。**
+
+$$
+r=\frac{\operatorname{Cov}(U,V)}{\sqrt{\operatorname{Var}U\cdot\operatorname{Var}V}}=\frac{3}{\sqrt{2\times5}}=\frac{3}{\sqrt{10}}\approx0.9487
+$$
+
+**步骤 3：标准化不改变正负号。** $U>0$ 等价于 $U/\sqrt2>0$，$V$ 同理。标准化以后 $(U/\sqrt2,\ V/\sqrt5)$ 是相关系数为 $r$ 的标准二元正态，代入象限公式（第 3 问证明）：
+
+$$
+P=\frac14+\frac{\arcsin(3/\sqrt{10})}{2\pi}
+$$
+
+**步骤 4：化简。** 画一个直角三角形，对边 3、邻边 1，斜边就是 $\sqrt{10}$。这个角的正弦是 $3/\sqrt{10}$、正切是 3：
+
+$$
+\arcsin\frac{3}{\sqrt{10}}=\arctan3
+$$
+
+$$
+P=\frac14+\frac{\arctan3}{2\pi}=\frac14+\frac{1.2490}{6.2832}=0.25+0.1988=0.4488
+$$
+
+**方法二：直接在 $(X,Y)$ 平面上看楔形。** $X$、$Y$ 独立标准正态，本身就是旋转对称的（背景 2）。两个事件是两个半平面：
+
+$$
+\{(1,1)\cdot(X,Y)>0\},\qquad \{(1,2)\cdot(X,Y)>0\}
+$$
+
+两个法向量的夹角：
+
+$$
+\cos\theta=\frac{(1,1)\cdot(1,2)}{\lVert(1,1)\rVert\,\lVert(1,2)\rVert}=\frac{3}{\sqrt2\,\sqrt5}=\frac{3}{\sqrt{10}},\qquad \theta=\arctan\frac13\approx18.43^\circ
+$$
+
+由背景 3，楔形张角是 $\pi-\theta$：
+
+$$
+P=\frac{\pi-\theta}{2\pi}=\frac12-\frac{\arctan(1/3)}{2\pi}=0.5-\frac{0.3218}{6.2832}=0.4488
+$$
+
+两个方法一致，因为
+
+$$
+\frac14+\frac{\arctan3}{2\pi}=\frac14+\frac{\frac\pi2-\arctan\frac13}{2\pi}=\frac12-\frac{\arctan\frac13}{2\pi}
+$$
+
+```{python}
+#| fig-cap: "X、Y 独立标准正态时的 (X, Y) 平面。灰圈是密度的等高线（圆）；两条直线是 X + Y = 0 和 X + 2Y = 0；蓝色楔形是两个都大于 0 的区域，张角 π − arctan(1/3) ≈ 161.6°（橙色弧），占整圈的 44.9%。"
+fig, ax = plt.subplots(figsize=(4.6, 4.4), layout="constrained")
+lo, hi = wedge_plot(ax, [(1, 1), (1, 2)])
+for n, lab in [((1, 1), "法向量 (1, 1)"), ((1, 2), "法向量 (1, 2)")]:
+    v = np.array(n) / np.hypot(*n) * 2.2
+    ax.annotate("", xy=v, xytext=(0, 0), arrowprops=dict(arrowstyle="->", color=ps.ORANGE, lw=1.4))
+    ax.text(v[0] + 0.08, v[1] + 0.05, lab, fontsize=8.5, color=ps.TEXT)
+ax.text(0.9, 2.85, f"张角 {hi - lo:.1f}°", fontsize=9.5, color=ps.TEXT)
+ax.text(1.75, -1.45, "X + 2Y = 0", fontsize=8, color=ps.TEXT2); ax.text(-2.95, 2.25, "X + Y = 0", fontsize=8, color=ps.TEXT2)
+ax.set_xlabel("X"); ax.set_ylabel("Y")
+plt.show()
+```
+
+### 检查
+
+::: {.callout-note collapse="true"}
+## 代码核对：精确值、两种算法和 40 万次模拟
+
+```{python}
+rng = np.random.default_rng(0)
+print(f"r = {H.eff_corr(0):.6f}，3/√10 = {3 / sqrt(10):.6f}")
+print(f"象限公式 {H.gaussian_prob(0):.6f}；楔形张角 / 2π = {H.wedge_angle() / (2 * pi):.6f}；1/4 + arctan3/(2π) = {0.25 + atan(3) / (2 * pi):.6f}")
+print(f"模拟 40 万次：{H.mc(H.gauss_sampler(0), 400_000, rng):.4f}")
+```
+:::
+
+### 结论
+
+$$
+r=\frac{3}{\sqrt{10}},\qquad P(X+Y>0,\ X+2Y>0)=\frac14+\frac{\arctan3}{2\pi}=\frac12-\frac{\arctan(1/3)}{2\pi}\approx0.4488
+$$
+
+## 第 3 问：为什么象限公式是 $\tfrac14+\tfrac{\arcsin r}{2\pi}$
+
+### 直觉
+
+只要能把问题变成"一个旋转对称的分布落在某个楔形里"，概率就是张角除以 $2\pi$。相关的 $(U,V)$ 本身不是旋转对称的（等高线是椭圆），但可以写成两个独立标准正态的线性组合；在那两个独立变量的平面上，一切都是旋转对称的，而两个事件仍然是两个半平面。
+
+### 推导
+
+**步骤 1：换成独立的变量。** 由背景 4：
+
+$$
+U=Z_1,\qquad V=r\,Z_1+\sqrt{1-r^2}\,Z_2
+$$
+
+**步骤 2：两个事件在 $(Z_1,Z_2)$ 平面上是两个半平面。**
+
+$$
+\{U>0\}=\{(1,0)\cdot Z>0\},\qquad \{V>0\}=\{w\cdot Z>0\},\qquad w=\big(r,\ \sqrt{1-r^2}\big)
+$$
+
+$w$ 是单位向量，和 $(1,0)$ 的夹角是
+
+$$
+\varphi=\arccos r
+$$
+
+**步骤 3：楔形的张角。** 由背景 3：
+
+$$
+\text{张角}=\pi-\varphi=\pi-\arccos r
+$$
+
+**步骤 4：除以 $2\pi$。** $(Z_1,Z_2)$ 的方向均匀（背景 2）：
+
+$$
+P(U>0,\ V>0)=\frac{\pi-\arccos r}{2\pi}
+$$
+
+**步骤 5：换成 arcsin。** 因为
+
+$$
+\arccos r=\frac\pi2-\arcsin r
+$$
+
+所以
+
+$$
+P(U>0,\ V>0)=\frac{\pi-\frac\pi2+\arcsin r}{2\pi}=\frac14+\frac{\arcsin r}{2\pi}
+$$
+
+```{python}
+#| fig-cap: "(Z₁, Z₂) 平面上的同一件事：U > 0 是右半平面，V > 0 是法向量 w = (r, √(1 − r²)) 那一侧的半平面。左：r = 0.5，w 和横轴夹 60°，楔形 120°，概率 1/3。右：r = −0.5，w 夹 120°，楔形只剩 60°，概率 1/6。"
+fig, axes = plt.subplots(1, 2, figsize=(7.4, 3.7), layout="constrained")
+for ax, r in zip(axes, [0.5, -0.5]):
+    w = np.array([r, sqrt(1 - r * r)])
+    lo, hi = wedge_plot(ax, [(1, 0), w], lim=2.6)
+    for v, lab in [((1, 0), "(1, 0)"), (w, "w")]:
+        vv = np.array(v) * 1.9
+        ax.annotate("", xy=vv, xytext=(0, 0), arrowprops=dict(arrowstyle="->", color=ps.ORANGE, lw=1.4))
+        ax.text(vv[0] + 0.06, vv[1] + 0.08, lab, fontsize=9, color=ps.TEXT)
+    ax.set_title(f"r = {r:+.1f}：张角 {hi - lo:.0f}°，概率 {(hi - lo) / 360:.3f}", fontsize=9.5, color=ps.TEXT)
+    ax.set_xlabel("Z₁"); ax.set_ylabel("Z₂")
+plt.show()
+```
+
+### 检查
+
+三个容易验证的点：
+
+$$
+r=0:\quad P=\frac14\quad(\text{两个独立的事件，各 }\tfrac12)
+$$
+
+$$
+r=1:\quad P=\frac14+\frac{\pi/2}{2\pi}=\frac12\quad(\,U=V,\ \text{两个事件是同一个})
+$$
+
+$$
+r=-1:\quad P=\frac14-\frac14=0\quad(\,V=-U,\ \text{不可能同时为正})
+$$
+
+**这个论证用到了什么。** 只用到"$(U,V)$ 能写成一个旋转对称的 $(Z_1,Z_2)$ 的线性变换"。所以同一个公式对任何**椭圆分布**都成立（例如二元 $t$ 分布），不一定要正态。第 1 问里的 ±1 分布、均匀分布不是椭圆分布：它们的 $X$、$Y$ 独立，但图像不是旋转对称的。反过来，Maxwell–Herschel 定理说：分量独立、同时又旋转对称的二维分布只有正态。这就是为什么"独立 + 几何"只在正态时行得通。
+
+### 结论
+
+把 $(U,V)$ 写成两个独立标准正态的线性组合，两个事件是两个半平面，法向量夹角 $\arccos r$，楔形张角 $\pi-\arccos r$；方向均匀，所以
+
+$$
+P(U>0,\ V>0)=\frac{\pi-\arccos r}{2\pi}=\frac14+\frac{\arcsin r}{2\pi}
+$$
+
+## 第 4 问：$\operatorname{Cov}(X,Y)=\rho$ 时怎么变
+
+### 直觉
+
+$\rho>0$ 时 $X$、$Y$ 同涨同跌，$X+Y$ 和 $X+2Y$ 更像同一个东西，概率往 $\tfrac12$ 靠；$\rho<0$ 时 $X+Y$ 里的两项互相抵消，$X+Y$ 变得很小、很随机，和 $X+2Y$ 的关系变弱，概率往 $\tfrac14$ 掉。
+
+### 推导
+
+**步骤 1：方差和协方差。** 由背景 1：
+
+$$
+\operatorname{Var}U=1+1+2\rho=2(1+\rho)
+$$
+
+$$
+\operatorname{Var}V=1+4+4\rho=5+4\rho
+$$
+
+$$
+\operatorname{Cov}(U,V)=1\cdot1+1\cdot2+(1\cdot2+1\cdot1)\rho=3(1+\rho)
+$$
+
+**步骤 2：有效相关系数。**
+
+$$
+r(\rho)=\frac{3(1+\rho)}{\sqrt{2(1+\rho)(5+4\rho)}}=\frac{3\sqrt{1+\rho}}{\sqrt{2(5+4\rho)}}
+$$
+
+$\rho=0$ 时回到 $3/\sqrt{10}$。
+
+**步骤 3：概率。** $\rho>-1$ 时 $U$ 不退化，第 3 问的公式照用：
+
+$$
+P(\rho)=\frac14+\frac{\arcsin r(\rho)}{2\pi}
+$$
+
+**步骤 4：随 $\rho$ 单调上升。** 看 $r^2$：
+
+$$
+r(\rho)^2=\frac92\cdot\frac{1+\rho}{5+4\rho},\qquad \frac{d}{d\rho}\,\frac{1+\rho}{5+4\rho}=\frac{(5+4\rho)-4(1+\rho)}{(5+4\rho)^2}=\frac{1}{(5+4\rho)^2}>0
+$$
+
+$r$ 随 $\rho$ 上升，$\arcsin$ 是增函数，所以 $P$ 也随 $\rho$ 上升。
+
+**一个能精确算的点：$\rho=-\tfrac12$。**
+
+$$
+r=\frac{3\sqrt{1/2}}{\sqrt{2\times3}}=\frac{3}{\sqrt{12}}=\frac{\sqrt3}{2},\qquad \arcsin\frac{\sqrt3}{2}=\frac\pi3,\qquad P=\frac14+\frac16=\frac{5}{12}
+$$
+
+```{python}
+#| output: asis
+rows = []
+for rho in [-0.99, -0.9, -0.5, 0.0, 0.5, 0.9, 1.0]:
+    rows.append([f"{rho:+.2f}", f"{H.eff_corr_closed(rho):.4f}", f"{H.gaussian_prob(rho):.4f}",
+                 f"{H.mc(H.gauss_sampler(rho), 200_000, np.random.default_rng(int(50 * (rho + 1)))):.4f}"])
+nb.table(["ρ", "r(ρ)", "P(ρ) 公式", "模拟 20 万次"], rows)
+```
+
+**几何上发生了什么。** $(X,Y)$ 平面上的楔形没变（还是那两条直线），变的是密度：$\rho\neq0$ 时等高线是椭圆。把椭圆"压回"圆：取矩阵 $L$，使得
+
+$$
+LL^\top=\Sigma,\qquad W=LZ
+$$
+
+其中 $Z$ 是两个独立的标准正态。于是
+
+$$
+a^\top W=a^\top LZ=(L^\top a)\cdot Z
+$$
+
+在 $Z$ 平面上，两个法向量变成 $L^\top a$、$L^\top b$，夹角满足
+
+$$
+\cos\theta_\Sigma=\frac{(L^\top a)\cdot(L^\top b)}{\lVert L^\top a\rVert\,\lVert L^\top b\rVert}=\frac{a^\top\Sigma b}{\sqrt{a^\top\Sigma a\cdot b^\top\Sigma b}}=r(\rho)
+$$
+
+所以相关的情形只是"在 $\Sigma$ 定义的内积下量角度"，楔形张角 $\pi-\theta_\Sigma$。
+
+```{python}
+#| fig-cap: "同一个楔形（两条直线不变），不同的相关系数。左：ρ = 0.7，等高线沿 45° 拉长，大部分概率顺着楔形的方向分布，P ≈ 0.48。右：ρ = −0.7，等高线沿 −45° 拉长，正好顺着 X + Y = 0 这条线：很多概率贴在这条线两侧，X + Y 的正负号变得像抛硬币，和 X + 2Y 的关系变弱，P ≈ 0.39。"
+fig, axes = plt.subplots(1, 2, figsize=(7.4, 3.7), layout="constrained")
+for ax, rho in zip(axes, [0.7, -0.7]):
+    wedge_plot(ax, [(1, 1), (1, 2)], S=H.sigma(rho), lim=3.2, label_angle=False)
+    ax.set_title(f"ρ = {rho:+.1f}：P = {H.gaussian_prob(rho):.3f}", fontsize=9.5, color=ps.TEXT)
+    ax.set_xlabel("X"); ax.set_ylabel("Y")
+plt.show()
+```
+
+**不是正态时，仍然定不下来。** 第 1 问的结论对相关的情形一样成立。例如 $X$、$Z$ 独立、等可能取 ±1，令
+
+$$
+Y=\rho X+\sqrt{1-\rho^2}\,Z
+$$
+
+$Y$ 的均值 0、方差 1，$\operatorname{Cov}(X,Y)=\rho$，但概率和正态不同：
+
+```{python}
+#| output: asis
+nb.table(["ρ", "这个 ±1 构造", "联合正态"], [[f"{r:+.1f}", f"{H.correlated_rademacher_prob(r):.3f}", f"{H.gaussian_prob(r):.3f}"] for r in [-0.8, -0.5, 0.0, 0.5, 0.8]])
+```
+
+### 结论
+
+$$
+r(\rho)=\frac{3\sqrt{1+\rho}}{\sqrt{2(5+4\rho)}},\qquad P(\rho)=\frac14+\frac{\arcsin r(\rho)}{2\pi}
+$$
+
+随 $\rho$ 单调上升：$\rho=-0.5$ 时 $\tfrac{5}{12}$，$\rho=0$ 时 0.449，$\rho\to1$ 时 $\tfrac12$。几何上，楔形不变，只是角度要在 $\Sigma$ 的内积下量。
+
+## 第 5 问：奇异的 $\rho$
+
+### 直觉
+
+$\rho$ 只能在 $[-1,1]$ 里取，两个端点处协方差矩阵退化：$X$ 和 $Y$ 不再是两个变量，而是一个。$\rho=1$ 时 $Y=X$，两个事件都变成"$X>0$"，没什么奇怪的。$\rho=-1$ 时 $Y=-X$，$X+Y$ 恒等于 0，"$X+Y>0$"根本不可能发生，答案突然变成 0；可是从 $-1$ 旁边看过去，答案趋近 $\tfrac14$。
+
+### 推导
+
+**步骤 1：可行范围。** 协方差矩阵必须半正定：
+
+$$
+\det\Sigma=1-\rho^2\ge0\iff-1\le\rho\le1
+$$
+
+**步骤 2：哪里退化。** $\Sigma$ 只在 $\det\Sigma=0$，即 $\rho=\pm1$ 时奇异。再看 $U$、$V$：
+
+$$
+\operatorname{Var}U=2(1+\rho)=0\iff\rho=-1
+$$
+
+$$
+\operatorname{Var}V=5+4\rho=0\iff\rho=-\tfrac54\quad(\text{不在可行范围里})
+$$
+
+$$
+r(\rho)=1\iff9(1+\rho)=2(5+4\rho)\iff\rho=1
+$$
+
+所以只有 $\rho=\pm1$ 两个奇异点。
+
+**步骤 3：$\rho=1$。**
+
+$$
+\operatorname{Var}(X-Y)=2-2\rho=0
+$$
+
+所以 $Y=X$（几乎必然）：
+
+$$
+U=2X,\qquad V=3X,\qquad \{U>0\}=\{V>0\}=\{X>0\},\qquad P=\frac12
+$$
+
+公式给出同样的值，所以是连续的：
+
+$$
+r(1)=\frac{3\sqrt2}{\sqrt{18}}=1,\qquad P=\frac14+\frac{\pi/2}{2\pi}=\frac12
+$$
+
+**步骤 4：$\rho=-1$。**
+
+$$
+\operatorname{Var}(X+Y)=2+2\rho=0
+$$
+
+所以 $Y=-X$，$U=X+Y$ 恒等于 0。严格不等式 $U>0$ 不可能成立：
+
+$$
+P(\rho=-1)=0
+$$
+
+但 $\rho\to-1$ 时 $r(\rho)\to0$：
+
+$$
+\lim_{\rho\to-1^+}P(\rho)=\frac14+\frac{\arcsin0}{2\pi}=\frac14
+$$
+
+在 $\rho=-1$ 处不连续。
+
+**步骤 5：极限下的两个事件是什么。** 写 $\rho=-1+\delta$，$\delta$ 很小，$Y=\rho X+\sqrt{1-\rho^2}\,Z$，$Z$ 和 $X$ 独立：
+
+$$
+U=(1+\rho)X+\sqrt{1-\rho^2}\,Z=\delta X+\sqrt{\delta(2-\delta)}\,Z\approx\sqrt{2\delta}\,Z
+$$
+
+第一项是 $\delta$ 的量级，第二项是 $\sqrt\delta$ 的量级，第一项小得多。所以 $U$ 的正负号由 $Z$ 决定：
+
+$$
+\{U>0\}\approx\{Z>0\}
+$$
+
+像一枚独立的硬币。而
+
+$$
+V=U+Y\approx Y\approx-X,\qquad \{V>0\}\approx\{X<0\}
+$$
+
+$Z$ 和 $X$ 独立，所以两个事件近似独立、各 $\tfrac12$，概率趋于 $\tfrac14$。到了 $\rho=-1$ 本身，$Z$ 的系数变成 0，这枚"硬币"消失了，$U$ 恒为 0。
+
+**严格和不严格不等式在这里不一样。** 如果题目写的是 $\ge$：
+
+$$
+P(U\ge0,\ V\ge0)\big|_{\rho=-1}=P(-X\ge0)=\frac12
+$$
+
+奇异点上，答案连"大于"还是"大于等于"都分得清；非奇异时两者相等（正态落在直线上的概率是 0）。
+
+**步骤 6：靠近 $-1$ 时上升得极快。** $\delta$ 很小时 $\arcsin r\approx r$：
+
+$$
+P(-1+\delta)\approx\frac14+\frac{1}{2\pi}\cdot\frac{3\sqrt\delta}{\sqrt2}=\frac14+\frac{3}{2\sqrt2\,\pi}\sqrt\delta
+$$
+
+像 $\sqrt\delta$ 一样上升，在 $-1$ 处斜率无穷大。$\rho=-0.99$ 时已经是 0.283。
+
+```{python}
+#| fig-cap: "联合正态时概率随 ρ 的变化（左）和有效相关系数 r(ρ)（右）。ρ = 1 处连续地到达 1/2；ρ → −1 时曲线以无穷大的斜率落向 1/4（空心点），而 ρ = −1 本身的值是 0（实心点）。"
+rh = np.linspace(-1 + 1e-6, 1, 800)
+fig, (a1, a2) = plt.subplots(1, 2, figsize=(7.4, 3.1), layout="constrained")
+a1.plot(rh, [H.gaussian_prob(x) for x in rh], color=ps.BLUE, lw=1.8)
+a1.plot([-1], [0.25], "o", mfc=ps.BG, mec=ps.BLUE, ms=7, mew=1.5)
+a1.plot([-1], [0.0], "o", color=ps.ORANGE, ms=6)
+a1.plot([1], [0.5], "o", color=ps.BLUE, ms=6)
+a1.plot([-0.5, 0], [5 / 12, H.EXACT0], "o", color=ps.AQUA, ms=5)
+a1.text(-0.47, 5 / 12 - 0.04, "5/12", fontsize=8, color=ps.TEXT); a1.text(0.03, H.EXACT0 - 0.04, "0.449", fontsize=8, color=ps.TEXT)
+a1.set_xlabel("ρ"); a1.set_ylabel("P(X + Y > 0, X + 2Y > 0)"); a1.set_ylim(-0.03, 0.55)
+a2.plot(rh, [H.eff_corr_closed(x) for x in rh], color=ps.VIOLET, lw=1.8)
+a2.set_xlabel("ρ"); a2.set_ylabel("r(ρ) = Corr(X + Y, X + 2Y)"); a2.set_ylim(0, 1.05)
+plt.show()
+```
+
+### 结论
+
+可行范围是 $[-1,1]$，奇异点是两个端点。$\rho=1$ 时 $Y=X$，两个事件都是 $\{X>0\}$，概率 $\tfrac12$，和公式连续。$\rho=-1$ 时 $X+Y\equiv0$，概率是 0；但极限是 $\tfrac14$：靠近 $-1$ 时，$X+Y$ 的符号由一份很小的独立噪声决定，$X+2Y$ 的符号由 $-X$ 决定，两件事近似独立。
+
+## 代码核对
+
+::: {.callout-note collapse="true"}
+## 两点分布族、均匀分布和奇异点
+
+```{python}
+print("两点分布族：枚举和公式一致：", all(abs(H.two_point_prob(q) - H.two_point_formula(q)) < 1e-12 for q in np.linspace(0.01, 0.99, 97) if abs(q - 1 / 3) > 1e-9 and abs(q - 0.5) > 1e-9))
+num, den = H.uniform_prob()
+print("均匀分布：精确", num / den, "，模拟 40 万次", round(H.mc(H.uniform_sampler, 400_000, np.random.default_rng(1)), 4))
+print("±1 分布：", H.rademacher_prob())
+print("ρ = −1：", H.gaussian_prob(-1.0), "；ρ = −1 + 1e−8：", round(H.gaussian_prob(-1 + 1e-8), 5), "；ρ = 1：", H.gaussian_prob(1.0))
+```
+:::
+
+## 参考资料
+
+- W. F. Sheppard, "On the Application of the Theory of Error to Cases of Normal Distribution and Normal Correlation", *Philosophical Transactions of the Royal Society A*（1899）：象限概率公式。
+- Y. L. Tong, *The Multivariate Normal Distribution*（Springer, 1990）：正交化（Cholesky）和象限概率。
+- Kai-Tai Fang, Samuel Kotz, Kai Wang Ng, *Symmetric Multivariate and Related Distributions*（1990）：椭圆分布，方向均匀。
+- Włodzimierz Bryc, *The Normal Distribution: Characterizations with Applications*（1995）：Maxwell–Herschel 定理（独立且旋转对称只有正态）。

@@ -1,0 +1,600 @@
+---
+title: "红球、蓝球随机排成一排，相邻两个颜色不同的有几对；怎么用模拟验证，偏差算不算显著，要模拟多少次"
+subtitle: '每一对相邻位置颜色不同的概率都是 $\tfrac{n}{2n-1}$，一共 $2n-1$ 对，期望恰好是 $n$（10 黑 10 白就是 10）；方差 $\tfrac{n(n-1)}{2n-1}$；模拟的偏差除以标准误得到 $z$，$\lvert z\rvert>1.96$ 才算显著；要把误差压到 $\varepsilon$ 需要约 $(1.96\sigma/\varepsilon)^2$ 次。'
+categories: [GQS, onsite]
+code-line-numbers: true
+---
+
+```{python}
+#| include: false
+import sys
+from fractions import Fraction as F
+from math import comb, sqrt
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+from scipy.stats import norm
+import plotstyle as ps
+plt.rcParams["axes.axisbelow"] = True
+import nb
+import adjcolor as A
+import adjcolor_sim as SIM
+
+SIG10 = float(A.exact_var(10, 10)) ** 0.5
+```
+
+## 题目
+
+GQS onsite 的一组题（面经原文）的前两问：
+
+> Random arrangement adjacency：有 n 个红球和 n 个蓝球随机排列，expected number of adjacent pairs with different colors 是多少？用 indicator variables + linearity of expectation。
+>
+> Monte Carlo + statistical significance：写 simulation 验证上面的答案。怎么判断 simulation 和理论值的偏差是否 statistically significant？standard error / confidence interval / z-score。
+
+另一份面经里是同一道题（GQ25），只是把颜色和个数定了下来，并多问了一句要模拟多少次：
+
+> GQ25 – Expected Number of Adjacent Color Changes. Ten black boxes and ten white boxes are placed in a uniformly random order. Let C be the number of adjacent pairs with different colors.
+> a. Compute E[C] analytically using indicator variables.
+> b. Verify the result with a Monte Carlo simulation.
+> c. Discuss how many simulation runs are needed to achieve a stated accuracy.
+
+两份合在一起，一共四件事：
+
+1. $n$ 个红球、$n$ 个蓝球随机排成一排（所有排法等可能）。记 $C$ 为相邻两个颜色不同的对数，用指示变量和期望的线性求 $E[C]$。10 黑 10 白时是多少？
+2. 写模拟验证这个答案。
+3. 模拟结果和理论值总会差一点，怎么判断这个偏差是否统计显著？用标准误、置信区间、$z$ 分数。
+4. 要达到给定的精度，需要模拟多少次？
+
+## 答案一览
+
+| 问 | 答案 |
+|---|---|
+| 第 1 问 | 每一对相邻位置颜色不同的概率是 $\tfrac{n}{2n-1}$，共 $2n-1$ 对，$E[C]=n$；10 黑 10 白时 $E[C]=10$ |
+| 第 2 问 | 每行打乱一次、数相邻不同的个数，10 万次的平均约 9.996 |
+| 第 3 问 | 标准误 $\mathrm{SE}=s/\sqrt M$，$z=(\bar C-10)/\mathrm{SE}$，$\lvert z\rvert>1.96$ 才算在 5% 水平上显著；10 万次时 $\mathrm{SE}\approx0.0069$ |
+| 第 4 问 | $\operatorname{Var}(C)=\tfrac{n(n-1)}{2n-1}=\tfrac{90}{19}$，$\sigma\approx2.18$；95% 置信区间半宽不超过 $\varepsilon$ 需要 $M\ge(1.96\sigma/\varepsilon)^2$：$\varepsilon=0.1$ 约 1,820 次，$\varepsilon=0.01$ 约 18.2 万次 |
+
+## 需要的背景
+
+### 背景 1：指示变量和期望的线性
+
+**指示变量**只取 0 和 1：事件发生记 1，不发生记 0。它的期望就是事件的概率：
+
+$$
+E[I]=1\cdot P(I=1)+0\cdot P(I=0)=P(I=1)
+$$
+
+**期望的线性**：不管随机变量之间有没有关系，和的期望都等于期望的和。
+
+$$
+E[X+Y]=E[X]+E[Y]
+$$
+
+这一条不需要独立。最简单的例子：抛一枚硬币，$X$ 是正面的指示，$Y$ 是反面的指示。$X$ 和 $Y$ 完全不独立（一个是 1 另一个就是 0），但
+
+$$
+E[X+Y]=E[1]=1=\tfrac12+\tfrac12=E[X]+E[Y]
+$$
+
+所以"数一共有几个"的期望，可以拆成"每一个位置是不是"的概率加起来。
+
+### 背景 2：不放回地取两个球
+
+袋子里 $n$ 个红、$n$ 个蓝，一共 $2n$ 个，不放回地取两个。先红后蓝的概率是
+
+$$
+P(\text{先红后蓝})=\frac{n}{2n}\cdot\frac{n}{2n-1}
+$$
+
+先蓝后红一样。所以两个颜色不同的概率是
+
+$$
+P(\text{两个颜色不同})=2\cdot\frac{n}{2n}\cdot\frac{n}{2n-1}=\frac{n}{2n-1}
+$$
+
+它比 $\tfrac12$ 稍大：第一个是红以后，剩下的球里蓝的稍多一些。$n=1$ 时是 1（一红一蓝必然不同），$n$ 很大时接近 $\tfrac12$（像有放回）。
+
+### 背景 3：和的方差
+
+把 $S=\sum_i I_i$ 平方再取期望：
+
+$$
+E[S^2]=E\Big[\sum_i\sum_j I_iI_j\Big]=\sum_i E[I_i^2]+\sum_{i\neq j}E[I_iI_j]
+$$
+
+再减去
+
+$$
+(E[S])^2=\sum_i\sum_j E[I_i]\,E[I_j]
+$$
+
+按 $i=j$ 和 $i\neq j$ 两部分分开：
+
+$$
+\operatorname{Var}(S)=\sum_i\operatorname{Var}(I_i)+2\sum_{i<j}\operatorname{Cov}(I_i,I_j)
+$$
+
+对指示变量，$I^2=I$，所以
+
+$$
+\operatorname{Var}(I_i)=p_i(1-p_i),\qquad \operatorname{Cov}(I_i,I_j)=P(I_i=1,\ I_j=1)-p_ip_j
+$$
+
+和期望不同，方差要用到两两之间的关系。
+
+### 背景 4：样本均值的标准误和中心极限定理
+
+做 $M$ 次独立的模拟，得到 $C_1,\dots,C_M$，每个的均值是 $\mu$、方差是 $\sigma^2$。样本均值
+
+$$
+\bar C=\frac1M\sum_{k=1}^M C_k
+$$
+
+的方差是
+
+$$
+\operatorname{Var}(\bar C)=\frac{1}{M^2}\sum_{k=1}^M\operatorname{Var}(C_k)=\frac{M\sigma^2}{M^2}=\frac{\sigma^2}{M}
+$$
+
+它的标准差叫**标准误**：
+
+$$
+\mathrm{SE}=\frac{\sigma}{\sqrt M}
+$$
+
+$\sigma$ 不知道时，用样本标准差 $s$ 代替。**中心极限定理**说 $M$ 大时 $\bar C$ 近似服从正态分布：
+
+$$
+\bar C\ \approx\ N\Big(\mu,\ \frac{\sigma^2}{M}\Big)
+$$
+
+标准正态落在 $\pm1.96$ 之间的概率是 95%：
+
+$$
+P\big(-1.96\le Z\le1.96\big)=0.95
+$$
+
+## 第 1 问：相邻异色对数的期望
+
+### 直觉
+
+排成一排的 $2n$ 个位置之间有 $2n-1$ 个"缝"。每个缝两边的两个球，单独看就像从袋子里随便取出的两个球，颜色不同的机会比一半稍多一点。把每个缝的机会加起来就是答案，不用管这些缝之间有什么关系。
+
+先看最小的例子。$n=2$：两红两蓝，一共 $\binom42=6$ 种排法，每种等可能：
+
+```{python}
+#| output: asis
+rows = []
+from itertools import combinations
+for reds in combinations(range(4), 2):
+    s = ["红" if i in reds else "蓝" for i in range(4)]
+    c = sum(s[i] != s[i + 1] for i in range(3))
+    rows.append([" ".join(s), str(c)])
+nb.table(["排法", "相邻异色的对数"], rows, ["l", "r"])
+```
+
+平均是
+
+$$
+\frac{1+2+3+2+3+1}{6}=\frac{12}{6}=2=n
+$$
+
+10 黑 10 白的一种排法：
+
+```{python}
+#| fig-cap: "10 个橙色、10 个蓝色随机排成一排的一个例子。下面的竖线标出颜色发生变化的缝，这一排有 11 处。"
+rng0 = np.random.default_rng(0)
+row = rng0.permutation([0] * 10 + [1] * 10)
+fig, ax = plt.subplots(figsize=(7.4, 1.4), layout="constrained")
+for i, v in enumerate(row):
+    ax.add_patch(plt.Rectangle((i + 0.06, 0), 0.88, 0.88, color=ps.ORANGE if v == 0 else ps.BLUE))
+ch = [i for i in range(19) if row[i] != row[i + 1]]
+for i in ch:
+    ax.plot([i + 1, i + 1], [-0.42, -0.08], color=ps.TEXT, lw=1.6)
+ax.text(20.3, -0.25, f"{len(ch)} 处", va="center", fontsize=10, color=ps.TEXT)
+ax.set_xlim(-0.2, 22); ax.set_ylim(-0.6, 1.0); ax.axis("off")
+plt.show()
+```
+
+### 推导
+
+**步骤 1：每个缝一个指示变量。** 位置记为 $1,2,\dots,2n$，第 $i$ 个缝在位置 $i$ 和 $i+1$ 之间：
+
+$$
+I_i=\begin{cases}1,&\text{位置 }i\text{ 和 }i+1\text{ 颜色不同}\\0,&\text{颜色相同}\end{cases}\qquad i=1,\dots,2n-1
+$$
+
+$C$ 就是它们的和：
+
+$$
+C=\sum_{i=1}^{2n-1}I_i
+$$
+
+**步骤 2：每个缝颜色不同的概率。** 所有排法等可能，所以任意两个固定位置上的球，就是从 $2n$ 个球里不放回地随便取两个。由背景 2：
+
+$$
+p=P(I_i=1)=\frac{n}{2n-1}
+$$
+
+和 $i$ 无关：中间的缝和边上的缝一样。
+
+**步骤 3：用期望的线性加起来。**
+
+$$
+E[C]=\sum_{i=1}^{2n-1}E[I_i]=(2n-1)\cdot\frac{n}{2n-1}=n
+$$
+
+$I_i$ 之间并不独立（第 1 个缝两边不同，会影响第 2 个缝），但期望的线性不需要独立（背景 1）。
+
+**步骤 4：10 黑 10 白。**
+
+$$
+p=\frac{10}{19},\qquad E[C]=19\times\frac{10}{19}=10
+$$
+
+**推广：红蓝个数不同。** $n_1$ 个红、$n_2$ 个蓝，$N=n_1+n_2$：
+
+$$
+p=\frac{2n_1n_2}{N(N-1)},\qquad E[C]=(N-1)\,p=\frac{2n_1n_2}{N}
+$$
+
+$n_1=n_2=n$ 时回到 $n$。
+
+### 检查
+
+$C$ 的完整分布也能精确算出来。相邻异色 $C$ 处，就把这一排切成 $C+1$ 段同色。两种颜色的段必须交替，所以段数是偶数 $2k$ 时，红、蓝各 $k$ 段。把 $n$ 个红球分成 $k$ 段非空的段，相当于在 $n-1$ 个缝里挑 $k-1$ 个切开，有 $\binom{n-1}{k-1}$ 种；蓝球一样；再乘 2（先红还是先蓝）：
+
+$$
+P(C=2k-1)=\frac{2\binom{n-1}{k-1}^2}{\binom{2n}{n}}
+$$
+
+段数是奇数 $2k+1$ 时，一种颜色 $k+1$ 段、另一种 $k$ 段：
+
+$$
+P(C=2k)=\frac{2\binom{n-1}{k}\binom{n-1}{k-1}}{\binom{2n}{n}}
+$$
+
+```{python}
+#| fig-cap: "10 黑 10 白时 C 的精确分布（柱）和 10 万次模拟的频率（点）。分布关于 10 对称，9、10、11 三个值的概率一样，都是 7938/46189 ≈ 0.172。"
+pm = A.exact_pmf(10, 10)
+Csim = A.simulate(10, 10, 100_000, np.random.default_rng(1))
+ks = np.arange(1, 20)
+fig, ax = plt.subplots(figsize=(6.6, 3.0), layout="constrained")
+ax.bar(ks, [float(pm.get(k, 0)) for k in ks], color=ps.FILL, edgecolor=ps.BLUE, width=0.75, label="精确")
+ax.plot(ks, [np.mean(Csim == k) for k in ks], "o", color=ps.ORANGE, ms=4.5, label="模拟 10 万次")
+ax.axvline(10, color=ps.EDGE, ls="--", lw=0.9)
+ax.set_xlabel("C：相邻异色的对数"); ax.set_ylabel("概率"); ax.set_xticks(range(1, 20, 2)); ax.legend(fontsize=8)
+plt.show()
+```
+
+```{python}
+#| output: asis
+mean_ = sum(k * v for k, v in pm.items())
+nb.table(["", "值"], [["精确分布算出的均值", str(mean_)], ["枚举 n = 1 到 6 的所有排法，均值都等于 n", str(all(sum(c * p for c, p in A.brute(n, n).items()) == n for n in range(1, 7)))]])
+```
+
+### 结论
+
+$$
+E[C]=n,\qquad \text{10 黑 10 白时}\ E[C]=10
+$$
+
+一般地，$n_1$ 个红、$n_2$ 个蓝时
+
+$$
+E[C]=\frac{2n_1n_2}{n_1+n_2}
+$$
+
+## 第 2 问：写模拟验证
+
+### 直觉
+
+一次模拟就是"把 20 个盒子打乱一次，数一数相邻不同的有几处"。重复很多次取平均，应该接近 10。用 numpy 时，不要一次一次地循环：把 $M$ 次模拟排成一个 $M$ 行 20 列的矩阵，每行各自打乱，再一次性比较相邻两列。
+
+### 代码
+
+```{python}
+#| output: asis
+nb.show_code("code/adjcolor_sim.py")
+```
+
+| 行 | 代码 | 做什么 |
+|---|---|---|
+| 1 | `import numpy as np` | 用 numpy 做向量化。 |
+| 4 | `def simulate(n=10, m=10, M=100_000, seed=0):` | `n` 个一种颜色、`m` 个另一种，模拟 `M` 次；`seed` 固定随机数，结果可重复。 |
+| 5 | `rng = np.random.default_rng(seed)` | numpy 推荐的随机数生成器。 |
+| 6 | `boxes = np.array([0] * n + [1] * m)` | 一排盒子：前 `n` 个记 0，后 `m` 个记 1。 |
+| 7 | `rows = rng.permuted(np.tile(boxes, (M, 1)), axis=1)` | `np.tile` 把这一排复制成 `M` 行；`permuted(..., axis=1)` 把每一行**各自独立地**打乱。每行就是一次随机排列。 |
+| 8 | `C = (rows[:, 1:] != rows[:, :-1]).sum(axis=1)` | `rows[:, 1:]` 是每行去掉第一个，`rows[:, :-1]` 是去掉最后一个，两者逐个比较，就是比较每一对相邻的盒子。`!=` 得到真假，按行求和就是每行的 $C$。 |
+| 9 | `mean = C.mean()` | $M$ 次的平均 $\bar C$。 |
+| 10 | `se = C.std(ddof=1) / np.sqrt(M)` | 标准误 $s/\sqrt M$。`ddof=1` 表示样本方差除以 $M-1$。 |
+| 11 | `theory = 2 * n * m / (n + m)` | 理论值 $2n_1n_2/N$，10 和 10 时是 10。 |
+| 12 | `z = (mean - theory) / se` | 偏差是标准误的几倍。 |
+| 13 | `return mean, se, (...), z` | 返回均值、标准误、95% 置信区间、$z$。 |
+| 16–17 | `if __name__ == "__main__":` | 直接运行这个文件时打印结果。 |
+
+运行一次（10 万次模拟）：
+
+```{python}
+m_, se_, ci_, z_ = SIM.simulate()
+print(f"平均 = {m_:.5f}，标准误 = {se_:.5f}，95% 置信区间 = [{ci_[0]:.4f}, {ci_[1]:.4f}]，z = {z_:+.2f}")
+```
+
+平均是 9.996，比 10 少 0.004。这个偏差算不算大，是第 3 问。
+
+### 结论
+
+向量化的模拟一共 8 行有效代码，10 万次在一秒内跑完，平均 9.996。
+
+## 第 3 问：偏差是否统计显著
+
+### 直觉
+
+就算理论完全正确，模拟的平均也不会恰好是 10：它本身是随机的。要问的是"差 0.004 是正常的随机波动，还是说明有问题"。衡量"正常波动有多大"的尺子就是标准误。偏差只有零点几个标准误，是正常的；偏差有好几个标准误，就说明理论或代码有一个错了。
+
+### 推导
+
+**步骤 1：在"理论正确"的假设下，模拟平均的分布。** 假设 $E[C]=\mu_0=10$ 是对的。由背景 4：
+
+$$
+\bar C\ \approx\ N\Big(\mu_0,\ \frac{\sigma^2}{M}\Big)
+$$
+
+**步骤 2：标准化成 $z$ 分数。**
+
+$$
+z=\frac{\bar C-\mu_0}{\mathrm{SE}},\qquad \mathrm{SE}=\frac{s}{\sqrt M}
+$$
+
+理论正确时，$z$ 近似服从标准正态分布。
+
+**步骤 3：判断。** 标准正态落在 $\pm1.96$ 之外的概率只有 5%。所以约定
+
+$$
+\lvert z\rvert>1.96\quad\Longrightarrow\quad\text{偏差在 5\% 水平上显著}
+$$
+
+对应的双侧 $p$ 值是
+
+$$
+p=2\,P\big(Z>\lvert z\rvert\big)
+$$
+
+**步骤 4：等价地看置信区间。** 把 $\lvert\bar C-\mu_0\rvert\le1.96\,\mathrm{SE}$ 改写一下：
+
+$$
+\bar C-1.96\,\mathrm{SE}\ \le\ \mu_0\ \le\ \bar C+1.96\,\mathrm{SE}
+$$
+
+区间 $[\bar C-1.96\,\mathrm{SE},\ \bar C+1.96\,\mathrm{SE}]$ 叫 95% 置信区间。"10 在区间里"和"$\lvert z\rvert\le1.96$"是同一件事。
+
+**步骤 5：代入第 2 问的数。**
+
+$$
+\mathrm{SE}=\frac{2.175}{\sqrt{100{,}000}}=0.00688,\qquad z=\frac{9.99603-10}{0.00688}=-0.58
+$$
+
+$$
+\text{95\% 置信区间}=[9.9825,\ 10.0095]\ \ni\ 10
+$$
+
+$z$ 的绝对值 0.58 小于 1.96：偏差不显著，模拟和理论一致。
+
+**步骤 6：精确的 $\sigma$。** 上面用了样本标准差 $s$。这道题 $\sigma$ 也能精确算出来，用背景 3。三种情况：
+
+- 同一个缝：
+$$
+\operatorname{Var}(I_i)=p(1-p)=\frac{n}{2n-1}\cdot\frac{n-1}{2n-1}
+$$
+- 相邻的两个缝（共用中间一个位置）。两个都异色，就是三个位置颜色交替（红蓝红或蓝红蓝）：
+$$
+P(I_i=1,\ I_{i+1}=1)=2\cdot\frac{n}{2n}\cdot\frac{n}{2n-1}\cdot\frac{n-1}{2n-2}=\frac{n}{2(2n-1)}
+$$
+- 不相邻的两个缝（四个不同的位置），两对都是一红一蓝：
+$$
+P(I_i=1,\ I_j=1)=4\cdot\frac{n}{2n}\cdot\frac{n}{2n-1}\cdot\frac{n-1}{2n-2}\cdot\frac{n-1}{2n-3}=\frac{n(n-1)}{(2n-1)(2n-3)}
+$$
+
+减去 $p^2$ 得到两种协方差：
+
+$$
+\operatorname{Cov}_{\text{相邻}}=\frac{n}{2(2n-1)}-\frac{n^2}{(2n-1)^2}=-\frac{n}{2(2n-1)^2}
+$$
+
+$$
+\operatorname{Cov}_{\text{不相邻}}=\frac{n(n-1)}{(2n-1)(2n-3)}-\frac{n^2}{(2n-1)^2}=\frac{n}{(2n-1)^2(2n-3)}
+$$
+
+相邻的缝负相关：这个缝变了颜色，下一个缝就不那么容易再变。再数对数：$2n-1$ 个缝里，相邻的有 $2n-2$ 对；不相邻的有
+
+$$
+\binom{2n-1}{2}-(2n-2)=(n-1)(2n-3)
+$$
+
+对。全部代入背景 3 的公式：
+
+$$
+\operatorname{Var}(C)=(2n-1)\cdot\frac{n(n-1)}{(2n-1)^2}+2(2n-2)\cdot\Big(-\frac{n}{2(2n-1)^2}\Big)+2(n-1)(2n-3)\cdot\frac{n}{(2n-1)^2(2n-3)}
+$$
+
+后两项正好抵消：
+
+$$
+-\frac{2n(n-1)}{(2n-1)^2}+\frac{2n(n-1)}{(2n-1)^2}=0
+$$
+
+所以
+
+$$
+\operatorname{Var}(C)=\frac{n(n-1)}{2n-1}
+$$
+
+$n=2$ 检查：前面 6 种排法的 $C$ 是 1、2、3、2、3、1，
+
+$$
+E[C^2]=\frac{1+4+9+4+9+1}{6}=\frac{28}{6},\qquad \operatorname{Var}(C)=\frac{28}{6}-4=\frac23=\frac{2\cdot1}{3}
+$$
+
+10 黑 10 白：
+
+$$
+\operatorname{Var}(C)=\frac{90}{19}=4.737,\qquad \sigma=2.176
+$$
+
+和样本标准差 2.175 一致。
+
+### 检查
+
+**理论正确时，$\lvert z\rvert>1.96$ 本身就会有 5% 的机会发生。** 把"模拟 1 万次、算一个 $z$"重复 400 遍：
+
+```{python}
+#| fig-cap: "把“模拟 1 万次、算一个 z”重复 400 遍得到的 z 的分布（柱），和标准正态密度（线）一致。虚线是 ±1.96，外面的约占 5%：理论正确时，每 20 次检验也会有一次“显著”。"
+zs = A.repeated_z(10, 10, 10_000, 400, seed=3)
+fig, ax = plt.subplots(figsize=(6.4, 3.0), layout="constrained")
+ax.hist(zs, bins=np.linspace(-4, 4, 33), density=True, color=ps.FILL, edgecolor=ps.BLUE)
+xx = np.linspace(-4, 4, 200); ax.plot(xx, norm.pdf(xx), color=ps.ORANGE, lw=1.8)
+for v in (-1.96, 1.96):
+    ax.axvline(v, color=ps.EDGE, ls="--", lw=0.9)
+ax.set_xlabel("z"); ax.set_ylabel("密度")
+plt.show()
+print(f"400 遍里 |z| > 1.96 的比例：{np.mean(np.abs(zs) > 1.96):.3f}；z 的标准差：{zs.std():.3f}")
+```
+
+**有错的时候，$z$ 很快就会很大。** 一个常见的错误：每个盒子独立地以一半概率涂成黑或白（有放回），而不是恰好 10 黑 10 白。那时每个缝异色的概率恰好是 $\tfrac12$：
+
+$$
+E[C]=19\times\frac12=9.5
+$$
+
+```{python}
+#| output: asis
+rows = []
+rng_b = np.random.default_rng(4)
+for M in [100, 1_000, 10_000, 100_000]:
+    good = A.z_test(A.simulate(10, 10, M, rng_b), 10.0)
+    bad_rows = rng_b.integers(0, 2, size=(M, 20))
+    bad = A.z_test((bad_rows[:, 1:] != bad_rows[:, :-1]).sum(axis=1), 10.0)
+    rows.append([f"{M:,}", f"{good['mean']:.3f}", f"{good['z']:+.2f}", f"{bad['mean']:.3f}", f"{bad['z']:+.1f}"])
+nb.table(["模拟次数 M", "正确代码：平均", "正确代码：z", "有放回的错误代码：平均", "错误代码：z"], rows)
+```
+
+差 0.5 的错误，1000 次模拟就能看出来（$z$ 约 −7）。
+
+**显著不等于重要。** $M$ 越大，标准误越小，再小的偏差都会变得"显著"。所以报告结果时，置信区间比单独一个 $z$ 更有用：它同时告诉你偏差有多大、精度有多高。
+
+### 结论
+
+$$
+z=\frac{\bar C-10}{s/\sqrt M}
+$$
+
+$\lvert z\rvert\le1.96$（等价地，10 落在 95% 置信区间里）说明偏差可以用随机波动解释；$\lvert z\rvert>1.96$ 说明在 5% 水平上显著。10 万次模拟得到 $z=-0.58$，不显著。理论正确时也会有 5% 的检验误报。
+
+## 第 4 问：要模拟多少次
+
+### 直觉
+
+标准误按 $1/\sqrt M$ 缩小：模拟次数翻 4 倍，误差才减半；想多要一位有效数字，要多跑 100 倍。所以先说清楚要多准，再倒推次数。
+
+### 推导
+
+**步骤 1：把"精度"说清楚。** 要求 95% 置信区间的半宽不超过 $\varepsilon$：
+
+$$
+1.96\cdot\frac{\sigma}{\sqrt M}\le\varepsilon
+$$
+
+**步骤 2：解出 $M$。** 两边平方，移项：
+
+$$
+M\ \ge\ \Big(\frac{1.96\,\sigma}{\varepsilon}\Big)^2
+$$
+
+**步骤 3：代入 $\sigma$。** 10 黑 10 白时 $\sigma=2.176$：
+
+```{python}
+#| output: asis
+rows = []
+for eps in [0.1, 0.05, 0.01, 0.001]:
+    rows.append([f"{eps:g}", f"{eps / 10:.2%}", f"{A.runs_needed(SIG10, eps):,}"])
+nb.table(["半宽 ε", "相对 E[C] = 10", "需要的模拟次数"], rows)
+```
+
+例如 $\varepsilon=0.01$：
+
+$$
+M\ge\Big(\frac{1.96\times2.176}{0.01}\Big)^2=426.6^2\approx1.82\times10^5
+$$
+
+**步骤 4：$\sigma$ 不知道时怎么办。** 两种办法：
+
+- **先跑一小批。** 比如 1000 次，用它的样本标准差 $s$ 代替 $\sigma$ 估算 $M$，再跑正式的。
+- **用上界。** $C$ 只能在 1 到 19 之间。取值在 $[a,b]$ 里的随机变量，方差最大是 $(b-a)^2/4$（一半在 $a$、一半在 $b$ 的时候），所以
+$$
+\sigma\le\frac{19-1}{2}=9
+$$
+代进去 $\varepsilon=0.01$ 要 311 万次。这个次数是有保证的，但比实际需要的多 17 倍。
+
+**步骤 5：如果要检测某个大小的错误。** 想在 $z$ 检验里看出 $\delta$ 大小的偏差，大致要求偏差是标准误的 3 到 4 倍：
+
+$$
+\delta\approx3.5\cdot\frac{\sigma}{\sqrt M}\quad\Longrightarrow\quad M\approx\Big(\frac{3.5\,\sigma}{\delta}\Big)^2
+$$
+
+第 3 问那个差 0.5 的错误：
+
+$$
+M\approx\Big(\frac{3.5\times2.18}{0.5}\Big)^2\approx233
+$$
+
+几百次就够；而要分辨差 0.01 的错误，需要几十万次。
+
+```{python}
+#| fig-cap: "累计平均随模拟次数的变化（横轴对数）。阴影是 10 ± 1.96σ/√M：理论正确时累计平均大多落在里面，带子每往右 100 倍窄 10 倍。橙线是有放回的错误代码，几百次以后就离开了带子，停在 9.5。"
+rng_c = np.random.default_rng(11)
+Mmax = 200_000
+good = A.simulate(10, 10, Mmax, rng_c)
+br = rng_c.integers(0, 2, size=(Mmax, 20)); bad = (br[:, 1:] != br[:, :-1]).sum(axis=1)
+Ms = np.unique(np.logspace(1, np.log10(Mmax), 300).astype(int))
+cg = np.cumsum(good)[Ms - 1] / Ms; cb = np.cumsum(bad)[Ms - 1] / Ms
+fig, ax = plt.subplots(figsize=(6.8, 3.2), layout="constrained")
+ax.fill_between(Ms, 10 - 1.96 * SIG10 / np.sqrt(Ms), 10 + 1.96 * SIG10 / np.sqrt(Ms), color=ps.FILL, alpha=0.8, label="10 ± 1.96σ/√M")
+ax.plot(Ms, cg, color=ps.BLUE, lw=1.5, label="正确代码")
+ax.plot(Ms, cb, color=ps.ORANGE, lw=1.5, label="有放回的错误代码")
+ax.axhline(10, color=ps.EDGE, lw=0.8)
+ax.set_xscale("log"); ax.set_ylim(8.6, 11.2); ax.set_xlabel("模拟次数 M"); ax.set_ylabel("累计平均"); ax.legend(fontsize=8, loc="upper right")
+plt.show()
+```
+
+### 结论
+
+要让 95% 置信区间的半宽不超过 $\varepsilon$，需要
+
+$$
+M\ge\Big(\frac{1.96\,\sigma}{\varepsilon}\Big)^2,\qquad \sigma^2=\frac{n(n-1)}{2n-1}
+$$
+
+10 黑 10 白时，$\varepsilon=0.1$ 约 1,820 次，$\varepsilon=0.01$ 约 18.2 万次。精度每提高 10 倍，次数要多 100 倍。
+
+## 代码核对
+
+::: {.callout-note collapse="true"}
+## 精确分布、方差公式和枚举互相核对
+
+```{python}
+ok = True
+for n1 in range(1, 7):
+    for n2 in range(1, 7):
+        d = A.brute(n1, n2)
+        mu = sum(c * p for c, p in d.items()); var = sum(c * c * p for c, p in d.items()) - mu * mu
+        ok &= (mu == A.exact_mean(n1, n2)) and (var == A.exact_var(n1, n2) == A.var_formula(n1, n2)) and (d == A.exact_pmf(n1, n2))
+print("n1、n2 从 1 到 6：枚举的均值、方差、分布都和公式一致：", ok)
+print("10 黑 10 白：E[C] =", A.exact_mean(10, 10), "，Var(C) =", A.exact_var(10, 10), "，三种指示变量概率 =", [str(x) for x in A.pair_probs(10, 10)])
+```
+:::
+
+## 参考资料
+
+- Sheldon Ross, *A First Course in Probability*，第 7 章：指示变量和期望的线性。
+- Abraham Wald, Jacob Wolfowitz, "On a Test Whether Two Samples Are from the Same Population", *Annals of Mathematical Statistics*（1940）：游程个数的均值和方差（$C$ 加 1 就是游程个数）。
+- Art B. Owen, *Monte Carlo Theory, Methods and Examples*，第 2 章：模拟的误差、置信区间和需要的模拟次数。
