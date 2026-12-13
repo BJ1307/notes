@@ -50,3 +50,60 @@ def simulate(n=3, trials=200_000, seed=1):
             full.add(b)
         tot += s
     return tot / trials
+
+
+# ---------- 追问（CK 面经）：5 个篮子，第 i 个最多放 i 个球 ----------
+
+def capacity_game(caps=(1, 2, 3, 4, 5)):
+    """球随机落进 len(caps) 个篮子之一；篮子没满 +1（留下），满了弹出 −1。随时可以停。
+    返回 (最优期望, 只要满的篮子数 < 没满的篮子数就扔 的期望, 各阶段平均扔几次, 停下时哪几个篮子满的概率)。
+    篮子满了不会变空，所以“再扔一个的期望”只会越来越小：一步向前看就是最优。"""
+    from functools import lru_cache
+    k = len(caps)
+
+    def full(s):
+        return sum(1 for i, c in enumerate(caps) if s[i] >= c)
+
+    @lru_cache(maxsize=None)
+    def opt(s):
+        f = full(s)
+        if f == k:
+            return F(0)
+        a = F(-f, k)                                   # 弹出：−1，状态不变
+        for i, c in enumerate(caps):
+            if s[i] < c:
+                t = list(s); t[i] += 1
+                a += F(1, k) * (1 + opt(tuple(t)))
+        return max(F(0), a / (1 - F(f, k)))            # W = a + (f/k)W
+
+    def rule(s):
+        return 2 * full(s) < k                         # 满的少于没满的：再扔一个期望为正
+
+    @lru_cache(maxsize=None)
+    def stats(s):
+        """按规则玩：返回 (期望得分, 各阶段扔的次数（按满的篮子数分）, 停下时满的篮子集合的分布)。"""
+        f = full(s)
+        if not rule(s):
+            return F(0), (F(0),) * k, {tuple(i + 1 for i in range(k) if s[i] >= caps[i]): F(1)}
+        stay = F(f, k)
+        val = F(-f, k)
+        ph = [F(0)] * k
+        ph[f] += 1
+        dist = {}
+        for i, c in enumerate(caps):
+            if s[i] < c:
+                t = list(s); t[i] += 1
+                v, p, d = stats(tuple(t))
+                val += F(1, k) * (1 + v)
+                ph = [x + F(1, k) * y for x, y in zip(ph, p)]
+                for key, pr in d.items():
+                    dist[key] = dist.get(key, F(0)) + F(1, k) * pr
+        # 弹出时状态不变：X = a + stay·X  →  X = a/(1 − stay)
+        val /= (1 - stay)
+        ph = tuple(x / (1 - stay) for x in ph)
+        dist = {key: pr / (1 - stay) for key, pr in dist.items()}
+        return val, ph, dist
+
+    start = (0,) * k
+    v, ph, dist = stats(start)
+    return opt(start), v, ph, dist

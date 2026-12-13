@@ -25,3 +25,11 @@ def test_cpp_matches_python():
         assert abs(two - float(B.fixed(n, 2))) < 1e-6
         assert abs(opt - float(B.formula(n))) < 1e-6
         assert abs(sim - opt) < 0.02
+
+
+def test_capacity_followup():
+    o, v, ph, dist = B.capacity_game()
+    assert o == v and abs(float(o) - 7.336386698675502) < 1e-12          # 一步向前看就是最优
+    assert abs(float(sum(ph)) - 13.45) < 0.01 and abs(float(ph[0]) - 3.44505344) < 1e-8
+    assert max(dist, key=dist.get) == (1, 2, 3)
+    assert B.capacity_game((1, 1, 1))[0] == F(3, 2)                      # 原题

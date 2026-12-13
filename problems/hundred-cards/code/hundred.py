@@ -61,3 +61,29 @@ def approx_c(N):
         else:
             hi = mid
     return hi
+
+
+# ---------- 另一份面经：只能写 1 到 5，张数随便，每印一张卡付钱 ----------
+
+def five_no_cost():
+    """不付印刷费：张数和数成反比，60:30:20:15:12（共 137 张），对方猜什么都得 60/137 = 1/H₅。"""
+    from fractions import Fraction as Fr
+    counts = {v: 60 // v for v in range(1, 6)}
+    return counts, Fr(60, sum(counts.values()))
+
+
+def five_with_cost(cost=0.01, games=1, nmax=2000):
+    """每张卡付 cost，游戏玩 games 次。总成本 = games × (c/N) + cost × N，c 是 N 张卡时最小的“数 × 张数”上限。
+    返回 (总成本, 张数 N, 上限 c, {数: 张数})。"""
+    best = None
+    c = 0
+    for N in range(1, nmax + 1):
+        while sum(c // v for v in range(1, 6)) < N:
+            c += 1
+        total = games * c / N + cost * N
+        if best is None or total < best[0] - 1e-12:
+            deck = {v: c // v for v in range(1, 6)}
+            extra = sum(deck.values()) - N                 # 多出来的从写 1 的卡里拿掉
+            deck[1] -= extra
+            best = (total, N, c, {v: n for v, n in deck.items() if n > 0})
+    return best

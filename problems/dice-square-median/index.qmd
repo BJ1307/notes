@@ -1,0 +1,322 @@
+---
+title: "一颗骰子的平方、两颗之积、中位数的平方：选哪个"
+subtitle: '三个游戏要平方的东西都以 3.5 为中心，而 E[Y²] = (E Y)² + Var(Y)，所以基数都是 3.5² = 12.25，谁的方差大谁赢。一颗骰子方差 35/12 ≈ 2.92，期望 91/6 ≈ 15.17；两颗之积 E[XY] = E[X]E[Y] = 12.25，相当于“方差 0”；中位数往中间挤，方差变小但不是 0：3 颗时 E[M²] = 763/54 ≈ 14.13（方差 1.88），5 颗时 2207/162 ≈ 13.62（方差 1.37）。排序：一颗平方 > 3 颗中位数平方 > 5 颗中位数平方 > 两颗之积。选一颗骰子平方。'
+categories: [Jane Street, r1-r3]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import subprocess
+from fractions import Fraction as F
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import squaremed as S
+
+EXE = cpprun.compile_cpp("code/squaremed.cpp")
+```
+
+## 第一部分：问题
+
+### 题目（整理版）
+
+1. **规则：**有三个游戏，你只能选一个玩一次：(a) 掷 1 颗骰子，得点数的平方；(b) 掷 2 颗骰子，得两个点数的乘积；(c) 掷 3 颗骰子，得中位数的平方。
+2. **问题：**选哪个？三个游戏的期望怎么排序？
+3. **另一份面经的版本：**(c) 换成掷 5 颗骰子、取中位数的平方，把三个排序。
+4. **追问：**能不能不全算完就排出顺序？如果在意风险呢？
+
+### 面经原文
+
+这一题在这批面经里出现了两次，是同一道题：CK 的第 2 题用 5 颗骰子的中位数，另一份英文面经用 3 颗。
+
+> CK 2 面经上有 扔色子 一次平方 两次乘积 和五次中位数的平方 大小排序
+
+> Jane Street: There are 3 dices. You can play 1 of three games: Roll 1 dice and get its value squared, roll 2 dices and get value that is the product of 2 dices, roll 3 dices and get the median value squared. What would you do? (This is an iterative question). You calculate the expected value of the first 2. When it comes to the third one, the interviewer guides you, essentially sharing that the median value so the distribution of that median value is closer to 3.5 (lower variance compared to the first), so because of this for the first dice, since you’re getting it squared, the variance grow quicker and so give you a bigger return.
+
+### 题意的补充
+
+- 骰子是公平的六面骰子，各颗独立。
+- 风险中性：比期望。
+
+### 先问清楚的问题
+
+只玩一次还是很多次（风险中性时只看期望；只玩一次可以再看方差）？中位数用 3 颗还是 5 颗（两种都算）？
+
+### 答案一览
+
+| 游戏 | 期望 | 要平方的东西的方差 |
+|---|---|---|
+| 一颗骰子的平方 | 91/6 ≈ 15.17 | 35/12 ≈ 2.92 |
+| 3 颗中位数的平方 | 763/54 ≈ 14.13 | ≈ 1.88 |
+| 5 颗中位数的平方 | 2207/162 ≈ 13.62 | ≈ 1.37 |
+| 两颗之积 | 49/4 = 12.25 | 相当于 0 |
+
+结论：选一颗骰子的平方。期望 = 12.25 + 方差。
+
+## 第二部分：解答
+
+### 统一记号
+
+- X、Y：两颗独立骰子的点数。E[X] = 7/2，Var(X) = 35/12。
+- M₃、M₅：3 颗、5 颗骰子的中位数。
+
+**最简单的例子。**把骰子换成只有 1、2 两面的“硬币骰子”。平方的期望是 (1 + 4)/2 = 2.5；两枚之积的期望是 1.5 × 1.5 = 2.25。差 0.25，正好是一枚的方差 (0.5)²。这个差就是本题的全部道理。
+
+### 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：平方是凸的，越分散越占便宜；三个游戏的中心都是 3.5，谁更分散谁的期望更大
+
+**先想一个生活里的场景。**你有两种拿奖金的方式：一种是先抽一个 1 到 6 的数再平方，一种是固定拿 3.5 的平方。平方把大的数放大得更多：抽到 6 得 36，抽到 1 也只少到 1。平均下来，抽数再平方比固定的 3.5² = 12.25 多。多出来的正好是抽数的方差。
+
+**两颗之积没有这个好处。**两颗独立，乘积的期望就是期望的乘积：3.5 × 3.5 = 12.25，和“固定拿 3.5²”一样。一颗大一颗小会互相抵消，没有平方那种“大的更大”。
+
+**中位数在中间。**3 颗骰子的中位数比单颗骰子更集中在 3、4 附近（极端值要两颗都极端才行），方差变小，平方的好处也变小，但还是比乘积大。5 颗更集中。
+
+**这和题目有什么关系。**排序就是按方差排：一颗平方 > 3 颗中位数平方 > 5 颗中位数平方 > 两颗之积。
+
+**要小心的地方。**这个排序依赖“中心都是 3.5”。中位数的分布关于 3.5 对称，所以它的平均值也是 3.5。
+
+**记住这一句。**E[Y²] = (E Y)² + Var(Y)：中心一样时，比方差。
+:::
+
+```{python}
+#| fig-cap: "单颗骰子、3 颗的中位数、5 颗的中位数的分布（精确值）。三个都关于 3.5 对称，但越往右越集中在中间：方差从 2.92 降到 1.88、1.37。期望 = 12.25 + 方差。"
+fig, axs = plt.subplots(1, 3, figsize=(9.6, 2.8), sharey=True, layout="constrained")
+dists = [("单颗骰子", {m: F(1, 6) for m in range(1, 7)}, F(35, 12)), ("3 颗的中位数", S.median_pmf(3), S.median_var(3)), ("5 颗的中位数", S.median_pmf(5), S.median_var(5))]
+for ax, (name, d, v) in zip(axs, dists):
+    ax.bar(list(d), [float(p) for p in d.values()], color=ps.BLUE, width=0.7)
+    ax.set_title(f"{name}：方差 {float(v):.2f}，E[平方] {12.25 + float(v):.2f}", fontsize=9)
+    ax.set_xticks(range(1, 7)); ax.grid(axis="x", visible=False)
+axs[0].set_ylabel("概率")
+plt.show()
+```
+
+### 2 工具箱：从零讲起
+
+#### 2.1 平方的期望 = 期望的平方 + 方差
+
+方差的定义：
+
+$$
+\operatorname{Var}(Y) = E\big[(Y - E Y)^2\big] .
+$$
+
+把平方展开：
+
+$$
+E\big[(Y - E Y)^2\big] = E[Y^2] - 2(E Y)^2 + (E Y)^2 = E[Y^2] - (E Y)^2 .
+$$
+
+所以
+
+$$
+E[Y^2] = (E Y)^2 + \operatorname{Var}(Y) .
+$$
+
+#### 2.2 独立的乘积
+
+X、Y 独立时：
+
+$$
+E[XY] = E[X]\,E[Y] .
+$$
+
+#### 2.3 中位数的累积概率
+
+3 颗骰子的中位数 ≤ m，当且仅当至少两颗 ≤ m。记 q = m/6：
+
+$$
+P(M_3 \le m) = 3q^2(1 - q) + q^3 .
+$$
+
+#### 2.4 对称
+
+把每颗骰子的点数 x 换成 7 − x，分布不变，中位数从 M 变成 7 − M。所以 M 和 7 − M 同分布，E[M] = 3.5。
+
+### 3 一步一步
+
+#### 3.1 一颗骰子的平方
+
+$$
+E[X^2] = \frac{1 + 4 + 9 + 16 + 25 + 36}{6} = \frac{91}{6} \approx 15.17 .
+$$
+
+方差：
+
+$$
+\operatorname{Var}(X) = \frac{91}{6} - \Big(\frac72\Big)^2 = \frac{182 - 147}{12} = \frac{35}{12} \approx 2.92 .
+$$
+
+#### 3.2 两颗之积
+
+$$
+E[XY] = \frac72\cdot\frac72 = \frac{49}{4} = 12.25 .
+$$
+
+#### 3.3 3 颗的中位数
+
+用 2.3 的公式，分母统一成 216：
+
+| m | P(M₃ ≤ m) | P(M₃ = m) |
+|---|---|---|
+| 1 | 16/216 | 16/216 |
+| 2 | 56/216 | 40/216 |
+| 3 | 108/216 | 52/216 |
+| 4 | 160/216 | 52/216 |
+| 5 | 200/216 | 40/216 |
+| 6 | 216/216 | 16/216 |
+
+比如 m = 2，q = 1/3：3 × (1/9) × (2/3) + 1/27 = 6/27 + 1/27 = 7/27 = 56/216。
+
+$$
+E[M_3^2] = \frac{16\cdot 1 + 40\cdot 4 + 52\cdot 9 + 52\cdot 16 + 40\cdot 25 + 16\cdot 36}{216} = \frac{3052}{216} = \frac{763}{54} \approx 14.13 .
+$$
+
+#### 3.4 5 颗的中位数
+
+中位数 ≤ m 要至少 3 颗 ≤ m。分母 6⁵ = 7776，分子是 Σ_{j≥3} C(5, j) m^j (6 − m)^{5−j}：
+
+| m | P(M₅ ≤ m) × 7776 | P(M₅ = m) × 7776 |
+|---|---|---|
+| 1 | 250 + 25 + 1 = 276 | 276 |
+| 2 | 1280 + 320 + 32 = 1632 | 1356 |
+| 3 | 3888 | 2256 |
+| 4 | 6144 | 2256 |
+| 5 | 7500 | 1356 |
+| 6 | 7776 | 276 |
+
+$$
+E[M_5^2] = \frac{276 + 1356\cdot 4 + 2256\cdot 9 + 2256\cdot 16 + 1356\cdot 25 + 276\cdot 36}{7776} = \frac{105936}{7776} = \frac{2207}{162} \approx 13.62 .
+$$
+
+### 4 考场上怎么想：用简单的数学现场想清楚
+
+#### 4.1 先排序，再算数
+
+三个游戏的中心都是 3.5，所以期望 = 12.25 + 方差：
+
+- 乘积：12.25（不用算）。
+- 一颗：12.25 + 35/12 ≈ 15.17。
+- 中位数：方差在 0 和 2.92 之间，排在中间。
+
+#### 4.2 不枚举也能估中位数的方差
+
+把骰子看成 [0, 6] 上的连续均匀分布。0 到 1 上均匀的 3 个数的中位数，方差是 1/20，而单个均匀数的方差是 1/12：
+
+$$
+\frac{1/20}{1/12} = 0.6 \quad\Longrightarrow\quad \operatorname{Var}(M_3) \approx 0.6 \times 2.92 \approx 1.75 .
+$$
+
+E[M₃²] ≈ 12.25 + 1.75 = 14.0，精确值 14.13。5 个数的中位数方差是 1/28，比例 3/7：
+
+$$
+\operatorname{Var}(M_5) \approx \frac37 \times 2.92 \approx 1.25 , \qquad E[M_5^2] \approx 13.5 ,
+$$
+
+精确值 13.62。离散的骰子比连续近似稍微分散一点，所以精确值略大。
+
+### 5 严格推导和证明
+
+**中心相同。**由 2.4，E[M₃] = E[M₅] = 3.5；E[XY] = 3.5² 由独立性。
+
+**排序。**由 2.1，每个游戏的期望是 12.25 加上被平方的量的方差（乘积看作方差 0）。3.1、3.3、3.4 给出方差 35/12 > 1.88 > 1.37 > 0，所以排序成立。代码逐个枚举 6、36、216、7776 种结果核对了这四个数。
+
+### 6 文献和博客里的说法
+
+- **詹森不等式**：凸函数 g 满足 E[g(Y)] ≥ g(E[Y])，差距随分散程度变大。平方是最简单的例子，差距正好是方差。
+- **次序统计量**：均匀分布的第 k 个次序统计量服从 Beta 分布，中位数的方差随样本数下降，这是 4.2 的近似来源。
+- **面经里的提示**：面试官会引导你注意“中位数更靠近 3.5、方差更小”，再联系到平方对方差的放大。
+
+### 7 在高频交易和量化研究里的应用
+
+- **凸性喜欢波动**：期权的收益是凸的，波动越大价值越高（gamma）。这里“平方”就是一个凸收益，单颗骰子的波动最大，所以最值钱。
+- **分散化消掉凸性收益**：两颗独立骰子相乘，大小互相抵消，相当于把波动分散掉了，凸性的好处也没了。
+- **稳健估计降低方差**：中位数是稳健的估计量，方差比单个观测小；在凸收益下，降低方差反而降低期望。
+
+### 8 Python 代码（逐行注释）
+
+这一节和下一节只是核对纸笔推导。
+
+```{python}
+#| output: asis
+nb.show_code("code/squaremed.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `median_pmf(k)` | 用“至少一半 ≤ m”的累积概率求中位数的分布 |
+| `median_sq(k)`、`median_var(k)` | 中位数平方的期望、中位数的方差 |
+| `payoff_moments(game)` | 逐个枚举，求收益的均值和方差 |
+
+### 9 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/squaremed.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `code` 看成六进制数 | 枚举 6^k 种结果 |
+| `nth_element` | 取中位数 |
+
+运行：
+
+```{python}
+print(subprocess.run([str(EXE), "3", "5"], capture_output=True, text=True).stdout.strip())
+```
+
+### 10 考场上最简洁的写法
+
+```{python}
+#| output: asis
+nb.show_code("code/exam.py")
+```
+
+```{python}
+#| echo: false
+print(subprocess.run([sys.executable, "code/exam.py"], capture_output=True, text=True).stdout.strip())
+```
+
+| 代码 | 意思 |
+|---|---|
+| `F(91, 6)` | 一颗平方 |
+| `3 * q**2 * (1 - q) + q**3` | 3 颗中位数的累积概率 |
+
+### 11 追问
+
+**只玩一次、在意风险呢？**收益本身的方差（逐个枚举）：
+
+```{python}
+#| echo: false
+#| output: asis
+rows = []
+for g, name in (("sq", "一颗平方"), ("med3", "3 颗中位数平方"), ("med5", "5 颗中位数平方"), ("prod", "两颗之积")):
+    m, v = S.payoff_moments(g)
+    rows.append([name, f"{float(m):.2f}", f"{float(v) ** 0.5:.2f}"])
+nb.table(["游戏", "期望", "收益的标准差"], rows)
+```
+
+一颗平方期望最高，风险也最大；5 颗中位数平方比乘积期望高、标准差还更小，是很好的折中。
+
+**换成 3 颗的平均数的平方？**平均数的方差是 (35/12)/3，期望 12.25 + 35/36 ≈ 13.22，排在 5 颗中位数和乘积之间。
+
+**收益不平方呢？**一颗、中位数的期望都是 3.5，没有差别；平方（凸性）才让方差变成钱。
+
+### 12 面试时一分钟
+
+::: {.oneliner}
+三个游戏被平方的东西中心都是 3.5：单颗骰子、中位数（对称）都是 3.5，乘积的期望是 3.5²。用 E[Y²] = (E Y)² + Var(Y)，期望就是 12.25 加上方差。乘积相当于方差 0，正好 12.25；单颗骰子方差 35/12，期望 91/6 ≈ 15.17；中位数往中间挤，方差变小：3 颗是 1.88，期望 14.13，5 颗是 1.37，期望 13.62。所以选单颗骰子平方。凸收益喜欢波动，这和期权的 gamma 是一回事。
+:::
+
+**English version:** “Everything being squared is centred at 3.5 — a single die and a median by symmetry, and the product has mean 3.5². Since E[Y²] = (E Y)² + Var(Y), each game is worth 12.25 plus a variance. The product is like variance zero, exactly 12.25; a single die has variance 35/12, so 91/6 ≈ 15.17; the median is pulled towards the middle — variance 1.88 for three dice (14.13) and 1.37 for five (13.62). So I square a single die. A convex payoff loves volatility, the same idea as option gamma.”
+
+## 参考资料
+
+- H. A. David, H. N. Nagaraja (2003). *Order Statistics*, 3rd ed. Wiley.
+- 本站：[第 180 题：绿皮书掷骰子](../greenbook-dice/index.qmd)；[第 165 题：两轮掷骰子比大小](../dice-rounds/index.qmd)。

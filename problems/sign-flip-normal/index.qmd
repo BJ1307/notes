@@ -1,0 +1,331 @@
+---
+title: "Y = XZβ + e：随机翻号以后还是正态吗，β 怎么估"
+subtitle: 'X ~ N(0, σx²) 关于 0 对称，乘上一个独立的 ±1，分布不变：P(XZ ≤ w) = ½P(X ≤ w) + ½P(−X ≤ w) = Φ(w/σx)。XZ 和 e 独立，两个独立正态相加还是正态，所以 Y ~ N(0, β²σx² + σe²)。注意 (X, Y) 不是联合正态：两者不相关但不独立。X 的均值 μ ≠ 0 时，XZ 是 N(μ, σ²) 和 N(−μ, σ²) 各一半的混合，四阶累积量 −2μ⁴ ≠ 0，Y 不再是正态（|βμ| 大时还是双峰）。估计 β：E[Y | X] = 0，所以 OLS 斜率是 0，什么也估不出；改用 E[Y² | X] = β²X² + σe²，把 Y² 对 X² 回归，斜率开根号得 |β|；更有效的是把 Z 当缺失数据做 EM。β 的符号永远识别不了。'
+categories: [Jane Street, r1-r3]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import subprocess
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import signflip as S
+
+EXE = cpprun.compile_cpp("code/signflip.cpp")
+SPREAD = S.estimator_spread()
+```
+
+## 第一部分：问题
+
+### 题目（整理版）
+
+1. **模型：**Y = XZβ + e，其中 X ~ N(0, σx²)，Z 以各 1/2 的概率取 1 或 −1，e ~ N(0, σe²)，三者独立。
+2. **问题一：**Y 是正态分布吗？如果是，证明它。
+3. **问题二：**如果 X 的均值不是 0，Y 还是正态吗？
+4. **问题三：**给你一组 (X, Y) 的观测，怎么估计 β？
+
+### 面经原文
+
+> Advanced distribution example: Given Y = XZ*beta + e, where X ~ N(0, s_x), Z ~ cat({1, -1}, prob = 0.5 each), e ~ N(0, s_e). Is Y a normal distribution? If it is, can you prove it? Will Y be normal if X does not have a mean of 0? How would you estimate beta, if given values of pairs of (X, Y)? (I guess there will be a lot to discuss here
+
+这道题不是重复题。
+
+### 题意的补充
+
+- N(0, s_x) 里的 s_x 本页记成方差 σx²（写成标准差也不影响结论）。
+- Z 没有被观测到，只看到 (X, Y)。
+
+### 先问清楚的问题
+
+Z 能不能观测到（不能；能的话直接用 XZ 做回归）？三者是否独立（是）？
+
+### 答案一览
+
+| 问题 | 结论 |
+|---|---|
+| μ = 0 时 Y 是正态吗 | 是，Y ~ N(0, β²σx² + σe²) |
+| (X, Y) 是联合正态吗 | 不是：不相关，但不独立 |
+| μ ≠ 0 时 | 不是正态：四阶累积量 −2β⁴μ⁴；\|βμ\| 大时双峰 |
+| OLS（Y 对 X） | 斜率的期望是 0，估不出 β |
+| Y² 对 X² 回归 | 斜率估 β²，截距估 σe²，得到 \|β\| |
+| 更有效的方法 | 把 Z 当缺失数据的 EM / 混合模型 MLE |
+| β 的符号 | 识别不了（Z 和 −Z 同分布） |
+
+## 第二部分：解答
+
+### 统一记号
+
+- W = XZ，Y = βW + e。
+- Φ：标准正态的累积分布函数。
+
+**最简单的例子。**X 取 ±1 各一半（关于 0 对称），乘上独立的 ±1：结果还是 ±1 各一半，分布没变。对称的东西随机翻号，分布不变。正态也关于 0 对称，所以 XZ 还是同样的正态。
+
+### 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：对称的分布随机翻号，分布不变；但“看不见的翻号”让 Y 和 X 的线性关系消失，只剩二次关系
+
+**先想一个生活里的场景。**一枚公平的硬币，你偷偷再抛一枚决定要不要把它翻面，结果还是一枚公平硬币。正态分布关于 0 对称，随机翻号也一样，分布不变。
+
+**为什么 Y 是正态。**XZ 和 X 同分布，是 N(0, σx²)；它和 e 独立；两个独立的正态相加还是正态。
+
+**但 X 和 Y 的关系很奇怪。**给定 X，Y 一半时候在 βX 附近，一半时候在 −βX 附近，散点图是一个“X”形。平均下来 E[Y | X] = 0，所以直线回归看不出任何关系；可是 |X| 大时 |Y| 也大，Y 的大小和 X 的大小有关。
+
+**μ ≠ 0 时。**X 不再关于 0 对称，翻号以后一半在 μ 附近、一半在 −μ 附近，是两个“山峰”的混合，不是正态。
+
+**这和题目有什么关系。**正态的证明靠对称；估计 β 要用二次关系（Y² 和 X²），不能用 Y 对 X 的线性回归。
+
+**要小心的地方。**“X 正态、Y 正态”不等于“(X, Y) 联合正态”：这里两者不相关，却明显不独立。
+
+**记住这一句。**翻号保持对称分布，但抹掉一次矩里的信息，信息留在二次矩里。
+:::
+
+```{python}
+#| fig-cap: "模拟的 (X, Y) 散点（2000 个点，β = 1.5，σx = 1，σe = 0.5）。点分布在 Y = ±βX 两条线附近，形成“X”形；最小二乘直线（橙）几乎是平的。"
+X, Y = S.simulate(2000, seed=3)
+fig, ax = ps.small((6.0, 3.4))
+ax.scatter(X, Y, s=4, color=ps.BLUE, alpha=0.5, label="模拟数据")
+xx = np.linspace(-3.5, 3.5, 10)
+ax.plot(xx, S.ols_slope(X, Y) * xx, color=ps.ORANGE, lw=2, label="最小二乘直线")
+ax.plot(xx, 1.5 * xx, color=ps.MUTED, ls="--", lw=1); ax.plot(xx, -1.5 * xx, color=ps.MUTED, ls="--", lw=1)
+ax.set_xlabel("X"); ax.set_ylabel("Y"); ax.legend(fontsize=8.5, loc="upper left")
+plt.show()
+```
+
+### 2 工具箱：从零讲起
+
+#### 2.1 用全概率公式求分布
+
+Z 只有两个值，分别讨论再加权：
+
+$$
+P(W \le w) = \frac12 P(X \le w) + \frac12 P(-X \le w) .
+$$
+
+#### 2.2 独立正态相加还是正态
+
+U ~ N(a, s²)、V ~ N(b, t²) 独立，则 U + V ~ N(a + b, s² + t²)。（用特征函数：两个 exp(二次式) 相乘还是 exp(二次式)。）
+
+#### 2.3 累积量
+
+正态分布的三阶及以上累积量都是 0。独立随机变量相加时累积量相加；乘以常数 c 时 k 阶累积量乘 c^k。四阶累积量 κ₄ = E[W⁴] − 3(E[W²])²（均值为 0 时）。
+
+#### 2.4 条件期望和回归
+
+OLS 的斜率估的是 Cov(X, Y)/Var(X)。如果 E[Y | X] = 0，协方差是 0，斜率就是 0。
+
+### 3 一步一步
+
+#### 3.1 μ = 0：W 是正态
+
+X 关于 0 对称，P(−X ≤ w) = P(X ≥ −w) = P(X ≤ w)。代入 2.1：
+
+$$
+P(W \le w) = \frac12\Phi\Big(\frac{w}{\sigma_x}\Big) + \frac12\Phi\Big(\frac{w}{\sigma_x}\Big) = \Phi\Big(\frac{w}{\sigma_x}\Big) .
+$$
+
+所以 W ~ N(0, σx²)。
+
+#### 3.2 Y 是正态
+
+W 只依赖 (X, Z)，和 e 独立。βW ~ N(0, β²σx²)，由 2.2：
+
+$$
+Y \sim N\big(0,\ \beta^2\sigma_x^2 + \sigma_e^2\big) .
+$$
+
+#### 3.3 不相关但不独立
+
+$$
+\operatorname{Cov}(X, Y) = \beta E[X^2 Z] = \beta E[X^2]\,E[Z] = 0 .
+$$
+
+但
+
+$$
+\operatorname{Cov}(X^2, Y^2) = \beta^2 \operatorname{Var}(X^2) = 2\beta^2\sigma_x^4 \ne 0 ,
+$$
+
+所以不独立；(X, Y) 不是联合正态（联合正态时不相关就等于独立）。
+
+#### 3.4 μ ≠ 0：不是正态
+
+W 是 N(μ, σx²) 和 N(−μ, σx²) 各一半的混合，E[W] = 0。各阶矩：
+
+$$
+E[W^2] = \mu^2 + \sigma_x^2 , \qquad E[W^4] = \mu^4 + 6\mu^2\sigma_x^2 + 3\sigma_x^4 .
+$$
+
+四阶累积量：
+
+$$
+\kappa_4(W) = \mu^4 + 6\mu^2\sigma_x^2 + 3\sigma_x^4 - 3(\mu^2 + \sigma_x^2)^2 = -2\mu^4 .
+$$
+
+由 2.3，κ₄(Y) = β⁴κ₄(W) + κ₄(e) = −2β⁴μ⁴ ≠ 0，而正态的 κ₄ 是 0，所以 Y 不是正态。
+
+```{python}
+#| fig-cap: "Y 的密度（精确公式，β = 1.5，σx = 1，σe = 0.5）。μ = 0 时是正态；μ = 1 时顶部变平，但还没分成两个峰；μ = 2 时明显双峰。两个等方差正态各一半的混合在 |βμ| 大于每个峰的标准差 √(β²σx² + σe²) ≈ 1.58 时变成双峰。"
+y = np.linspace(-8, 8, 600)
+fig, ax = ps.small((6.6, 3.0))
+for mu, col in ((0, ps.BLUE), (1, ps.MUTED), (2, ps.ORANGE)):
+    ax.plot(y, S.density_Y(y, mu=mu), color=col, lw=2, label=f"μ = {mu}")
+ax.set_xlabel("y"); ax.set_ylabel("Y 的密度"); ax.legend(fontsize=8.5)
+plt.show()
+```
+
+#### 3.5 估计 β
+
+**OLS 失败。**由 3.3，Cov(X, Y) = 0，斜率估的是 0，和 β 无关。
+
+**用二次关系。**给定 X：
+
+$$
+E[Y \mid X] = \beta X E[Z] = 0 , \qquad E[Y^2 \mid X] = \beta^2 X^2 E[Z^2] + \sigma_e^2 = \beta^2 X^2 + \sigma_e^2 .
+$$
+
+所以 Y² 对 X² 做线性回归：斜率估 β²，截距估 σe²。|β̂| = √斜率（斜率为负时取 0）。
+
+**符号识别不了。**(β, Z) 和 (−β, −Z) 给出完全一样的 (X, Y) 分布，而 −Z 和 Z 同分布，所以只能估 |β|。
+
+### 4 考场上怎么想：用简单的数学现场想清楚
+
+#### 4.1 正态吗
+
+“正态关于 0 对称，乘一个独立的 ±1 不改变分布，所以 XZ ~ N(0, σx²)，和 e 独立，相加还是正态。”一句话加上 3.1 的两行公式。
+
+#### 4.2 均值不是 0
+
+“翻号以后是两个山峰的混合。”要证明不是正态，算一个累积量：四阶累积量 −2μ⁴（3.4），不是 0。
+
+#### 4.3 估计
+
+1. 先指出陷阱：E[Y | X] = 0，线性回归斜率是 0。
+2. 用 E[Y² | X] = β²X² + σe²：Y² 对 X² 回归。
+3. 更好的：把 Z 当缺失数据，最大化混合模型的似然（EM）。
+4. 说明只能估 |β|。
+
+#### 4.4 三种估计的比较（模拟）
+
+```{python}
+#| echo: false
+#| output: asis
+names = {"ols": "Y 对 X 的 OLS 斜率", "sq": "Y² 对 X² 回归的 √斜率", "em": "EM（混合模型 MLE）的 \\|β\\|"}
+nb.table(["方法（模拟 200 次，每次 n = 500，真值 β = 1.5）", "平均", "标准差"], [[names[k], f"{m:.3f}", f"{s:.3f}"] for k, (m, s) in SPREAD.items()])
+```
+
+OLS 平均是 0；两种二次方法都对准 1.5，EM 的标准差更小。
+
+### 5 严格推导和证明
+
+**特征函数证明 Y 正态。**φ_W(t) = E[e^{itXZ}] = ½φ_X(t) + ½φ_X(−t) = e^{−σx²t²/2}（μ = 0 时 φ_X 是偶函数）。W 和 e 独立：
+
+$$
+\varphi_Y(t) = \varphi_W(\beta t)\,\varphi_e(t) = e^{-(\beta^2\sigma_x^2 + \sigma_e^2)t^2/2} ,
+$$
+
+正是 N(0, β²σx² + σe²) 的特征函数。
+
+**EM 的两步。**完整数据的对数似然里 Y_i | X_i, Z_i ~ N(βX_iZ_i, σe²)。E 步：
+
+$$
+w_i = P(Z_i = 1 \mid X_i, Y_i) = \frac{1}{1 + e^{-2\beta X_i Y_i/\sigma_e^2}} .
+$$
+
+M 步：E[Z_i] = 2w_i − 1，E[Z_i²] = 1，
+
+$$
+\hat\beta = \frac{\sum_i (2w_i - 1)X_iY_i}{\sum_i X_i^2} , \qquad \hat\sigma_e^2 = \frac1n\sum_i \Big[w_i(Y_i - \hat\beta X_i)^2 + (1 - w_i)(Y_i + \hat\beta X_i)^2\Big] .
+$$
+
+### 6 文献和博客里的说法
+
+- **不相关不等于独立**：X ~ N(0, 1)、W = XZ 是经典反例，两个边缘都是正态、不相关，却不独立，也不是联合正态。
+- **混合回归 / 符号不确定的回归**：Y = β|X|·(±1) 一类模型在相位恢复（phase retrieval）和“混合线性回归”里很常见，β 只能识别到符号。
+- **EM 算法**：Dempster、Laird、Rubin（1977）提出，用来处理有缺失变量的最大似然。
+
+### 7 在高频交易和量化研究里的应用
+
+- **信号的方向看不见**：如果一个因子对收益的影响有时为正、有时为负（比如方向取决于看不见的订单流方向），线性回归的系数会接近 0，但它对波动（Y²）的解释力很强。
+- **用平方关系做检验**：先看 Y² 对 X² 或 |Y| 对 |X| 的关系，再判断是不是“方向未知”的信号。
+- **边缘正态不代表联合正态**：用相关系数衡量依赖会漏掉这种结构；尾部风险也会被低估。
+
+### 8 Python 代码（逐行注释）
+
+这一节和下一节只是核对纸笔推导。
+
+```{python}
+#| output: asis
+nb.show_code("code/signflip.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `fourth_cumulant_W` | 3.4 的公式 −2μ⁴ |
+| `density_Y` | 两个正态的混合密度 |
+| `ols_slope`、`square_regression` | 两种回归 |
+| `em` | 第 5 节的 EM |
+
+### 9 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/signflip.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `ols` | Y 对 X 的斜率（应接近 0） |
+| `slope` | Y² 对 X² 的斜率，开根号得 \|β\| |
+| `w4 - 3 * w2 * w2` | W 的样本四阶累积量 |
+
+运行（40 万个点，β = 1.5，μ = 1）：
+
+```{python}
+print(subprocess.run([str(EXE), "400000", "1.5", "1.0"], capture_output=True, text=True).stdout.strip())
+```
+
+### 10 考场上最简洁的写法
+
+```{python}
+#| output: asis
+nb.show_code("code/exam.py")
+```
+
+```{python}
+#| echo: false
+print(subprocess.run([sys.executable, "code/exam.py"], capture_output=True, text=True).stdout.strip())
+```
+
+| 代码 | 意思 |
+|---|---|
+| `np.polyfit(X, Y, 1)` | 直线回归，斜率约 0 |
+| `np.polyfit(X**2, Y**2, 1)` | 平方回归，斜率约 β² |
+
+### 11 追问
+
+**Z 能观测到呢？**直接用 XZ 做自变量的 OLS，β 和符号都能估。
+
+**P(Z = 1) = p ≠ 1/2？**E[Y | X] = β(2p − 1)X，OLS 斜率估 β(2p − 1)；再结合 Y² 对 X² 的斜率 β²，可以同时解出 β（包括符号）和 p。
+
+**μ ≠ 0 时还能用平方回归吗？**能。E[Y² | X] = β²X² + σe² 和 μ 无关。
+
+**为什么 |Y| 对 |X| 回归不对？**E[|Y| | X] 不是 |β||X|（e 的存在让它更大，而且不是线性），会有偏；平方关系是精确的线性关系。
+
+### 12 面试时一分钟
+
+::: {.oneliner}
+是正态。X ~ N(0, σx²) 关于 0 对称，乘一个独立的 ±1：P(XZ ≤ w) = ½P(X ≤ w) + ½P(−X ≤ w) = Φ(w/σx)，所以 XZ 还是 N(0, σx²)，和 e 独立，相加得 N(0, β²σx² + σe²)。但 (X, Y) 不是联合正态，两者不相关却不独立。X 的均值不是 0 时，XZ 是 N(±μ, σ²) 的混合，四阶累积量 −2μ⁴，不是正态，μ 大时双峰。估计 β 时，E[Y | X] = 0，所以 OLS 斜率是 0；要用 E[Y² | X] = β²X² + σe²，把 Y² 对 X² 回归，斜率开根号得 |β|，或者把 Z 当缺失数据做 EM，更有效。符号识别不了。
+:::
+
+**English version:** “Yes. X is symmetric about zero, so multiplying by an independent ±1 leaves its distribution unchanged: P(XZ ≤ w) = ½P(X ≤ w) + ½P(−X ≤ w) = Φ(w/σx). XZ is independent of e, so Y ~ N(0, β²σx² + σe²). But (X, Y) isn’t jointly normal — uncorrelated yet dependent. If X has a non-zero mean, XZ is an equal mixture of N(±μ, σ²), whose fourth cumulant is −2μ⁴, so Y isn’t normal and becomes bimodal for large μ. To estimate β, note E[Y | X] = 0, so OLS gives a slope of zero; instead use E[Y² | X] = β²X² + σe², regress Y² on X² and take the square root of the slope, or treat Z as missing data and run EM, which is more efficient. The sign of β isn’t identifiable.”
+
+## 参考资料
+
+- A. P. Dempster, N. M. Laird, D. B. Rubin (1977). Maximum likelihood from incomplete data via the EM algorithm. *Journal of the Royal Statistical Society B* 39(1), 1–38.
+- 本站：[第 168 题：两个正态的平方和](../gauss-disk/index.qmd)。
