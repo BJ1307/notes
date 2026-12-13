@@ -1,0 +1,299 @@
+---
+title: "一百张空白卡片：写什么数，让猜的人赚得最少"
+subtitle: '对方会猜“数 × 张数”最大的那个数，期望收益是 max(v·n_v)/100。所以要让每个数的 v·n_v 都不超过同一个上限 c：写 v 的卡最多 ⌊c/v⌋ 张，一共最多 Σ⌊c/v⌋ 张。c = 27 时只有 95 张，c = 28 时有 101 张，所以最少是 28：写 1 的 27 张、写 2 的 14 张、写 3 的 9 张、……、15 到 28 各 1 张。对方最多期望拿 0.28 元（猜 2、4、7、14 或 28）。张数和数成反比，是调和级数的形状；N 张卡时期望约 1/ln N。'
+categories: [Jane Street, r1-r3]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import subprocess
+from math import log
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import cards as C
+
+EXE = cpprun.compile_cpp("code/cards.cpp")
+CD = C.construct(100)
+BEST, GUESS, EV = C.guesser(CD)
+```
+
+## 0 题目
+
+Jane Street 电话面试（r1–r3）的题目。原文：
+
+> I give you a hundred blank cards, and you can write a single positive integer on each card. I look at the cards when you are done, then I shuffle the deck. I guess the top card of the deck, and if I am right, I make the dollar which is written on the card. What numbers should you write on the cards to minimize the expected return of mine?
+
+中文：给你 100 张空白卡片，每张上写一个正整数。写完后我看一遍卡片，然后洗牌，猜最上面那张写的是什么；猜对了，我就拿到卡上写的那么多美元。你应该写哪些数，让我的期望收益最小？
+
+**最可能的完整题意。**洗牌后最上面一张对每张卡都等可能；对方猜一个数，猜中就拿那个数的钱，猜错拿 0；对方看过卡片，知道每个数写了几张。
+
+**先问清楚的问题。**对方猜之前看得到卡片吗（看得到）？数可以重复吗（可以）？必须是正整数吗（是，这一点很关键）？
+
+**答案。**
+
+| 项目 | 结果 |
+|---|---|
+| 写法 | 写 v 的卡 ⌊28/v⌋ 张（v = 1 到 28），再把写 1 的拿掉一张：27、14、9、7、5、4、4、3、3、2、2、2、2、2，以及 15 到 28 各 1 张，正好 100 张 |
+| 对方的最好猜法 | 猜 2、4、7、14 或 28（这几个的“数 × 张数”都是 28） |
+| 对方的期望 | 28/100 = 0.28 美元，不可能更低 |
+| 为什么不能更低 | 如果每个数的“数 × 张数”都 ≤ 27，最多只能写 Σ⌊27/v⌋ = 95 张 |
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：对方挑“数 × 张数”最大的那个数来猜；你要把所有数的“数 × 张数”压平，大数少写、小数多写，张数和数成反比
+
+**先想一个生活里的场景。**你开一个抽奖摊，奖品是卡上的钱，对方能看到每种奖品有几张。只要某种奖品“面额 × 张数”特别大，对方就专门押它。最省钱的办法是让每种奖品的“面额 × 张数”都差不多：100 块的只放 1 张，1 块的放很多张。
+
+**手算。**全写 1：对方猜 1，一定中，拿 1 块。写 1 到 100 各一张：对方猜 100，1/100 的机会拿 100，期望还是 1 块。如果写 1 的 50 张、写 2 的 25 张、写 4 的 12 张……：猜 1 得 50/100 = 0.5，猜 2 得 2 × 25/100 = 0.5，越来越平。把这个想法做到底：让每个数 v 的 v·n_v 都不超过同一个 c，n_v 最多是 ⌊c/v⌋。
+
+**为什么是 28。**c = 28 时，写 1 的最多 28 张，写 2 的 14 张，写 3 的 9 张，……，写 15 到 28 的各 1 张，一共 101 张，够 100 张（拿掉一张写 1 的）。c = 27 时一共只有 95 张，不够。
+
+**这和题目有什么关系。**题目问写什么数：答案是“张数和数成反比”的那一组，对方的期望最多 0.28 美元。
+
+**要小心的地方。**必须是正整数。如果可以写小数，你写 100 个很小的不同的数，对方几乎拿不到钱；正是“整数”让小数不够用，必须用到 28 这么大的数。
+
+**记住这一句。**让每个猜法的期望都一样低：张数 ∝ 1/数。
+:::
+
+```{python}
+#| fig-cap: "按答案写的 100 张卡。左：每个数写了几张（大致 28/v）；右：对方猜每个数的期望收益 v·n_v/100。所有猜法都不超过 0.28，其中 2、4、7、14、28 正好是 0.28（橙色）。"
+vs = sorted(CD)
+fig, axs = plt.subplots(1, 2, figsize=(9.4, 3.3), layout="constrained")
+axs[0].bar(vs, [CD[v] for v in vs], color=ps.BLUE, width=0.7)
+axs[0].plot(vs, [28 / v for v in vs], color=ps.EDGE, lw=1, ls="--")
+axs[0].set_xlabel("卡上写的数 v"); axs[0].set_ylabel("张数 n_v")
+axs[1].bar(vs, [EV[v] for v in vs], color=[ps.ORANGE if v in GUESS else ps.FILL for v in vs], width=0.7)
+axs[1].axhline(0.28, color=ps.EDGE, lw=1, ls="--")
+axs[1].set_xlabel("对方猜的数 v"); axs[1].set_ylabel("对方的期望（美元）")
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 对方的最好猜法
+
+洗牌后每张卡等可能在最上面。写 v 的有 n_v 张，猜 v 中的概率是 n_v/100，期望收益
+
+$$
+\frac{v \cdot n_v}{100} .
+$$
+
+对方挑最大的，所以你要最小化 max_v (v·n_v)。
+
+### 2.2 向下取整：每个数最多写几张
+
+如果要求 v·n_v ≤ c，那么
+
+$$
+n_v \le \Big\lfloor \frac{c}{v} \Big\rfloor .
+$$
+
+不同的数互不影响，所以最多能写的张数就是把它们加起来。
+
+### 2.3 除数和函数
+
+$$
+D(c) = \sum_{v=1}^{c} \Big\lfloor \frac cv \Big\rfloor .
+$$
+
+它也等于 1 到 c 每个数的因数个数之和（数一数 v·k ≤ c 的整数对 (v, k)）。它大约是 c ln c + (2γ − 1)c，γ ≈ 0.577 是欧拉常数。
+
+### 2.4 极小化极大
+
+你先选（写卡），对方看到后再选（猜数），你要让对方“最好的选择”尽量差：这叫极小化极大（minimax）。
+
+## 3 一步一步
+
+### 3.1 逐个算 D(c)
+
+```{python}
+#| echo: false
+#| output: asis
+rows = []
+for c in (20, 24, 26, 27, 28, 29, 30):
+    rows.append([str(c), str(C.D(c)), "够" if C.D(c) >= 100 else "不够"])
+nb.table(["上限 c", "最多能写的张数 D(c)", "够 100 张吗"], rows)
+```
+
+### 3.2 c = 28 时每个数写几张
+
+```{python}
+#| echo: false
+#| output: asis
+rows = []
+for v in range(1, 29):
+    rows.append([str(v), str(28 // v), str(CD[v]), str(v * CD[v]), f"{EV[v]:.2f}"])
+nb.table(["数 v", "⌊28/v⌋", "实际写的张数", "v × 张数", "对方猜它的期望"], rows)
+```
+
+一共 101 张，把写 1 的拿掉一张，正好 100 张。
+
+### 3.3 卡片更多或更少时
+
+```{python}
+#| fig-cap: "N 张卡时对方的最小期望 c*/N（点，精确值），和近似（线：解 c ln c + (2γ − 1)c = N 得到的 c 除以 N；虚线：1/ln N）。卡片越多，对方越难赚钱，但下降得很慢，像 1/ln N。"
+Ns = list(range(10, 1001, 10))
+fig, ax = ps.small((7.2, 3.2))
+ax.plot(Ns, [C.best_c(N) / N for N in Ns], ".", ms=4, color=ps.BLUE, label="精确 c*/N")
+ax.plot(Ns, [C.approx_c(N) / N for N in Ns], color=ps.ORANGE, lw=1.2, label="近似（除数和公式）")
+ax.plot(Ns, [1 / log(N) for N in Ns], "--", color=ps.EDGE, lw=1, label="1/ln N")
+ax.set_xlabel("卡片数 N"); ax.set_ylabel("对方的最小期望（美元）"); ax.legend(fontsize=8.5)
+plt.show()
+```
+
+## 4 考场上怎么想：用简单的数学现场想清楚
+
+### 4.1 对方会怎么猜
+
+对方看到每个数写了几张。猜 v 的期望是 v × n_v / 100，他挑最大的。所以问题是：100 张卡，怎么让最大的 v·n_v 最小。
+
+### 4.2 先试几种简单的写法
+
+- 全写 1：v·n_v = 1 × 100 = 100，期望 1 美元；
+- 写 1 到 100 各一张：猜 100 时 v·n_v = 100，期望 1 美元；
+- 两种都不好，因为有一个数的“数 × 张数”特别大。
+
+### 4.3 定一个上限 c，看最多能写几张
+
+要所有 v·n_v ≤ c，写 v 的卡最多 ⌊c/v⌋ 张。试 c = 28：
+
+$$
+28 + 14 + 9 + 7 + 5 + 4 + 4 + 3 + 3 + 2 + 2 + 2 + 2 + 2 + 14 \times 1 = 101 .
+$$
+
+（v = 15 到 28 时 ⌊28/v⌋ = 1，共 14 个。）够 100 张。
+
+### 4.4 c = 27 够不够
+
+$$
+27 + 13 + 9 + 6 + 5 + 4 + 3 + 3 + 3 + 2 + 2 + 2 + 2 + 14 \times 1 = 95 .
+$$
+
+（v = 14 到 27 时 ⌊27/v⌋ = 1，共 14 个。）不够 100 张。所以最小的上限是 28。
+
+### 4.5 答案
+
+按 ⌊28/v⌋ 写，拿掉一张写 1 的。对方最好的期望是 28/100 = 0.28 美元，猜 2（14 张）、4（7 张）、7（4 张）、14（2 张）或 28（1 张）都一样。
+
+### 4.6 估计规模
+
+D(c) ≈ c ln c，要 c ln c ≈ 100：c = 28 时 28 × 3.33 ≈ 93，加上修正项 (2γ − 1)c ≈ 4.3，约 97，和精确的 101 很接近。所以 N 张卡时对方的期望大约是 c/N ≈ 1/ln N。
+
+## 5 严格推导和证明
+
+### 5.1 下界
+
+设某种写法的最大 v·n_v 为 m。则对每个 v，n_v ≤ ⌊m/v⌋，且 v > m 时 n_v = 0（否则 v·n_v ≥ v > m）。所以
+
+$$
+100 = \sum_v n_v \le \sum_{v=1}^{m} \Big\lfloor \frac mv \Big\rfloor = D(m) .
+$$
+
+D(27) = 95 < 100，又 D 是递增的，所以 m ≥ 28，对方的期望 ≥ 0.28。
+
+### 5.2 上界（构造）
+
+取 n_v = ⌊28/v⌋（v = 1, …, 28），再把 n₁ 从 28 减到 27。每个 v·n_v ≤ 28，总张数 101 − 1 = 100，对方的期望恰好 0.28。
+
+### 5.3 小 N 的核对
+
+代码对 N = 1 到 24 用“每个数的张数 ≤ ⌊c/v⌋ 能否凑出正好 N 张”的动态规划，独立地找最小的 c，结果和 D(c) ≥ N 一致。
+
+## 6 文献和博客里的说法
+
+- **狄利克雷除数问题**：D(c) = Σ⌊c/v⌋ = c ln c + (2γ − 1)c + O(c^θ)，误差项的最佳指数 θ 至今未知（Dirichlet 证明了 θ = 1/2，后来不断改进）。本题用到的只是它的主项。
+- **调和形状**：张数 ∝ 1/数，和齐普夫定律（Zipf's law）的形状一样：让“数 × 频率”处处相同。
+- **面经里的说法**：答案是“张数和数成反比”，期望 0.28；常见的错误是写 1 到 100 各一张（期望 1）。
+
+## 7 在高频交易和量化研究里的应用
+
+- **不给对手留明显的目标**：对手会挑你报价里最有利可图的那一个下手。把每个可以被“挑中”的地方的期望损失压平，比在某处特别便宜、别处特别贵要安全。
+- **头寸和赔率成反比**：如果对手押中某个结果就拿走 v，让暴露在这个结果上的规模和 v 成反比，就能把每个结果的风险拉平（类似风险平价：仓位 ∝ 1/风险）。
+- **整数约束很重要**：最小报价单位、最小下单量这样的离散约束会改变最优解，就像本题里“正整数”决定了答案是 0.28 而不是接近 0。
+
+## 8 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/cards.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `sum(c // v for v in range(1, c + 1))` | D(c)：上限为 c 时最多能写几张 |
+| `while D(c) < N: c += 1` | 找最小的够用的上限 |
+| `cards[1] -= sum(cards.values()) - N` | 多出来的从写 1 的卡里拿掉 |
+| `v * n / N` | 对方猜 v 的期望 |
+| `brute_min_max` | 用“能否凑出 N 张”的动态规划独立核对 |
+| `approx_c` | 用 c ln c + (2γ − 1)c 近似 |
+
+## 9 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/cards.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `while (D(c) < N) ++c` | 找最小的上限 |
+| `n[1] -= tot - N` | 多出来的从写 1 的卡里拿掉 |
+
+运行（N = 100）：
+
+```{python}
+print(subprocess.run([str(EXE), "100"], capture_output=True, text=True).stdout.strip())
+```
+
+## 10 考场上最简洁的写法
+
+```{python}
+#| output: asis
+nb.show_code("code/exam.py")
+```
+
+```{python}
+#| echo: false
+print(subprocess.run([sys.executable, "code/exam.py"], capture_output=True, text=True).stdout.strip())
+```
+
+| 代码 | 意思 |
+|---|---|
+| `[c // v for v in range(1, c + 1)]` | 上限为 c 时每个数最多写几张 |
+
+## 11 追问
+
+**如果可以写任意正实数？**写 100 个不同的很小的数（比如 0.01、0.0101、……），对方猜哪个都只有 1/100 的机会、拿不到 1 分钱，期望可以任意接近 0。正整数的限制让你没法这么做。
+
+**如果每张卡上的数必须不同？**那最大的数至少是 100，对方猜它就有 1/100 × 100 = 1 美元的期望；写 1 到 100 各一张正好是 1 美元，已经最好。
+
+**如果对方猜之前看不到卡片？**那他不知道张数，只能凭你“可能怎么写”来猜，变成一个同时出招的零和博弈。对方的期望不会超过 0.28（你照样可以用本页的写法），而你还可以随机化写法，让他更难猜。题目说对方看得到，所以是本页的极小化极大。
+
+**卡片数 N 不同时？**最小上限是满足 D(c) ≥ N 的最小 c：
+
+```{python}
+#| echo: false
+#| output: asis
+rows = [[str(N), str(C.best_c(N)), f"{C.best_c(N) / N:.3f}"] for N in (10, 50, 100, 200, 500, 1000, 10000)]
+nb.table(["卡片数 N", "最小上限 c", "对方的期望 c/N"], rows)
+```
+
+## 12 面试时一分钟
+
+::: {.oneliner}
+对方看过卡片，猜 v 的期望是 v × 张数 / 100，他会挑最大的，所以我要让所有数的“数 × 张数”都压在同一个上限 c 以下：写 v 的卡最多 ⌊c/v⌋ 张，一共最多 Σ⌊c/v⌋ 张。c = 27 时是 27 + 13 + 9 + 6 + 5 + 4 + 3 + 3 + 3 + 2 × 4 + 14 = 95，不够；c = 28 时是 101，够。所以写 1 的 27 张、写 2 的 14 张、写 3 的 9 张、写 4 的 7 张、……、15 到 28 各一张，对方最多期望 0.28 美元，猜 2、4、7、14 或 28 都一样。张数和数成反比；N 张卡时大约是 1/ln N。
+:::
+
+**English version:** “You see the cards, so guessing v is worth v times its count over 100, and you’ll pick the largest; I want every v·n_v below a common cap c, which allows at most ⌊c/v⌋ cards of v and Σ⌊c/v⌋ cards in total. With c = 27 that is 95 cards, not enough; with c = 28 it is 101. So I write 27 ones, 14 twos, 9 threes, 7 fours, and so on down to one card each of 15 through 28; your best expected return is 28 cents, from guessing 2, 4, 7, 14 or 28. Counts are inversely proportional to values, and with N cards the answer is roughly 1/ln N.”
+
+## 参考资料
+
+- G. H. Hardy, E. M. Wright (2008). *An Introduction to the Theory of Numbers*, 6th ed., Chapter XVIII (the divisor problem).
+- G. K. Zipf (1949). *Human Behavior and the Principle of Least Effort*. Addison-Wesley.
+- 本站：[第 143 题：五人轮流领钱、抢 1 号位](../seat-claim/index.qmd)（同一组电话面试题）。

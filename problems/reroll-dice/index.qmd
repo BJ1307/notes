@@ -1,0 +1,350 @@
+---
+title: "两人各掷一颗骰子、可以重掷一次：比大小时怎么掷"
+subtitle: '只想要点数大的期望，1 到 3 重掷（阈值 3.5），期望 4.25。但比大小看的是赢的概率：对手 1 到 3 重掷时，他最后是 1、2、3 各 1/12，4、5、6 各 1/4；你手里是 4 时，留下的赢面 3/8 和重掷的赢面 3/8 正好相等。所以“1 到 3 重掷”和“1 到 4 重掷”都是均衡，互相对打各赢一半。换成 U[0, 1] 时，均衡阈值不是 0.5，而是 (√5 − 1)/2 ≈ 0.618：由“留下 t 的赢面 t² 等于重掷的赢面 (1 − t + t²)/2”解出 t² + t − 1 = 0。'
+categories: [Jane Street, r1-r3]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import subprocess
+from fractions import Fraction as F
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import reroll as R
+
+EXE = cpprun.compile_cpp("code/reroll.cpp")
+```
+
+## 0 题目
+
+Jane Street 电话面试（r1–r3）的题目。原文：
+
+> In a game where each player rolls a fair six-sided die and can re-roll once, what's your strategy of playing this game? (Each of you don't know what the other is doing until the final roll is revealed.) The initial threshold for maximizing expected value is 3.5, which gives you the strategy: re-roll 1–3 and keep 4–6. That strategy gives you an expected value of 4.25. And given this a corresponding strategy would be re-roll 1–4. The interviewer then asks does one strategy wins the other. Two strategies result in the same probability of winning. Extends the problem by replacing the six-sided die with a continuous U[0,1] distribution.
+
+中文：两人各掷一颗公平的骰子，每人最多重掷一次（重掷后必须留下），最后点数大的人赢；在最后亮出来之前，谁也不知道对方做了什么。怎么玩？面经里的过程：先按期望算出“1 到 3 重掷”（期望 4.25），再找针对它的“1 到 4 重掷”，面试官问哪个赢，结果两者赢的概率一样。追问：把骰子换成 U[0, 1]。
+
+**最可能的完整题意。**两人同时、独立地决定；目标是赢的概率（平局算一半）。
+
+**先问清楚的问题。**目标是期望点数还是赢的概率（后者）？平局怎么算（各一半，或者算平局，不影响结论）？
+
+**答案。**
+
+| 问题 | 结果 |
+|---|---|
+| 最大化期望点数 | 1 到 3 重掷，期望 4.25 |
+| 对手 1 到 3 重掷时的最优反应 | 1 到 3 重掷或 1 到 4 重掷（手里是 4 时留不留一样） |
+| 两者对打 | 各赢 29/72，平局 7/36，赢的概率都是 1/2 |
+| 均衡 | “1 到 3 重掷”和“1 到 4 重掷”（以及两者的任意混合）都是均衡，均衡下赢的概率 1/2 |
+| U[0, 1] | 低于 (√5 − 1)/2 ≈ 0.618 就重掷；按期望（0.5）玩会以 0.504 对 0.496 吃亏 |
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：比大小不看你的点数平均多大，看它能赢对手多少次；对手会把小点数重掷掉，所以中等的点数不如看上去值钱
+
+**先想一个生活里的场景。**考试排名只看你比别人高不高。如果大家都会把很差的成绩“重考”掉，那么一个中等成绩其实排名很低，这时重考可能更划算。
+
+**手算。**对手“1 到 3 重掷”：他第一次掷出 1、2、3（概率 1/2）就重掷，重掷后 1 到 6 等可能。他最后是 1、2、3 的概率各是
+
+$$
+\frac12 \times \frac16 = \frac{1}{12} ,
+$$
+
+是 4、5、6 的概率各是 1/6 + 1/12 = 1/4。你手里是 4、留下：对手 1、2、3 时你赢（3/12），对手 4 时平局（1/4 的一半）：
+
+$$
+\frac{3}{12} + \frac12 \times \frac14 = \frac38 .
+$$
+
+你重掷：新点数 1 到 6 的赢面分别是 1/24、3/24、5/24、9/24、15/24、21/24，平均
+
+$$
+\frac{1 + 3 + 5 + 9 + 15 + 21}{24 \times 6} = \frac{54}{144} = \frac38 .
+$$
+
+一模一样：手里是 4 时，留不留赢面都是 3/8。
+
+**为什么面试官说“两个策略赢的概率一样”。**两个策略只在“手里是 4”时不同，而这时两种做法的赢面恰好相等，所以谁也赢不了谁。
+
+**这和题目有什么关系。**按期望算出的“1 到 3 重掷”恰好也是一个均衡；“1 到 4 重掷”是它的另一个最优反应。连续版本里两者分开了：期望要求 0.5，赢的概率要求 0.618。
+
+**要小心的地方。**比的是“最后的点数比对手大的概率”，不是期望点数。点数的期望最大不等于赢的概率最大。
+
+**记住这一句。**手里的数值不值得留，取决于它在对手最后分布里排在哪里。
+:::
+
+```{python}
+#| fig-cap: "对手 1 到 3 重掷时，你手里是 v 并且留下的赢面（柱子，赢 + 平局一半），和重掷的赢面（虚线，3/8）。v = 4 正好在线上：留不留一样；v ≤ 3 应该重掷，v ≥ 5 应该留。"
+vs = range(1, 7)
+keep = [float(R.value_keep(v, 4)) for v in vs]
+fig, ax = ps.small((7.0, 3.1))
+ax.bar(list(vs), keep, color=[ps.BLUE if k > 3 / 8 else (ps.EDGE if k == 3 / 8 else ps.ORANGE) for k in keep], width=0.6)
+ax.axhline(3 / 8, color=ps.EDGE, ls="--", lw=1.2)
+for v, k in zip(vs, keep):
+    ax.text(v, k + 0.02, str(R.value_keep(v, 4)), ha="center", fontsize=9, color=ps.TEXT)
+ax.set_xlabel("你第一次掷出的点数 v"); ax.set_ylabel("留下时的赢面"); ax.set_ylim(0, 1)
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 阈值策略
+
+“掷出 ≥ k 就留，否则重掷”叫阈值 k。k = 4 就是“1 到 3 重掷”，k = 5 是“1 到 4 重掷”。
+
+### 2.2 最后点数的分布
+
+阈值 k 时，最后是 v 的概率：第一次就是 v 且留下（v ≥ k 时 1/6），或者第一次小于 k、重掷出 v（概率 (k − 1)/6 × 1/6）。
+
+### 2.3 留下的赢面和重掷的赢面
+
+对手最后的分布是 P(对手 = b)。你留下 v 的赢面是
+
+$$
+P(\text{对手} < v) + \tfrac12 P(\text{对手} = v) ,
+$$
+
+重掷的赢面是六个点数赢面的平均。留下的赢面随 v 增大，所以最优做法一定是一个阈值。
+
+### 2.4 对称零和博弈
+
+两人地位相同，赢的概率加起来是 1（平局各算一半）。均衡时每人赢的概率都是 1/2；任何策略对上均衡策略都不会超过 1/2。
+
+### 2.5 连续版本的分布函数
+
+U[0, 1] 时，阈值 t 下最后结果 ≤ x 的概率：
+
+$$
+F_t(x) = \begin{cases} t\,x, & x < t \\ t\,x + (x - t), & x \ge t \end{cases}
+$$
+
+第一项是“第一次小于 t、重掷得到 ≤ x”，第二项是“第一次就在 t 和 x 之间、留下”。
+
+## 3 一步一步
+
+### 3.1 每个阈值的期望点数
+
+```{python}
+#| echo: false
+#| output: asis
+rows = [[str(k), "从不重掷" if k == 1 else ("总是重掷" if k == 7 else f"1 到 {k - 1} 重掷"), str(R.ev(k)), f"{float(R.ev(k)):.4f}"] for k in range(1, 8)]
+nb.table(["阈值 k", "做法", "期望点数", "小数"], rows)
+```
+
+### 3.2 两个阈值对打
+
+```{python}
+#| fig-cap: "行：你的阈值；列：对手的阈值；格子里是你赢的概率（平局算一半）。每一列里最大的格子（白框）是对这个对手的最优反应。对手是 4 或 5 时，你的 4 和 5 都是 0.5，所以 4、5 都是均衡。"
+K = range(1, 8)
+M = np.array([[float(R.score(k1, k2)) for k2 in K] for k1 in K])
+fig, ax = plt.subplots(figsize=(6.4, 5.0), layout="constrained")
+im = ax.imshow(M, cmap=ps.SEQ, vmin=0.35, vmax=0.65, origin="lower")
+for i in range(7):
+    for j in range(7):
+        ax.text(j, i, f"{M[i, j]:.3f}", ha="center", va="center", fontsize=8, color=ps.TEXT)
+for j, k2 in enumerate(K):
+    for k1 in R.best_responses(k2)[0]:
+        ax.add_patch(plt.Rectangle((j - 0.5, k1 - 1 - 0.5), 1, 1, fill=False, ec="white", lw=1.5))
+lbl = ["1:从不", "2", "3", "4", "5", "6", "7:总是"]
+ax.set_xticks(range(7)); ax.set_xticklabels(lbl, fontsize=8); ax.set_yticks(range(7)); ax.set_yticklabels(lbl, fontsize=8)
+ax.set_xlabel("对手的阈值"); ax.set_ylabel("你的阈值"); ax.grid(False)
+plt.show()
+```
+
+```{python}
+#| echo: false
+#| output: asis
+w, t = R.outcome(4, 5)
+nb.table(["对打", "你赢", "平局", "你输", "赢 + 平局一半"], [["1 到 3 重掷 对 1 到 4 重掷", str(w), str(t), str(1 - w - t), str(w + t / 2)]])
+```
+
+### 3.3 面数越多，阈值越接近 0.618
+
+```{python}
+#| echo: false
+#| output: asis
+rows = []
+for n in (6, 10, 20, 50, 100):
+    eq = R.symmetric_equilibria(n)
+    rows.append([str(n), "、".join(f"1 到 {k - 1} 重掷" for k in eq), "、".join(f"{(k - 1) / n:.2f}" for k in eq)])
+nb.table(["骰子面数 n", "对称均衡", "重掷的比例"], rows)
+```
+
+## 4 考场上怎么想：用简单的数学现场想清楚
+
+### 4.1 先按期望算
+
+重掷的期望是 3.5，所以掷出 1、2、3 就重掷。期望点数
+
+$$
+\frac12 \times 3.5 + \frac12 \times 5 = 4.25 .
+$$
+
+### 4.2 比大小时看赢面
+
+赢不赢只看最后的点数比对手大不大。手里的 v 值多少，取决于对手最后的分布：P(对手 < v) + P(对手 = v)/2。
+
+### 4.3 对手 1 到 3 重掷时他的分布
+
+1、2、3 各 1/12（第一次小、重掷出来），4、5、6 各 1/6 + 1/12 = 1/4。
+
+### 4.4 逐个点数比较
+
+留下 v 的赢面（以 1/24 为单位）：
+
+- v = 1：0 + (1/12)/2 = 1/24；
+- v = 2：1/12 + 1/24 = 3/24；
+- v = 3：2/12 + 1/24 = 5/24；
+- v = 4：3/12 + (1/4)/2 = 9/24；
+- v = 5：3/12 + 1/4 + 1/8 = 15/24；
+- v = 6：3/12 + 2/4 + 1/8 = 21/24。
+
+重掷的赢面是平均：(1 + 3 + 5 + 9 + 15 + 21)/(6 × 24) = 9/24。所以 1、2、3 重掷，5、6 留下，4 留不留都一样。
+
+### 4.5 两个策略对打
+
+“1 到 3 重掷”和“1 到 4 重掷”只在手里是 4 时不同，而那时赢面相等，所以对打各赢一半（精确：各赢 29/72，平局 7/36）。
+
+### 4.6 连续版本：先写出分布
+
+阈值 t 时 F_t(x) 见 2.5 节。留下 t 本身的赢面是 F_t(t) = t²。重掷的赢面是 F_t 的平均：
+
+$$
+\int_0^1 F_t(x)\,dx = \int_0^t t x\,dx + \int_t^1 \big((1 + t)x - t\big)\,dx .
+$$
+
+第一项 t³/2；第二项算出来是 (1 + t)(1 − t²)/2 − t(1 − t)。合起来化简：
+
+$$
+\int_0^1 F_t(x)\,dx = \frac{1 - t + t^2}{2} .
+$$
+
+### 4.7 连续版本：均衡阈值
+
+均衡时，手里正好是 t 的人留不留一样：
+
+$$
+t^2 = \frac{1 - t + t^2}{2} \quad\Longrightarrow\quad t^2 + t - 1 = 0 \quad\Longrightarrow\quad t = \frac{\sqrt5 - 1}{2} \approx 0.618 .
+$$
+
+比期望的 0.5 高：对手会把小数重掷掉，0.55 这样的数在对手的最后分布里排得并不高。
+
+## 5 严格推导和证明
+
+### 5.1 最优反应是阈值
+
+固定对手的分布，留下 v 的赢面 P(对手 < v) + P(对手 = v)/2 随 v 单调不减，重掷的赢面是常数，所以最优反应是“v 不小于某个数就留”。
+
+### 5.2 骰子的均衡
+
+逐格计算 7 × 7 的矩阵（第 3.2 节）。阈值 4 对阈值 4 的最优反应集合是 {4, 5}，阈值 5 对阈值 5 的最优反应集合也是 {4, 5}，所以两者都是对称均衡；对称零和博弈里均衡值是 1/2，两者以及它们的任意混合对打都是 1/2。
+
+### 5.3 连续版本的唯一性
+
+令 g(t) = t² − (1 − t + t²)/2 = (t² + t − 1)/2。g(0) < 0 < g(1)，且 g 在 [0, 1] 上递增，所以只有一个根。对手用阈值 b 时你的最优阈值 x 满足 F_b(x) = (1 − b + b²)/2；x = b 正好是这个根，所以 t* = (√5 − 1)/2 是唯一的对称均衡。
+
+## 6 文献和博客里的说法
+
+- **《价格猜猜看》的转轮**：Coe 和 Butterworth（1995）分析了电视节目 *The Price Is Right* 里“转一次或两次、比谁更接近 1 美元”的最优策略，同样的结论：为了赢，阈值要比按期望算的高。
+- **相对表现和风险偏好**：只看名次的比赛（锦标赛）会让参赛者更愿意冒险，这是锦标赛理论的基本结论（Lazear 和 Rosen, 1981）。本题里阈值从 0.5 升到 0.618 就是这种效应。
+- **面经里的说法**：骰子版本“1 到 3 重掷”和“1 到 4 重掷”赢的概率一样；连续版本的黄金分割阈值 0.618 是常见的追问答案。
+
+## 7 在高频交易和量化研究里的应用
+
+- **目标决定阈值**：最大化期望收益和最大化“跑赢对手/基准的概率”给出不同的决策规则。交易比赛、相对业绩考核会让人在中等结果上更愿意冒险重来。
+- **看分布里的排名，而不是绝对值**：一个信号或一个报价好不好，要看它在竞争者的分布里排第几。竞争者会剔除差的结果，所以“平均水平”的结果往往输。
+- **均衡策略常常不唯一**：当某个决策点上两种选择恰好一样好时，会有一整族均衡；在实践中要看哪一种对“对手犯错”更稳健。
+
+## 8 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/reroll.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `final_dist(k)` | 阈值 k 时最后点数的分布 |
+| `tot += d1[x] * (below + d2[x] / 2)` | 用前缀和算“赢 + 平局一半” |
+| `value_keep`、`value_reroll` | 留下 v 和重掷的赢面 |
+| `symmetric_equilibria` | 阈值是不是对它自己的最优反应 |
+| `cdf(t, x)` | 连续版本最后结果的分布函数 |
+| `win_cont(a, b)` | 连续版本的赢面，按分段精确积分 |
+| `GOLDEN` | (√5 − 1)/2 |
+
+## 9 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/reroll.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `d[r] += n` / `d[s] += 1` | 用 1/n² 为单位记分布，避免分数 |
+| `s += 2 * a[x] * b[y]` | 赢算 2、平局算 1，再除以 2 就是“赢 + 平局一半” |
+| `lhs < rhs` | 二分求 t² = (1 − t + t²)/2 |
+
+运行（六面骰）：
+
+```{python}
+print(subprocess.run([str(EXE), "6"], capture_output=True, text=True).stdout.strip())
+```
+
+## 10 考场上最简洁的写法
+
+```{python}
+#| output: asis
+nb.show_code("code/exam.py")
+```
+
+```{python}
+#| echo: false
+print(subprocess.run([sys.executable, "code/exam.py"], capture_output=True, text=True).stdout.strip())
+```
+
+| 代码 | 意思 |
+|---|---|
+| `keep(4)` | 留下 4 的赢面 3/8 |
+| `sum(keep(v) ...) / 6` | 重掷的赢面 3/8 |
+
+## 11 追问
+
+**连续版本的最优反应曲线。**
+
+```{python}
+#| fig-cap: "U[0, 1] 版本：对手用阈值 b 时你的最优阈值（蓝线）。它和 45° 线（虚线）在 b = 0.618 相交，那就是对称均衡。对手按期望玩（b = 0.5）时，你应该用 0.583：对手阈值比 0.618 低时你要比他高，比 0.618 高时你要比他低。"
+bs = np.linspace(0.01, 0.99, 197)
+fig, ax = ps.small((6.8, 3.6))
+ax.plot(bs, [R.best_threshold_cont(b) for b in bs], color=ps.BLUE, label="你的最优阈值")
+ax.plot(bs, bs, "--", color=ps.EDGE, lw=1, label="45° 线")
+ax.plot(R.GOLDEN, R.GOLDEN, "o", color=ps.ORANGE, ms=6)
+ax.annotate(f"0.618", (R.GOLDEN, R.GOLDEN), xytext=(0.7, 0.45), fontsize=9, color=ps.TEXT, arrowprops=dict(arrowstyle="-", color=ps.EDGE))
+ax.set_xlabel("对手的阈值 b"); ax.set_ylabel("你的最优阈值"); ax.legend(fontsize=8.5, loc="upper left")
+plt.show()
+```
+
+**按期望玩会吃多少亏（连续版本）？**黄金分割阈值对 0.5 阈值，赢的概率是 `{python} f"{R.win_cont(R.GOLDEN, 0.5):.4f}"`；对 0.5 阈值的最优反应（`{python} f"{R.best_threshold_cont(0.5):.3f}"`）赢 `{python} f"{R.win_cont(R.best_threshold_cont(0.5), 0.5):.4f}"`。差别很小，但方向确定。
+
+**如果可以重掷两次？**最后一次重掷前的阈值仍由“留下的赢面 = 重掷的赢面”决定；第一次要和“重掷而且还剩一次机会”的赢面比，这个赢面不比单纯重掷低，所以第一次的阈值不会比最后一次低。从后往前算即可。
+
+**如果平局算两人都输（或重来）？**平局只出现在离散版本里，改变平局的算法会改变“手里是 4”时的比较，均衡可能变成只有一个；连续版本没有平局，结论不变。
+
+## 12 面试时一分钟
+
+::: {.oneliner}
+只看期望的话，重掷的期望 3.5，所以 1 到 3 重掷，期望 4.25。但比大小看的是赢的概率：对手 1 到 3 重掷时，他最后是 1、2、3 各 1/12，4、5、6 各 1/4。我手里是 4 时，留下的赢面是 3/12 + 1/8 = 3/8，重掷的赢面是六个点数赢面的平均 (1 + 3 + 5 + 9 + 15 + 21)/144 = 3/8，一样。所以 1 到 3 重掷和 1 到 4 重掷都是均衡，互相对打各赢一半（各 29/72，平局 7/36）。换成 U[0, 1]：阈值 t 时最后的分布函数是 tx（x < t）和 (1 + t)x − t（x ≥ t），手里正好是 t 的人留不留一样，要 t² = (1 − t + t²)/2，也就是 t² + t − 1 = 0，t = (√5 − 1)/2 ≈ 0.618，比按期望的 0.5 高，因为对手会把小数重掷掉。
+:::
+
+**English version:** “For expected value, a reroll is worth 3.5, so reroll 1 to 3 for 4.25. But winning depends on beating the other player: if they reroll 1–3, their final roll is 1, 2 or 3 with probability 1/12 each and 4, 5 or 6 with 1/4 each. Holding a 4, keeping wins 3/12 + 1/8 = 3/8 and rerolling wins the average over six rolls, (1 + 3 + 5 + 9 + 15 + 21)/144 = 3/8 — the same. So rerolling 1–3 and rerolling 1–4 are both equilibria and split one half against each other (29/72 each, 7/36 ties). For U[0,1], with threshold t the final CDF is tx below t and (1 + t)x − t above; the player holding exactly t must be indifferent, so t² = (1 − t + t²)/2, i.e. t² + t − 1 = 0 and t = (√5 − 1)/2 ≈ 0.618 — higher than the EV threshold 0.5, because the opponent rerolls the low values away.”
+
+## 参考资料
+
+- P. R. Coe, W. Butterworth (1995). Optimal stopping in “The Showcase Showdown”. *The American Statistician* 49(3), 271–275.
+- E. P. Lazear, S. Rosen (1981). Rank-order tournaments as optimum labor contracts. *Journal of Political Economy* 89(5), 841–864.
+- 本站：[第 144 题：一百张空白卡片](../hundred-cards/index.qmd)（同一组电话面试题）。
