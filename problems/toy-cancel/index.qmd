@@ -20,6 +20,22 @@ H3 = T.step_up_times(3)
 E3 = T.hitting_system(3)
 SIM = T.simulate_collect(3, games=100000, seed=5)
 f3 = lambda x: f"{float(x):.3f}"
+
+
+def draw_draws(ax, draws):
+    """每一行是抽完一次以后手里的玩具：三格分别是 A、B、C，有就涂色，没有是灰的。左边写这一次抽到什么。"""
+    cols = {"A": ps.BLUE, "B": ps.ORANGE, "C": ps.AQUA}
+    have = set()
+    for r, d in enumerate(draws):
+        cancel = d in have
+        have ^= {d}
+        y = len(draws) - 1 - r
+        ax.text(-0.3, y, f"第 {r + 1} 次抽到 {d}" + ("（抵消）" if cancel else ""), ha="right", va="center", fontsize=8.5, color=ps.TEXT)
+        for j, t in enumerate("ABC"):
+            ax.add_patch(plt.Rectangle((j + 0.05, y - 0.38), 0.9, 0.76, facecolor=cols[t] if t in have else ps.FILL_SOFT, edgecolor="black", lw=1))
+            ax.text(j + 0.5, y, t, ha="center", va="center", fontsize=10, color="white" if t in have else ps.MUTED)
+        ax.text(3.3, y, f"有 {len(have)} 种" + ("：集齐！" if len(have) == 3 else ""), va="center", fontsize=8.5, color=ps.ORANGE if len(have) == 3 else ps.TEXT2)
+    ax.set_xlim(-3.2, 5.2); ax.set_ylim(-0.6, len(draws) - 0.4); ax.axis("off")
 ```
 
 ## 0 题目
@@ -47,6 +63,20 @@ f3 = lambda x: f"{float(x):.3f}"
 6. **简化递推。**考虑从“有 k 种”到第一次“有 k + 1 种”的期望时间。能不能只用一个已经算出的值来表示它？总时间怎么得到？
 7. **空间复杂度。**你的方法要多少内存？如果只要从空开始的答案，能不能只用常数额外空间？
 8. **增长速度。**n 变大时，集齐 n 种的期望时间增长多快？给出渐近界并说明理由。这个马尔可夫链的平稳分布告诉你什么？
+
+### 0.1 先玩一局
+
+```{python}
+#| fig-cap: "一局的例子。每一行是抽完一次以后手里的情况：A、B、C 三格，有就涂色。第 3 次又抽到 A，和手里的 A 抵消，A 变回没有；第 5 次抽到 A，三种同时在手里，集齐，一共抽了 5 次。"
+fig, ax = plt.subplots(figsize=(6.4, 2.8), layout="constrained")
+draw_draws(ax, ["A", "B", "A", "C", "A"])
+plt.show()
+```
+
+看这一局能看出两件事：
+
+- **同一种玩具只有“有”和“没有”两种状态**：被抽到奇数次就有，偶数次就没有（A 被抽到 3 次，最后有）。
+- **手里的种数每抽一次正好加 1 或减 1**：1、2、1、2、3。抽到手里有的（第 3 次的 A）减 1，抽到没有的加 1。有 k 种时，抽到手里有的概率是 k/3。
 
 **先问清楚的问题。**
 
@@ -580,7 +610,7 @@ $$
 - **奇偶 / 异或的思路**：只关心“奇数次还是偶数次”的计数问题，用异或（XOR）和超立方体随机游走处理最干净。
 - **生灭链的“爬一级”分解**：排队长度、库存水平、订单簿深度这类每次只变 1 的过程，首次到达某个水平的时间都可以这样一级一级拆开算，常数空间。
 
-## 8 Python 代码
+## 8 Python 代码（只用来核对）
 
 ```{python}
 #| output: asis
@@ -603,7 +633,7 @@ print(f"模拟 10 万局：平均 {SIM[0]:.3f} 次集齐，先回到空的比例
 print("T_20 =", round(float(T.total_time(20)), 2), "常数空间版本", round(T.total_time_const_space(20), 2))
 ```
 
-## 9 C++ 代码
+## 9 C++ 代码（只用来核对）
 
 ```{python}
 #| output: asis

@@ -39,6 +39,18 @@ def draw_tree(ax, roots, choose, title, probs=None):
     ax.set_xlabel("秘密数"); ax.set_title(title, fontsize=10, color=ps.TEXT)
     for s in ("top", "right", "left"):
         ax.spines[s].set_visible(False)
+
+
+def draw_candidates(ax, rows):
+    """每一行是一次猜：灰色是已经排除的数，青色是还可能的数，橙色是这次猜的数。"""
+    for r, (lo, hi, g, note) in enumerate(rows):
+        y = len(rows) - 1 - r
+        for k in range(1, 12):
+            c = ps.ORANGE if k == g else (ps.AQUA if lo <= k <= hi else ps.FILL_SOFT)
+            ax.add_patch(plt.Rectangle((k - 0.45, y - 0.35), 0.9, 0.7, facecolor=c, edgecolor="black", lw=1))
+            ax.text(k, y, str(k), ha="center", va="center", fontsize=9, color="#0b0b0b" if (lo <= k <= hi or k == g) else ps.MUTED)
+        ax.text(11.8, y, note, va="center", fontsize=8.5, color=ps.TEXT)
+    ax.set_xlim(0.4, 17.5); ax.set_ylim(-0.6, len(rows) - 0.4); ax.axis("off")
 ```
 
 ## 0 题目
@@ -60,6 +72,19 @@ def draw_tree(ax, roots, choose, title, probs=None):
 3. 证明你的策略最优。最优的第一次猜法唯一吗？
 4. 现在 P(1) = 0.40，2 到 11 每个 0.06。第一次猜几？每一种回答之后怎么继续？
 5. 新分布下的公平奖金是多少？
+
+### 0.1 先玩一局
+
+假设秘密数是 7，我按“每次猜中间”来猜：
+
+```{python}
+#| fig-cap: "秘密数是 7 的一局。每一行是一次猜：青色是还可能的数，橙色是这一次猜的数，灰色是已经排除的。第 1 次猜 6，回答“大了”，剩 7 到 11；第 2 次猜 9，回答“小了”，剩 7、8；第 3 次猜 7，猜中。付了 3 美元。"
+fig, ax = plt.subplots(figsize=(7.6, 2.0), layout="constrained")
+draw_candidates(ax, [(1, 11, 6, "第 1 次猜 6：大了"), (7, 11, 9, "第 2 次猜 9：小了"), (7, 8, 7, "第 3 次猜 7：中了，共付 3 美元")])
+plt.show()
+```
+
+每一次猜，要么猜中结束，要么把还可能的数切成两半中的一半。付的钱就是一共猜了几次。如果秘密数是 6，第一次就中，付 1 美元；如果是 1，要猜 6、3、2、1（或 6、3、1），最多 4 次。题目问的是：怎么猜，让平均付的钱最少。
 
 **先问清楚的问题。**
 
@@ -472,7 +497,7 @@ $$
 - **代码里的分支顺序**：把最常见的情况放在第一个 if 里，不一定最快；一棵平衡的判断树可能平均判断次数更少，道理和第 5.3 节一样。
 - **临界值的思路**：“把一个热门选项提前，省下的是它的概率；代价是其他所有选项各推后一步”——这类“边际收益和边际成本”的比较在决策树、做市报价顺序里都会出现。
 
-## 8 Python 代码
+## 8 Python 代码（只用来核对）
 
 ```{python}
 #| output: asis
@@ -494,7 +519,7 @@ print("临界值", TH, "≈", float(TH))
 print("模拟 6 万局（P(1)=0.4）平均付", round(SIM, 4))
 ```
 
-## 9 C++ 代码
+## 9 C++ 代码（只用来核对）
 
 ```{python}
 #| output: asis
