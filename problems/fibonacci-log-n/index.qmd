@@ -1,6 +1,6 @@
 ---
-title: "第 n 个 Fibonacci 数：闭式解里的 φⁿ 用二进制快速幂只要 O(log n) 次乘法；用 a + bφ 的整数形式算，既精确又是 O(log n)"
-subtitle: 'Binet 公式 F(n) = (φⁿ − ψⁿ)/√5 是闭式解，但“算 φⁿ”本身要花功夫：一次一次乘是 n − 1 次乘法，按二进制拆开（φ¹⁰ = φ⁸ · φ²）只要 O(log n) 次。用浮点数算还有精度问题：双精度在 n = 71 第一次算错。解决办法是不用小数表示 φ：因为 φ² = φ + 1，任何 φ 的幂都能写成 a + bφ（a、b 是整数），而且 φⁿ = F(n − 1) + F(n)φ。于是对整数对 (a, b) 做二进制快速幂，乘法规则 (a + bφ)(c + dφ) = (ac + bd) + (ad + bc + bd)φ，最后的 b 就是 F(n)。这和矩阵 [[1, 1], [1, 0]]ⁿ 的快速幂是同一件事；更省的写法是快速倍增 F(2k) = F(k)(2F(k + 1) − F(k))、F(2k + 1) = F(k)² + F(k + 1)²。注意：F(n) 有约 0.21n 位，大整数乘法不是 O(1)，“O(log n)”指的是乘法次数；对 m 取模的版本才是真正的 O(log n)。'
+title: "第 n 个 Fibonacci 数：从闭式解到 O(log n) 的精确算法"
+subtitle: "闭式解只是把问题变成算 φⁿ；按二进制反复平方只要 O(log n) 次乘法；把 φ 写成满足 φ² = φ + 1 的符号，用整数对来算，就没有浮点误差。"
 categories: [GQS, onsite]
 code-line-numbers: true
 ---
@@ -20,111 +20,149 @@ import fib_exam as E
 import fib_doubling as DB
 ```
 
-## 0 题目
+## 题目
 
-这是 GQS onsite 第一位面试官的第 4 题（面经原文，是候选人的回忆）：
+GQS onsite 第一位面试官的第 4 题（面经原文，是候选人的回忆）：
 
 > Coding to find the n-th Fibonacci number. I said we have closed form. He said evaluating n-th power of φ is also O(n). He said is it? Then I said no you can do log n. He said agreed and code it up and using that give O(log n) solution to that problem.
 
-中文：写代码求第 n 个 Fibonacci 数。候选人说有闭式解。面试官说：算 φ 的 n 次方也要 O(n) 吧？是吗？候选人说不是，可以 O(log n)。面试官同意，并要求把它写出来，用这个想法给出 O(log n) 的解法。
+这道题按对话的顺序是四步：
 
-### 0.1 先算一次：F(10) 用 φ¹⁰
+1. 写代码求第 $n$ 个 Fibonacci 数。
+2. 候选人说有闭式解。闭式解是什么，从哪里来？
+3. 面试官说：算 $\varphi^n$ 也要 $O(n)$ 吧？真的是吗？
+4. 用这个想法写出 $O(\log n)$ 的代码。
 
-记号：F(0) = 0，F(1) = 1，F(n) = F(n − 1) + F(n − 2)，前几个是 0、1、1、2、3、5、8、13、21、34、55。
+## 答案一览
 
-**第一步：φ 的幂都能写成 a + bφ。**φ = (1 + √5)/2 是方程 φ² = φ + 1 的根。所以
+| 步 | 答案 |
+|---|---|
+| 第 1 步 | 循环 $O(n)$ |
+| 第 2 步 | $F(n) = \dfrac{\varphi^n - \psi^n}{\sqrt5}$，$\varphi = \tfrac{1 + \sqrt5}{2}$，$\psi = \tfrac{1 - \sqrt5}{2}$ |
+| 第 3 步 | 不是：二进制快速幂只要 $O(\log n)$ 次乘法；但浮点数在 $n = 71$ 就算错 |
+| 第 4 步 | 用 $\varphi^n = F(n-1) + F(n)\varphi$，对整数对做快速幂 |
 
-- φ² = 1 + 1φ，
-- φ³ = φ · φ² = φ + φ² = φ + (φ + 1) = 1 + 2φ，
-- φ⁴ = (φ²)² = (1 + φ)² = 1 + 2φ + φ² = 2 + 3φ。
+## 需要的背景
 
-系数正好是相邻的 Fibonacci 数：φⁿ = F(n − 1) + F(n)φ。
+### 背景 1：Fibonacci 数
 
-**第二步：用二进制算 φ¹⁰。**10 的二进制是 1010，即 10 = 8 + 2，所以 φ¹⁰ = φ⁸ · φ²。只需要把 φ 反复平方（φ → φ² → φ⁴ → φ⁸），并在二进制为 1 的位把当前的平方乘进结果：
+$$
+F(0) = 0, \qquad F(1) = 1, \qquad F(n) = F(n-1) + F(n-2) \quad (n \ge 2).
+$$
 
-| 剩下的 n | 最低位 | base（当前平方） | result |
-|---|---|---|---|
-| 10 | 0 | φ = 0 + 1φ | 1（不乘） |
-| 5 | 1 | φ² = 1 + 1φ | 1 · φ² = 1 + 1φ |
-| 2 | 0 | φ⁴ = 2 + 3φ | 不变 |
-| 1 | 1 | φ⁸ = 13 + 21φ | φ² · φ⁸ = 34 + 55φ |
+前几个是 0、1、1、2、3、5、8、13、21、34、55。
 
-结果 φ¹⁰ = 34 + 55φ，所以 F(10) = 55（F(9) = 34）。一共做了 6 次乘法（4 次平方 + 2 次乘进结果），而一个一个乘要 9 次。下图把这四步画成一条链：上面一排是不断平方的 base，下面一排是 result，橙色箭头是“这一位是 1，乘进来”。
+### 背景 2：二进制快速幂
 
-```{python}
-#| fig-cap: "用二进制快速幂算 φ¹⁰。上排：base 不断平方，φ → φ² → φ⁴ → φ⁸（写成 a + bφ 的整数对）。下排：result。10 = 1010（二进制），在为 1 的两位（φ² 和 φ⁸）把 base 乘进 result（橙色箭头），最后 result = 34 + 55φ，所以 F(10) = 55。"
-steps = FF.phi_power_trace(10)
-fig, ax = plt.subplots(figsize=(7.4, 2.8), layout="constrained")
-names = [r"$\varphi$", r"$\varphi^2$", r"$\varphi^4$", r"$\varphi^8$"]
-res_prev = (1, 0)
-for i, (n, bit, base, res) in enumerate(steps):
-    x = i * 1.9
-    ax.add_patch(Rectangle((x, 1.4), 1.5, 0.75, facecolor=ps.NODE, edgecolor=ps.EDGE))
-    ax.text(x + 0.75, 1.92, names[i], ha="center", fontsize=10, color=ps.TEXT)
-    ax.text(x + 0.75, 1.6, f"{base[0]} + {base[1]}φ", ha="center", fontsize=9, color=ps.TEXT2)
-    ax.text(x + 0.75, 2.35, f"n = {n}，位 = {bit}", ha="center", fontsize=8.5, color=ps.ORANGE if bit else ps.TEXT2)
-    ax.add_patch(Rectangle((x, 0.0), 1.5, 0.75, facecolor=ps.FILL if bit else ps.NODE, edgecolor=ps.EDGE))
-    ax.text(x + 0.75, 0.37, f"{res[0]} + {res[1]}φ", ha="center", va="center", fontsize=9.5, color=ps.TEXT)
-    if bit:
-        ax.annotate("", xy=(x + 0.75, 0.78), xytext=(x + 0.75, 1.37), arrowprops=dict(arrowstyle="-|>", color=ps.ORANGE, lw=1.6))
-    if i < 3:
-        ax.annotate("", xy=(x + 1.88, 1.78), xytext=(x + 1.52, 1.78), arrowprops=dict(arrowstyle="-|>", color=ps.EDGE, lw=1.2))
-        ax.text(x + 1.7, 1.95, "平方", ha="center", fontsize=7.5, color=ps.TEXT2)
-ax.text(-0.15, 1.78, "base", ha="right", va="center", fontsize=9, color=ps.TEXT2)
-ax.text(-0.15, 0.37, "result", ha="right", va="center", fontsize=9, color=ps.TEXT2)
-ax.set_xlim(-0.9, 7.4); ax.set_ylim(-0.15, 2.6); ax.axis("off")
-plt.show()
+算 $a^n$ 不需要乘 $n - 1$ 次。最简单的例子：$3^{13}$。13 的二进制是 1101，即
+
+$$
+13 = 8 + 4 + 1, \qquad 3^{13} = 3^8 \cdot 3^4 \cdot 3^1 .
+$$
+
+先连续平方得到 $3, 3^2, 3^4, 3^8$（3 次乘法），再把二进制为 1 的三项乘起来（2 次乘法），一共 5 次，而一个一个乘要 12 次。
+
+一般地，$n$ 有 $\lfloor \log_2 n \rfloor + 1$ 个二进制位，平方的次数和“乘进结果”的次数都不超过位数，所以乘法次数不超过
+
+$$
+2\big(\lfloor \log_2 n \rfloor + 1\big) = O(\log n).
+$$
+
+写成循环：每一轮看 $n$ 的最低位，是 1 就把当前的底数乘进结果；然后底数平方，$n$ 除以 2 取整。
+
+### 背景 3：$\varphi^2 = \varphi + 1$
+
+$\varphi = \tfrac{1 + \sqrt5}{2}$ 和 $\psi = \tfrac{1 - \sqrt5}{2}$ 是方程 $t^2 = t + 1$ 的两个根。直接验证：
+
+$$
+\varphi^2 = \frac{1 + 2\sqrt5 + 5}{4} = \frac{3 + \sqrt5}{2} = 1 + \frac{1 + \sqrt5}{2} = 1 + \varphi .
+$$
+
+### 背景 4：浮点数只有约 16 位有效数字
+
+双精度浮点数有 53 位二进制有效数字，约 16 位十进制。一个大小在 $10^{15}$ 左右的数，用浮点算出来的绝对误差可能超过 0.5，四舍五入就会错。
+
+## 第 1 步：最直接的代码
+
+按定义往前推，只保留最后两个数：
+
+```python
+def fib_loop(n):
+    a, b = 0, 1
+    for _ in range(n):
+        a, b = b, a + b
+    return a
 ```
 
-**先问清楚的问题。**
+每一轮之后 $(a, b) = (F(k), F(k+1))$，循环 $n$ 轮后 $a = F(n)$。一共 $n$ 次加法，时间 $O(n)$，空间 $O(1)$。（朴素的递归 `fib(n - 1) + fib(n - 2)` 会重复计算，调用次数约 $\varphi^n$，是指数时间。）
 
-1. **从哪里开始数？**F(0) = 0、F(1) = 1（也有人从 F(1) = F(2) = 1 开始，差一位）。
-2. **n 多大、要精确值还是对 m 取模？**精确值时结果有约 0.21n 位十进制数，大整数运算本身不是常数时间；很多题要的是 F(n) mod (10⁹ + 7)。
-3. **可以用 Python 的大整数吗？**可以。
+## 第 2 步：闭式解从哪里来
 
-## 1 先看直觉
+### 直觉
 
-::: {.callout-tip}
-## 一句话：“闭式解”只是把问题变成算 φⁿ；φⁿ 按二进制拆开平方只要 O(log n) 次乘法；为了精确，把 φ 当成满足 φ² = φ + 1 的符号，用整数对 (a, b) 表示 a + bφ
+递推 $F(n) = F(n-1) + F(n-2)$ 是线性的。试一个几何数列 $t^n$：如果它满足递推，那么任意两个这样的数列的线性组合也满足，再用初始值定下系数。
 
-| 方法 | 乘法 / 加法次数 | 精确吗 | 备注 |
-|---|---|---|---|
-| 朴素递归 | 约 φⁿ 次 | 是 | 指数时间 |
-| 循环 a, b = b, a + b | n 次加法 | 是 | O(n) |
-| Binet 浮点 | O(log n) 次（pow） | n ≥ 71 出错 | 双精度只有约 16 位有效数字 |
-| a + bφ 的快速幂 | ≤ 2 log₂ n 次 | 是 | 本页的考场写法 |
-| 矩阵 [[1,1],[1,0]] 快速幂 | ≤ 2 log₂ n 次矩阵乘 | 是 | 同一件事 |
-| 快速倍增 | log₂ n 层，每层 3 次乘 | 是 | 最省 |
-:::
+### 推导
 
-## 2 工具箱：从最简单的例子讲起
-
-### 2.1 二进制快速幂
-
-最简单的例子：算 3¹³。一个一个乘要 12 次。13 的二进制是 1101，即 13 = 8 + 4 + 1，所以 3¹³ = 3⁸ · 3⁴ · 3¹。先连续平方得到 3、3²、3⁴、3⁸（3 次平方），再把二进制为 1 的三项乘起来（2 次乘法），一共 5 次。
-
-一般地，n 有 ⌊log₂ n⌋ + 1 个二进制位，平方次数和“乘进结果”的次数都不超过位数，所以总共不超过 2⌊log₂ n⌋ + 2 次乘法。
-
-循环写法：每一轮看 n 的最低位（n & 1），是 1 就把 base 乘进 result；然后 base 平方、n 右移一位（n >>= 1，等于除以 2 取整）。
-
-### 2.2 φⁿ = F(n − 1) + F(n)φ
-
-由 φ² = φ + 1：若 φⁿ = F(n − 1) + F(n)φ，则
+**第一步：找几何解。**把 $F(n) = t^n$ 代入递推：
 
 $$
-\varphi^{n+1} = F(n-1)\varphi + F(n)\varphi^2 = F(n-1)\varphi + F(n)(\varphi + 1) = F(n) + \big(F(n-1) + F(n)\big)\varphi = F(n) + F(n+1)\varphi .
+t^n = t^{n-1} + t^{n-2} \quad\Longrightarrow\quad t^2 = t + 1 \quad\Longrightarrow\quad t = \varphi \text{ 或 } t = \psi .
 $$
 
-n = 1 时 φ = 0 + 1φ = F(0) + F(1)φ 成立，归纳完成。
+**第二步：一般解。**线性递推的解可以相加、可以数乘，所以
 
-两个这种数相乘：(a + bφ)(c + dφ) = ac + (ad + bc)φ + bdφ² = (ac + bd) + (ad + bc + bd)φ。只用整数运算。
+$$
+F(n) = A\varphi^n + B\psi^n .
+$$
 
-### 2.3 为什么浮点的闭式解不行
+**第三步：用初始值定系数。**
 
-ψ = (1 − √5)/2 ≈ −0.618，|ψⁿ/√5| < 0.5，所以 F(n) = round(φⁿ/√5)。但双精度浮点只有 53 位二进制有效数字（约 16 位十进制），φⁿ/√5 算出来有相对误差，乘上大小约 φⁿ 的数，绝对误差超过 0.5 时四舍五入就错。实测第一次出错是 n = 71：浮点给 308061521170130，真值 308061521170129。
+$$
+\begin{aligned}
+F(0) = 0 &: \quad A + B = 0 ,\\
+F(1) = 1 &: \quad A\varphi + B\psi = 1 .
+\end{aligned}
+$$
+
+把 $B = -A$ 代入第二式，$A(\varphi - \psi) = 1$，而 $\varphi - \psi = \sqrt5$：
+
+$$
+A = \frac{1}{\sqrt5}, \qquad B = -\frac{1}{\sqrt5} .
+$$
+
+### 结论（Binet 公式）
+
+$$
+F(n) = \frac{\varphi^n - \psi^n}{\sqrt5}.
+$$
+
+因为 $\lvert\psi\rvert \approx 0.618 < 1$，第二项的绝对值
+
+$$
+\left\lvert \frac{\psi^n}{\sqrt5} \right\rvert < \frac{1}{\sqrt 5} < \frac12 ,
+$$
+
+所以 $F(n)$ 就是 $\varphi^n/\sqrt5$ 四舍五入到最近的整数。
+
+## 第 3 步：算 $\varphi^n$ 是 $O(n)$ 吗
+
+### 不是：快速幂只要 $O(\log n)$ 次乘法
+
+由背景 2，$\varphi^n$ 可以按 $n$ 的二进制拆开，只用 $O(\log n)$ 次乘法。例如
+
+$$
+\varphi^{10} = \varphi^{8} \cdot \varphi^{2},
+$$
+
+先平方三次得到 $\varphi^2, \varphi^4, \varphi^8$，再乘两次。
+
+### 但是浮点数不行
+
+用浮点数算 $\varphi^n/\sqrt5$ 再四舍五入，$n$ 稍大就错了（背景 4）。实测 $n \le 70$ 都对，$n = 71$ 第一次出错：浮点给 308061521170130，真值是 308061521170129。下图是浮点结果和真值之差，过了 70 以后随 $\varphi^n$ 指数增长。
 
 ```{python}
-#| fig-cap: "浮点 Binet 公式 round(φⁿ/√5) 和真值的差（绝对值，对数纵轴；差为 0 的点画在底部）。n ≤ 70 都对，n = 71 第一次差 1（橙点），之后误差随 φⁿ 指数增长。"
+#| fig-cap: "浮点 Binet 公式 round(φⁿ/√5) 和真值之差的绝对值（对数纵轴；差为 0 的点画在底部）。n ≤ 70 都对，n = 71 第一次差 1（橙点），之后误差随 φⁿ 指数增长。"
 ns = np.arange(1, 121)
 err = np.array([abs(FF.binet_float(int(k)) - FF.fib_loop(int(k))) for k in ns], dtype=float)
 fig, ax = plt.subplots(figsize=(6.4, 2.9), layout="constrained")
@@ -138,32 +176,107 @@ ax.legend(fontsize=8, frameon=False, loc="upper left")
 plt.show()
 ```
 
-### 2.4 矩阵写法是同一件事
+所以要的是：既用快速幂，又不用小数表示 $\varphi$。
 
-[[F(n + 1)], [F(n)]] = [[1, 1], [1, 0]] · [[F(n)], [F(n − 1)]]，所以 Qⁿ = [[F(n + 1), F(n)], [F(n), F(n − 1)]]，Q = [[1, 1], [1, 0]]。Q 的特征值就是 φ 和 ψ；“对 a + bφ 做快速幂”相当于只保留了矩阵的两个数（矩阵有 4 个数但只有 2 个独立）。
+### 精确的办法：把 $\varphi$ 的幂写成 $a + b\varphi$
 
-## 3 逐问对话
+**第一步：任何 $\varphi$ 的幂都是 $a + b\varphi$（$a$、$b$ 是整数）。**由背景 3，每出现一个 $\varphi^2$ 就可以换成 $\varphi + 1$：
 
-### 3.1 “有闭式解”
+$$
+\begin{aligned}
+\varphi^2 &= 1 + \varphi ,\\
+\varphi^3 &= \varphi \cdot \varphi^2 = \varphi + \varphi^2 = \varphi + (1 + \varphi) = 1 + 2\varphi ,\\
+\varphi^4 &= \varphi \cdot \varphi^3 = \varphi + 2\varphi^2 = \varphi + 2(1 + \varphi) = 2 + 3\varphi .
+\end{aligned}
+$$
 
-**面试官：**“求第 n 个 Fibonacci 数。”
+系数正好是相邻的 Fibonacci 数。
 
-**你：**“最直接的是循环，O(n)。也有闭式解：F(n) = (φⁿ − ψⁿ)/√5，φ = (1 + √5)/2，ψ = (1 − √5)/2。因为 |ψ| < 1，F(n) 就是 φⁿ/√5 四舍五入。”
+**第二步：证明 $\varphi^n = F(n-1) + F(n)\varphi$。**用归纳法。$n = 1$ 时成立：
 
-**面试官：**“算 φⁿ 也是 O(n) 吧？”
+$$
+\varphi = 0 + 1 \cdot \varphi = F(0) + F(1)\,\varphi .
+$$
 
-### 3.2 “φⁿ 不是 O(n)”
+假设对 $n$ 成立，两边乘以 $\varphi$：
 
-**你：**“不是。按 n 的二进制拆开：φⁿ = 二进制为 1 的那些 φ^{2ᵏ} 的乘积，φ^{2ᵏ} 由连续平方得到，总共 O(log n) 次乘法。
+$$
+\begin{aligned}
+\varphi^{n+1} &= F(n-1)\varphi + F(n)\varphi^2 \\
+&= F(n-1)\varphi + F(n)(\varphi + 1) \\
+&= F(n) + \big(F(n-1) + F(n)\big)\varphi \\
+&= F(n) + F(n+1)\varphi .
+\end{aligned}
+$$
 
-但有两个问题要说清楚：
+归纳完成。所以算出 $\varphi^n$ 的“$\varphi$ 的系数”就是 $F(n)$。
 
-1. 用浮点数算，n = 71 就出错了，双精度不够。
-2. 要精确，就不能用小数表示 φ。φ² = φ + 1，所以所有 φ 的幂都是 a + bφ（a、b 是整数），而且 φⁿ = F(n − 1) + F(n)φ。我对整数对 (a, b) 做快速幂，最后的 b 就是 F(n)。这其实就是矩阵 [[1, 1], [1, 0]]ⁿ 的快速幂。”
+**第三步：两个 $a + b\varphi$ 怎么相乘。**展开，再用 $\varphi^2 = \varphi + 1$：
 
-**面试官：**“好，写出来。”
+$$
+\begin{aligned}
+(a + b\varphi)(c + d\varphi) &= ac + (ad + bc)\varphi + bd\,\varphi^2 \\
+&= ac + (ad + bc)\varphi + bd(\varphi + 1) \\
+&= (ac + bd) + (ad + bc + bd)\varphi .
+\end{aligned}
+$$
 
-### 3.3 考场代码：对 a + bφ 做二进制快速幂
+只用整数运算，没有误差。用整数对 $(a, b)$ 表示 $a + b\varphi$，乘法规则是
+
+$$
+(a, b) \cdot (c, d) = (ac + bd,\ ad + bc + bd).
+$$
+
+### 例子：用整数对算 $\varphi^{10}$
+
+10 的二进制是 1010。按背景 2 的循环，每一轮看最低位：
+
+| 剩下的 $n$ | 最低位 | 当前的底数 | 结果 |
+|---|---|---|---|
+| 10 | 0 | $\varphi = (0, 1)$ | $(1, 0)$，不乘 |
+| 5 | 1 | $\varphi^2 = (1, 1)$ | $(1, 0)\cdot(1, 1) = (1, 1)$ |
+| 2 | 0 | $\varphi^4 = (2, 3)$ | 不变 |
+| 1 | 1 | $\varphi^8 = (13, 21)$ | $(1, 1)\cdot(13, 21) = (34, 55)$ |
+
+所以 $\varphi^{10} = 34 + 55\varphi$，$F(10) = 55$（顺带 $F(9) = 34$）。一共 6 次乘法：4 次平方、2 次乘进结果。
+
+```{python}
+#| fig-cap: "用二进制快速幂算 φ¹⁰。上排：底数不断平方，φ → φ² → φ⁴ → φ⁸（写成 a + bφ）。下排：结果。10 = 1010（二进制），在为 1 的两位把底数乘进结果（橙色箭头），最后结果是 34 + 55φ，所以 F(10) = 55。"
+steps = FF.phi_power_trace(10)
+fig, ax = plt.subplots(figsize=(7.4, 2.8), layout="constrained")
+names = [r"$\varphi$", r"$\varphi^2$", r"$\varphi^4$", r"$\varphi^8$"]
+for i, (n, bit, base, res) in enumerate(steps):
+    x = i * 1.9
+    ax.add_patch(Rectangle((x, 1.4), 1.5, 0.75, facecolor=ps.NODE, edgecolor=ps.EDGE))
+    ax.text(x + 0.75, 1.92, names[i], ha="center", fontsize=10, color=ps.TEXT)
+    ax.text(x + 0.75, 1.6, f"{base[0]} + {base[1]}φ", ha="center", fontsize=9, color=ps.TEXT2)
+    ax.text(x + 0.75, 2.35, f"n = {n}，位 = {bit}", ha="center", fontsize=8.5, color=ps.ORANGE if bit else ps.TEXT2)
+    ax.add_patch(Rectangle((x, 0.0), 1.5, 0.75, facecolor=ps.FILL if bit else ps.NODE, edgecolor=ps.EDGE))
+    ax.text(x + 0.75, 0.37, f"{res[0]} + {res[1]}φ", ha="center", va="center", fontsize=9.5, color=ps.TEXT)
+    if bit:
+        ax.annotate("", xy=(x + 0.75, 0.78), xytext=(x + 0.75, 1.37), arrowprops=dict(arrowstyle="-|>", color=ps.ORANGE, lw=1.6))
+    if i < 3:
+        ax.annotate("", xy=(x + 1.88, 1.78), xytext=(x + 1.52, 1.78), arrowprops=dict(arrowstyle="-|>", color=ps.EDGE, lw=1.2))
+        ax.text(x + 1.7, 1.95, "平方", ha="center", fontsize=7.5, color=ps.TEXT2)
+ax.text(-0.15, 1.78, "底数", ha="right", va="center", fontsize=9, color=ps.TEXT2)
+ax.text(-0.15, 0.37, "结果", ha="right", va="center", fontsize=9, color=ps.TEXT2)
+ax.set_xlim(-0.9, 7.4); ax.set_ylim(-0.15, 2.6); ax.axis("off")
+plt.show()
+```
+
+### 和矩阵快速幂的关系
+
+常见的另一种写法是矩阵：
+
+$$
+\begin{pmatrix} F(n+1) \\ F(n) \end{pmatrix} = \begin{pmatrix} 1 & 1 \\ 1 & 0 \end{pmatrix} \begin{pmatrix} F(n) \\ F(n-1) \end{pmatrix}
+\quad\Longrightarrow\quad
+\begin{pmatrix} 1 & 1 \\ 1 & 0 \end{pmatrix}^n = \begin{pmatrix} F(n+1) & F(n) \\ F(n) & F(n-1) \end{pmatrix}.
+$$
+
+这个矩阵的特征值正是 $\varphi$ 和 $\psi$。矩阵有 4 个数但只有 2 个是独立的，“对 $a + b\varphi$ 做快速幂”就是只保留这 2 个数的同一件事。
+
+## 第 4 步：写出 $O(\log n)$ 的代码
 
 ```{python}
 #| output: asis
@@ -174,36 +287,56 @@ nb.show_code("code/fib_exam.py")
 
 | 行 | 代码 | 做什么、为什么 |
 |---|---|---|
-| 1 | `def mul(x, y):` | 定义两个“a + bφ 形式的数”的乘法。x、y 都是二元组。 |
-| 2 | `a, b = x` | 把 x 拆开：x 代表 a + bφ。Python 的元组解包，一行给两个变量赋值。 |
-| 3 | `c, d = y` | 同样，y 代表 c + dφ。 |
-| 4 | `return (a * c + b * d, a * d + b * c + b * d)` | (a + bφ)(c + dφ) = ac + (ad + bc)φ + bdφ²，再用 φ² = φ + 1 把 bdφ² 拆成 bd + bdφ：常数项 ac + bd，φ 的系数 ad + bc + bd。全是整数运算，没有误差。 |
-| 5–6 | （空行） | PEP 8 习惯：两个顶层函数之间空两行。 |
-| 7 | `def fib(n):` | 主函数，返回 F(n)。 |
-| 8 | `result = (1, 0)` | result 从 1 开始（1 = 1 + 0φ），它是“乘法的起点”，相当于 φ⁰。 |
-| 9 | `base = (0, 1)` | base 从 φ 开始（φ = 0 + 1φ）。之后每一轮平方，依次是 φ、φ²、φ⁴、φ⁸…… |
-| 10 | `while n > 0:` | 每一轮处理 n 的一个二进制位，n 变成 0 时所有位都处理完了。轮数 = n 的二进制位数 ≈ log₂ n。 |
-| 11 | `if n & 1:` | `&` 是按位与，`n & 1` 取 n 的最低位：1 表示这一位对应的 φ^{2ᵏ} 要乘进结果。 |
-| 12 | `result = mul(result, base)` | 把当前的 base（= φ^{2ᵏ}）乘进 result。 |
-| 13 | `base = mul(base, base)` | base 平方：φ^{2ᵏ} → φ^{2ᵏ⁺¹}，为下一位准备。 |
-| 14 | `n >>= 1` | `>>` 是右移，`n >>= 1` 等于 n = n // 2：去掉已经处理过的最低位。 |
-| 15 | `return result[1]` | 循环结束时 result = φⁿ = F(n − 1) + F(n)φ，取 φ 的系数（下标 1）就是 F(n)。n = 0 时循环不执行，返回 (1, 0) 的第二个数 0 = F(0)，也对。 |
+| 1 | `def mul(x, y):` | 定义两个“$a + b\varphi$ 形式的数”的乘法。`x`、`y` 都是二元组。 |
+| 2 | `a, b = x` | 把 `x` 拆开：`x` 代表 $a + b\varphi$。Python 的元组解包，一行给两个变量赋值。 |
+| 3 | `c, d = y` | 同样，`y` 代表 $c + d\varphi$。 |
+| 4 | `return (a * c + b * d, a * d + b * c + b * d)` | 第 3 步推出的乘法规则：常数项 $ac + bd$，$\varphi$ 的系数 $ad + bc + bd$。全是整数运算。 |
+| 5–6 | （空行） | 两个顶层函数之间空两行（Python 的书写习惯）。 |
+| 7 | `def fib(n):` | 主函数，返回 $F(n)$。 |
+| 8 | `result = (1, 0)` | 结果从 1 开始（$1 = 1 + 0\cdot\varphi$），相当于 $\varphi^0$。 |
+| 9 | `base = (0, 1)` | 底数从 $\varphi$ 开始（$\varphi = 0 + 1\cdot\varphi$）。之后每一轮平方，依次是 $\varphi, \varphi^2, \varphi^4, \dots$ |
+| 10 | `while n > 0:` | 每一轮处理 $n$ 的一个二进制位，$n$ 变成 0 时所有位都处理完了。轮数是 $n$ 的二进制位数。 |
+| 11 | `if n & 1:` | `&` 是按位与，`n & 1` 取 $n$ 的最低位。是 1 就表示这一位对应的 $\varphi^{2^k}$ 要乘进结果。 |
+| 12 | `result = mul(result, base)` | 把当前的底数乘进结果。 |
+| 13 | `base = mul(base, base)` | 底数平方：$\varphi^{2^k} \to \varphi^{2^{k+1}}$，为下一位准备。 |
+| 14 | `n >>= 1` | `>>` 是右移一位，`n >>= 1` 等于 `n = n // 2`：去掉已经处理过的最低位。 |
+| 15 | `return result[1]` | 循环结束时 `result` 是 $\varphi^n = F(n-1) + F(n)\varphi$，取下标 1（$\varphi$ 的系数）就是 $F(n)$。$n = 0$ 时循环不执行，返回 $(1, 0)$ 的第二个数 $0 = F(0)$，也对。 |
 
-**怎么讲复杂度：**循环 ⌊log₂ n⌋ + 1 轮，每轮最多 2 次 mul，每次 mul 是常数次整数乘法，所以 O(log n) 次算术运算。
+### 为什么这个循环是对的
 
-**正确性的一句话：**每一轮开始时都有“result × baseⁿ = φ^{原来的 n}”（n 是剩下的部分）。n 为奇数时把一个 base 移进 result，再把 baseⁿ 写成 (base²)^{n // 2}，等式保持；n = 0 时 result 就是 φ^{原来的 n}。
-
-### 3.4 更省的写法：快速倍增
-
-**面试官：**“还能更快吗？”
-
-**你：**“常数还能省：只从 (F(k), F(k + 1)) 直接推 (F(2k), F(2k + 1))，每层 3 次乘法：
+记原来的指数为 $N$。在每一轮开始时，下面这个等式成立（$n$ 是剩下还没处理的部分）：
 
 $$
-F(2k) = F(k)\big(2F(k+1) - F(k)\big), \qquad F(2k+1) = F(k)^2 + F(k+1)^2 .
+\text{result} \cdot \text{base}^{\,n} = \varphi^{N}.
 $$
 
-这两个式子来自 Q²ᵏ = (Qᵏ)²，把矩阵乘出来比较对应位置。”
+开始时 $\text{result} = 1$、$\text{base} = \varphi$、$n = N$，成立。一轮之中：如果 $n$ 是奇数，先把一个 $\text{base}$ 移进 $\text{result}$；然后用
+
+$$
+\text{base}^{\,2\lfloor n/2 \rfloor} = \big(\text{base}^2\big)^{\lfloor n/2 \rfloor}
+$$
+
+把底数平方、指数减半，等式保持。循环结束时 $n = 0$，$\text{base}^0 = 1$，所以 $\text{result} = \varphi^N$。
+
+### 复杂度
+
+循环 $\lfloor \log_2 n \rfloor + 1$ 轮，每轮最多 2 次 `mul`，每次 `mul` 是 5 次整数乘法，所以一共 $O(\log n)$ 次整数乘法。
+
+要说清楚的一点：精确的 $F(n)$ 有大约 $0.209n$ 位十进制数字（$\log_{10}\varphi \approx 0.209$），最后几次乘法的操作数本身就有 $\Theta(n)$ 位，大整数乘法不是常数时间。所以“$O(\log n)$”指的是乘法的次数；总耗时由最后几次大整数乘法决定。如果题目要的是 $F(n) \bmod m$，每一步取模，所有数都小于 $m$，才是真正的 $O(\log n)$。
+
+### 更省的写法：快速倍增
+
+从 $(F(k), F(k+1))$ 直接推出 $(F(2k), F(2k+1))$，每层只要 3 次乘法。公式来自矩阵的平方：
+
+$$
+\begin{pmatrix} 1 & 1 \\ 1 & 0 \end{pmatrix}^{2k} = \left[\begin{pmatrix} 1 & 1 \\ 1 & 0 \end{pmatrix}^{k}\right]^2 .
+$$
+
+左上和右上两个元素分别给出
+
+$$
+F(2k+1) = F(k)^2 + F(k+1)^2, \qquad F(2k) = F(k)\big(F(k+1) + F(k-1)\big) = F(k)\big(2F(k+1) - F(k)\big).
+$$
 
 ```{python}
 #| output: asis
@@ -212,54 +345,19 @@ nb.show_code("code/fib_doubling.py")
 
 | 行 | 代码 | 做什么、为什么 |
 |---|---|---|
-| 1 | `def fib_pair(n):` | 返回一对数 (F(n), F(n + 1))。返回一对是为了递推时两个都有。 |
-| 2–3 | `if n == 0: return (0, 1)` | 递归的出口：(F(0), F(1)) = (0, 1)。 |
-| 4 | `a, b = fib_pair(n >> 1)` | 先算 k = n // 2（`n >> 1`）处的一对：a = F(k)，b = F(k + 1)。每递归一层 n 减半，所以深度约 log₂ n。 |
-| 5 | `c = a * (2 * b - a)` | c = F(2k)，用倍增公式。 |
-| 6 | `d = a * a + b * b` | d = F(2k + 1)。 |
-| 7–8 | `if n & 1: return (d, c + d)` | n 是奇数时 n = 2k + 1，要的是 (F(2k + 1), F(2k + 2))，F(2k + 2) = F(2k) + F(2k + 1) = c + d。 |
-| 9 | `return (c, d)` | n 是偶数时 n = 2k，直接返回 (F(2k), F(2k + 1))。 |
-| 12–13 | `def fib(n): return fib_pair(n)[0]` | 取这一对的第一个数 F(n)。 |
+| 1 | `def fib_pair(n):` | 返回一对数 $(F(n), F(n+1))$。返回一对，是因为倍增公式两个都要用。 |
+| 2–3 | `if n == 0: return (0, 1)` | 递归的出口：$(F(0), F(1)) = (0, 1)$。 |
+| 4 | `a, b = fib_pair(n >> 1)` | 先算 $k = \lfloor n/2 \rfloor$ 处的一对：`a` $= F(k)$，`b` $= F(k+1)$。每递归一层 $n$ 减半，深度约 $\log_2 n$。 |
+| 5 | `c = a * (2 * b - a)` | `c` $= F(2k)$。 |
+| 6 | `d = a * a + b * b` | `d` $= F(2k+1)$。 |
+| 7–8 | `if n & 1: return (d, c + d)` | $n$ 是奇数时 $n = 2k + 1$，要返回 $(F(2k+1), F(2k+2))$，而 $F(2k+2) = F(2k) + F(2k+1)$。 |
+| 9 | `return (c, d)` | $n$ 是偶数时 $n = 2k$，直接返回 $(F(2k), F(2k+1))$。 |
+| 12–13 | `def fib(n): return fib_pair(n)[0]` | 取第一个数 $F(n)$。 |
 
-#### 这一问的得分点
+## 代码核对
 
-- 说清楚“闭式解”的代价在 φⁿ，二进制快速幂是 O(log n) 次乘法。
-- 主动指出浮点误差（n = 71），给出精确的整数方案（a + bφ 或矩阵）。
-- 代码正确、能讲循环不变量；知道大整数时“O(log n)”指的是乘法次数。
-
-## 4 考场上怎么想：一张纸写完
-
-| 步骤 | 写什么 |
-|---|---|
-| 闭式解 | F(n) = round(φⁿ/√5)，但浮点 n ≥ 71 出错 |
-| 快速幂 | n 的二进制，平方 + 为 1 的位乘进来，O(log n) 次 |
-| 精确化 | φ² = φ + 1 ⇒ φⁿ = F(n − 1) + F(n)φ；用整数对 (a, b) |
-| 乘法规则 | (a, b)(c, d) = (ac + bd, ad + bc + bd) |
-| 更省 | F(2k) = F(k)(2F(k + 1) − F(k))，F(2k + 1) = F(k)² + F(k + 1)² |
-
-## 5 严格推导
-
-**Binet 公式。**φ、ψ 是 t² = t + 1 的两根。数列 Gₙ = (φⁿ − ψⁿ)/√5 满足 G₀ = 0、G₁ = (φ − ψ)/√5 = 1，且 Gₙ₊₁ = Gₙ + Gₙ₋₁（因为 φⁿ⁺¹ = φⁿ + φⁿ⁻¹，ψ 同理），所以 Gₙ = F(n)。|ψ|ⁿ/√5 < 1/2，故 F(n) = round(φⁿ/√5)。
-
-**快速幂的不变量。**设原指数 N。循环开始前 result = 1、base = φ、n = N，result · baseⁿ = φᴺ。一轮之后：若 n 奇，result' = result · base，否则不变；base' = base²，n' = ⌊n/2⌋。检查 result' · base'ⁿ' = result · base^{n mod 2} · base^{2⌊n/2⌋} = result · baseⁿ。循环结束时 n = 0，result = φᴺ。
-
-**快速倍增。**Q²ᵏ = (Qᵏ)²，Qᵏ = [[F(k+1), F(k)], [F(k), F(k−1)]]。左上和右上元素给出 F(2k + 1) = F(k + 1)² + F(k)²，F(2k) = F(k)(F(k + 1) + F(k − 1)) = F(k)(2F(k + 1) − F(k))。
-
-**大整数的真实代价。**F(n) 有 n log₁₀ φ ≈ 0.209n 位。最后几次乘法的操作数已经是 Θ(n) 位，每次大整数乘法耗时 M(n)（Python 用 Karatsuba，约 n^{1.585}），总耗时是 O(M(n))，而不是 O(log n)。对 m 取模时每个数都小于 m，才是真正的 O(log n)。
-
-## 6 文献和博客里的说法
-
-- **Knuth, *The Art of Computer Programming*, Vol. 2, §4.6.3**：二进制快速幂（“从右到左”的写法就是本页的循环）及其乘法次数的下界。
-- **快速倍增法**：Takahashi（2000）给出了基于 Lucas 数的变体；Nayuki 的 “Fast Fibonacci algorithms” 一文比较了矩阵法和倍增法的常数。
-- **本站第 49 题**：A^k x 的二进制拆分，同样的快速幂思想用在矩阵上。
-
-## 7 在量化研究里的应用
-
-- **线性递推的多步预测**：AR(p) 模型写成伴随矩阵 A，h 步预测要 A^h；马尔可夫链 n 步转移概率是 Pⁿ。h 很大时用快速幂，或者对角化（就是 Binet 公式的一般形式）。
-- **复利和衰减**：(1 + r)ⁿ、衰减因子 λⁿ 在浮点里通常够用；但像本题这样要精确整数时，要警惕浮点的 53 位有效数字。
-- **浮点误差的意识**：价格用整数 tick 存储、累加用 Kahan 求和，都是同一个警觉：闭式公式在数学上精确，不代表在机器上精确。
-
-## 8 代码核对（只用来核对）
+::: {.callout-note collapse="true"}
+## 展开：几种写法互相核对
 
 ```{python}
 #| output: asis
@@ -270,27 +368,13 @@ nb.show_code("code/fibfast.py")
 print("前 12 个：", [E.fib(k) for k in range(12)])
 print("三种 O(log n) 写法和循环在 n ≤ 300 全部一致：", all(E.fib(k) == DB.fib(k) == FF.fib_matrix(k) == FF.fib_loop(k) for k in range(301)))
 print("浮点 Binet 第一次出错的 n：", FF.first_binet_failure())
-print("n = 10 时 mul 调用次数：", FF.mul_count(10), "；n = 10⁶ 时：", FF.mul_count(10 ** 6))
-print("F(10⁴) 的位数：", len(str(E.fib(10 ** 4))), "；F(10¹⁸) mod (10⁹ + 7) =", FF.fib_mod(10 ** 18, 10 ** 9 + 7))
+print("n = 10 时 mul 调用次数：", FF.mul_count(10), "；F(10⁴) 的位数：", len(str(E.fib(10 ** 4))))
+print("F(10¹⁸) mod (10⁹ + 7) =", FF.fib_mod(10 ** 18, 10 ** 9 + 7))
 ```
-
-## 9 追问
-
-- **“对 10⁹ + 7 取模？”**每次乘法后取模（fibfast 里的 fib_mod），真正的 O(log n)。
-- **“负的 n？”**F(−n) = (−1)ⁿ⁺¹F(n)。
-- **“为什么朴素递归是指数的？”**调用次数满足 T(n) = T(n − 1) + T(n − 2) + 1，约 φⁿ。加记忆化变成 O(n)。
-- **“F(n) mod m 有周期吗？”**有（Pisano 周期），m = 10 时是 60，所以 F(n) 的个位数每 60 个重复一次。
-
-## 10 面试时一分钟
-
-::: {.oneliner}
-闭式解 F(n) = round(φⁿ/√5) 把问题变成算 φⁿ。φⁿ 不需要 n 次乘法：按 n 的二进制拆开，反复平方得到 φ、φ²、φ⁴……，在为 1 的位乘进结果，O(log n) 次。但浮点从 n = 71 开始算错，所以要精确表示 φ：φ² = φ + 1，所以 φⁿ 总能写成 a + bφ，而且正好是 F(n − 1) + F(n)φ；乘法规则 (a, b)(c, d) = (ac + bd, ad + bc + bd)，对整数对做快速幂，最后的 b 就是 F(n)。这等价于矩阵 [[1, 1], [1, 0]]ⁿ；更省的是快速倍增。精确值是大整数，O(log n) 指乘法次数；取模时才是真正的 O(log n)。
 :::
-
-**English version:** “The closed form F(n) = round(φⁿ/√5) just moves the work into computing φⁿ, and that doesn't need n multiplications: write n in binary, keep squaring to get φ, φ², φ⁴ and so on, and multiply in the ones where the bit is set, so O(log n) multiplications. In floating point it breaks at n = 71, so I represent φ exactly: since φ² = φ + 1, every power is a + bφ with integers, in fact F(n − 1) + F(n)φ. The product rule is (a, b)(c, d) = (ac + bd, ad + bc + bd); I run binary exponentiation on these pairs and read F(n) off the φ coefficient. That's the same as powering the matrix [[1, 1], [1, 0]], and fast doubling saves a constant factor. With exact big integers O(log n) counts multiplications; modulo m it's genuinely O(log n).”
 
 ## 参考资料
 
-- Donald E. Knuth, *The Art of Computer Programming*, Vol. 2, §4.6.3。
+- Donald E. Knuth, *The Art of Computer Programming*, Vol. 2, §4.6.3（二进制快速幂）。
 - Daisuke Takahashi, “A fast algorithm for computing large Fibonacci numbers”, *Information Processing Letters*（2000）。
-- 本站第 49 题（A^k x 的快速幂）。
+- 本站第 49 题（矩阵快速幂）。
