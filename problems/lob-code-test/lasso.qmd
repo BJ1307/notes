@@ -1,0 +1,1081 @@
+---
+title: "Part 2 详解：Lasso 信号从头讲到尾"
+subtitle: '为什么用 Lasso；18 个特征怎么一个个算出来、为什么是它们；每个处理技巧在数据上值多少；面试官要我们怎么写代码；最终版：去掉每天都在变号的"过去中点变化"以后留下 8 个特征，开发期 IC 0.33、测试日 0.31，目标推后 1 毫秒仍有 0.12。'
+code-line-numbers: true
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import inspect
+import numpy as np, pandas as pd
+import matplotlib.pyplot as plt
+from scipy.stats import binom, norm
+import plotstyle as ps
+import nb
+import data
+import checks
+import lassodetail as LD
+import lasso_signal_min as MIN
+from data import DAYS, DEV, TEST, TICK
+from models import *
+from pipeline import infer_trades
+plt.rcParams["axes.axisbelow"] = True
+pd.set_option("display.width", 200); pd.set_option("display.max_columns", 40)
+S = data.trade_table(); X = trade_X(S)
+S["yl1000"], _ = checks.delayed_markout(S, 1000)
+XF = LD.final_X(S)
+YT = S.loc[S.day == TEST, "y5"].to_numpy()
+DEVM = S.day.isin(DEV).to_numpy()
+```
+
+这一页把 [Part 2](part2.qmd) 第 7 节"第 5 步：Lasso"展开成一道完整的题来讲。Part 2 页讲的是整条路线（推断成交 → 采样 → 目标 → Lasso → 交易），这里只盯着 Lasso 这一步：为什么是它、喂给它什么、怎么喂、喂完得到什么。所有数字都在同一份样本表上算出来：5 天里推断出的 52,925 笔主动成交，前 4 天（6 月 10–13 日）开发，第 5 天（6 月 14 日）只测一次。
+
+## 题目
+
+题目文档里 Part 2 的原文：
+
+> In python, using the data you output in part 1, you will be creating a predictive model. You should write a program which, at a minimum, should:
+>
+> - Load the data your program output from part 1
+> - Calculate a collection of predictive features. A very simple example might be "bq0 − aq0" …
+> - Choose and generate data for a prediction target in the future that you think would be useful for trading the product. Document what options you considered and why you chose what you did.
+> - Optionally subsample the data — document why you decide to do/not do this
+> - Use Lasso to predict your chosen target and combine the features into a final predictive signal
+>
+> We'd like you to demonstrate how you would write reusable library code if you were building your own research library.
+
+面试时面试官顺着这些选择追问了 8 个问题（原话和推断见 [Part 2 第 1 节](part2.qmd)）。这一页按下面 6 个问题讲：
+
+1. 为什么用 Lasso？除了"题目规定"，它在这份数据上为什么合适？
+2. 每个特征具体怎么算出来？
+3. 为什么选这些特征？
+4. 具体怎么处理数据，有哪些技巧，每个技巧在数据上值多少？
+5. 面试官想让我们怎么写代码？
+6. 我们的最终版具体是怎么做的？
+
+## 答案一览
+
+| 问题 | 答案 |
+|---|---|
+| 1 为什么用 Lasso | 题目规定，而且确实合适：18 个特征里有 21 对相关系数的绝对值超过 0.5，"吃空了这一档"和"中点动了"的相关系数是 0.97。普通最小二乘会给其中一个配上方向相反的系数；Lasso 只留下更有用的那一个。预测能力和最小二乘、岭回归一样（开发期 IC 都约 0.29），但系数稳定、可解释、线上要算的特征更少。梯度提升树开发期略高，测试日掉到 0.24。 |
+| 2 特征怎么构建 | 每笔推断出的成交记一个样本。取两个时刻的订单簿：主动单到来之前一行、这个时间戳最后一行。所有和方向有关的量都乘上成交方向（买方主动 +1，卖方主动 −1）。数量取对数，厚尾的流量取带符号的对数。 |
+| 3 为什么选这些 | 成交之后价格会不会继续走，取决于被打的一侧会不会被打穿、这笔成交带不带信息、价格是不是已经反应过了。对应四组：这笔成交本身、成交后的队伍、之前的历史、交互项。最强的是成交后两边挂单笔数的不平衡（单独的 IC 0.29）。 |
+| 4 处理和技巧 | 只在成交时刻采样；按成交方向对齐；同一时刻的删除合成一笔；只用当时已知的数据；流量取带符号对数（不取，测试日 IC 从 0.287 掉到 0.243）；训练目标截断在 ±3 tick；按天交叉验证（随机打乱会把 IC 虚抬到 0.37）；α 用留一天交叉验证选。 |
+| 5 面试官要我们怎么写 | 写成"可复用的研究库"：读数据、重建、特征和目标、模型、评估分开，函数输入输出明确，模型做成"返回预测函数的工厂"，评估函数对任何模型都通用；再配一个考场最简版。 |
+| 6 最终版 | 18 个特征去掉"过去 5 / 30 秒中点变化"（它们和 markout 的关系每天变号），α = 0.01，留下 8 个非零系数。开发期 IC 0.331，测试日 0.310；目标推后 1 毫秒仍有 0.13 / 0.12，原来的 18 特征版只剩 0.05 / 0.07。 |
+
+## 需要的背景
+
+### 背景 1：一个成交样本长什么样
+
+**最简单的例子。** 卖一价 101 上排着两张单：2 号 3 手在前，3 号 2 手在后；买一价 100 上是 1 号 5 手。下一行数据是"删除卖方 2 号"。2 号在最优价、排第一，最可能的解释是有人主动买走了 3 手（[Part 2 第 4 节](part2.qmd#infer)）。这笔成交的方向记作
+
+$$
+s=\begin{cases}+1, & \text{卖方的单被吃（买方主动）}\\[2pt] -1, & \text{买方的单被吃（卖方主动）}\end{cases}
+$$
+
+这里 $s=+1$。中点是买一价和卖一价的平均：
+
+$$
+\text{mid}=\frac{\text{bp0}+\text{ap0}}{2}=\frac{100+101}{2}=100.5
+$$
+
+成交前卖一是 5 手 2 张，成交后是 2 手 1 张，中点没变。一个样本就是"成交前的订单簿、成交后的订单簿、成交本身"这三样东西，特征从中算出来，目标是之后中点沿 $s$ 方向走了多少。
+
+**两个时刻。** 同一个时间戳上可能有好几条删除（一笔主动单扫过好几张单、甚至好几档）。所以要分清两个时刻：
+
+$$
+i_{\text{before}}=\text{这笔成交第一条删除的行号}-1,\qquad i_{\text{after}}=\max\{\,i:\ \text{ts}_i\le t\,\}
+$$
+
+$i_{\text{before}}$ 是主动单到来之前的最后一行，$i_{\text{after}}$ 是这个时间戳所有更新都处理完之后的一行。$t$ 是这笔成交的时间戳。
+
+**一笔真实的成交。** 6 月 10 日开盘后第 7,432.39 秒，一个买方在同一微秒里吃掉了卖一价 10050 上剩下的两张单（各 1 手），把这一档吃空，又吃掉了下一档 10055 队首的一张 3 手单：
+
+```{python}
+#| fig-cap: "6 月 10 日的一笔买方主动成交，左边是主动单到来之前（第 i_before 行），右边是这个时间戳的更新都处理完之后（第 i_after 行）。每个格子是一个价格档（橙色是卖方，蓝色是买方）：手数和排着的单数。卖一 10050 被吃空，卖一变成 10055，中点从 10047.5 升到 10050，价差从 1 tick 变成 2 tick。"
+EX_DAY, EX_T = "20190610", 7432392580
+ev0 = data.l3(EX_DAY)
+k_ = np.flatnonzero(ev0.ts.to_numpy() == EX_T)
+ib, ia = k_.min() - 1, k_.max()
+B, A = ev0.iloc[ib], ev0.iloc[ia]
+fig, axes = plt.subplots(1, 2, figsize=(7.4, 3.0), layout="constrained")
+for ax, R, title, rows in [
+        (axes[0], B, "成交前（i_before）", [(B.ap0 + TICK, B.aq1, None, "a"), (B.ap0, B.aq0, B.na0, "a"), (B.bp0, B.bq0, B.nb0, "b")]),
+        (axes[1], A, "成交后（i_after）", [(A.ap0, A.aq0, A.na0, "a"), (A.ap0 - TICK, 0, 0, "x"), (A.bp0, A.bq0, A.nb0, "b")])]:
+    for j, (px, q, n, sd) in enumerate(rows):
+        y = 2 - j
+        col = {"a": ps.ORANGE, "b": ps.BLUE, "x": ps.NODE}[sd]
+        ax.add_patch(plt.Rectangle((0.1, y - 0.38), 0.8, 0.76, color=col, ec=ps.EDGE if sd == "x" else col,
+                                   ls="--" if sd == "x" else "-", lw=1.2))
+        txt = "被吃空" if sd == "x" else (f"{int(q)} 手" + (f" · {int(n)} 张" if n is not None else ""))
+        ax.text(0.5, y, txt, ha="center", va="center", color=ps.TEXT2 if sd == "x" else "#ffffff", fontsize=10)
+        ax.text(0.04, y, f"{int(px)}", ha="right", va="center", color=ps.TEXT, fontsize=9.5)
+    ax.text(0.5, 2.75, f"{title}　mid = {R.mid:g}", ha="center", color=ps.TEXT, fontsize=10)
+    ax.set_xlim(-0.25, 1.0); ax.set_ylim(-0.6, 3.0); ax.axis("off")
+plt.show()
+```
+
+两个时刻的状态和这笔成交本身：
+
+```{python}
+#| output: asis
+tr0 = infer_trades(ev0); r0 = tr0[tr0.ts == EX_T].iloc[0]
+nb.table(["", "买一", "卖一", "中点"],
+         [["成交前（第 i_before 行）", f"{B.bp0:g} × {B.bq0:g} 手（{B.nb0:g} 张）", f"{B.ap0:g} × {B.aq0:g} 手（{B.na0:g} 张）", f"{B.mid:g}"],
+          ["成交后（第 i_after 行）", f"{A.bp0:g} × {A.bq0:g} 手（{A.nb0:g} 张）", f"{A.ap0:g} × {A.aq0:g} 手（{A.na0:g} 张）", f"{A.mid:g}"]],
+         ["l", "r", "r", "r"])
+print(f"这笔成交：方向 s = {int(r0.s):+d}，一共 {r0.qty:g} 手、{int(r0.orders)} 张单，吃空了 {r0.levels_cleared:g} 档；"
+      f"吃之前卖一那一档有 {r0.q_before:g} 手。最小价位 TICK = {TICK}。")
+```
+
+下面所有特征的例子都用这一笔。
+
+### 背景 2：线性回归和标准化
+
+**一个特征。** 用 $x$ 预测 $y$，找 $a,b$ 让误差平方和最小：
+
+$$
+L(a,b)=\sum_{i=1}^m\big(y_i-a-bx_i\big)^2
+$$
+
+对 $a$ 求导、令它为 0：
+
+$$
+\frac{\partial L}{\partial a}=-2\sum_i\big(y_i-a-bx_i\big)=0\quad\Longrightarrow\quad a=\bar y-b\bar x
+$$
+
+代回去再对 $b$ 求导、令它为 0：
+
+$$
+\frac{\partial L}{\partial b}=-2\sum_i x_i\big(y_i-a-bx_i\big)=0\quad\Longrightarrow\quad b=\frac{\sum_i(x_i-\bar x)(y_i-\bar y)}{\sum_i(x_i-\bar x)^2}
+$$
+
+**算一个例子。** 三个样本：
+
+$$
+x=(-1,\ 0,\ 1),\qquad y=(-0.2,\ 0.1,\ 1.0)
+$$
+
+代入两个公式：
+
+$$
+\bar x=0,\qquad \bar y=0.3,\qquad b=\frac{(-1)(-0.5)+0\cdot(-0.2)+1\cdot0.7}{1+0+1}=\frac{1.2}{2}=0.6,\qquad a=0.3
+$$
+
+**标准化。** 每个特征减去均值、除以标准差：
+
+$$
+z_i=\frac{x_i-\bar x}{s_x},\qquad s_x=\sqrt{\frac1m\sum_i(x_i-\bar x)^2}
+$$
+
+这样 $z$ 的均值是 0、平方的平均是 1，上面的公式化简成
+
+$$
+b_z=\frac1m\sum_i z_i\,(y_i-\bar y)=\operatorname{Corr}(x,y)\cdot s_y
+$$
+
+例子里
+
+$$
+s_x=\sqrt{\tfrac23}=0.816,\qquad b_z=b\cdot s_x=0.6\times0.816=0.49
+$$
+
+标准化以后，系数统一读作"特征变化一个标准差，预测变化多少"，不同单位的特征可以比大小。下面把每个特征和目标的这个量记作
+
+$$
+c_j=\frac1m\sum_i z_{ij}\,(y_i-\bar y)
+$$
+
+**两个特征。** 标准化以后，两个特征的相关系数是
+
+$$
+r=\frac1m\sum_i z_{i1}z_{i2}
+$$
+
+误差平方和分别对 $b_1$、$b_2$ 求导、令它为 0，再除以 $m$：
+
+$$
+c_1-b_1-r\,b_2=0,\qquad c_2-r\,b_1-b_2=0
+$$
+
+解这个二元一次方程组：
+
+$$
+b_1=\frac{c_1-r\,c_2}{1-r^2},\qquad b_2=\frac{c_2-r\,c_1}{1-r^2}
+$$
+
+这个公式在第 1 问里会用到：$r$ 接近 1 时，分母 $1-r^2$ 接近 0。
+
+### 背景 3：Lasso 为什么会把系数压成 0
+
+Lasso 在误差平方和后面加上系数绝对值之和，sklearn 的写法是
+
+$$
+\min_{a,\beta}\ \frac{1}{2m}\sum_{i=1}^m\big(y_i-a-z_i^\top\beta\big)^2+\alpha\sum_{j=1}^p\big|\beta_j\big|
+$$
+
+**一个特征。** 展开第一项、去掉和 $b$ 无关的常数，要最小化
+
+$$
+f(b)=\frac12b^2-c\,b+\alpha\,|b|
+$$
+
+分三种情况：
+
+$$
+b>0:\ \ f'(b)=b-c+\alpha=0\ \Rightarrow\ b=c-\alpha,\ \ \text{要求}\ c>\alpha
+$$
+
+$$
+b<0:\ \ f'(b)=b-c-\alpha=0\ \Rightarrow\ b=c+\alpha,\ \ \text{要求}\ c<-\alpha
+$$
+
+$$
+\text{其余情况}\ \ (-\alpha\le c\le\alpha):\ \ b=0
+$$
+
+合起来叫**软阈值**：
+
+$$
+\hat b=\operatorname{sign}(c)\cdot\max\big(|c|-\alpha,\ 0\big)
+$$
+
+每个系数往 0 拉近 $\alpha$，本来就小于 $\alpha$ 的直接变成 0。例：$\alpha=0.1$ 时，$c=0.30$ 变成 0.20，$c=0.05$ 变成 0。
+
+**多个特征时的条件。** 对 $\beta_j$ 求导：第一项的导数是 $-\big(c_j-\sum_k r_{jk}\beta_k\big)$，其中 $r_{jk}$ 是特征 $j,k$ 的相关系数；$\alpha|\beta_j|$ 在 $\beta_j\neq0$ 时的导数是 $\alpha\operatorname{sign}(\beta_j)$，在 $\beta_j=0$ 处可以取 $[-\alpha,\alpha]$ 里的任何值。所以最优解满足
+
+$$
+c_j-\sum_k r_{jk}\hat\beta_k=\alpha\operatorname{sign}(\hat\beta_j)\quad(\hat\beta_j\neq0),\qquad \Big|\,c_j-\sum_k r_{jk}\hat\beta_k\,\Big|\le\alpha\quad(\hat\beta_j=0)
+$$
+
+左边是"用其他特征解释完以后，剩下的误差和特征 $j$ 的协方差"。读法：**一个特征只有在能额外解释的部分超过 $\alpha$ 时才会进入模型**。sklearn 用坐标下降求解：轮流固定其他系数，对一个系数做一次软阈值，反复直到不再变化。
+
+### 背景 4：IC 和留一天交叉验证
+
+**IC** 是预测 $p$ 和实际 $y$ 的相关系数：
+
+$$
+\text{IC}=\frac{\sum_i(p_i-\bar p)(y_i-\bar y)}{\sqrt{\sum_i(p_i-\bar p)^2}\,\sqrt{\sum_i(y_i-\bar y)^2}}
+$$
+
+例：预测 $(1,2,3)$，实际 $(0.5,\,0.4,\,1.6)$，IC 约 0.83。预测整体乘一个正数、加一个常数，IC 不变：
+
+$$
+\operatorname{Corr}(kp+d,\ y)=\frac{k\operatorname{Cov}(p,y)}{k\,\sigma_p\,\sigma_y}=\operatorname{Corr}(p,y),\qquad k>0
+$$
+
+所以 IC 衡量的是"哪些成交之后延续得多、哪些少"，不管整体平均延续多少（那被截距吸收了）。
+
+**留一天交叉验证（LODO）。** 开发期 4 天，轮流拿出一天当验证集，用其余 3 天训练，得到 4 个 IC。选特征、选 $\alpha$ 只看这 4 个数；定下来以后，用 4 天一起训练，在第 5 天上只算一次。为什么不随机打乱，第 4 问会用数据说明。
+
+## 第 1 问：为什么用 Lasso
+
+### 直觉
+
+题目规定用 Lasso，但值得问它为什么合适。我们手上是 5 万多个样本、18 个特征，其中好几组几乎在说同一件事。比如"这笔成交吃空了这一档"（`cleared`）、"中点因此动了"（`moved`）、"价差变成 2 tick"（`spread2`）：在这个大 tick 的品种上，吃空一档几乎必然让中点走半个 tick、让价差从 1 tick 变成 2 tick。普通最小二乘会把三个都用上，系数互相抵消，甚至变号；Lasso 的惩罚让它们"竞争"，只留下最能解释目标的那一个。另外，线性模型在线上就是十几次乘加，系数的正负可以拿去和交易直觉对照。
+
+### 推导
+
+**步骤 1：线性模型在线上有多便宜。** 训练时先标准化，但标准化可以并进系数里：
+
+$$
+\hat y=a+\sum_{j=1}^p\beta_j\,\frac{x_j-\mu_j}{\sigma_j}=\Big(a-\sum_{j}\frac{\beta_j\mu_j}{\sigma_j}\Big)+\sum_{j}\frac{\beta_j}{\sigma_j}\,x_j
+$$
+
+上线时每笔成交只要 $p$ 次乘加。真正花时间的是把特征算出来；Lasso 压成 0 的特征，连算都不用算。
+
+**步骤 2：特征之间有多相关。** 开发期 4 天里 18 个特征两两的相关系数：
+
+```{python}
+#| fig-cap: "开发期 18 个特征两两相关系数的绝对值（越亮越相关），绝对值不小于 0.5 的格子标出了带符号的数值。左上角 cleared、moved、spread2、cleared_x_size 一块，qty_imb、count_imb、log_hit_q 一块，各自几乎在说同一件事。"
+C = LD.corr_matrix(S, X)
+fig, ax = plt.subplots(figsize=(7.2, 6.3), layout="constrained")
+im = ax.imshow(C.abs().to_numpy(), cmap=ps.SEQ, vmin=0, vmax=1)
+for i in range(len(C)):
+    for j in range(len(C)):
+        v = C.iat[i, j]
+        if i != j and abs(v) >= 0.5:
+            ax.text(j, i, f"{v:.2f}".replace("-", "−"), ha="center", va="center", fontsize=6.5,
+                    color="#0b0b0b" if abs(v) > 0.8 else "#ffffff")
+ax.set_xticks(range(len(C))); ax.set_xticklabels(C.columns, rotation=90, fontsize=7.5)
+ax.set_yticks(range(len(C))); ax.set_yticklabels(C.columns, fontsize=7.5)
+ax.grid(False)
+cb = fig.colorbar(im, ax=ax, shrink=0.7); cb.set_label("相关系数的绝对值")
+plt.show()
+```
+
+衡量"一个特征能被其他特征解释多少"的量叫**方差膨胀因子**（VIF）。把特征 $j$ 对其他所有特征做回归，得到 $R_j^2$，则
+
+$$
+\operatorname{VIF}_j=\frac{1}{1-R_j^2}=\big[C^{-1}\big]_{jj}
+$$
+
+$C$ 是特征的相关矩阵。它为什么叫"膨胀"：标准化特征下，最小二乘系数的方差是
+
+$$
+\operatorname{Var}(\hat b)=\sigma^2\big(Z^\top Z\big)^{-1}=\frac{\sigma^2}{m}\,C^{-1}\quad\Longrightarrow\quad\operatorname{Var}(\hat b_j)=\frac{\sigma^2}{m}\,\operatorname{VIF}_j
+$$
+
+$\sigma^2$ 是误差的方差。和"特征互不相关"相比，系数的方差放大了 $\operatorname{VIF}_j$ 倍。
+
+```{python}
+#| output: asis
+v_ = LD.vif(S, X).sort_values(ascending=False)
+nb.table(["特征", "VIF", "系数标准误放大几倍"], [[k, f"{v:.1f}", f"{np.sqrt(v):.1f}"] for k, v in v_.head(6).items()])
+print(f"相关系数绝对值超过 0.5 的特征对：{int(((C.abs() > 0.5).sum().sum() - len(C)) / 2)} 对。")
+```
+
+**步骤 3：只用两个特征，最小二乘为什么会给 `cleared` 一个"错"的正号。** 只拿 `cleared` 和 `moved` 两个特征（标准化），目标是截断后的 5 秒 markout：
+
+```{python}
+c_, r_, two = LD.two_feature_demo(S)
+print(f"c_1（cleared 和目标）= {c_[0]:+.4f}，c_2（moved 和目标）= {c_[1]:+.4f}，两个特征的相关系数 r = {r_:.4f}")
+```
+
+两个 $c$ 都是负的：单独看，吃空了一档、价格动了的成交，之后延续得**少**。代入背景 2 的两特征公式：
+
+$$
+b_1=\frac{c_1-r\,c_2}{1-r^2}=\frac{-0.1430-0.9663\times(-0.1502)}{1-0.9663^2}=\frac{-0.1430+0.1451}{0.0663}=+0.032
+$$
+
+$$
+b_2=\frac{c_2-r\,c_1}{1-r^2}=\frac{-0.1502-0.9663\times(-0.1430)}{0.0663}=\frac{-0.1502+0.1382}{0.0663}=-0.181
+$$
+
+`cleared` 的系数变成了正的。原因在分子和分母。
+
+分子只有 0.0021，是两个几乎相等的数相减。而 $c$ 本身的抽样误差大约是
+
+$$
+\frac{s_y}{\sqrt m}\approx\frac{0.59}{\sqrt{40{,}494}}\approx0.003
+$$
+
+比这个差值还大，所以 $b_1$ 的正负号基本是噪声决定的。分母再把这个噪声放大
+
+$$
+\frac{1}{1-r^2}=\frac{1}{0.066}\approx15
+$$
+
+倍，这正是两个特征时的 VIF。
+
+**步骤 4：岭回归和 Lasso 分别怎么处理。** 岭回归加的惩罚是 $\frac\lambda2\sum_j\beta_j^2$，方程组变成
+
+$$
+\begin{pmatrix}1+\lambda & r\\ r & 1+\lambda\end{pmatrix}\begin{pmatrix}b_1\\ b_2\end{pmatrix}=\begin{pmatrix}c_1\\ c_2\end{pmatrix}
+$$
+
+$\lambda$ 加在对角线上，等于把 $r$ 相对地变小，两个系数被拉向彼此，但两个都留着。
+
+Lasso：猜"只有 `moved` 进模型"。由软阈值，$c_2<0$ 时
+
+$$
+\hat b_2=c_2+\alpha
+$$
+
+再检查 `cleared` 是否满足留在 0 的条件（背景 3）：
+
+$$
+\big|\,c_1-r\,\hat b_2\,\big|=\big|\,(c_1-r\,c_2)-r\,\alpha\,\big|=\big|\,0.0021-0.9663\,\alpha\,\big|\le\alpha
+$$
+
+解出
+
+$$
+\alpha\ \ge\ \frac{0.0021}{1+0.9663}\approx0.0011
+$$
+
+只要 $\alpha$ 超过约 0.0011，Lasso 就只留下 `moved`，`cleared` 恰好是 0。三种方法的系数：
+
+```{python}
+#| output: asis
+nb.table(["方法", "cleared 的系数", "moved 的系数"], [[k, f"{v[0] + 0.0:+.4f}", f"{v[1] + 0.0:+.4f}"] for k, v in two.items()])
+print(f"阈值 (c_1 − r·c_2)/(1 + r) = {(c_[0] - r_ * c_[1]) / (1 + r_):.5f}：α = 0.001 还在阈值以下，cleared 留着一点点；α = 0.002 起它就是 0。")
+```
+
+**步骤 5：放回全部 18 个特征。** 每个 $\alpha$ 下用开发期 4 天训练得到的系数（左），以及每个 $\alpha$ 的留一天交叉验证平均 IC（右）：
+
+```{python}
+#| fig-cap: "左：Lasso 系数路径。α 从右往左变小，特征一个个进入模型；四条彩色线是最重要的几个，其余是灰线。cleared（紫）进入得最晚，因为它能说的 moved（橙）已经说了。右：留一天交叉验证的平均 IC。蓝线是全部 18 个特征，橙线是去掉过去 5 / 30 秒中点变化以后的 16 个（第 6 问的最终版）；两条虚线是两个版本用的 α。"
+AL = np.array(LD.ALPHAS)
+coefs, ics18, nnz18 = LD.alpha_path(S, X, AL)
+_, ics16, nnz16 = LD.alpha_path(S, XF, AL)
+fig, (a1, a2) = plt.subplots(1, 2, figsize=(7.6, 3.4), layout="constrained")
+hl = {"count_imb": ps.BLUE, "moved": ps.ORANGE, "past_move_5s": ps.AQUA, "cleared": ps.VIOLET}
+for j, c in enumerate(X.columns):
+    if c not in hl:
+        a1.plot(AL, coefs[:, j], color=ps.MUTED, lw=0.9)
+for j, c in enumerate(X.columns):
+    if c in hl:
+        a1.plot(AL, coefs[:, j], color=hl[c], lw=1.8, label=c)
+a1.axhline(0, color=ps.EDGE, lw=0.8); a1.set_xscale("log"); a1.set_xlabel("α"); a1.set_ylabel("标准化系数（tick）")
+a1.legend(fontsize=7.5, loc="upper right")
+ok = ~np.isnan(ics18)
+a2.plot(AL[ok], ics18[ok], "o-", color=ps.BLUE, ms=4, label="18 个特征")
+ok2 = ~np.isnan(ics16)
+a2.plot(AL[ok2], ics16[ok2], "o-", color=ps.ORANGE, ms=4, label="16 个特征（最终版）")
+for a_ in (0.001, LD.FINAL_ALPHA):
+    a2.axvline(a_, color=ps.EDGE, ls="--", lw=0.9)
+a2.set_xscale("log"); a2.set_xlabel("α"); a2.set_ylabel("开发期平均 IC"); a2.legend(fontsize=7.5, loc="center left")
+plt.show()
+```
+
+```{python}
+#| output: asis
+rows = []
+for (a_, s_, m_, n_, t_), (_, s2, m2, n2, t2) in zip(LD.lodo_by_alpha(S, X), LD.lodo_by_alpha(S, XF)):
+    if n_ == 0 and n2 == 0:
+        continue
+    rows.append([f"{a_:g}", f"{n_}", f"{m_:.3f}", f"{n2}", f"{m2:.3f}"])
+nb.table(["α", "18 个特征：非零个数", "开发期平均 IC", "16 个特征：非零个数", "开发期平均 IC"], rows)
+```
+
+两条曲线在 $\alpha$ 从 0.0001 到 0.01 之间几乎是平的：样本多、特征少（4 万多个训练样本对 18 个特征），惩罚对**预测**影响很小。
+
+$\alpha$ 再大，两条曲线不一样。16 个特征的那条单调下降：有用的特征开始被压掉。18 个特征的那条反而先升到 0.309（$\alpha=0.08$）：更强的惩罚把 `past_move_5s` 压小了（左图青线），IC 跟着变好。这说明这个特征在帮倒忙，第 6 问会正式处理它。
+
+**步骤 6：和其他模型比。** 同样的特征、同样的验证方法：
+
+```{python}
+#| output: asis
+rows = []
+for nm, s_, m_, t_ in LD.model_table(S, X):
+    rows.append([nm, " / ".join(f"{v:.3f}" for v in s_), f"{m_:.3f}", f"{t_:.3f}"])
+nb.table(["模型（18 个特征）", "开发期每天的 IC", "开发期平均", "测试日 IC"], rows, ["l", "r", "r", "r"])
+```
+
+最小二乘、岭回归、Lasso 的预测几乎一样好。梯度提升树在开发期略高（它能自己学交互），但测试日掉得最多。
+
+### 检查
+
+Lasso 的好处不在 IC，而在系数。开发期 4 折里，每折各训练一次，看几个特征的系数（最小二乘 vs Lasso $\alpha=0.05$）：
+
+```{python}
+#| output: asis
+fo, fl = LD.fold_coefs(S, X)
+uni = LD.univariate_ic(S, X)
+rows = []
+for c in ["cleared", "moved", "spread2", "past_move_5s"]:
+    rows.append([c, f"{uni[c]:+.3f}", " / ".join(f"{v + 0.0:+.3f}" for v in fo[c]), " / ".join(f"{v + 0.0:+.3f}" for v in fl[c])])
+nb.table(["特征", "单独和目标的相关系数", "最小二乘，4 折的系数", "Lasso α = 0.05，4 折的系数"], rows, ["l", "r", "r", "r"])
+```
+
+- `spread2` 单独看和目标负相关，最小二乘在 4 折里都给它正系数：它在替 `cleared`、`moved` 抵消多出来的部分。Lasso 直接把它压成 0。
+- `past_move_5s` 的最小二乘系数在去掉 6 月 12 日那一折里几乎是 0，其余三折是 0.16：它的作用几乎全来自一天。这是第 6 问把它去掉的第一个线索。
+
+### 结论
+
+题目规定用 Lasso，而在这份数据上它也是对的选择：特征之间高度相关（VIF 最高 84），最小二乘的系数会变号、会随训练集变化；Lasso 在相关的特征里只留下一个，系数稳定、可以解释，线上只需要算留下来的特征。预测能力上它和最小二乘、岭回归打平，比梯度提升树在测试日更稳。
+
+## 第 2 问：每个特征具体怎么算出来
+
+### 直觉
+
+先从订单簿的变化里认出"刚刚发生了一笔成交"，然后只看三样东西：成交前的订单簿（第 $i_{\text{before}}$ 行）、成交后的订单簿（第 $i_{\text{after}}$ 行）、这个时刻之前的历史。所有和方向有关的量都乘上 $s$，这样买方主动和卖方主动可以放在一起学，系数直接读作"沿成交方向延续多少"。
+
+### 推导
+
+**步骤 1：认出成交，并把同一时刻的合成一笔。** Part 1 的重建程序对每一条删除或减量记下它在最优档队伍里的位置 `pos`（0 是队首，不在最优档记 −1）和删掉的手数 `rm_qty`。成交就是
+
+$$
+\{\ \text{删除或减量}\ :\ \text{pos}=0\ \}
+$$
+
+按（时间戳，被吃的一侧）分组，每组是一笔主动单：
+
+$$
+\text{qty}=\sum_{k\in\text{这一组}}\text{rm\_qty}_k,\qquad \text{orders}=\text{这一组的条数}
+$$
+
+例子里同一微秒有 3 条队首删除：
+
+$$
+\text{qty}=1+1+3=5,\qquad \text{orders}=3
+$$
+
+**步骤 2：这笔成交本身（5 个特征）。** 记 $q_{\text{before}}$ 为吃之前最优档的手数。
+
+$$
+\text{size}=\ln(1+\text{qty})=\ln 6=1.792
+$$
+
+$$
+\text{orders\_hit}=\ln(1+\text{orders})=\ln 4=1.386
+$$
+
+$$
+\text{frac\_queue\_eaten}=\frac{\text{qty}}{q_{\text{before}}}=\frac52=2.5
+$$
+
+大于 1 说明它不止吃空了最优档，还吃进了下一档。
+
+$$
+\text{cleared}=\mathbb 1\{\text{至少吃空一档}\}=1
+$$
+
+$$
+\text{moved}=s\cdot\frac{\text{mid}_{i_{\text{after}}}-\text{mid}_{i_{\text{before}}}}{\text{TICK}}=(+1)\cdot\frac{10050-10047.5}{5}=0.5
+$$
+
+**步骤 3：成交后的队伍（4 个特征）。** 都在第 $i_{\text{after}}$ 行取。被打的一侧（买方主动时是卖一）的手数和单数记作 $q^{\text{hit}},n^{\text{hit}}$，另一侧记作 $q^{\text{opp}},n^{\text{opp}}$：
+
+$$
+\text{qty\_imb}=\frac{q^{\text{opp}}-q^{\text{hit}}}{q^{\text{opp}}+q^{\text{hit}}}=\frac{47-210}{47+210}=-0.634
+$$
+
+$$
+\text{count\_imb}=\frac{n^{\text{opp}}-n^{\text{hit}}}{n^{\text{opp}}+n^{\text{hit}}}=\frac{24-37}{24+37}=-0.213
+$$
+
+正数表示被打的一侧现在更薄；例子里是负的，新的卖一很厚。
+
+$$
+\text{log\_hit\_q}=\ln\big(1+q^{\text{hit}}\big)=\ln 211=5.352
+$$
+
+$$
+\text{spread2}=\mathbb 1\Big\{\frac{\text{ap0}-\text{bp0}}{\text{TICK}}\ge2\Big\}=\mathbb 1\Big\{\frac{10055-10045}{5}\ge2\Big\}=1
+$$
+
+**步骤 4：之前的历史（7 个特征）。** 记之前每笔成交的时间、方向、手数为 $t_k,s_k,\text{qty}_k$。窗口长度 $W$ 取 5 秒和 30 秒。
+
+$$
+\text{flow}_W=s\cdot\sum_{k:\ t-W\le t_k<t}s_k\,\text{qty}_k
+$$
+
+只算这一笔**之前**的成交，同方向为正。例子里 5 秒窗口是 30 手、30 秒窗口是 19 手（30 秒窗口里还有反方向的成交）。
+
+$$
+\text{log\_gap\_prev\_trade}=\ln\Big(1+\frac{t-t_{\text{prev}}}{1\ \text{毫秒}}\Big)=\ln(1+0.012)=0.0119
+$$
+
+上一笔成交只在 12 微秒之前，方向也相同（它吃掉了 10050 上的另外两张单），所以
+
+$$
+\text{prev\_same\_dir}=s\cdot s_{\text{prev}}=1
+$$
+
+$$
+\text{past\_move}_W=s\cdot\frac{\text{mid}_{i_{\text{before}}}-\text{mid}(t-W)}{\text{TICK}}
+$$
+
+例子里 5 秒是 0，30 秒是 1（之前 30 秒中点涨了 1 tick）。最后一个是过去 5 秒最优档上**不在队首**的删除（只可能是撤单）：
+
+$$
+\text{cancel\_behind\_5s}=s\cdot\sum_{\substack{\text{最优档、pos}>0\\ t-5\text{s}<t_k\le t_{i_{\text{before}}}}}\epsilon_k\cdot\text{rm\_qty}_k,\qquad \epsilon_k=\begin{cases}+1,&\text{卖方撤单}\\-1,&\text{买方撤单}\end{cases}
+$$
+
+卖方撤单让卖一变薄，看涨，所以记正。例子里是 0。
+
+**步骤 5：交互项（2 个特征）。**
+
+$$
+\text{cleared\_x\_size}=\text{cleared}\times\text{size}=1\times1.792=1.792
+$$
+
+$$
+\text{spread2\_x\_count\_imb}=\text{spread2}\times\text{count\_imb}=1\times(-0.213)=-0.213
+$$
+
+**步骤 6：目标。** 从第 $i_{\text{after}}$ 行的中点开始，$h$ 秒以后沿 $s$ 方向走了多少 tick：
+
+$$
+y_h=s\cdot\frac{\text{mid}(t+h)-\text{mid}_{i_{\text{after}}}}{\text{TICK}}
+$$
+
+主要用 $h=5$ 秒。例子里 5 秒后中点是 10052.5：
+
+$$
+y_5=(+1)\cdot\frac{10052.5-10050}{5}=0.5
+$$
+
+**步骤 7：进模型之前的变换。** 三个流量特征取带符号的对数（第 4 问讲为什么）：
+
+$$
+\operatorname{slog}(x)=\operatorname{sign}(x)\cdot\ln\big(1+|x|\big),\qquad \operatorname{slog}(30)=\ln31=3.434,\qquad \operatorname{slog}(19)=\ln20=2.996
+$$
+
+然后每个特征用**训练集**的均值和标准差标准化：
+
+$$
+z_j=\frac{x_j-\mu_j^{\text{train}}}{\sigma_j^{\text{train}}}
+$$
+
+### 检查
+
+::: {.callout-note collapse="true"}
+## 代码核对：样本表里这一笔的每一列，和上面手算的一致
+
+```{python}
+row = S[(S.day == EX_DAY) & (S.t == EX_T)]
+cols = ["s"] + TRADE_FEATS + ["y1", "y5", "y30"]
+print(row[cols].T.rename(columns=lambda _: "原始值").join(trade_X(row).T.rename(columns=lambda _: "进模型前（流量取 slog）")).round(4).to_string())
+```
+:::
+
+### 结论
+
+一笔成交一个样本。18 个特征全部来自三处：成交前一行、成交后一行、这一刻之前的历史，和方向有关的都乘上 $s$。目标是从成交后那一行开始的 5 秒 markout。
+
+## 第 3 问：为什么选这些特征
+
+### 直觉
+
+一笔成交之后，价格会不会继续往成交方向走，取决于三件事：
+
+1. **被打的一侧会不会被打穿。** 剩下的单越少，下一笔同方向的成交越容易把这一档吃空，中点就会再走半个 tick。
+2. **这笔成交带不带信息。** 大单、扫好几张单的单、连续同方向的单，更可能来自知道些什么的人。
+3. **价格是不是已经反应过了。** 如果这笔成交已经把这一档吃空、中点已经动了，新的最优档往往是一个很厚的新队伍，后面反而不容易再走。
+
+四组特征就是照着这三件事设计的，交互项用来回答面试官的追问 7。
+
+### 推导
+
+**步骤 1：为什么看"单数"而不只看"手数"。** 用一个最简单的排队模型：成交之后，两边最优档的单一张一张地离开（被成交或撤单），每次离开的是被打一侧还是另一侧，各一半概率，互相独立。被打的一侧有 $n_h$ 张、另一侧有 $n_o$ 张。问：被打的一侧先空的概率是多少？
+
+想象一直抛硬币，正面表示被打一侧走一张。前 $N=n_h+n_o-1$ 次里，正面不少于 $n_h$ 次和反面不少于 $n_o$ 次，恰好有一个成立（两个都不成立，总次数最多 $n_h+n_o-2$；两个都成立，总次数至少 $n_h+n_o$）。所以
+
+$$
+P(\text{被打一侧先空})=P\big(\text{前 }N\text{ 次里正面}\ge n_h\big)=\sum_{k=n_h}^{N}\binom{N}{k}\Big(\frac12\Big)^{N}
+$$
+
+这就是帕斯卡和费马的"分赌注问题"。几个例子：
+
+$$
+n_h=1,\ n_o=3:\quad N=3,\quad P=1-\Big(\frac12\Big)^3=\frac78
+$$
+
+$$
+n_h=3,\ n_o=1:\quad N=3,\quad P=\Big(\frac12\Big)^3=\frac18
+$$
+
+$$
+n_h=n_o:\quad P=\frac12
+$$
+
+单数多时用正态近似。正面次数的均值是 $N/2$、标准差是 $\sqrt N/2$，
+
+$$
+P\approx\Phi\Big(\frac{N/2-n_h+\frac12}{\sqrt N/2}\Big)=\Phi\Big(\frac{n_o-n_h}{\sqrt{n_h+n_o}}\Big)=\Phi\Big(\text{count\_imb}\cdot\sqrt{n_h+n_o}\Big)
+$$
+
+最后一步用了
+
+$$
+\text{count\_imb}=\frac{n_o-n_h}{n_o+n_h}
+$$
+
+两点结论：
+
+- 模型里每次走的是**一张单**，不管它多少手。所以单数的不平衡比手数的不平衡更直接；一张大单可以一次撤掉，十张小单要一张张走。
+- 概率随 `count_imb` 单调上升。例子里 $n_h=37$、$n_o=24$：
+
+$$
+P\approx\Phi\Big(\frac{24-37}{\sqrt{61}}\Big)=\Phi(-1.66)\approx0.048
+$$
+
+```{python}
+print(f"例子里的精确值：{binom.sf(36, 60, 0.5):.4f}；正态近似：{norm.cdf((24 - 37) / np.sqrt(61)):.4f}")
+```
+
+这个模型很粗糙（没有新来的单），但方向在数据里看得很清楚。把开发期样本按 `count_imb` 分成 10 组：
+
+```{python}
+#| fig-cap: "开发期样本按成交后的挂单笔数不平衡 count_imb 分成 10 组（横轴是每组的中位数）。左：5 秒 markout 的平均值；右：5 秒内被打的这一档被吃空的比例。被打的一侧单越少（count_imb 越大），越容易被吃空，延续越多。"
+D_ = S[DEVM]
+q_ = pd.qcut(D_.count_imb, 10)
+g_ = D_.groupby(q_, observed=True).agg(x=("count_imb", "median"), y5=("y5", "mean"), c5=("clear5", "mean"))
+fig, (a1, a2) = plt.subplots(1, 2, figsize=(7.4, 3.0), layout="constrained")
+a1.plot(g_.x, g_.y5, "o-", color=ps.BLUE, ms=5)
+a1.axhline(0, color=ps.EDGE, lw=0.8); a1.set_xlabel("count_imb"); a1.set_ylabel("平均 5 秒 markout（tick）")
+a2.plot(g_.x, g_.c5, "o-", color=ps.BLUE, ms=5); a2.set_ylim(0, None)
+a2.set_xlabel("count_imb"); a2.set_ylabel("5 秒内被吃空的比例")
+plt.show()
+```
+
+**步骤 2：为什么"价格已经动了"预测延续得少。** 吃空一档之后，新的最优档是原来的第二档，通常排着很多单（例子里 210 手、37 张），而且这笔成交的信息已经体现在中点里了。所以 `moved`、`cleared`、`log_hit_q` 单独看都和目标负相关。
+
+**步骤 3：为什么要成交大小。** 一笔扫了好几张单的主动单，比只吃了 1 手的单更可能来自有信息的人，也更可能是一串拆单里的一笔。`size`、`orders_hit`、`frac_queue_eaten` 分别从手数、单数、占最优档的比例三个角度量它。
+
+**步骤 4：为什么要历史。** 先验上有两种可能：动量（之前一直在买，后面还会买）和反转（之前买多了，后面回落）。不知道哪个对，所以放进去让数据决定。这一组正是 Lasso 和按天验证派上用场的地方：结论是它们的关系每天都在变（第 6 问）。
+
+**步骤 5：为什么要交互项。** 面试官追问 7：推动了价格的买入和没推动的买入，有什么不同？线性模型能不能表达？只放 `size` 和 `cleared` 时，`size` 的作用不管吃没吃空都一样。加上乘积项：
+
+$$
+\hat y=b_0+b_1\,\text{size}+b_2\,\text{cleared}+b_3\,\text{cleared}\cdot\text{size}
+$$
+
+对 `size` 求偏导：
+
+$$
+\frac{\partial\hat y}{\partial\,\text{size}}=b_1+b_3\cdot\text{cleared}=\begin{cases}b_1, & \text{没吃空}\\ b_1+b_3, & \text{吃空了}\end{cases}
+$$
+
+两种情况的斜率不同，线性模型就表达了"同一个信号在不同状态下作用不同"。`spread2_x_count_imb` 同理：价差 2 tick 时，挂单不平衡的作用可以不一样。
+
+### 检查
+
+每个特征单独和目标的相关系数（开发期 4 天合在一起），以及每次去掉一组特征以后的结果：
+
+```{python}
+#| output: asis
+uni = LD.univariate_ic(S, X)
+grp = {c: g for g, cs in LD.GROUPS.items() for c in cs}
+nb.table(["特征", "组", "单独的 IC"], [[c, grp[c], f"{uni[c]:+.3f}"] for c in uni.abs().sort_values(ascending=False).index], ["l", "l", "r"])
+```
+
+```{python}
+#| output: asis
+nb.table(["去掉哪一组", "剩下几个特征", "开发期平均 IC", "测试日 IC"],
+         [[k if k == "全部 18 个" else f"去掉{k}", n_, f"{m_:.3f}", f"{t_:.3f}"] for k, (n_, m_, t_) in LD.group_ablation(S).items()],
+         ["l", "r", "r", "r"])
+```
+
+- 去掉"成交后的队伍"，开发期 IC 从 0.29 掉到 0.23，这是最重要的一组；去掉"这笔成交本身"也会掉。
+- 去掉交互项几乎没有变化：它们回答了追问 7 的问题，但对预测没有额外贡献（`moved` 已经区分了吃没吃空）。
+- **去掉"之前的历史"，开发期和测试日的 IC 反而都升高。** 这一组在帮倒忙，第 6 问处理它。
+
+### 结论
+
+特征照着"会不会被打穿、带不带信息、是否已经反应过"三件事来选。数据证实了前两件：成交后的队伍（尤其是单数不平衡）最有用，成交本身其次；历史这一组的关系不稳定，最终版去掉了其中的"过去中点变化"。
+
+## 第 4 问：具体怎么处理，有哪些技巧
+
+### 直觉
+
+每个技巧都对应一种"模型可能被骗、或者数据被浪费"的方式。下面一条条说为什么，再用数据量一下它值多少：每次只去掉一个技巧，其余不变。
+
+### 推导
+
+**技巧 1：只在成交时刻采样。** 高频策略不是每秒醒来看一眼，而是一有成交就决定跟不跟、撤不撤。样本取在决策时刻，模型才是在为这些决策优化。每秒采样时近九成样本 5 秒内中点不动（[Part 2 第 5 节](part2.qmd)），成交时刻只有 47%。
+
+**技巧 2：按成交方向对齐。** 假设市场买卖对称：把订单簿左右镜像、买卖互换，价格变化也正好取反。那么
+
+$$
+\mathbb E\big[\Delta\text{mid}\ \big|\ \text{订单簿},\ s=-1\big]=-\,\mathbb E\big[\Delta\text{mid}\ \big|\ \text{镜像后的订单簿},\ s=+1\big]
+$$
+
+两边乘 $s$，买方主动和卖方主动的 $s\cdot\Delta\text{mid}$ 就服从同一个关系，可以用一个模型、一套系数，数据量翻倍。不对齐的话，"吃空了一档"对原始价格变化的作用，买方主动时为正、卖方主动时为负，线性模型要给每个特征都配一个"× $s$"的交互项才能表达。
+
+**技巧 3：同一时刻的删除合成一笔。** 一笔扫了好几张单、好几档的主动单，在数据里是同一个时间戳上的好几条删除。合成一笔，才有"吃空了几档""扫了几张"这些特征，也避免一笔单变成好几个几乎一样的样本。同一笔主动单还可能被拆到相隔几十微秒的几个时间戳上（例子里 12 微秒前那一笔就是），[Part 2 第 6.4 节](part2.qmd#latency) 把 1 毫秒以内的合并后重新检验过。
+
+**技巧 4：只用当时已经知道的数据。**
+
+- 特征只读第 $i_{\text{after}}$ 行和之前的行。
+- 流量只累加这一笔**之前**的成交（代码里累计和用到第 $i-1$ 笔为止）。
+- 目标从第 $i_{\text{after}}$ 行的中点开始算，和特征用的最后一行是同一行。
+- 标准化的均值和标准差在 `fit` 函数里、只用训练集算。
+
+**技巧 5：厚尾的计数取带符号对数。** 过去 5 秒的同方向成交量，大多数时候几十手，偶尔几百手：
+
+```{python}
+#| output: asis
+rows = []
+for c in ["flow_5s", "flow_30s", "cancel_behind_5s"]:
+    r = S.loc[DEVM, c]; l = X.loc[DEVM, c]
+    rows.append([c, f"{r.std():.1f}", f"{r.abs().max():.0f}", f"{r.abs().max() / r.std():.1f}", f"{r.kurt():.1f}", f"{l.kurt():.1f}"])
+nb.table(["特征", "标准差（手）", "最大绝对值（手）", "最大值是几个标准差", "超额峰度（原始）", "超额峰度（slog 以后）"], rows)
+```
+
+线性模型里，一个 12 个标准差的值会让预测完全由这一个特征决定。带符号对数的导数是
+
+$$
+\frac{d}{dx}\operatorname{slog}(x)=\frac{1}{1+|x|}
+$$
+
+小的值几乎不变，大的值被压得越来越狠，正负号保留。峰度从几十降到 0 附近。
+
+**技巧 6：训练时把目标截断在 ±3 tick。** 平方误差对一个样本的梯度和残差成正比，对总损失的贡献和残差的平方成正比：
+
+$$
+\frac{\partial}{\partial\hat y_i}\,\frac12\big(y_i-\hat y_i\big)^2=-\big(y_i-\hat y_i\big)
+$$
+
+一个 8 tick 的极端样本，在损失里的分量是一个 1 tick 残差的 64 倍。截断成
+
+$$
+\tilde y=\min\big(\max(y,-3),\ 3\big)
+$$
+
+只影响 0.14% 的样本，但让系数不被少数跳价决定。评估时用原始目标。
+
+**技巧 7：去掉开盘后和收盘前各 60 秒。** 开盘时订单簿从空开始建，前几十秒的"成交"和队伍不是正常状态；收盘前 60 秒的目标窗口会越过收盘。
+
+**技巧 8：按天交叉验证，不随机打乱。** 两笔成交相隔 $\delta$、目标期限都是 $h$。如果中点像随机游走、单位时间方差是 $\sigma^2$，两个目标共享长度为 $h-\delta$ 的那一段路径：
+
+$$
+\operatorname{Cov}(y_1,y_2)=\sigma^2(h-\delta),\qquad \operatorname{Corr}(y_1,y_2)=1-\frac{\delta}{h}\qquad(\delta<h)
+$$
+
+成交间隔的中位数大约 1 毫秒，代入 $\delta=1\ \text{毫秒}$、$h=5$ 秒：
+
+$$
+\operatorname{Corr}(y_1,y_2)=1-\frac{0.001}{5}=0.9998
+$$
+
+相邻的样本几乎是同一个样本。随机打乱以后，一个样本在验证集里、它的"孪生兄弟"在训练集里，验证结果虚高。按天切开，训练和验证之间隔着一整个晚上。
+
+**技巧 9：$\alpha$ 用留一天交叉验证选。** 第 1 问的曲线：在 0.0001 到 0.01 之间几乎是平的。选开发期平均 IC 最大的那个；更大的 $\alpha$ 留下的特征更少，代价是 IC 开始下降。
+
+**技巧 10：`max_iter=10000`。** 特征高度相关时，坐标下降每轮只能沿一个坐标走一点，可能要很多轮才收敛。这份数据上实际只用了几十到三百多轮，默认的 1000 轮也够；设成 10000 是保险，换了特征集也不会悄悄停在没收敛的地方。
+
+**技巧 11：检查延迟。** 目标从"同一时间戳的更新全部处理完"立刻开始算，但真实的策略看到成交、算完、发单需要时间。把目标起点推后 1 毫秒重新评估（[Part 2 第 6.4 节](part2.qmd#latency)）。这是整道题最重要的检查：延续的一大块在 1 毫秒内就完成了。
+
+**技巧 12：测试日只用一次。** 所有选择（特征、变换、$\alpha$）都只看开发期 4 天；定下来以后，测试日只算一次。
+
+### 检查
+
+每次只去掉一个技巧，其余不变（$\alpha=0.001$，18 个特征）：
+
+```{python}
+#| output: asis
+ab = LD.ablations(S)
+kf = LD.random_kfold_ic(S, X, lasso(0.001))
+rows = [[k, f"{m_:.3f}", f"{t_:.3f}"] for k, (m_, t_) in ab.items()]
+rows.append(["（对照）开发期随机打乱做 4 折，而不是按天", f"{kf.mean():.3f}", "不适用"])
+nb.table(["版本", "开发期平均 IC", "测试日 IC"], rows, ["l", "r", "r"])
+print(f"5 秒 markout 绝对值超过 3 tick 的样本：{(S.y5.abs() > 3).mean():.2%}")
+```
+
+- 流量不取带符号对数：开发期几乎不变，测试日从 0.287 掉到 0.243。测试日有几次大的成交流，没压住的特征把预测带偏了。
+- 不按方向对齐：两边都掉约 0.02。
+- 随机打乱的 4 折给出 0.37，比按天的 0.29 高了四分之一：这就是技巧 8 说的虚高。
+- 目标截断、交互项：影响很小，但截断是零成本的保险。
+
+### 结论
+
+真正值钱的技巧是：方向对齐、流量取带符号对数、按天验证（它不提高 IC，而是让 IC 说真话），以及延迟检查（它决定了这个信号能不能用）。截断目标、`max_iter` 这些是不花钱的保险。
+
+## 第 5 问：面试官想让我们怎么写
+
+### 直觉
+
+题目最后一句是"demonstrate how you would write reusable library code if you were building your own research library"。面试官要看的不只是一个能跑出 IC 的脚本，而是一套换一个目标、换一组特征、换一个模型时不用重写的代码；外加题目两次要求"document"：考虑过哪些目标、为什么采样或不采样。
+
+### 推导
+
+**步骤 1：读出题目的要求。**
+
+| 题目原文 | 意思 | 代码里怎么体现 |
+|---|---|---|
+| reusable library code | 研究库，不是一次性脚本 | 按层分文件，函数输入输出明确，常量只定义一次 |
+| Document what options you considered | 目标要比较过 | 目标同时算 1、2、5、10、30 秒，期限选择在 Part 2 第 6.2 节 |
+| Optionally subsample … document why | 采样方式是一个设计决定 | 在成交时刻采样，和每秒采样对比过 |
+| Use Lasso … combine the features | Lasso 是合成信号的工具 | `lasso(alpha)` 返回预测函数，系数可查 |
+
+追问（[Part 2 第 1 节](part2.qmd)）进一步说明他期待的路线：按事件采样，用订单编号在先进先出的队伍里推断成交，围绕成交构造特征，用交互项表达非线性，最后落到交易。
+
+**步骤 2：研究库按层分开。**
+
+| 文件 | 这一层做什么 | 主要函数 |
+|---|---|---|
+| `code/data.py` | 常量（交易日、开发期、测试日、最小价位）和缓存 | `l3(day)` 一天的带排队信息的事件表；`trade_table()` 样本表 |
+| `code/pipeline.py` | 重建和样本 | `replay_l3` 逐单重建；`infer_trades` 推断成交；`trade_samples` 特征和目标 |
+| `code/models.py` | 模型和评估 | `lasso(alpha)`、`trade_X`、`lodo`、`fit_test`、`ic`、`clip`、`slog` |
+| `code/checks.py` | 检验 | 成交推断的可靠性、延迟后的目标、合并拆开的主动单 |
+| `code/lassodetail.py` | 这一页的分析 | 系数路径、模型对比、逐个去掉技巧、最终版配置 |
+| `code/lasso_signal_min.py` | 考场最简版 | 一个文件从事件表到交叉验证 IC |
+
+**步骤 3：一个关键设计：模型是"返回预测函数的工厂"。** 评估函数不关心模型是什么，只要一个 `fit(X, y)`，它返回一个能对新数据预测的函数：
+
+```{python}
+#| output: asis
+src = "\n".join(inspect.getsource(f) for f in [lasso, trade_X, lodo, fit_test])
+print(f"```python\n{src.rstrip()}\n```\n")
+```
+
+| 函数 | 做什么、为什么这样写 |
+|---|---|
+| `lasso(alpha)` | 返回一个 `fit` 函数。标准化在 `fit` 里面、只用训练集拟合，测试数据只做 `transform`，不可能泄漏。返回的预测函数挂着 `model`、`scaler`、`cols`，事后可以查系数。 |
+| `trade_X(S)` | 从样本表取 18 个特征，三个流量列取带符号对数。特征定义只在这里一处。 |
+| `lodo(fit, ...)` | 留一天交叉验证。接收任何 `fit`（最小二乘、岭回归、Lasso、梯度提升树都行），训练时截断目标，评估用原始目标，返回每天的 IC 和预测。训练集和评估集可以不同（比如按成交训练、按秒评估）。 |
+| `fit_test(fit, ...)` | 用开发期 4 天训练、在测试日预测，只在最后调用一次。 |
+
+第 1 问的模型对比表就是同一个 `lodo` 套上五个不同的 `fit`。
+
+**步骤 4：考场最简版。** 如果只有一个小时，最少要写的是下面这个文件：从 Part 1 输出的事件表到交叉验证 IC，65 行。它只用最终版里最重要的 5 个特征：
+
+```{python}
+#| output: asis
+nb.show_code("code/lasso_signal_min.py")
+```
+
+| 行 | 代码 | 做什么、为什么 |
+|---|---|---|
+| 1–5 | 文档字符串 | 写清输入是什么：每天一张事件表，`pos`、`rm_qty` 两列来自 Part 1 的完整版。 |
+| 6–9 | `import ...` | numpy、pandas 做数据，sklearn 的 `Lasso` 和 `StandardScaler`。 |
+| 11 | `TICK = 5` | 最小价位，把价格差换算成 tick。 |
+| 12 | `FEATS = [...]` | 用到的 5 个特征，名字和研究库一致。 |
+| 15 | `def samples(ev, h=5):` | 一天的事件表进，一张样本表出；`h` 是目标期限（秒）。 |
+| 16–17 | `ts = ...`、`mid = ...` | 时间戳和每一行之后的中点，转成 numpy 数组，后面按行号取值很快。 |
+| 18 | `col = {...}` | 买一、卖一的手数和单数，同样转成数组。 |
+| 19 | `hit = ev[ev.pos == 0].reset_index()` | 只留最优档队首的删除，也就是成交。`reset_index()` 把原来的行号变成一列 `index`，后面要用它找"成交前一行"。 |
+| 20 | `tr = hit.groupby(["ts", "side"]).agg(...)` | 同一时间戳、同一侧的合成一笔：手数求和，`i0` 记下第一条删除的行号。 |
+| 21–22 | `t = ...`、`s = ...` | 每笔成交的时间和方向：卖单被吃记 +1。 |
+| 23 | `a = np.searchsorted(ts, t, "right") - 1` | 时间戳不超过 $t$ 的最后一行，也就是 $i_{\text{after}}$。`searchsorted(..., "right")` 返回第一个大于 $t$ 的位置，减 1 就是最后一个不大于 $t$ 的。 |
+| 24 | `b = tr.i0.to_numpy() - 1` | 第一条删除的前一行，也就是 $i_{\text{before}}$。 |
+| 25–28 | `hq`、`oq`、`hn`、`on` | 成交后被打一侧和另一侧的手数、单数。`np.where(s == 1, 卖方, 买方)` 按方向挑。 |
+| 29 | `jh = ...` | 时间戳不超过 $t+h$ 的最后一行，目标的终点。 |
+| 30–38 | `return pd.DataFrame({...})` | 5 个特征和目标，公式和第 2 问一一对应。`moved`、`y` 乘了 $s$。 |
+| 41–42 | `def trim(...)` | 去掉开盘后和收盘前各 60 秒。 |
+| 45 | `def fit(D, alpha=0.001):` | 训练一个 Lasso，返回预测函数。 |
+| 46 | `sc = StandardScaler().fit(D[FEATS])` | 只用训练集算均值和标准差。 |
+| 47 | `m = Lasso(...).fit(..., D.y.clip(-3, 3))` | 标准化后的特征，截断后的目标。 |
+| 48 | `return lambda E: ...` | 对新数据先用训练集的均值标准差变换，再预测。 |
+| 51–56 | `def lodo(days, alpha=0.001):` | 留一天交叉验证：每次把其余几天拼起来训练，在留出的那天上算 IC（用原始目标）。 |
+| 59–65 | `if __name__ == "__main__":` | 命令行用法：传入每天的事件表 CSV，打印每天的 IC。 |
+
+**步骤 5：要写进文档的"考虑过的选项"。** 题目要求说明考虑过哪些目标、为什么采样。最少要写下这些：
+
+| 选项 | 好处 | 问题 | 选了吗 |
+|---|---|---|---|
+| 下一次中点变化的方向 | 简单 | 不知道什么时候发生，没法和成本比 | 没选 |
+| 固定期限的中点变化（每秒采样） | 和题目的例子最接近 | 近九成是 0，相邻样本高度重叠 | 没选 |
+| 成交之后沿成交方向的 markout | 和"跟不跟、撤不撤"的决策对齐；单位是 tick，能直接和半个价差比 | 要先推断成交 | 选了，期限 5 秒 |
+| 这一档会不会被吃空（0 或 1） | 挂单决策直接需要 | 不是价格，要另配一个模型 | 作为补充，见 Part 2 第 8.5 节 |
+| 从能下单那一刻起的 markout | 真正拿得到的部分 | 要假设延迟 | 作为检查 |
+
+### 检查
+
+::: {.callout-note collapse="true"}
+## 代码核对：考场版和研究库的特征逐列一致，交叉验证结果
+
+```{python}
+days_min = {d: MIN.trim(MIN.samples(data.l3(d)), data.l3(d)) for d in DAYS}
+same = all(np.allclose(days_min[d].sort_values(["t", "s"])[c].to_numpy(), S[S.day == d].sort_values(["t", "s"])[c].to_numpy())
+           for d in DAYS for c in MIN.FEATS)
+print("5 天、5 个特征和研究库逐行一致：", same)
+r_min = MIN.lodo({d: days_min[d] for d in DEV})
+f_min = MIN.fit(pd.concat([days_min[d] for d in DEV]))
+print("考场版开发期每天的 IC：", {k: round(float(v), 3) for k, v in r_min.items()}, " 平均", round(np.mean(list(r_min.values())), 3))
+print("考场版测试日 IC：", round(ic(f_min(days_min[TEST]), days_min[TEST].y), 3))
+```
+:::
+
+### 结论
+
+面试官要的是一个研究库：数据、重建、特征和目标、模型、评估分层；模型做成返回预测函数的工厂，评估函数对任何模型通用，标准化和截断藏在里面、不可能用错；目标和采样的选择要写下考虑过的选项。考场上至少要能写出 65 行的最简版。
+
+## 第 6 问：我们的最终版具体是怎么做的
+
+### 直觉
+
+[Part 2 页](part2.qmd)用的是全部 18 个特征、$\alpha=0.001$。把这一页的检查做完以后，有一组特征需要拿掉：过去 5 秒和 30 秒的中点变化。它和 markout 的关系每天在变号，放进模型里，模型学到的是"开发期哪一天的趋势更强"，而不是可以重复的规律。拿掉它，再按留一天交叉验证重新选 $\alpha$，就是最终版。
+
+### 推导
+
+**步骤 1：发现问题。** 第 3 问去掉"之前的历史"一组以后，开发期和测试日的 IC 都升高；第 1 问的检查里，`past_move_5s` 的系数只在包含 6 月 12 日的训练集里才大。每个特征每天单独和目标的相关系数：
+
+```{python}
+#| fig-cap: "几个特征每天单独和 5 秒 markout 的相关系数。蓝点是开发期 4 天，橙点是测试日。count_imb、qty_imb、moved、log_hit_q 每天都在同一边；past_move_5s、past_move_30s、flow_5s 在 0 的两边跳：有的天是动量，有的天是反转。"
+show_ = ["count_imb", "qty_imb", "moved", "log_hit_q", "flow_5s", "past_move_30s", "past_move_5s"]
+pdi = LD.per_day_ic(S, X, show_)
+fig, ax = plt.subplots(figsize=(6.6, 3.2), layout="constrained")
+for k, c in enumerate(show_):
+    for d in DAYS:
+        ax.plot(pdi.loc[c, d], k, "o", ms=6, color=ps.ORANGE if d == TEST else ps.BLUE, mec=ps.BG, mew=0.6)
+ax.axvline(0, color=ps.EDGE, lw=0.9)
+ax.set_yticks(range(len(show_))); ax.set_yticklabels(show_, fontsize=8.5)
+ax.set_xlabel("这一天单独的 IC")
+ax.plot([], [], "o", color=ps.BLUE, label="开发期的一天"); ax.plot([], [], "o", color=ps.ORANGE, label="测试日")
+ax.set_ylim(-0.6, len(show_) + 0.5); ax.legend(fontsize=8, loc="upper right", ncols=2)
+plt.show()
+```
+
+`past_move_5s` 在 6 月 12 日是 +0.25，6 月 13 日是 −0.16。这个判断只用了开发期 4 天。
+
+**步骤 2：只去掉这两个特征。** 历史组里到底是谁在帮倒忙，分开试（$\alpha=0.001$，只看开发期）：
+
+```{python}
+#| output: asis
+hist = LD.GROUPS["之前的历史"]
+rows = []
+for nm, drop in [("18 个特征", []), ("去掉整个历史组（7 个）", hist), ("只去掉过去 5 / 30 秒中点变化", LD.FINAL_DROP),
+                 ("只去掉过去 5 / 30 秒成交流", ["flow_5s", "flow_30s"])]:
+    s_, _ = lodo(lasso(0.001), X.drop(columns=drop), S)
+    rows.append([nm, " / ".join(f"{v:.3f}" for v in s_), f"{s_.mean():.3f}"])
+nb.table(["特征集", "开发期每天的 IC", "开发期平均"], rows, ["l", "r", "r"])
+```
+
+去掉整个历史组和只去掉"过去中点变化"效果几乎一样，只去掉成交流则没有改善。所以问题出在"过去中点变化"上；只去掉它们，改动最小、理由最清楚：
+
+$$
+\text{最终版的特征}=\text{18 个特征}\setminus\{\text{past\_move\_5s},\ \text{past\_move\_30s}\}
+$$
+
+**步骤 3：重新选 $\alpha$。** 第 1 问右图的橙线：16 个特征下开发期平均 IC 在 $\alpha=0.01$ 最高（0.331），这时只有 8 个非零系数。所以
+
+$$
+\alpha=0.01
+$$
+
+**步骤 4：最终版的完整流程。**
+
+1. `replay_l3`：逐单重建订单簿，记下每条删除在最优档队伍里的位置、删掉多少、是否吃空。
+2. `infer_trades`：最优档队首的删除 = 成交，同一时间戳、同一侧合成一笔。
+3. `trade_samples`：每笔成交一个样本，在成交前一行和成交后一行算 16 个特征，乘上成交方向；目标是从成交后一行起的 5 秒 markout（tick）。
+4. 去掉开盘后、收盘前各 60 秒；三个流量特征取带符号对数。
+5. 用开发期训练集的均值和标准差标准化；训练目标截断在 ±3 tick；`Lasso(alpha=0.01, max_iter=10000)`。
+6. 开发期留一天交叉验证；定下来以后，4 天一起训练，在测试日上算一次。
+7. 把目标起点推后 1 毫秒，再评估一次。
+
+### 检查
+
+三个版本放在一起：
+
+```{python}
+#| output: asis
+rows = []
+for nm, Xv, a_ in [("Part 2 页的版本：18 个特征，α = 0.001", X, 0.001),
+                   ("最终版：16 个特征，α = 0.01", XF, LD.FINAL_ALPHA)]:
+    s_, _ = lodo(lasso(a_), Xv, S); f_, p_ = fit_test(lasso(a_), Xv, S)
+    s1, _ = lodo(lasso(a_), Xv, S, y="yl1000"); _, p1 = fit_test(lasso(a_), Xv, S, y="yl1000")
+    rows.append([nm, f"{int((f_.model.coef_ != 0).sum())}", " / ".join(f"{v:.3f}" for v in s_), f"{s_.mean():.3f}", f"{ic(p_, YT):.3f}",
+                 f"{s1.mean():.3f}", f"{ic(p1, S.loc[S.day == TEST, 'yl1000']):.3f}"])
+rows.append(["考场最简版：5 个特征，α = 0.001", "5", " / ".join(f"{v:.3f}" for v in r_min.values()), f"{np.mean(list(r_min.values())):.3f}",
+             f"{ic(f_min(days_min[TEST]), days_min[TEST].y):.3f}", "", ""])
+nb.table(["版本", "非零系数", "开发期每天的 IC", "开发期平均", "测试日", "推后 1 毫秒：开发期", "推后 1 毫秒：测试日"], rows,
+         ["l", "r", "r", "r", "r", "r", "r"])
+_, P16 = lodo(lasso(LD.FINAL_ALPHA), XF, S); _, P18 = lodo(lasso(0.001), X, S)
+pp = np.concatenate([P16[d] for d in DEV]); qq = np.concatenate([P18[d] for d in DEV]); yy = np.concatenate([S.loc[S.day == d, "y5"] for d in DEV])
+lo, hi = block_boot_diff(pp, qq, yy)
+print(f"开发期 4 天的交叉验证预测拼在一起：最终版减 18 特征版的 IC 差，按 60 个连续样本切块 bootstrap 的 95% 区间 [{lo:+.3f}, {hi:+.3f}]")
+```
+
+- 开发期 4 折**每一折**都提高，差值的 bootstrap 区间不含 0。
+- 测试日从 0.287 提高到 0.310。
+- 目标推后 1 毫秒以后差别更大：18 特征版只剩 0.05 / 0.07，最终版还有 0.13 / 0.12。"过去中点变化"捕捉到的那部分，几乎全在 1 毫秒以内就兑现了，而且方向不稳定。
+
+最终版的系数（4 天一起训练，特征标准化，单位是 tick）：
+
+```{python}
+#| output: asis
+f_fin, p_fin = fit_test(lasso(LD.FINAL_ALPHA), XF, S)
+co = pd.Series(f_fin.model.coef_, index=f_fin.cols)
+nz = co[co != 0].sort_values(key=abs, ascending=False)
+mean_ = pd.Series(f_fin.scaler.mean_, index=f_fin.cols); sd_ = pd.Series(f_fin.scaler.scale_, index=f_fin.cols)
+nb.table(["特征", "标准化系数", "原始单位的系数 β/σ", "读法"],
+         [[k, f"{v:+.4f}", f"{v / sd_[k]:+.4f}",
+           {"count_imb": "被打的一侧单越少，延续越多", "moved": "价格已经动了，延续越少", "log_hit_q": "被打的一侧剩的手数越多，延续越少",
+            "qty_imb": "手数不平衡，和单数不平衡同向", "orders_hit": "扫的单越多，延续越多", "log_gap_prev_trade": "离上一笔越久，延续越少（成交扎堆时延续多）",
+            "size": "手数越大，延续越多", "flow_5s": "过去 5 秒同方向成交多，略多延续（系数很小）"}.get(k, "")] for k, v in nz.items()],
+         ["l", "r", "r", "l"])
+print(f"截距（截断后的目标的平均值）：{f_fin.model.intercept_:+.4f} tick；被压成 0 的特征：{', '.join(co[co == 0].index)}")
+```
+
+### 结论
+
+最终版：在每笔推断出的成交上采样，16 个特征（18 个去掉过去 5 / 30 秒中点变化），带符号对数和标准化，训练目标截断在 ±3 tick，`Lasso(alpha=0.01)` 留下 8 个特征。开发期留一天交叉验证 IC 0.331，测试日 0.310；目标推后 1 毫秒仍有 0.13 / 0.12。
+
+最重要的三个特征是成交后两边挂单笔数的不平衡、价格是否已经动了、被打一侧剩下的手数，都是"被打的一侧会不会被打穿"的不同说法。落到交易上（[Part 2 第 8 节](part2.qmd)）结论不变：预测的平均幅度付不起吃单的半个价差，它的用处在挂单一侧：决定挂在哪里、什么时候撤。
+
+## 参考资料
+
+- Robert Tibshirani, "Regression Shrinkage and Selection via the Lasso", *Journal of the Royal Statistical Society B*（1996）。
+- Jerome Friedman, Trevor Hastie, Robert Tibshirani, "Regularization Paths for Generalized Linear Models via Coordinate Descent", *Journal of Statistical Software*（2010）：坐标下降和系数路径。
+- Trevor Hastie, Robert Tibshirani, Jerome Friedman, *The Elements of Statistical Learning*，第 3 章（岭回归、Lasso、相关特征）和第 7 章（交叉验证）。
+- Rama Cont, Arseniy Kukanov, Sasha Stoikov, "The Price Impact of Order Book Events", *Journal of Financial Econometrics*（2014）：订单流不平衡。
+- Rama Cont, Adrien de Larrard, "Price Dynamics in a Markovian Limit Order Market", *SIAM Journal on Financial Mathematics*（2013）：两边队伍谁先空决定价格往哪走。
+- scikit-learn 文档：`sklearn.linear_model.Lasso`、`StandardScaler`。
