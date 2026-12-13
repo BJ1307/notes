@@ -50,3 +50,29 @@ def deck_natural(decks=8):
             if (a + b) % 10 >= 8:
                 hit += cnt[a] * (cnt[b] - (1 if a == b else 0))
     return F(hit, tot * (tot - 1))
+
+
+# ---- 第三张牌的变体（另一份面经）：0 到 5 点补一张，6、7 停，8、9 天牌 ----
+
+def final_distribution(q=None):
+    """单张牌点数的分布 q（默认标准牌：0 点 4/13，其余 1/13），返回 (两张的分布, 补牌规则后的最终分布)。"""
+    q = q or ([F(4, 13)] + [F(1, 13)] * 9)
+    T = [sum(q[a] * q[(t - a) % 10] for a in range(10)) for t in range(10)]
+    P = [0 * q[0]] * 10
+    for t in range(10):
+        if t >= 6:
+            P[t] += T[t]
+        else:
+            for c in range(10):
+                P[(t + c) % 10] += T[t] * q[c]
+    return T, P
+
+
+def tie_final(q=None):
+    """两人都按补牌规则：最终点数相同的概率。"""
+    _, P = final_distribution(q)
+    return sum(x * x for x in P)
+
+
+# 两人用同一副（可以自己定比例的）牌时，平局概率最小的单张分布（数值优化的结果，见页面）
+MIN_TIE_Q = [0.402048, 0.150919, 0.094921, 0.083760, 0.075725, 0.070469, 0.0, 0.035768, 0.040883, 0.045508]

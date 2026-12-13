@@ -24,3 +24,11 @@ def test_tie():
 def test_finite_decks():
     assert B.deck_natural(1) == F(42, 221)
     assert abs(float(B.deck_natural(8)) - 32 / 169) < 0.001
+
+
+def test_third_card_variant():
+    _, P = B.final_distribution()
+    assert [x * 2197 for x in P] == [180] + [153] * 5 + [313] * 4
+    assert B.tie_final() == F(541321, 4826809) and B.tie_final() > F(1, 9)
+    q = [x / sum(B.MIN_TIE_Q) for x in B.MIN_TIE_Q]
+    assert 0.1 <= float(B.tie_final(q)) < 0.1000005

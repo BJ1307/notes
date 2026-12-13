@@ -1,0 +1,181 @@
+---
+title: "蚂蚁爬 n 级台阶：一步任意级 2^{n−1} 种，一步只能偶数级 n 偶时 2^{n/2 − 1}、n 奇时 0，一步 1 或 2 级是斐波那契数 F_{n+1}"
+subtitle: '一步任意级：把 n 级台阶看成一排，n − 1 个台阶之间的“缝”每个都可以选“在这里停一下”或“不停”，2^{n−1} 种。只能偶数级：每一步都是偶数，总数 n 必须是偶数；把每两级合成一级，就变成 n/2 级、一步任意级，2^{n/2 − 1} 种。一步 1 或 2 级：最后一步是 1 级或 2 级，a_n = a_{n−1} + a_{n−2}，a₁ = 1、a₂ = 2，就是斐波那契数 1、2、3、5、8……，a_n = F_{n+1} ≈ φ^{n+1}/√5。n = 10 时分别是 512、16、89。'
+categories: [Five Rings]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+from matplotlib.patches import Rectangle
+import plotstyle as ps
+import nb
+import stairs as ST
+```
+
+## 0 题目
+
+这是 Five Rings 的一道题（面经原文）：
+
+> An ant begins at the bottom of a staircase of n stairs. Count the number of distinct ways to reach the top if: (a) It may climb any positive number of stairs in a single move. (b) It may climb only an even positive number of stairs in a single move. (c) It may climb only one or two stairs in a single move.
+
+中文：一只蚂蚁从 n 级台阶的底下出发。分别数到达顶上的不同走法有多少种：(a) 每一步可以爬任意正整数级；(b) 每一步只能爬正偶数级；(c) 每一步只能爬 1 级或 2 级。
+
+### 0.1 先数 n = 4
+
+(a) 一步任意级：4；3 + 1；1 + 3；2 + 2；2 + 1 + 1；1 + 2 + 1；1 + 1 + 2；1 + 1 + 1 + 1。共 8 种。
+
+(b) 只能偶数：4；2 + 2。共 2 种。
+
+(c) 只能 1 或 2：2 + 2；2 + 1 + 1；1 + 2 + 1；1 + 1 + 2；1 + 1 + 1 + 1。共 5 种。
+
+```{python}
+#| fig-cap: "n = 4 时 (a) 的 8 种走法。每一行是一种：4 级台阶排成一排，竖线是蚂蚁停下来的地方。3 个“缝”（台阶 1|2、2|3、3|4 之间）每个停或不停，2³ = 8 种。蓝色的行也满足 (c)（每段都是 1 或 2），共 5 种。"
+from itertools import product
+fig, ax = plt.subplots(figsize=(5.4, 3.6), layout="constrained")
+rows = []
+for cuts in product([0, 1], repeat=3):
+    parts, cur = [], 1
+    for c in cuts:
+        if c:
+            parts.append(cur); cur = 1
+        else:
+            cur += 1
+    parts.append(cur)
+    rows.append((cuts, parts))
+rows.sort(key=lambda r: (len(r[1]), r[1]))
+for i, (cuts, parts) in enumerate(rows):
+    y = len(rows) - 1 - i
+    ok = all(p in (1, 2) for p in parts)
+    for k in range(4):
+        ax.add_patch(Rectangle((k, y), 0.95, 0.7, facecolor=ps.BLUE if ok else ps.MUTED, edgecolor=ps.EDGE, lw=0.5))
+    for k, c in enumerate(cuts):
+        if c:
+            ax.plot([k + 0.975, k + 0.975], [y - 0.1, y + 0.8], color=ps.ORANGE, lw=2.2)
+    ax.text(4.2, y + 0.35, " + ".join(map(str, parts)), va="center", fontsize=9, color=ps.TEXT)
+ax.set_xlim(-0.2, 6.6); ax.set_ylim(-0.3, len(rows)); ax.axis("off")
+plt.show()
+```
+
+**先问清楚的问题。**
+
+1. **走法看的是每一步爬几级的顺序？**是，1 + 3 和 3 + 1 不同。
+2. **必须正好到顶，不能越过？**是。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：一种走法就是“在哪些缝停下”；限制步长就是限制哪些停法合法——任意步长没有限制，偶数步长等于台阶两两合并，1 或 2 级用“最后一步”递推
+
+| 问题 | 公式 | n = 4 | n = 10 |
+|---|---|---|---|
+| (a) 任意级 | 2^{n−1} | 8 | 512 |
+| (b) 偶数级 | n 偶：2^{n/2 − 1}；n 奇：0 | 2 | 16 |
+| (c) 1 或 2 级 | F_{n+1}（1、2、3、5、8、……） | 5 | 89 |
+:::
+
+## 2 工具箱：从最简单的例子讲起
+
+### 2.1 走法 = 停在哪些缝
+
+n 级台阶之间有 n − 1 条缝。一种走法完全由“在哪些缝停下”决定，反过来任意一组缝也对应一种走法。n = 2：一条缝，停（1 + 1）或不停（2），2 种。
+
+### 2.2 按最后一步分类
+
+到第 n 级的走法，按最后一步爬几级分开数：最后一步 s 级，前面就是到第 n − s 级的走法。所以 a_n = Σ_s a_{n−s}（对所有允许的 s），a₀ = 1（站在底下不动算一种）。
+
+## 3 逐问对话
+
+### 3.1 (a) 一步任意级
+
+**你：**“n − 1 条缝，每条停或不停，互不影响：2^{n−1} 种。
+
+用递推核对：a_n = a_{n−1} + a_{n−2} + ⋯ + a₀，a_{n} − a_{n−1} = a_{n−1}（两式相减），所以 a_n = 2a_{n−1}，a₁ = 1，a_n = 2^{n−1} ✓。”
+
+### 3.2 (b) 一步只能偶数级
+
+**你：**“每一步都是偶数，总和也是偶数，所以 n 奇数时 0 种。n 偶数时，蚂蚁只会停在偶数级上（第 2、4、6……级），把每两级合成一级，就是 n/2 级台阶、一步任意级：2^{n/2 − 1} 种。n = 4：2 种（4；2 + 2）✓。”
+
+### 3.3 (c) 一步 1 或 2 级
+
+**你：**“按最后一步：最后一步 1 级，前面是到 n − 1 级的走法；最后一步 2 级，前面是到 n − 2 级的走法：
+
+$$
+a_n = a_{n-1} + a_{n-2}, \qquad a_1 = 1,\ a_2 = 2 .
+$$
+
+1、2、3、5、8、13、21、34、55、89，就是斐波那契数错一位：a_n = F_{n+1}（F₁ = F₂ = 1）。闭式 a_n = (φ^{n+1} − ψ^{n+1})/√5，φ = (1 + √5)/2 ≈ 1.618、ψ = (1 − √5)/2；n 大时 ≈ φ^{n+1}/√5。
+
+另一种数法：用 k 个 2 级步、n − 2k 个 1 级步，共 n − k 步，选哪几步是 2 级：C(n − k, k)。a_n = Σ_k C(n − k, k)。n = 4：C(4, 0) + C(3, 1) + C(2, 2) = 1 + 3 + 1 = 5 ✓。”
+
+```{python}
+#| fig-cap: "三种走法数随 n 增长（对数纵轴）：任意级 2^{n−1}（蓝）每多一级翻倍；1 或 2 级（橙）每多一级乘约 φ ≈ 1.618；偶数级（紫，只有 n 偶数时非零）每多两级翻倍，相当于每级乘 √2 ≈ 1.414。"
+ns = np.arange(1, 21)
+fig, ax = plt.subplots(figsize=(6.6, 2.9), layout="constrained")
+ax.semilogy(ns, [ST.any_steps(int(n)) for n in ns], "o-", color=ps.BLUE, ms=4, label=r"任意级 $2^{n-1}$")
+ax.semilogy(ns, [ST.one_two(int(n)) for n in ns], "o-", color=ps.ORANGE, ms=4, label=r"1 或 2 级 $F_{n+1}$")
+ev = [n for n in ns if n % 2 == 0]
+ax.semilogy(ev, [ST.even_steps(int(n)) for n in ev], "o-", color=ps.VIOLET, ms=4, label=r"偶数级 $2^{n/2-1}$")
+ax.set_xticks(range(2, 21, 2)); ax.set_xlabel("台阶数 n"); ax.set_ylabel("走法数"); ax.legend(fontsize=8, frameon=False)
+plt.show()
+```
+
+#### 这一题的得分点
+
+- (a) 缝的选择 2^{n−1}；(b) 奇数 0、偶数两两合并 2^{n/2 − 1}；(c) 按最后一步递推得斐波那契，并能用 C(n − k, k) 核对。
+
+## 4 考场上怎么想：一张纸写完
+
+| 问题 | 写什么 |
+|---|---|
+| (a) | n − 1 条缝，2^{n−1} |
+| (b) | n 奇 0；n 偶合并成 n/2 级，2^{n/2 − 1} |
+| (c) | a_n = a_{n−1} + a_{n−2}，1、2、3、5、8 |
+
+## 5 严格推导
+
+(a) 是 n 的“合成”（有序拆分）计数：合成与 {1, …, n − 1} 的子集一一对应。(b) 每部分为偶数的合成与 n/2 的合成一一对应（每部分除以 2）。(c) 部分只取 1、2 的合成数满足 a_n = a_{n−1} + a_{n−2}，特征根 φ、ψ，代入初值得 a_n = F_{n+1}。
+
+## 6 文献和博客里的说法
+
+- **整数的合成**：n 的合成有 2^{n−1} 个，部分只取 1、2 的合成数是斐波那契数——这是斐波那契数最常见的组合解释之一。
+- **“爬楼梯”编程题**：(c) 是动态规划的入门题，(a)、(b) 用一般的 dp[i] = Σ dp[i − s] 也能算。
+
+## 7 在量化研究里的应用
+
+- **动态规划的“最后一步”**：很多路径计数和最优化问题（订单拆分、调仓路径）都靠“按最后一步分类”写递推。
+- **增长率**：同样是“每步选择”，可选集合不同，增长率从 2 降到 φ、√2；估计状态空间大小时要看清约束。
+
+## 8 代码核对（只用来核对）
+
+```{python}
+#| output: asis
+nb.show_code("code/stairs.py")
+```
+
+```{python}
+for n in (1, 2, 3, 4, 5, 10):
+    print(f"n = {n:2d}：任意级 {ST.any_steps(n)}（动态规划 {ST.count(n, range(1, n + 1))}），"
+          f"偶数级 {ST.even_steps(n)}（{ST.count(n, range(2, n + 1, 2))}），1 或 2 级 {ST.one_two(n)}（{ST.count(n, [1, 2])}）")
+```
+
+## 9 追问
+
+- **“一步 1、2 或 3 级？”**a_n = a_{n−1} + a_{n−2} + a_{n−3}，1、2、4、7、13……（“三波那契”）。
+- **“一步只能奇数级？”**a_n = a_{n−1} + a_{n−3} + a_{n−5} + ⋯，化简得 a_n = a_{n−1} + a_{n−2}，a₁ = a₂ = 1，是 F_n。
+- **“不能连续两步都是 2 级？”**按最后两步分类重新递推。
+
+## 10 面试时一分钟
+
+::: {.oneliner}
+一种走法就是在 n − 1 条缝里选哪些停下，所以一步任意级有 2^{n−1} 种。只能偶数级时总数必须是偶数，n 奇数 0 种；n 偶数时蚂蚁只停在偶数级，两级合成一级，变成 n/2 级任意步，2^{n/2 − 1} 种。只能 1 或 2 级时按最后一步分：a_n = a_{n−1} + a_{n−2}，a₁ = 1、a₂ = 2，就是斐波那契 1、2、3、5、8，a_n = F_{n+1}，约 φ^{n+1}/√5。n = 10 时分别是 512、16、89。
+:::
+
+**English version:** “A climb is just a choice of which of the n − 1 gaps to pause at, so with any step size there are 2^{n−1} ways. With even steps only, n must be even, otherwise zero; for even n the ant only pauses on even stairs, so pair them up and it's n/2 stairs with any step: 2^{n/2 − 1}. With steps of 1 or 2, condition on the last step: a_n = a_{n−1} + a_{n−2} with a₁ = 1, a₂ = 2 — Fibonacci 1, 2, 3, 5, 8, so a_n = F_{n+1} ≈ φ^{n+1}/√5. For n = 10 that's 512, 16 and 89.”
+
+## 参考资料
+
+- Wikipedia: [Composition (combinatorics)](https://en.wikipedia.org/wiki/Composition_(combinatorics))

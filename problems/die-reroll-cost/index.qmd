@@ -1,0 +1,207 @@
+---
+title: "n 面骰子、每次重掷付 d：点数至少 t 才收下，t 由“收下的点数 ≥ 游戏的价值 − d”决定；公平的入场费 x 就是这个价值。6 面、d = 1 时收 3 以上，价值 4；100 面、d = 1 时收 87 以上，价值约 87.36"
+subtitle: '记 V 为“还没掷（或刚决定重掷、不算这次的费用）时”的最优期望收入。掷出 f：收下得 f，付 d 重掷得 V − d，所以 f ≥ V − d 就收。等价地，只考虑“至少 t 才收”：每次收下的概率 (n − t + 1)/n，平均要掷 n/(n − t + 1) 次、付 d(t − 1)/(n − t + 1) 的重掷费，收下时平均点数 (n + t)/2，V(t) = (n + t)/2 − d(t − 1)/(n − t + 1)。6 面、d = 1：t = 1 到 6 依次 3.5、3.8、4、4、3.5、1，t = 3 或 4 最好，V = 4。公平的入场费 x = V。n 大时只收最大的 k ≈ √(2dn) 个点数，V ≈ n + 1/2 + d − √(2dn)。'
+categories: [Five Rings]
+---
+
+```{python}
+#| include: false
+import sys
+from fractions import Fraction as F
+from math import sqrt
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import reroll_cost as RR
+```
+
+## 0 题目
+
+这是 Five Rings 的一道题（面经原文）：
+
+> You roll an n-sided die and receive a payout in dollars equal to the displayed face value. The first roll costs x dollars. You may pay another d dollars for each additional reroll, with no cap on rerolls. (a) What is the optimal rule for keeping the current result versus rerolling? (b) How should x be chosen so that the game is fair between the player and house?
+
+中文：掷一颗 n 面骰子（点数 1 到 n），收入等于掷出的点数（美元）。第一次掷付 x 美元；之后每重掷一次再付 d 美元，次数不限。(a) 收下还是重掷，最优规则是什么？(b) x 定多少，游戏对玩家和庄家才公平？
+
+### 0.1 先玩一局（6 面、d = 1）
+
+付 x 掷出 2。重掷要 1 美元：再掷平均 3.5，扣掉 1 美元也还有 2.5 > 2——值得。付 1 美元重掷出 5：再重掷平均也就 3.5 − 1 = 2.5 < 5——收下。这一局收入 5、花了 x + 1。
+
+但“再掷平均 3.5”只算了再掷一次就收；如果重掷以后还可以继续挑，重掷的价值更高。这就是要找的 V。
+
+**先问清楚的问题。**
+
+1. **点数是 1 到 n 等可能？**是。
+2. **重掷后原来的点数作废？**是，只拿最后收下的那次。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：重掷的价值是“这个游戏本身的价值 V 减去 d”；掷出的点数比 V − d 高就收。重掷费越便宜，越挑剔
+
+| 情形 | 收下的门槛 | 价值 V（= 公平的 x） |
+|---|---|---|
+| 6 面，d = 1 | 3 以上（3 或 4 都行） | 4 |
+| 6 面，d = 0.5 | 4 以上（4 或 5 都行） | 4.5 |
+| 100 面，d = 1 | 87 以上 | 1223/14 ≈ 87.36 |
+| 一般（n 大） | 最大的约 √(2dn) 个点数 | ≈ n + 1/2 + d − √(2dn) |
+:::
+
+## 2 工具箱：从最简单的例子讲起
+
+### 2.1 不动点：游戏的价值等于“收下和重掷里较好的那个”的平均
+
+每次重掷面对的局面一模一样，所以重掷的价值就是 V − d。V 满足
+
+$$
+V = \frac1n \sum_{f=1}^{n} \max(f,\ V - d) .
+$$
+
+最简单的例子：d 很大（比如 d = 100），重掷永远不值，V = (n + 1)/2，就是掷一次的平均。
+
+### 2.2 门槛规则的价值
+
+“至少 t 才收”：每次收下的概率 p = (n − t + 1)/n，平均掷 1/p 次（第一次不算重掷费），重掷费 d(1/p − 1) = d(t − 1)/(n − t + 1)；收下时点数在 t 到 n 上均匀，平均 (n + t)/2：
+
+$$
+V(t) = \frac{n + t}{2} - d\,\frac{t - 1}{n - t + 1} .
+$$
+
+## 3 逐问对话
+
+### 3.1 (a) 收下还是重掷
+
+#### 对话
+
+**面试官：**“什么时候收下？”
+
+**你：**“重掷付 d，之后面对的又是同一个游戏，所以重掷的价值是 V − d（V 是这个游戏的最优价值）。掷出 f：f ≥ V − d 就收，否则重掷。
+
+V 怎么求：试门槛 t，V(t) = (n + t)/2 − d(t − 1)/(n − t + 1)。6 面、d = 1：
+
+| t | 收下时平均 | 重掷费 | V(t) |
+|---|---|---|---|
+| 1 | 3.5 | 0 | 3.5 |
+| 2 | 4 | 1/5 | 3.8 |
+| 3 | 4.5 | 2/4 | 4 |
+| 4 | 5 | 3/3 | 4 |
+| 5 | 5.5 | 4/2 | 3.5 |
+| 6 | 6 | 5/1 | 1 |
+
+最好 V = 4，门槛 3 或 4。核对不动点：V − d = 3，掷出 3 收不收都一样（3 = 3），1、2 重掷，4 以上收下 ✓。”
+
+**面试官：**“n 很大呢？”
+
+**你：**“设只收最大的 k 个点数（t = n − k + 1）：
+
+$$
+V = n - \frac{k - 1}{2} - d\,\frac{n - k}{k} = n + \frac12 + d - \frac k2 - \frac{dn}{k} .
+$$
+
+k/2 + dn/k 在 k = √(2dn) 时最小，等于 √(2dn)。所以 V ≈ n + 1/2 + d − √(2dn)。100 面、d = 1：k ≈ √200 ≈ 14，门槛 87，V ≈ 100.5 + 1 − 14.14 ≈ 87.36；精确是 1223/14 ≈ 87.357。”
+
+```{python}
+#| fig-cap: "门槛 t 和价值 V(t)。左：6 面、d = 1，t = 3、4 并列最高 4。右：100 面、d = 1，t = 87 最高（约 87.36）；门槛太低常收小数，太高重掷费爆炸（只收 k 个点数时平均要掷 n/k 次）。"
+fig, axs = plt.subplots(1, 2, figsize=(8.6, 2.8), layout="constrained")
+for ax, n, d in ((axs[0], 6, 1), (axs[1], 100, 1)):
+    ts = list(range(1, n + 1)) if n <= 10 else list(range(60, 100))
+    vals = [float(RR.value_threshold(n, d, t)) for t in ts]
+    best = max(vals)
+    ax.plot(ts, vals, "o-" if n <= 10 else "-", color=ps.BLUE, ms=4)
+    bt = [t for t, v in zip(ts, vals) if abs(v - best) < 1e-12]
+    ax.plot(bt, [best] * len(bt), "o", color=ps.ORANGE, ms=7)
+    ax.set_xlabel("门槛 t"); ax.set_title(f"{n} 面，d = {d}", fontsize=9)
+axs[0].set_ylabel("V(t)"); axs[1].set_ylim(70, 90)
+plt.show()
+```
+
+#### 这一问的得分点
+
+- 规则：f ≥ V − d 就收；V = E[max(f, V − d)]。
+- 门槛价值公式，6 面 d = 1 的表；n 大时 k ≈ √(2dn)。
+
+### 3.2 (b) 公平的入场费
+
+#### 对话
+
+**面试官：**“x 定多少公平？”
+
+**你：**“玩家的净收益 = 收下的点数 − x − 重掷费。最优玩法下，‘收下的点数 − 重掷费’的期望就是 V，所以公平的 x = V：6 面 d = 1 时 x = 4；100 面 d = 1 时 x ≈ 87.36。
+
+注意 x 只影响是否参加，不影响怎么玩：x 是第一次就付掉的沉没成本，之后的决策只看 d。
+
+d 越小，玩家越挑剔，V 越接近 n：d → 0 时 V → n（一直重掷到最大点数）。”
+
+```{python}
+#| fig-cap: "公平入场费 x = V 随重掷费 d 变化。左：6 面；右：100 面，灰虚线是近似 n + 1/2 + d − √(2dn)。d = 0 时可以免费挑到最大点数，V = n；d 越大越不挑，d 大到不值得重掷时 V = (n + 1)/2。"
+fig, axs = plt.subplots(1, 2, figsize=(8.6, 2.8), layout="constrained")
+for ax, n, dmax in ((axs[0], 6, 4), (axs[1], 100, 40)):
+    ds = np.linspace(0.01, dmax, 120)
+    ax.plot(ds, [RR.value_iteration(n, d) for d in ds], color=ps.BLUE, lw=1.6)
+    if n == 100:
+        ax.plot(ds, [n + 0.5 + d - sqrt(2 * d * n) for d in ds], color=ps.MUTED, lw=1, ls="--")
+    ax.axhline((n + 1) / 2, color=ps.ORANGE, ls=":", lw=0.9)
+    ax.set_xlabel("重掷费 d"); ax.set_title(f"{n} 面", fontsize=9)
+axs[0].set_ylabel("公平入场费 x = V")
+plt.show()
+```
+
+#### 这一问的得分点
+
+- 公平 x = V；x 是沉没成本，不影响策略。
+
+## 4 考场上怎么想：一张纸写完
+
+| 步骤 | 写什么 |
+|---|---|
+| 规则 | f ≥ V − d 收下 |
+| 价值 | V(t) = (n + t)/2 − d(t − 1)/(n − t + 1)，试几个 t |
+| 大 n | k ≈ √(2dn)，V ≈ n + 1/2 + d − √(2dn) |
+| 公平 | x = V |
+
+## 5 严格推导
+
+记 g(V) = (1/n)Σ max(f, V − d)。g 是 V 的非减凸函数，斜率 = P(f < V − d) ≤ (n − 1)/n < 1，所以 V = g(V) 有唯一解，最优规则是“f ≥ V − d 就停”（标准的带成本重复抽样问题）。在门槛规则中，V(t) 是关于 t 的离散单峰函数，其最大值点 t* 满足 t* − 1 < V − d ≤ t*，与不动点条件一致。
+
+## 6 文献和博客里的说法
+
+- **带成本的重复抽样（保留价）**：每次抽样付成本 c、可以无限次抽，最优是“抽到 ≥ 保留价就停”，保留价 r 满足 E[(X − r)⁺] = c。本题 r = V − d：6 面 d = 1 时 E[(f − 3)⁺] = (1 + 2 + 3)/6 = 1 = d ✓。
+- **√(2dn)**：连续均匀的版本里保留价离上端点 √(2dn) 是经典结果。
+
+## 7 在量化研究里的应用
+
+- **等更好的报价**：每多等一次报价有成本（时间、风险），保留价规则告诉你什么价位就该成交：E[(报价 − 保留价)⁺] = 每次等待的成本。
+- **入场费是沉没成本**：决定怎么交易时不该看已经付出的固定成本，只看边际成本。
+
+## 8 代码核对（只用来核对）
+
+```{python}
+#| output: asis
+nb.show_code("code/reroll_cost.py")
+```
+
+```{python}
+for n, d in ((6, 1), (6, F(1, 2)), (100, 1), (20, 2)):
+    ts, v = RR.best(n, d)
+    print(f"n = {n}, d = {d}：门槛 {ts}，价值 {v} ≈ {float(v):.4f}；值迭代 {RR.value_iteration(n, float(d)):.4f}；近似 {n + 0.5 + float(d) - sqrt(2 * float(d) * n):.3f}")
+```
+
+## 9 追问
+
+- **“重掷次数最多 m 次？”**倒推：最后一次只能收下（价值 (n + 1)/2），倒数第二次门槛是“前一次的价值 − d”，依此类推，门槛随剩余次数减少而降低。
+- **“d = 0？”**一直重掷到 n，V = n，公平 x = n。
+- **“收入是点数的平方？”**同样的不动点 V = E[max(f², V − d)]，只是收益函数换了。
+
+## 10 面试时一分钟
+
+::: {.oneliner}
+每次重掷面对的是同一个游戏，所以重掷值 V − d，V 是游戏的最优价值；掷出 f，f ≥ V − d 就收。等价地试门槛 t：每次收下概率 (n − t + 1)/n，重掷费 d(t − 1)/(n − t + 1)，收下时平均 (n + t)/2，V(t) = (n + t)/2 − d(t − 1)/(n − t + 1)。6 面、d = 1：3.5、3.8、4、4、3.5、1，门槛 3 或 4，V = 4，核对 V − d = 3。n 大时只收最大的 k 个，V = n + 1/2 + d − k/2 − dn/k，k = √(2dn) 时最好，V ≈ n + 1/2 + d − √(2dn)，100 面 d = 1 时门槛 87、V ≈ 87.36。公平的入场费 x 就等于 V，x 是沉没成本，不影响怎么玩。
+:::
+
+**English version:** “Every reroll leads to the same game, so rerolling is worth V − d where V is the game's optimal value; keep a roll f if f ≥ V − d. Equivalently, try thresholds t: each roll is kept with probability (n − t + 1)/n, rerolls cost d(t − 1)/(n − t + 1), and a kept roll averages (n + t)/2, so V(t) = (n + t)/2 − d(t − 1)/(n − t + 1). For a six-sided die with d = 1 that's 3.5, 3.8, 4, 4, 3.5, 1, so keep 3 or more (or 4 or more), V = 4, and indeed V − d = 3. For large n keep only the top k faces: V = n + 1/2 + d − k/2 − dn/k, best at k = √(2dn), giving V ≈ n + 1/2 + d − √(2dn) — for a d100 with d = 1, keep 87 or more, V ≈ 87.36. The fair entry fee x equals V; it's a sunk cost and doesn't change the strategy.”
+
+## 参考资料
+
+- 本站：[第 173 题：每个正面 5 美元、可以重玩](../coin-replay/index.qmd)（同一类带成本的重玩）、[第 99 题：拿走还是重抽](../take-or-regenerate/index.qmd)。

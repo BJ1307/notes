@@ -1,0 +1,166 @@
+---
+title: "掷骰子加平方分、掷到 6 清零：分数到 55 就停，期望约 23.27"
+subtitle: '分数 S 时再掷一次：1 到 5 平均加 (1 + 4 + 9 + 16 + 25)/6 = 55/6，掷到 6（1/6）丢掉 S。多掷一次划算当且仅当 55/6 > S/6，也就是 S < 55。分数只会变大或清零，一旦到 55 以上，以后每一步都不划算，所以“一步前瞻”就是最优：分数 ≥ 55 就停（正好 55 时停不停一样）。按这个规则约 36.8% 的局能到 55，到的时候平均 63.3 分，期望 23.27。手算估计：非 6 的一掷平均加 11，要约 5.5 掷才过 55，成功概率约 (5/6)^{5.5} ≈ 0.37，停下时多出的部分平均约 9 分。'
+categories: [Five Rings]
+---
+
+```{python}
+#| include: false
+import sys
+from fractions import Fraction as F
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import sqdie as SQ
+
+V55 = SQ.value_with_threshold(55)
+```
+
+## 0 题目
+
+这是 Five Rings 的一道题（面经原文）：
+
+> Repeatedly roll a fair six-sided die. Rolling 1, 2, 3, 4 or 5 adds the square of the result to your current score; rolling 6 ends the game with zero payout. You may stop and cash out your current score at any time. (a) What is the optimal cash-out strategy?
+
+中文：反复掷一颗公平骰子。掷出 1 到 5，把点数的平方加到分数上；掷出 6，游戏结束、一分不得。你随时可以停下来，拿走当前分数。最优的停止策略是什么？
+
+### 0.1 先玩两局
+
+- **第一局：**掷 3（+9，分数 9），掷 5（+25，34），掷 2（+4，38），停下，拿 38。
+- **第二局：**掷 4（+16，16），掷 1（+1，17），掷 5（+25，42），掷 6，清零，拿 0。
+
+每一步都在问：手里这些分，值不值得冒 1/6 的风险去换平均多出来的分？
+
+**先问清楚的问题。**
+
+1. **掷到 6 是全部清零？**是，“ends the game with zero payout”。
+2. **目标是期望分数最大？**是。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：再掷一次平均多 55/6 分，但有 1/6 的概率丢掉手里的 S 分；S 小于 55 就掷，到 55 就停
+
+| 量 | 值 |
+|---|---|
+| 规则 | 分数 ≥ 55 就停 |
+| 期望 | ≈ 23.27 |
+| 能到 55 的概率 | ≈ 36.8% |
+| 到的时候平均分数 | ≈ 63.3 |
+| 平均掷几次 | ≈ 3.8 |
+:::
+
+## 2 工具箱：从最简单的例子讲起
+
+### 2.1 一步前瞻：多掷一次划不划算
+
+手里 S 分，比较“现在停”（S）和“再掷一次然后停”：
+
+$$
+\frac16(S + 1) + \frac16(S + 4) + \frac16(S + 9) + \frac16(S + 16) + \frac16(S + 25) + \frac16 \cdot 0 = \frac56 S + \frac{55}{6} .
+$$
+
+再掷一次更好 ⟺ (5/6)S + 55/6 > S ⟺ S < 55。
+
+最简单的例子：S = 0 时显然该掷（没有可丢的）；S = 100 时再掷平均多 9.2 分、平均丢 16.7 分，不该掷。
+
+### 2.2 什么时候一步前瞻就是最优
+
+如果“一旦一步前瞻说该停，以后也一直说该停”，那一步前瞻规则就是最优的（单调停止问题）。这里分数只会变大或清零：到了 55 以上，再掷只会更大（或者游戏结束），永远 ≥ 55，一步前瞻永远说停。
+
+## 3 逐问对话
+
+### 3.1 (a) 最优的停止策略
+
+#### 对话
+
+**面试官：**“什么时候停？”
+
+**你：**“看再掷一次的得失。平均多 (1 + 4 + 9 + 16 + 25)/6 = 55/6，有 1/6 的概率丢掉手里的 S，平均丢 S/6。所以 S < 55 时继续掷，S > 55 时停，正好 55 时一样。
+
+为什么只看一步就够：分数只增不减（除非清零），一旦超过 55，以后的分数也都超过 55，一步前瞻会一直说停——这种情况下一步前瞻就是最优规则。”
+
+**面试官：**“期望能拿多少？”
+
+**你：**“粗估：不是 6 的一掷平均加 55/5 = 11 分，要过 55 平均要 5 掷多一点（大约 5.5 掷），每掷不是 6 的概率 5/6，所以能到 55 的概率约 (5/6)^{5.5} ≈ 0.37。到的时候会多出一截：平均多出 E[X²]/(2E[X])，X 是不是 6 时加的分，E[X] = 11、E[X²] = (1 + 16 + 81 + 256 + 625)/5 = 195.8，多出约 8.9，停在约 64 分。期望 ≈ 0.37 × 64 ≈ 23.5。
+
+精确的倒推（从高分往低分算 V(s) = (1/6)Σ V(s + k²)）给 23.27：到 55 的概率 36.8%，到的时候平均 63.3 分。”
+
+```{python}
+#| fig-cap: "左：分数 s 时最优的期望 V(s)（蓝）和“现在停”的 s（灰）。s < 55 时继续掷的期望高于 s；s ≥ 55 时两条线重合（停）。从 0 分开始 V(0) ≈ 23.27。右：不同停止门槛的期望，55 和 56 并列最高（55 正好无差异），门槛太低拿得少，太高容易掷到 6。"
+fig, axs = plt.subplots(1, 2, figsize=(8.6, 2.9), layout="constrained")
+ss = np.arange(0, 80)
+axs[0].plot(ss, [float(V55[s]) if s in V55 else s for s in ss], color=ps.BLUE, lw=1.6, label="最优 V(s)")
+axs[0].plot(ss, ss, color=ps.MUTED, lw=1, ls="--", label="现在停：s")
+axs[0].axvline(55, color=ps.ORANGE, ls=":", lw=1); axs[0].text(56, 10, "55", color=ps.ORANGE, fontsize=8.5)
+axs[0].set_xlabel("当前分数 s"); axs[0].set_ylabel("期望"); axs[0].legend(fontsize=8, frameon=False)
+ts = np.arange(30, 81, 5)
+vals = [float(SQ.value_with_threshold(int(t))[0]) for t in ts]
+axs[1].plot(ts, vals, "o-", color=ps.VIOLET, ms=4)
+axs[1].plot([55], [float(V55[0])], "o", color=ps.ORANGE, ms=7)
+axs[1].set_xlabel("停止门槛"); axs[1].set_ylabel("从 0 分开始的期望")
+plt.show()
+```
+
+#### 这一问的得分点
+
+- 一步前瞻：5S/6 + 55/6 对 S，门槛 55。
+- 说明单调性（分数只增），所以一步前瞻最优；期望约 23.3（能估到 0.37 × 64）。
+
+## 4 考场上怎么想：一张纸写完
+
+| 步骤 | 写什么 | 结果 |
+|---|---|---|
+| 得 | (1 + 4 + 9 + 16 + 25)/6 | 55/6 |
+| 失 | S/6 | |
+| 门槛 | 55/6 = S/6 | S = 55 |
+| 最优性 | 分数只增，单调 | 一步前瞻最优 |
+| 期望 | 0.37 × 64 粗估 | 精确 23.27 |
+
+## 5 严格推导
+
+记 V(s) 为分数 s 时的最优期望，V(s) = max(s, (1/6)Σ_{k=1}^{5} V(s + k²))。令 B = {s ≥ 55}。对 s ∈ B，一步前瞻的继续值 (5/6)s + 55/6 ≤ s，且从 B 出发的任何非清零转移仍在 B 内，所以这是单调停止问题，最优规则是首次进入 B 时停止。V(0) 由在 {0, …, 54} 上倒推的有限线性方程组得出，等于 23.2745…。
+
+## 6 文献和博客里的说法
+
+- **“Pig”游戏**：掷骰子累积分数、掷到 1 清零的经典游戏，单人版的最优门槛是“攒够 20 分就停”，推理和本题一样：再掷一次平均多 4 分（2 到 6 的平均 × 5/6），平均丢 S/6。
+- **单调停止问题**：一步前瞻规则最优的标准条件（Chow–Robbins–Siegmund）。
+
+## 7 在量化研究里的应用
+
+- **止盈**：持仓的浮盈越大，一次“清零式”风险的代价越大；当期望增量小于“亏损概率 × 已有收益”时就该落袋。
+- **门槛和期望的关系**：右图的期望曲线在 55 附近很平，门槛差几分影响很小——实际里不必追求精确门槛。
+
+## 8 代码核对（只用来核对）
+
+```{python}
+#| output: asis
+nb.show_code("code/sqdie.py")
+```
+
+```{python}
+v0, first_stop = SQ.optimal()
+print(f"不假设门槛的倒推：V(0) = {v0:.6f}，最小的“停”分数 = {first_stop}")
+print("各门槛的期望：", {t: round(float(SQ.value_with_threshold(t)[0]), 4) for t in (45, 50, 54, 55, 56, 60, 65)})
+```
+
+## 9 追问
+
+- **“掷到 6 只扣一半呢？”**再掷一次的损失变成 S/12，门槛变成 110。
+- **“加的是点数本身（不平方）？”**平均多 15/6，门槛 S = 15。
+- **“掷到 6 只清零、游戏不结束？”**那么清零以后可以免费从 0 再来，任何门槛最终都能达到，门槛可以设得任意高，问题就不成立了；这时面试官一般会加上“每掷一次付 c”，再按得失比较：55/6 − c 对 S/6。
+
+## 10 面试时一分钟
+
+::: {.oneliner}
+手里 S 分再掷一次：1 到 5 平均加 (1 + 4 + 9 + 16 + 25)/6 = 55/6，掷到 6 的 1/6 丢掉 S，平均丢 S/6。所以 S < 55 就掷，S ≥ 55 就停（正好 55 无差异）。分数只会变大或清零，过了 55 以后一步前瞻一直说停，所以一步前瞻就是最优。期望：不是 6 的一掷平均加 11，要约 5.5 掷才过 55，成功概率约 (5/6)^{5.5} ≈ 0.37，停在约 64 分，期望约 23.5；精确倒推是 23.27。
+:::
+
+**English version:** “With score S, one more roll adds (1 + 4 + 9 + 16 + 25)/6 = 55/6 on average and loses S with probability 1/6, i.e. S/6 on average. So roll while S < 55 and stop at 55 or more (exactly 55 is a tie). Scores only increase or reset, so once past 55 the one-step rule always says stop — which makes the one-step rule optimal. Value: a non-six roll adds 11 on average, so it takes about 5.5 of them to pass 55, succeeding with probability about (5/6)^{5.5} ≈ 0.37 and stopping around 64, roughly 23.5; exact backward induction gives 23.27.”
+
+## 参考资料
+
+- T. S. Ferguson, *Optimal Stopping and Applications*（UCLA 讲义；单调停止问题和一步前瞻规则）。
+- 本站：[第 173 题：每个正面 5 美元、可以重玩](../coin-replay/index.qmd)（另一个带成本的停止问题）。
