@@ -1,0 +1,378 @@
+---
+title: "抛硬币直到第一次出现 HH 或 HT：期望各要几次；长度 3 的模式怎么比；为什么自身重叠会让等待变长"
+subtitle: "用“已经匹配到第几个字母”做状态，列方程求解；失败时还能保留多少进度，决定了等待时间的长短。"
+categories: [GQS, onsite]
+---
+
+```{python}
+#| include: false
+import sys
+from fractions import Fraction as F
+import random
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+from matplotlib.patches import Circle, FancyArrowPatch
+import plotstyle as ps
+plt.rcParams["axes.axisbelow"] = True
+import nb
+import waitstates as WS
+
+
+def draw_chain(ax, pattern, title):
+    """画状态图：状态 k 表示已经匹配了模式的前 k 个字母。"""
+    L = len(pattern)
+    tr = WS.transitions(pattern)
+    xs = {k: 1.6 * k for k in range(L + 1)}
+    for k in range(L + 1):
+        ax.add_patch(Circle((xs[k], 0), 0.38, facecolor=ps.FILL if k == L else ps.NODE, edgecolor=ps.EDGE, lw=1.2))
+        lab = "开始" if k == 0 else pattern[:k]
+        ax.text(xs[k], 0, lab, ha="center", va="center", fontsize=9, color=ps.TEXT)
+    for s in range(L):
+        for c, nxt in zip("HT", tr[s]):
+            col = ps.BLUE if c == "H" else ps.ORANGE
+            if nxt == s:
+                ax.add_patch(FancyArrowPatch((xs[s] - 0.2, 0.36), (xs[s] + 0.2, 0.36), connectionstyle="arc3,rad=-1.8", arrowstyle="-|>", mutation_scale=10, color=col, lw=1.3))
+                ax.text(xs[s], 0.98, c, ha="center", fontsize=8.5, color=col)
+            elif nxt > s:
+                ax.add_patch(FancyArrowPatch((xs[s] + 0.38, 0.05), (xs[nxt] - 0.38, 0.05), arrowstyle="-|>", mutation_scale=10, color=col, lw=1.3))
+                ax.text((xs[s] + xs[nxt]) / 2, 0.15, c, ha="center", fontsize=8.5, color=col)
+            else:
+                rad = 0.45 if s - nxt == 1 else 0.35
+                ax.add_patch(FancyArrowPatch((xs[s] - 0.1, -0.37), (xs[nxt] + 0.1, -0.37), connectionstyle=f"arc3,rad=-{rad}", arrowstyle="-|>", mutation_scale=10, color=col, lw=1.3))
+                ax.text((xs[s] + xs[nxt]) / 2, -0.62 - 0.25 * (s - nxt), c, ha="center", fontsize=8.5, color=col)
+    ax.set_title(title, fontsize=9, color=ps.TEXT)
+    ax.set_xlim(-0.6, xs[L] + 0.6); ax.set_ylim(-1.4, 1.3); ax.set_aspect("equal"); ax.axis("off")
+```
+
+## 题目
+
+GQS onsite 的一组抛硬币题（面经原文）的前两问：
+
+> HH vs HT waiting time：Fair coin，直到第一次出现 HH / HT，expected number of flips 分别是多少？用 state equations / Markov chain 推。
+>
+> Length-3 pattern waiting time：对 HHH、HTH、HHT 等 pattern，expected waiting time 怎么比较？self-overlap 为什么会让 waiting time 变长？
+
+（后面三问见第 247 题：一般的重叠公式和赌徒论证；第 248 题：反转模式的分布相同、尾部求和公式。）
+
+两件事：
+
+1. 公平硬币一直抛，直到第一次出现 HH（或 HT），平均要抛几次？用状态方程（马尔可夫链）推。
+2. 长度为 3 的模式，比如 HHH、HTH、HHT，平均等待时间怎么比较？为什么模式和自己“重叠”会让等待变长？
+
+## 答案一览
+
+| 模式 | 平均抛几次 |
+|---|---|
+| HT | 4 |
+| HH | 6 |
+| HHT、HTT、THH、TTH | 8 |
+| HTH、THT | 10 |
+| HHH、TTT | 14 |
+
+## 需要的背景
+
+### 背景 1：首步分析
+
+求“平均要多久”，可以按第一步的结果分情况：走了一步（花 1 次），然后从新的位置继续，平均再花多少。最简单的例子：抛到第一次出现 H，平均几次？第一次是 H（概率 $\tfrac12$）就结束；是 T（概率 $\tfrac12$）就回到开头重来。记平均次数为 $E$：
+
+$$
+E = 1 + \frac12 \cdot 0 + \frac12 \cdot E \quad\Longrightarrow\quad E = 2 .
+$$
+
+### 背景 2：状态 = 已经匹配到第几个字母
+
+等一个模式时，过去的抛掷只有一部分有用：最后几次抛掷恰好是模式的开头几个字母的那一段。把“已经匹配了模式的前 $k$ 个字母”叫做状态 $k$。每抛一次，状态按下面的规则变：
+
+- 下一个字母正好是模式的第 $k + 1$ 个字母：进到状态 $k + 1$。
+- 否则：退回到“最后几次抛掷仍然是模式开头”的最长那一段。**不一定退回 0。**
+
+例子：等 HT，已经有了 H（状态 1），又来一个 H。HT 没成，但最后一个 H 仍然是 HT 的开头，所以还在状态 1，而不是回到 0。
+
+### 背景 3：长序列里，平均每隔多少次出现一次
+
+在一条很长的随机序列里，任何一个固定位置“以某个长度 $L$ 的模式结尾”的概率都是 $2^{-L}$。所以模式出现的频率是 $2^{-L}$，相邻两次出现之间的平均间隔是
+
+$$
+\frac{1}{2^{-L}} = 2^L .
+$$
+
+这对每个长度为 $L$ 的模式都一样。最简单的例子：模式 H，平均每 2 次出现一次。（严格地说，这是 Kac 引理：把“最后 $L$ 次抛掷”看成一个马尔可夫链，它在 $2^L$ 个串上的平稳分布是均匀的，回到某个状态的平均时间是平稳概率的倒数。）
+
+## 第 1 问：HH 和 HT 各要抛几次
+
+### 直觉
+
+两种模式都要先等到一个 H，平均 2 次。之后的差别在于“失败时怎么办”：
+
+- 等 HT：手里有 H，下一次是 H 就“失败”了，但最后这个 H 还能用，进度不丢；只是在等一个 T，平均再 2 次。
+- 等 HH：手里有 H，下一次是 T 就失败了，而且 T 不是 HH 的开头，进度全丢，要从头再来。
+
+所以 HH 应该比 HT 慢。下面用状态方程算出准确的数。
+
+```{python}
+#| fig-cap: "两个模式的状态图。圆圈是状态（已经匹配了模式的前几个字母），最右边的阴影圆圈是终点。蓝色箭头是抛出 H，橙色是抛出 T。左（HT）：在状态 H 抛出 H 还留在 H（自环）。右（HH）：在状态 H 抛出 T 退回开始，进度全丢。"
+fig, (a0, a1) = plt.subplots(1, 2, figsize=(7.4, 2.6), layout="constrained")
+draw_chain(a0, "HT", "等 HT")
+draw_chain(a1, "HH", "等 HH")
+plt.show()
+```
+
+### 推导：等 HT
+
+**第一步：状态和转移。**状态 0（还没有有用的进度）、状态 1（最后一次是 H）、终点（出现了 HT）。
+
+- 状态 0：抛 H 到状态 1；抛 T 留在 0（T 不是 HT 的开头）。
+- 状态 1：抛 T 到终点；抛 H 留在 1（新的 H 仍是开头）。
+
+**第二步：列方程。**记 $E_k$ 为从状态 $k$ 出发平均还要抛几次。按背景 1：
+
+$$
+\begin{aligned}
+E_0 &= 1 + \tfrac12 E_1 + \tfrac12 E_0 ,\\
+E_1 &= 1 + \tfrac12 \cdot 0 + \tfrac12 E_1 .
+\end{aligned}
+$$
+
+**第三步：解。**第二个方程只含 $E_1$：
+
+$$
+\tfrac12 E_1 = 1 \quad\Longrightarrow\quad E_1 = 2 .
+$$
+
+第一个方程移项：
+
+$$
+\tfrac12 E_0 = 1 + \tfrac12 E_1 = 2 \quad\Longrightarrow\quad E_0 = 4 .
+$$
+
+### 推导：等 HH
+
+**第一步：状态和转移。**
+
+- 状态 0：抛 H 到状态 1；抛 T 留在 0。
+- 状态 1：抛 H 到终点；抛 T 回到 0（T 不是 HH 的开头）。
+
+**第二步：列方程。**
+
+$$
+\begin{aligned}
+E_0 &= 1 + \tfrac12 E_1 + \tfrac12 E_0 ,\\
+E_1 &= 1 + \tfrac12 \cdot 0 + \tfrac12 E_0 .
+\end{aligned}
+$$
+
+**第三步：解。**第一个方程给出 $E_0 = 2 + E_1$。代入第二个：
+
+$$
+E_1 = 1 + \tfrac12 (2 + E_1) = 2 + \tfrac12 E_1 \quad\Longrightarrow\quad E_1 = 4, \qquad E_0 = 6 .
+$$
+
+### 检查：完整分布
+
+也可以直接数出“第 $k$ 次第一次出现”的概率。
+
+- **HT**：第一次 HT 出现在第 $k$ 次，前 $k$ 次一定是“若干个 T，再若干个 H（至少一个），最后一个 T”的样子，即 $T^a H^b T$，$a \ge 0$、$b \ge 1$、$a + b = k - 1$，共 $k - 1$ 种：
+$$
+P(T_{HT} = k) = \frac{k - 1}{2^k}.
+$$
+- **HH**：第一次 HH 出现在第 $k$ 次（$k \ge 3$），意味着第 $k - 1$、$k$ 次是 HH，第 $k - 2$ 次是 T（否则 HH 会更早出现），而前 $k - 3$ 次里不含 HH。记 $a_n$ 为长度 $n$、不含 HH 的串的个数。按最后一次分情况：最后是 T，前面 $n - 1$ 次任意（不含 HH）；最后是 H，倒数第二次必须是 T，前面 $n - 2$ 次任意（不含 HH）：
+$$
+a_n = a_{n-1} + a_{n-2}, \qquad a_0 = 1,\ a_1 = 2 .
+$$
+所以 $a_n = F(n + 2)$（Fibonacci 数，$F(1) = F(2) = 1$）。于是
+$$
+P(T_{HH} = k) = \frac{a_{k-3}}{2^k} = \frac{F(k - 1)}{2^k}.
+$$
+（$k = 2$ 时只有 HH 一种，$F(1)/4 = 1/4$，也符合。）
+
+下图画出这两个分布。HH 的分布尾巴更长，均值 6；HT 的均值 4。
+
+```{python}
+#| fig-cap: "第一次出现的时刻 T 的分布。蓝：HT，P(T = k) = (k − 1)/2ᵏ，均值 4；橙：HH，P(T = k) = F(k − 1)/2ᵏ，均值 6，尾巴更长。竖线是两个均值。"
+K = 20
+k = np.arange(1, K + 1)
+dht = [float(v) for v in WS.wait_dist("HT", K)]
+dhh = [float(v) for v in WS.wait_dist("HH", K)]
+fig, ax = plt.subplots(figsize=(6.6, 2.8), layout="constrained")
+ax.bar(k - 0.2, dht, width=0.4, color=ps.BLUE, label="HT")
+ax.bar(k + 0.2, dhh, width=0.4, color=ps.ORANGE, label="HH")
+ax.axvline(4, color=ps.BLUE, ls="--", lw=1); ax.axvline(6, color=ps.ORANGE, ls="--", lw=1)
+ax.set_xticks(range(2, K + 1, 2)); ax.set_xlabel("第一次出现时已经抛了几次 k"); ax.set_ylabel("概率")
+ax.legend(fontsize=8.5, frameon=False, loc="upper right")
+plt.show()
+```
+
+### 结论
+
+$$
+E[T_{HT}] = 4, \qquad E[T_{HH}] = 6 .
+$$
+
+注意：在一条长序列里，HH 和 HT 出现得一样频繁（背景 3，平均每 4 次一次）。等待时间不同，原因在第 2 问。
+
+## 第 2 问：长度 3 的模式怎么比，重叠为什么让等待变长
+
+### 状态方程：HHT
+
+状态 0、H、HH。失败时退到哪里：
+
+- 状态 0：H → H；T → 0。
+- 状态 H：H → HH；T → 0（HT 的结尾 T 不是 HHT 的开头）。
+- 状态 HH：T → 终点；H → HH（最后两个 H 仍是开头）。
+
+$$
+\begin{aligned}
+E_0 &= 1 + \tfrac12 E_1 + \tfrac12 E_0 ,\\
+E_1 &= 1 + \tfrac12 E_2 + \tfrac12 E_0 ,\\
+E_2 &= 1 + \tfrac12 \cdot 0 + \tfrac12 E_2 .
+\end{aligned}
+$$
+
+从下往上解：
+
+$$
+E_2 = 2, \qquad E_0 = 2 + E_1, \qquad E_1 = 1 + 1 + \tfrac12(2 + E_1) \;\Longrightarrow\; E_1 = 6, \quad E_0 = 8 .
+$$
+
+### 状态方程：HTH
+
+- 状态 0：H → H；T → 0。
+- 状态 H：T → HT；H → H。
+- 状态 HT：H → 终点；T → 0（HTT 的结尾 T、TT 都不是 HTH 的开头）。
+
+$$
+\begin{aligned}
+E_0 &= 1 + \tfrac12 E_1 + \tfrac12 E_0 ,\\
+E_1 &= 1 + \tfrac12 E_2 + \tfrac12 E_1 ,\\
+E_2 &= 1 + \tfrac12 \cdot 0 + \tfrac12 E_0 .
+\end{aligned}
+$$
+
+第一式给 $E_0 = 2 + E_1$，第二式给 $E_1 = 2 + E_2$，所以 $E_0 = 4 + E_2$。代入第三式：
+
+$$
+E_2 = 1 + \tfrac12 (4 + E_2) \quad\Longrightarrow\quad E_2 = 6, \qquad E_1 = 8, \qquad E_0 = 10 .
+$$
+
+### 状态方程：HHH
+
+- 状态 0：H → H；T → 0。
+- 状态 H：H → HH；T → 0。
+- 状态 HH：H → 终点；T → 0。
+
+$$
+\begin{aligned}
+E_0 &= 1 + \tfrac12 E_1 + \tfrac12 E_0 ,\\
+E_1 &= 1 + \tfrac12 E_2 + \tfrac12 E_0 ,\\
+E_2 &= 1 + \tfrac12 \cdot 0 + \tfrac12 E_0 .
+\end{aligned}
+$$
+
+第一式给 $E_1 = E_0 - 2$；第三式给 $E_2 = 1 + \tfrac12 E_0$。代入第二式：
+
+$$
+E_0 - 2 = 1 + \tfrac12\big(1 + \tfrac12 E_0\big) + \tfrac12 E_0 = \tfrac32 + \tfrac34 E_0
+\quad\Longrightarrow\quad \tfrac14 E_0 = \tfrac72 \quad\Longrightarrow\quad E_0 = 14 .
+$$
+
+### 全部 8 个模式
+
+把 H、T 互换不改变答案，所以只需要上面三个（加上 HTT 和 HHT 一样都是 8）：
+
+| 模式 | 自身重叠（开头 = 结尾） | 平均等待 |
+|---|---|---|
+| HHT、HTT、THH、TTH | 只有整个模式 | 8 |
+| HTH、THT | H 和整个模式 | 10 |
+| HHH、TTT | H、HH 和整个模式 | 14 |
+
+### 为什么重叠让等待变长
+
+**第一步：频率都一样。**由背景 3，在长序列里每个长度 3 的模式平均每 8 次出现一次。下面的模拟验证这一点：40 万次抛掷里，HTH、HHT、HHH 出现的频率都约是 $1/8$。
+
+**第二步：但重叠的模式成团出现。**HTH 的结尾 H 同时是下一个 HTH 的开头，所以出现一次以后，只要再来 TH 就又出现一次（例如 HTHTH 里有两个）。它的出现会挤在一起：相邻两次的间隔有 $1/4$ 的概率只有 2。平均间隔仍然是 8，所以其他的间隔必须更长。HHT 不能和自己重叠，相邻两次至少隔 3，出现得更均匀。
+
+```{python}
+#| fig-cap: "同一条 40 次的抛掷序列里 HTH（橙）和 HHT（蓝）每次出现覆盖的三个位置（三角形标出结尾；相邻的两次上下错开，方便看出重叠）。HTH 在第 13、16、18 次结尾处挤在一起，16 和 18 那两次共用了一个 H；HHT 不会和自己重叠。在很长的序列里两者出现的频率相同，都是 1/8。"
+seq = "TTHTTTTTTHHTHHTHTHHTTHTTTHTTTHHHTHTTHTHH"
+fig, ax = plt.subplots(figsize=(7.4, 1.9), layout="constrained")
+for i, c in enumerate(seq):
+    ax.text(i + 1, 0, c, ha="center", va="center", fontsize=8.5, color=ps.TEXT2, family="monospace")
+for i, e in enumerate(WS.occurrences(seq, "HTH")):
+    yy = 0.45 + 0.3 * (i % 2)
+    ax.plot([e - 2.35, e + 0.35], [yy, yy], color=ps.ORANGE, lw=3, solid_capstyle="butt")
+    ax.plot([e], [yy], "v", color=ps.ORANGE, ms=4)
+for i, e in enumerate(WS.occurrences(seq, "HHT")):
+    yy = -0.45 - 0.3 * (i % 2)
+    ax.plot([e - 2.35, e + 0.35], [yy, yy], color=ps.BLUE, lw=3, solid_capstyle="butt")
+    ax.plot([e], [yy], "^", color=ps.BLUE, ms=4)
+ax.text(-0.5, 0.6, "HTH", ha="right", va="center", fontsize=9, color=ps.ORANGE)
+ax.text(-0.5, -0.6, "HHT", ha="right", va="center", fontsize=9, color=ps.BLUE)
+ax.set_xlim(-3.5, 41); ax.set_ylim(-1, 1); ax.axis("off")
+plt.show()
+```
+
+**第三步：从头开始等，比“刚出现一次之后”多走一段。**这是最关键的一步。刚出现一次 HTH 以后，状态是 H（最后的 H 已经是下一个的开头），从这里到下一次出现，平均正好是平均间隔 8。而从头开始等，要先走到状态 H，再从 H 走到终点。状态每次最多前进一格，所以从 0 到终点一定经过状态 H，而第一次到达状态 H 的时刻就是第一次抛出 H 的时刻（平均 2 次）。于是
+
+$$
+E[T_{HTH}] = \underbrace{E[T_{H}]}_{\text{先拿到“头”}} + \underbrace{8}_{\text{从“头”到出现}} = 2 + 8 = 10 .
+$$
+
+同样：
+
+$$
+\begin{aligned}
+E[T_{HHT}] &= 0 + 8 = 8 &&\text{（没有重叠，出现以后回到 0，没有“头”）},\\
+E[T_{HHH}] &= E[T_{HH}] + 8 = 6 + 8 = 14 &&\text{（出现以后最后两个 H 是下一个的头）}.
+\end{aligned}
+$$
+
+这和状态方程的结果完全一致。直观地说：重叠的模式在“刚出现过”之后有一个先手，所以平均间隔 8 里包含了这个先手的好处；而从零开始的人没有这个先手，要多花“拿到先手”的时间。
+
+下图是 40 万次模拟里相邻两次出现的间隔分布：HTH 有 1/4 的间隔是 2，HHH 有一半的间隔是 1，HHT 的间隔至少是 3；三者的平均间隔都是 8。
+
+```{python}
+#| fig-cap: "40 万次抛掷里相邻两次出现的间隔分布。HHH（灰）有一半的间隔是 1，HTH（橙）有 1/4 是 2，HHT（蓝）至少是 3；平均间隔都约等于 8。重叠的模式成团出现，团与团之间的间隔更长。"
+rng = random.Random(7)
+long = "".join(rng.choice("HT") for _ in range(400000))
+fig, ax = plt.subplots(figsize=(6.6, 2.8), layout="constrained")
+for w, col, off in (("HHH", ps.MUTED, -0.27), ("HTH", ps.ORANGE, 0.0), ("HHT", ps.BLUE, 0.27)):
+    g = np.diff(WS.occurrences(long, w))
+    cnt = np.bincount(g, minlength=21)[1:21] / len(g)
+    ax.bar(np.arange(1, 21) + off, cnt, width=0.27, color=col, label=f"{w}：平均间隔 {g.mean():.2f}")
+ax.set_xticks(range(1, 21)); ax.set_xlabel("相邻两次出现的间隔"); ax.set_ylabel("比例")
+ax.legend(fontsize=8, frameon=False, loc="upper right")
+plt.show()
+```
+
+### 结论
+
+长度 3 的模式在长序列里出现得一样频繁（平均间隔都是 8），但第一次出现的平均等待是
+
+$$
+E[T_W] = 8 + E[T_V],
+$$
+
+$V$ 是模式“开头 = 结尾”的最长一段（不算整个模式）。重叠越多，$V$ 越长，从零开始要先花时间拿到这个先手，所以等待越长：HHT 是 8，HTH 是 10，HHH 是 14。把这个式子一直递推下去，就是第 247 题的一般公式。
+
+## 代码核对
+
+::: {.callout-note collapse="true"}
+## 展开：状态方程的精确解和模拟
+
+```{python}
+#| output: asis
+nb.show_code("code/waitstates.py")
+```
+
+```{python}
+print({w: str(WS.expected_wait(w)[0]) for w in ["HT", "HH"] + WS.all_patterns(3)})
+print("HTH 各状态：", [str(v) for v in WS.expected_wait("HTH")], "；HHH 各状态：", [str(v) for v in WS.expected_wait("HHH")])
+print("模拟 HH、HT、HTH：", WS.simulate("HH", 100000), WS.simulate("HT", 100000), WS.simulate("HTH", 100000))
+```
+:::
+
+## 参考资料
+
+- William Feller, *An Introduction to Probability Theory and Its Applications*, Vol. 1, 第 13 章（重复出现的模式和更新理论）。
+- 本站第 247 题（一般的重叠公式和赌徒论证）、第 248 题（反转模式和尾部求和）。

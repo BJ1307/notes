@@ -1,0 +1,536 @@
+---
+title: "二维随机游走：X 和 Y 不相关，但 |X| 和 |Y| 负相关；它随 n 怎么变、怎么用模拟估准"
+subtitle: "坐标的正负号对称让 X、Y 的相关系数恒为 0；去掉符号后，“离原点的总距离是共享的”让 |X|、|Y| 负相关。n = 1 时是 −0.92，之后很小，大约按 −0.22/n 趋于 0。"
+categories: [GQS, onsite]
+code-line-numbers: true
+---
+
+```{python}
+#| include: false
+import sys
+from math import pi, sqrt
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+plt.rcParams["axes.axisbelow"] = True
+import nb
+import rwabs as W
+import rw_sim
+NMAX = 50
+EXACT = np.array([W.corr_abs_exact(n) for n in range(1, NMAX + 1)])
+```
+
+## 题目
+
+GQS onsite 的一道题（面经原文，带候选人自己的回答）：
+
+> 2D random walk where you start at origin, steps are of size 1, and you choose your angle uniformly between [0, 2π).
+> 1) What is correlation of $X_n$, $Y_n$ after n steps? Does it change with n?
+> 2) How would you change this to be more informative? I suggested $|X_n|$, $|Y_n|$.
+> 3) What is the correlation in this case? Positive or negative? Small positive or small negative? I answered negative, small negative with intuition.
+> 4) Do you think it changes with n? I said yes but probably converges.
+> 5) Great let's test it out. Code up a simulation to estimate the correlation. Did this in semi-numpy semi-loop. Was extremely slow. You get estimates of correlation and then he asked about if they are noisy. How would you lower noise (you need more simulations for larger values of n).
+
+从原点出发，每一步走长度 1，方向在 $[0, 2\pi)$ 上均匀随机，各步独立。走了 $n$ 步以后的位置记为 $(X_n, Y_n)$。面试官问了五件事：
+
+1. $X_n$ 和 $Y_n$ 的相关系数是多少？随 $n$ 变吗？
+2. 怎么改一下，让这个问题更有信息量？（候选人提出看 $\lvert X_n\rvert$ 和 $\lvert Y_n\rvert$。）
+3. $\lvert X_n\rvert$ 和 $\lvert Y_n\rvert$ 的相关系数是正还是负？大还是小？
+4. 它随 $n$ 变吗？
+5. 写模拟来估计它。估计值有噪声吗？怎么降低噪声？
+
+## 答案一览
+
+| 问 | 答案 |
+|---|---|
+| 第 1 问 | 对所有 $n$ 都是 0 |
+| 第 2 问 | 不相关不等于独立；看 $\lvert X_n\rvert, \lvert Y_n\rvert$（或 $X_n^2, Y_n^2$）这类去掉符号的量 |
+| 第 3 问 | 负的；$n = 1$ 时是 $-0.918$（很大），$n \ge 2$ 时很小（$-0.06$、$-0.10$、$-0.056$、……） |
+| 第 4 问 | 随 $n$ 变，趋于 0，大约是 $-\dfrac{1}{4(\pi - 2)\,n} \approx -\dfrac{0.219}{n}$ |
+| 第 5 问 | 噪声约 $0.8/\sqrt M$（$M$ 是路径数），而信号按 $1/n$ 变小，所以要 $M \propto n^2$；对方向做旋转平均能把噪声降到约 $0.5/\sqrt M$；最好是用精确公式，完全没有噪声 |
+
+## 需要的背景
+
+### 背景 1：一步的坐标
+
+一步的方向是均匀的角度 $\theta$，这一步在两个坐标上走 $\cos\theta$ 和 $\sin\theta$。在一个完整的周期上平均，几个基本的期望是：
+
+$$
+E[\cos\theta] = E[\sin\theta] = 0, \qquad
+E[\cos^2\theta] = E[\sin^2\theta] = \frac12, \qquad
+E[\cos\theta\sin\theta] = \frac12 E[\sin 2\theta] = 0 .
+$$
+
+（$\cos^2\theta + \sin^2\theta = 1$，两者对称，所以各占一半。）
+
+### 背景 2：不相关不等于独立
+
+相关系数只量“线性”的关系。最简单的例子：$X$ 在 $\{-1, 0, 1\}$ 上均匀，$Y = X^2$。$Y$ 完全由 $X$ 决定，但
+
+$$
+\operatorname{Cov}(X, Y) = E[X^3] - E[X]\,E[X^2] = 0 - 0 = 0 .
+$$
+
+要看出依赖关系，得看非线性的函数，比如 $\lvert X\rvert$ 或 $X^2$。
+
+### 背景 3：旋转对称
+
+每一步的方向是均匀的，把所有步都转同一个角度 $\alpha$，得到的路径和原来的路径分布完全一样。所以终点 $(X_n, Y_n)$ 的分布在旋转下不变。把终点写成极坐标
+
+$$
+(X_n, Y_n) = R_n(\cos\Phi,\ \sin\Phi),
+$$
+
+旋转不变性推出：方向 $\Phi$ 在 $[0, 2\pi)$ 上均匀，并且和距离 $R_n$ 独立（不管 $R_n$ 是多少，把整个画面转一下都一样，所以给定 $R_n$ 时方向仍然均匀）。
+
+### 背景 4：离原点距离的平方的期望
+
+$$
+E[R_n^2] = E\Big[\Big(\sum_i \cos\theta_i\Big)^2 + \Big(\sum_i \sin\theta_i\Big)^2\Big] = \sum_i E[\cos^2\theta_i + \sin^2\theta_i] + \sum_{i \ne j}(\text{交叉项}) = n .
+$$
+
+交叉项是不同步之间的乘积，独立且均值为 0，期望为 0。再由对称，两个坐标各占一半：
+
+$$
+E[X_n^2] = E[Y_n^2] = \frac n2 .
+$$
+
+## 第 1 问：$X_n$ 和 $Y_n$ 的相关系数
+
+### 直觉
+
+把整个画面上下翻转（$Y \to -Y$），由于方向均匀，分布不变；但 $X_nY_n$ 变号了。一个量和它的相反数分布相同，期望只能是 0。
+
+### 推导
+
+**第一步：写成各步之和。**
+
+$$
+X_n = \sum_{i=1}^{n} \cos\theta_i, \qquad Y_n = \sum_{j=1}^{n} \sin\theta_j .
+$$
+
+**第二步：均值是 0。**由背景 1，每一项均值为 0，所以 $E[X_n] = E[Y_n] = 0$。
+
+**第三步：乘积的期望。**展开成 $n^2$ 项：
+
+$$
+E[X_n Y_n] = \sum_{i=1}^n \sum_{j=1}^n E[\cos\theta_i \sin\theta_j] .
+$$
+
+- $i \ne j$：两步独立，$E[\cos\theta_i]\,E[\sin\theta_j] = 0 \cdot 0 = 0$。
+- $i = j$：由背景 1，$E[\cos\theta_i\sin\theta_i] = 0$。
+
+所以
+
+$$
+\operatorname{Cov}(X_n, Y_n) = E[X_nY_n] - E[X_n]E[Y_n] = 0 .
+$$
+
+### 结论
+
+对所有 $n$，$\operatorname{Corr}(X_n, Y_n) = 0$，不随 $n$ 变。
+
+## 第 2 问：怎么改得更有信息量
+
+### 直觉
+
+$X_n$ 和 $Y_n$ 不相关，但它们并不独立。最明显的是 $n = 1$：点一定在单位圆上，
+
+$$
+X_1^2 + Y_1^2 = 1 ,
+$$
+
+知道了 $X_1$，$Y_1$ 就只剩两个可能的值。相关系数之所以是 0，是因为第 1 问里的正负号对称把一切线性关系都抵消了（背景 2）。
+
+### 做法
+
+去掉符号，看 $\lvert X_n\rvert$ 和 $\lvert Y_n\rvert$（或者 $X_n^2$ 和 $Y_n^2$）。翻转对称对它们不起作用，所以它们的相关系数可以不为 0，能反映出两个坐标之间的依赖。
+
+下图左边是 $n = 1$ 的终点，全在单位圆上：一个坐标的绝对值大，另一个就必须小。右边是 $n = 10$，终点散成一团，看起来几乎没有关系，但仍有一点依赖（第 3、4 问）。
+
+```{python}
+#| fig-cap: "终点 (Xₙ, Yₙ) 的散点（各 3000 条路径）。左：n = 1，全在单位圆上，|X| 大时 |Y| 必小，依赖很强。右：n = 10，几乎是一团各向同性的云，依赖很弱。两种情况下 X 和 Y 的相关系数都是 0。"
+rng = np.random.default_rng(3)
+fig, axes = plt.subplots(1, 2, figsize=(7.2, 3.4), layout="constrained")
+for ax, n in zip(axes, (1, 10)):
+    th = rng.uniform(0, 2 * np.pi, (3000, n))
+    xx, yy = np.cos(th).sum(1), np.sin(th).sum(1)
+    ax.plot(xx, yy, ".", color=ps.BLUE, ms=2, alpha=0.6)
+    lim = 1.3 if n == 1 else 9
+    ax.set_xlim(-lim, lim); ax.set_ylim(-lim, lim); ax.set_aspect("equal")
+    ax.set_title(f"n = {n}", fontsize=9, color=ps.TEXT); ax.set_xlabel(r"$X_n$"); ax.set_ylabel(r"$Y_n$")
+plt.show()
+```
+
+### 结论
+
+不相关不代表独立；看 $\lvert X_n\rvert$、$\lvert Y_n\rvert$（或平方）就能看出依赖。
+
+## 第 3 问：$\lvert X_n\rvert$ 和 $\lvert Y_n\rvert$ 的相关系数，正还是负
+
+### 直觉
+
+终点离原点的距离 $R_n$ 是两个坐标“共享的预算”：在同一个 $R_n$ 下，$\lvert X_n\rvert$ 大，$\lvert Y_n\rvert$ 就小。这推向负相关。另一方面，$R_n$ 本身是随机的：$R_n$ 大时两个绝对值都倾向于大，这推向正相关。哪个占上风要算。
+
+### 推导：先算 $n = 1$
+
+$X_1 = \cos\theta$，$Y_1 = \sin\theta$。
+
+**第一步：三个期望。**$\lvert\cos\theta\rvert$ 在一个周期上的平均：
+
+$$
+E\lvert\cos\theta\rvert = \frac{1}{2\pi}\int_0^{2\pi} \lvert\cos\theta\rvert\, d\theta = \frac{1}{2\pi} \cdot 4 = \frac{2}{\pi}.
+$$
+
+乘积用二倍角：
+
+$$
+E\big[\lvert\cos\theta\rvert\,\lvert\sin\theta\rvert\big] = \frac12 E\lvert\sin 2\theta\rvert = \frac12 \cdot \frac2\pi = \frac1\pi .
+$$
+
+平方的期望是 $1/2$（背景 1）。
+
+**第二步：协方差和方差。**
+
+$$
+\operatorname{Cov}\big(\lvert X_1\rvert, \lvert Y_1\rvert\big) = \frac1\pi - \frac{4}{\pi^2}, \qquad
+\operatorname{Var}\lvert X_1\rvert = \frac12 - \frac{4}{\pi^2}.
+$$
+
+**第三步：相关系数。**
+
+$$
+\operatorname{Corr}\big(\lvert X_1\rvert, \lvert Y_1\rvert\big) = \frac{1/\pi - 4/\pi^2}{1/2 - 4/\pi^2} = \frac{\pi - 4}{\pi^2/2 - 4} \approx -0.918 .
+$$
+
+$n = 1$ 时是强烈的负相关，因为距离固定为 1，没有“距离随机”的正向效果。
+
+### 推导：一般的 $n$
+
+**第一步：用极坐标把期望拆开。**由背景 3，方向 $\Phi$ 均匀且和 $R_n$ 独立，所以每个期望都拆成“距离的部分”乘“方向的部分”，方向的部分就是第一步里 $n = 1$ 的三个数。记 $m_n = E[R_n]$，并用背景 4 的 $E[R_n^2] = n$：
+
+$$
+\begin{aligned}
+E\lvert X_n\rvert &= E[R_n]\; E\lvert\cos\Phi\rvert = \frac{2}{\pi}\, m_n ,\\[4pt]
+E\big[\lvert X_n\rvert\,\lvert Y_n\rvert\big] &= E[R_n^2]\; E\lvert\cos\Phi\sin\Phi\rvert = \frac{n}{\pi} ,\\[4pt]
+E[X_n^2] &= E[R_n^2]\; E[\cos^2\Phi] = \frac{n}{2} .
+\end{aligned}
+$$
+
+**第二步：代入相关系数。**$\lvert X_n\rvert$ 和 $\lvert Y_n\rvert$ 同分布，方差相同：
+
+$$
+\operatorname{Corr}\big(\lvert X_n\rvert, \lvert Y_n\rvert\big)
+= \frac{E\big[\lvert X_n\rvert\lvert Y_n\rvert\big] - \big(E\lvert X_n\rvert\big)^2}{E[X_n^2] - \big(E\lvert X_n\rvert\big)^2}
+= \frac{\dfrac{n}{\pi} - \dfrac{4 m_n^2}{\pi^2}}{\dfrac{n}{2} - \dfrac{4 m_n^2}{\pi^2}} .
+$$
+
+整个相关系数只取决于一个数：平均距离 $m_n = E[R_n]$。$n = 1$ 时 $m_1 = 1$，回到上面的 $-0.918$。
+
+**第三步：符号。**分母是方差，为正。分子为负当且仅当
+
+$$
+\frac{4m_n^2}{\pi^2} > \frac{n}{\pi} \quad\Longleftrightarrow\quad m_n > \frac{\sqrt{\pi n}}{2} .
+$$
+
+右边的 $\sqrt{\pi n}/2$ 正是“各向同性正态”的平均距离（$n$ 很大时终点近似是方差 $n/2$ 的二维正态，距离服从瑞利分布，均值 $\sqrt{\pi n}/2$）。精确的 $m_n$ 可以用一个一维积分算出（第 4 问），它总比这个值大一点：
+
+| $n$ | $m_n = E[R_n]$ | $\sqrt{\pi n}/2$ | 相关系数 |
+|---|---|---|---|
+| 1 | 1 | 0.886 | $-0.918$ |
+| 2 | $4/\pi \approx 1.273$ | 1.253 | $-0.059$ |
+| 3 | 1.5746 | 1.535 | $-0.101$ |
+| 4 | 1.7991 | 1.772 | $-0.056$ |
+| 10 | 2.8204 | 2.802 | $-0.023$ |
+
+距离比正态的情况更集中（每一步长度固定为 1，不像正态那样可能有很长的步），所以平均距离偏大，相关系数为负。
+
+### 结论
+
+负相关。$n = 1$ 时很大（$-0.918$）；$n \ge 2$ 时很小，几个百分点。候选人“小的负数”对 $n \ge 2$ 是对的。
+
+## 第 4 问：随 $n$ 怎么变
+
+### 直觉
+
+$n$ 很大时，终点 $(X_n, Y_n)$ 近似是两个独立的正态（中心极限定理，而且第 1 问说明协方差为 0）。独立正态的绝对值也独立，所以相关系数趋于 0。
+
+### 精确值：一个一维积分
+
+第 3 问把相关系数化成了平均距离 $m_n$。$m_n$ 有一个一维积分表示（Pearson 随机游走的经典结果，$J_0$、$J_1$ 是贝塞尔函数）：
+
+$$
+m_n = \int_0^\infty \frac{1 - J_0(t)^n}{t^2}\, dt = n\int_0^\infty \frac{J_1(t)\, J_0(t)^{n-1}}{t}\, dt .
+$$
+
+（$J_0(t)$ 是一步的特征函数：$E[e^{i t \cos\theta}] = J_0(t)$。）数值积分得到上表和下图。
+
+```{python}
+#| fig-cap: "左：|Xₙ| 和 |Yₙ| 的精确相关系数（由平均距离的积分算出），n = 1 是 −0.918（图外），之后 −0.059、−0.101、−0.056、……逐渐趋于 0。右：n 乘以相关系数，趋于 −1/(4(π − 2)) ≈ −0.219（白虚线）；灰线是 X²、Y² 的 n × 相关系数，精确等于 −n/(4n − 3)，趋于 −0.25。"
+n = np.arange(1, NMAX + 1)
+fig, (a0, a1) = plt.subplots(1, 2, figsize=(7.4, 3.0), layout="constrained")
+a0.plot(n[1:], EXACT[1:], color=ps.BLUE, marker="o", ms=3, lw=1.5, label=r"$|X_n|,|Y_n|$")
+a0.plot(n[1:], [W.corr_sq_exact(k) for k in n[1:]], color=ps.MUTED, lw=1.4, label=r"$X_n^2,Y_n^2$")
+a0.axhline(0, color=ps.TEXT2, lw=0.8)
+a0.set_xlabel("n"); a0.set_ylabel("相关系数"); a0.set_ylim(-0.21, 0.01); a0.legend(fontsize=8, frameon=False, loc="lower right")
+a1.plot(n[1:], n[1:] * EXACT[1:], color=ps.BLUE, marker="o", ms=3, lw=1.5)
+a1.plot(n[1:], [k * W.corr_sq_exact(k) for k in n[1:]], color=ps.MUTED, lw=1.4)
+a1.axhline(-1 / (4 * (pi - 2)), color=ps.TEXT, ls="--", lw=1); a1.text(20, -0.205, r"$-1/(4(\pi-2))\approx-0.219$", fontsize=8.5, color=ps.TEXT)
+a1.set_xlabel("n"); a1.set_ylabel("n × 相关系数"); a1.set_ylim(-0.32, -0.05)
+plt.show()
+```
+
+### 一个可以精确算出来的版本：$X_n^2$ 和 $Y_n^2$
+
+如果面试官想要一个闭式答案，平方比绝对值好算，只需要四阶矩。
+
+**第一步：交叉的四阶矩。**展开
+
+$$
+X_n^2 Y_n^2 = \sum_{i,j,k,l} \cos\theta_i \cos\theta_j \sin\theta_k \sin\theta_l .
+$$
+
+一项的期望不为 0，要求每个出现的步都“成对”出现（只出现一次的步贡献一个均值为 0 的因子）。可能的情况：
+
+- 四个下标都相同：共 $n$ 项。用 $\cos^2\theta\sin^2\theta = \tfrac14\sin^2 2\theta$ 和 $E[\sin^2 2\theta] = \tfrac12$：
+$$
+E[\cos^2\theta\,\sin^2\theta] = \frac14 \cdot \frac12 = \frac18 .
+$$
+- $i = j$、$k = l$、$i \ne k$：共 $n(n-1)$ 项，每项是
+$$
+E[\cos^2\theta_i]\; E[\sin^2\theta_k] = \frac12 \cdot \frac12 = \frac14 .
+$$
+- $i = k$、$j = l$、$i \ne j$（或 $i = l$、$j = k$）：每项含因子 $E[\cos\theta\sin\theta] = 0$，贡献 0。
+
+所以
+
+$$
+E[X_n^2 Y_n^2] = \frac{n}{8} + \frac{n(n-1)}{4} .
+$$
+
+**第二步：$X_n^2$ 的方差。**同样展开 $X_n^4$：四个下标相同有 $n$ 项，每项 $E[\cos^4\theta] = \tfrac38$；两两配成两对不同的步有 $3n(n-1)$ 项（四个位置分成两对有 3 种分法），每项 $\tfrac12 \cdot \tfrac12$：
+
+$$
+E[X_n^4] = \frac{3n}{8} + \frac{3n(n-1)}{4}, \qquad
+\operatorname{Var}(X_n^2) = E[X_n^4] - \Big(\frac n2\Big)^2 = \frac{n^2}{2} - \frac{3n}{8} .
+$$
+
+**第三步：相关系数。**
+
+$$
+\operatorname{Cov}(X_n^2, Y_n^2) = \frac n8 + \frac{n(n-1)}{4} - \frac{n^2}{4} = -\frac n8 ,
+\qquad
+\operatorname{Corr}(X_n^2, Y_n^2) = \frac{-n/8}{n^2/2 - 3n/8} = -\frac{1}{4n - 3}.
+$$
+
+$n = 1$ 时是 $-1$（$X_1^2 + Y_1^2 = 1$），之后大约是 $-1/(4n)$。
+
+### 为什么是 $1/n$ 的速度
+
+把坐标标准化：
+
+$$
+U = \frac{X_n}{\sqrt{n/2}}, \qquad V = \frac{Y_n}{\sqrt{n/2}} .
+$$
+
+一步的特征函数是 $J_0$，$n$ 步的是 $J_0^n$。$J_0$ 在 0 附近的展开和它的对数是
+
+$$
+J_0(x) = 1 - \frac{x^2}{4} + \frac{x^4}{64} - \dots, \qquad \ln J_0(x) = -\frac{x^2}{4} - \frac{x^4}{64} - \dots
+$$
+
+（对数用 $\ln(1 - a) = -a - a^2/2 - \dots$，其中 $a = x^2/4 - x^4/64$。）代入 $x = \sqrt{2/n}\,\rho$ 再乘以 $n$：
+
+$$
+\ln E\big[e^{i(sU + tV)}\big] = n \ln J_0\!\left(\sqrt{\tfrac{2}{n}}\,\rho\right) = -\frac{\rho^2}{2} - \frac{\rho^4}{16n} + O\!\left(\frac{1}{n^2}\right), \qquad \rho^2 = s^2 + t^2 .
+$$
+
+第一项是两个独立的标准正态。第二项是 $1/n$ 的修正。把它展开：
+
+$$
+\rho^4 = s^4 + 2s^2t^2 + t^4 .
+$$
+
+$s^4$、$t^4$ 两项只改变各自的边缘分布；描述 $U$ 和 $V$ 之间依赖的只有交叉的部分：
+
+$$
+-\frac{2 s^2 t^2}{16 n} = -\frac{s^2t^2}{8n} .
+$$
+
+**从特征函数回到密度。**记标准正态密度为 $\phi$，Hermite 多项式 $\mathrm{He}_2(u) = u^2 - 1$。对 $\phi''$ 做傅里叶变换可以验证
+
+$$
+\int e^{isu}\,\mathrm{He}_2(u)\,\phi(u)\, du = (is)^2 e^{-s^2/2} = -s^2 e^{-s^2/2} .
+$$
+
+两个这样的因子相乘，$(is)^2(it)^2 = s^2t^2$，所以
+
+$$
+\mathrm{He}_2(u)\,\mathrm{He}_2(v)\,\phi(u)\phi(v) \quad\longleftrightarrow\quad s^2 t^2\, e^{-\rho^2/2} .
+$$
+
+特征函数里多出的那一项（交叉部分乘以主项 $e^{-\rho^2/2}$）就对应密度里多出
+
+$$
+-\frac{1}{8n}\,\mathrm{He}_2(u)\,\mathrm{He}_2(v)\,\phi(u)\phi(v) .
+$$
+
+**算协方差。**独立部分对协方差没有贡献，只剩修正项：
+
+$$
+\operatorname{Cov}(\lvert U\rvert, \lvert V\rvert) \approx -\frac{1}{8n}\Big(E\big[\lvert Z\rvert\,\mathrm{He}_2(Z)\big]\Big)^2 ,
+$$
+
+$Z$ 是标准正态。需要两个绝对矩：
+
+$$
+E\lvert Z\rvert = \sqrt{\frac2\pi}, \qquad E\lvert Z\rvert^3 = 2\sqrt{\frac2\pi} .
+$$
+
+于是
+
+$$
+E\big[\lvert Z\rvert(Z^2 - 1)\big] = 2\sqrt{\tfrac2\pi} - \sqrt{\tfrac2\pi} = \sqrt{\tfrac2\pi},
+\qquad
+\operatorname{Cov}(\lvert U\rvert, \lvert V\rvert) \approx -\frac{1}{8n}\cdot\frac{2}{\pi} = -\frac{1}{4\pi n}.
+$$
+
+**除以方差。**方差取主项（正态）的值：
+
+$$
+\operatorname{Var}\lvert U\rvert \approx E[Z^2] - \big(E\lvert Z\rvert\big)^2 = 1 - \frac2\pi .
+$$
+
+所以
+
+$$
+\operatorname{Corr} \approx -\frac{1}{4\pi n\,(1 - 2/\pi)} = -\frac{1}{4(\pi - 2)\,n} \approx -\frac{0.219}{n}.
+$$
+
+同样的计算用在 $U^2$、$V^2$ 上给出 $-1/(4n)$，和上面的精确结果 $-1/(4n - 3)$ 一致。右图的蓝线确实趋于 $-0.219$。
+
+### 结论
+
+随 $n$ 变，趋于 0，速度是 $1/n$：
+
+$$
+\operatorname{Corr}\big(\lvert X_n\rvert, \lvert Y_n\rvert\big) \approx -\frac{1}{4(\pi - 2)\, n} .
+$$
+
+## 第 5 问：模拟、噪声和怎么降低噪声
+
+### 为什么候选人的代码慢
+
+“半 numpy 半循环”通常是对每条路径写一个 Python 循环。Python 的循环每次迭代有固定的解释开销，$M$ 条路径、$n$ 步就是 $M \times n$ 次解释执行。正确的做法是：**对步数循环，对路径向量化**。循环只有 $n$ 次，每次用 numpy 一次性更新全部 $M$ 条路径；而且走到第 $k$ 步时顺便算出第 $k$ 步的相关系数，一次模拟得到所有 $n$ 的结果。
+
+### 代码
+
+```{python}
+#| output: asis
+nb.show_code("code/rw_sim.py")
+```
+
+| 行 | 代码 | 做什么、为什么 |
+|---|---|---|
+| 1 | `import numpy as np` | 用 numpy 做向量化运算。 |
+| 4 | `def corr_abs(n_max, paths, seed=0):` | 模拟 `paths` 条路径，各走 `n_max` 步，返回每一步 $n = 1, \dots, n_{\max}$ 的样本相关系数。 |
+| 5 | `rng = np.random.default_rng(seed)` | 新式的随机数生成器，给定种子可以复现。 |
+| 6–7 | `x = np.zeros(paths)`、`y = np.zeros(paths)` | 所有路径当前的位置，长度为 `paths` 的两个数组，从原点开始。内存只要 $O(M)$，不需要存整条路径。 |
+| 8 | `out = np.empty(n_max)` | 存每一步的相关系数。 |
+| 9 | `for n in range(n_max):` | 唯一的 Python 循环：对步数循环，只有 $n_{\max}$ 次。 |
+| 10 | `theta = rng.uniform(0.0, 2 * np.pi, paths)` | 一次为所有路径各抽一个方向。 |
+| 11–12 | `x += np.cos(theta)`、`y += np.sin(theta)` | 所有路径同时走一步。 |
+| 13 | `out[n] = np.corrcoef(np.abs(x), np.abs(y))[0, 1]` | 这一步（第 $n + 1$ 步）的样本相关系数。`corrcoef` 返回 $2 \times 2$ 矩阵，`[0, 1]` 取非对角元。 |
+| 14 | `return out` | 返回长度为 `n_max` 的数组。 |
+
+总的计算量是 $O(n_{\max} M)$ 次浮点运算，全部在 numpy 内部完成。$M = 2 \times 10^5$、$n_{\max} = 10$ 只要几十毫秒。
+
+### 噪声有多大
+
+样本相关系数的标准误大约是
+
+$$
+\operatorname{SE} \approx \frac{1 - \rho^2}{\sqrt M} \approx \frac{1}{\sqrt M} \qquad (\rho \text{ 接近 } 0).
+$$
+
+实测在这个问题里约 $0.8/\sqrt M$（$\lvert X\rvert$ 和 $\lvert Y\rvert$ 都不是正态，常数略小于 1）。它和 $n$ 无关，但信号（相关系数本身）按 $0.22/n$ 变小。要让相对误差不超过 $\varepsilon$：
+
+$$
+\frac{0.8/\sqrt M}{0.22/n} \le \varepsilon \quad\Longrightarrow\quad M \ge \left(\frac{0.8\, n}{0.22\,\varepsilon}\right)^2 \approx \frac{13\, n^2}{\varepsilon^2}.
+$$
+
+例如 $n = 100$、$\varepsilon = 10\%$，要约 $1.3 \times 10^7$ 条路径。这就是面试官说的“$n$ 越大需要越多模拟”：路径数要按 $n^2$ 增长。
+
+### 降低噪声的办法
+
+**办法 1：更多路径，同一批路径用到所有 $n$。**上面的代码已经做到：一次模拟得到所有 $n$。
+
+**办法 2：对方向做旋转平均（Rao–Blackwell）。**由背景 3，每条路径可以绕原点转任意角度，得到的仍然是合法的样本。把方向平均掉，等于把每条路径上的三个量换成它们对 $\Phi$ 的条件期望：
+
+$$
+\lvert X\rvert\lvert Y\rvert \to \frac{R^2}{\pi}, \qquad \lvert X\rvert \to \frac{2R}{\pi}, \qquad X^2 \to \frac{R^2}{2} ,
+$$
+
+再用这些样本平均代入相关系数的定义：
+
+$$
+\hat\rho_{\text{rot}} = \frac{\overline{R^2}/\pi - \big(2\overline{R}/\pi\big)^2}{\overline{R^2}/2 - \big(2\overline{R}/\pi\big)^2} .
+$$
+
+条件期望的方差不会比原来的大，实测标准误从约 $0.8/\sqrt M$ 降到约 $0.5/\sqrt M$，相当于同样的精度只要约 $1/2.5$ 的路径数。（注意：如果把 $\overline{R^2}$ 换成已知的 $n$，噪声反而变大，因为分子分母里的误差不再互相抵消。）
+
+**办法 3：控制变量。**$\lvert X\rvert, \lvert Y\rvert$ 的样本相关和 $X^2, Y^2$ 的样本相关高度相关，而后者的真值 $-1/(4n - 3)$ 已知，可以用它做控制变量修正。
+
+**办法 4：不用模拟。**第 3、4 问已经把答案化成一个一维积分，数值积分没有任何统计噪声。
+
+下图左边是 $M = 20000$ 条路径时两种估计和精确值的对比（阴影是 ±2 个标准误）：$n$ 稍大，直接估计的噪声带就盖住了 0，看不出符号；旋转平均的带窄得多。右边是两种估计的标准误和精确值的绝对值：信号按 $1/n$ 下降，噪声是平的，两者交叉的地方就是模拟开始失效的地方。
+
+```{python}
+#| fig-cap: "左：M = 20000 条路径的一次模拟（n ≥ 2）。蓝：直接的样本相关，阴影是 ±2 个标准误；橙：旋转平均的估计，阴影同上；白：精确值。右：两种估计的标准误（40 次重复估计）和精确相关系数的绝对值（白）。标准误不随 n 变，信号按 1/n 变小；直接估计在 n 大约 20 以后就分不清符号。"
+M = 20000
+naive, rot = W.simulate_all(NMAX, M, seed=11)
+se_n, se_r = W.standard_errors(NMAX, M, reps=40, seed=100)
+fig, (a0, a1) = plt.subplots(1, 2, figsize=(7.6, 3.1), layout="constrained")
+m2 = n >= 2
+a0.fill_between(n[m2], (naive - 2 * se_n)[m2], (naive + 2 * se_n)[m2], color=ps.BLUE, alpha=0.18)
+a0.fill_between(n[m2], (rot - 2 * se_r)[m2], (rot + 2 * se_r)[m2], color=ps.ORANGE, alpha=0.22)
+a0.plot(n[m2], naive[m2], color=ps.BLUE, lw=1.2, label="直接的样本相关")
+a0.plot(n[m2], rot[m2], color=ps.ORANGE, lw=1.2, label="旋转平均")
+a0.plot(n[m2], EXACT[m2], color=ps.TEXT, lw=1.5, label="精确值")
+a0.axhline(0, color=ps.TEXT2, lw=0.8)
+a0.set_xlabel("n"); a0.set_ylabel("相关系数"); a0.set_ylim(-0.14, 0.04); a0.legend(fontsize=7.5, frameon=False, loc="lower right")
+a1.semilogy(n[1:], np.abs(EXACT[1:]), color=ps.TEXT, lw=1.5, label="|精确值|")
+a1.semilogy(n[1:], se_n[1:], color=ps.BLUE, lw=1.4, label="标准误：直接")
+a1.semilogy(n[1:], se_r[1:], color=ps.ORANGE, lw=1.4, label="标准误：旋转平均")
+a1.set_xlabel("n"); a1.set_ylabel("大小（对数）"); a1.legend(fontsize=7.5, frameon=False, loc="upper right")
+plt.show()
+```
+
+### 结论
+
+模拟要对步数循环、对路径向量化。估计的噪声约 $0.8/\sqrt M$，不随 $n$ 变，而信号按 $1/n$ 变小，所以路径数要按 $n^2$ 增长；对方向做旋转平均可以把噪声降到约 $0.5/\sqrt M$；最好的办法是用精确的积分公式，没有噪声。
+
+## 代码核对
+
+::: {.callout-note collapse="true"}
+## 展开：精确公式、平均距离的积分和模拟互相核对
+
+```{python}
+#| output: asis
+nb.show_code("code/rwabs.py")
+```
+
+```{python}
+print("n = 1 的精确值：", round(W.corr_abs_exact(1), 4), "= (π − 4)/(π²/2 − 4) =", round((pi - 4) / (pi ** 2 / 2 - 4), 4))
+print("平均距离 m_n（n = 2, 3, 4, 10）：", [round(W.mean_distance(k), 6) for k in (2, 3, 4, 10)], "；4/π =", round(4 / pi, 6))
+print("精确相关系数 n = 1..6：", EXACT[:6].round(4))
+print("n × 相关系数（n = 50）：", round(50 * EXACT[49], 4), "；渐近值", round(-1 / (4 * (pi - 2)), 4))
+print("考场代码（20 万条路径，10 步）：", rw_sim.corr_abs(10, 200000, seed=1).round(4))
+```
+:::
+
+## 参考资料
+
+- Karl Pearson, “The problem of the random walk”, *Nature*（1905），以及 Lord Rayleigh 的回复；平均距离的积分公式见 J. M. Borwein, D. Nuyens, A. Straub, J. Wan, “Some arithmetic properties of short random walk integrals”（2011）。
+- 本站第 135 题（二维随机游走的平均距离约 $\sqrt{\pi n}/2$）。
