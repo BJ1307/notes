@@ -4,7 +4,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "code")); sys.path.insert(0, str(HERE.parents[2] / "shared"))
-import cards as C  # noqa: E402
+import hundred as C  # noqa: E402
 import cpprun  # noqa: E402
 
 
@@ -19,7 +19,7 @@ def test_answer():
 
 
 def test_cpp_matches_python():
-    exe = cpprun.compile_cpp(str(HERE.parent / "code" / "cards.cpp"))
+    exe = cpprun.compile_cpp(str(HERE.parent / "code" / "hundred.cpp"))
     for N in (100, 37, 1000):
         out = subprocess.run([str(exe), str(N)], capture_output=True, text=True, check=True).stdout.split("\n")
         assert int(out[0].split()[1]) == C.best_c(N)

@@ -5,7 +5,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "code")); sys.path.insert(0, str(HERE.parents[2] / "shared"))
-import boxes as B  # noqa: E402
+import threeboxes as B  # noqa: E402
 import cpprun  # noqa: E402
 
 
@@ -19,7 +19,7 @@ def test_values():
 
 
 def test_cpp_matches_python():
-    exe = cpprun.compile_cpp(str(HERE.parent / "code" / "boxes.cpp"))
+    exe = cpprun.compile_cpp(str(HERE.parent / "code" / "threeboxes.cpp"))
     for n in (3, 5, 8):
         two, opt, sim = map(float, subprocess.run([str(exe), str(n), "200000"], capture_output=True, text=True, check=True).stdout.split())
         assert abs(two - float(B.fixed(n, 2))) < 1e-6
