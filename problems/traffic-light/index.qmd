@@ -1,0 +1,245 @@
+---
+title: "转过街角看到红灯还是绿灯：想少停车、想少等待"
+subtitle: '周期 4 分钟：绿 3 分钟、红 1 分钟，你在随机时刻转弯，30 秒后到路口。看到绿灯：只有转弯时绿灯只剩不到 30 秒，到路口才会碰上红灯，概率 0.5/3 = 1/6。看到红灯：只有转弯时红灯还剩 30 秒以上，到路口还是红灯，概率 0.5/1 = 1/2。想少停车就希望看到绿灯。可平均等待一样：看到绿灯时 1/6 的机会要等 0.5 到 1 分钟（平均 0.75），看到红灯时 1/2 的机会要等 0 到 0.5 分钟（平均 0.25），都是 1/8 分钟 = 7.5 秒；绿灯“很少停但一停就久”，红灯“常停但停得短”。'
+categories: [Jane Street, r1-r3]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import subprocess
+from fractions import Fraction as F
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import trafficlight as T
+
+EXE = cpprun.compile_cpp("code/trafficlight.cpp")
+```
+
+## 第一部分：问题
+
+### 题目（整理版）
+
+1. **规则：**红绿灯按绿灯 3 分钟、红灯 1 分钟循环。你在周期中的随机时刻转过街角，看到当前的颜色，30 秒后抵达路口。
+2. **问题：**如果目标是尽量避免停车，转弯时更希望看到什么颜色？
+3. **追问：**如果只关心平均等多久，看到红灯和看到绿灯时的期望等待时间各是多少？
+
+### 面经原文
+
+> 转过街角看到红灯还是绿灯？红绿灯按绿灯 3 分钟、红灯 1 分钟循环。你在周期中的随机时刻转过街角，30 秒后抵达路口。如果目标是尽量避免停车，转弯时更希望看到什么颜色？追问：如果只关心平均等多久，看到红灯和绿灯时的期望等待时间各是多少？
+
+这道题不是重复题。
+
+### 题意的补充
+
+- 转弯时刻在 4 分钟的周期里均匀分布。
+- 到路口时是红灯就要等到变绿；是绿灯就直接过。
+
+### 先问清楚的问题
+
+转弯时刻是不是均匀的（是）？到路口时正好变灯怎么算（概率为 0，不影响）？
+
+### 答案一览
+
+| 转弯时看到 | 到路口要停的概率 | 平均等待（包括不用等） |
+|---|---|---|
+| 绿灯 | 1/6 | 1/8 分钟 = 7.5 秒 |
+| 红灯 | 1/2 | 1/8 分钟 = 7.5 秒 |
+
+想少停车：希望看到绿灯。只看平均等待：两种一样。
+
+## 第二部分：解答
+
+### 统一记号
+
+- 周期 [0, 4) 分钟：[0, 3) 绿，[3, 4) 红。转弯时刻 t 均匀，到路口时刻 t + 0.5。
+- G = 3，R = 1，d = 0.5。
+
+**最简单的例子。**t = 2.8（绿灯还剩 12 秒）：到路口时是 3.3，红灯，要等到 4，等 0.7 分钟。t = 3.6（红灯还剩 24 秒）：到路口时是 4.1，已经变绿，不用等。
+
+### 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：你在路上的 30 秒里，灯可能会变；绿灯长、变的机会小，红灯短、很快就会变
+
+**先想一个生活里的场景。**远远看到绿灯，大多数时候走过去还是绿灯；看到红灯，走到时有一半机会已经变绿了。
+
+**看到绿灯什么时候会停。**绿灯一共 3 分钟，只有最后 30 秒里转弯，走到时才变红：0.5/3 = 1/6。
+
+**看到红灯什么时候会停。**红灯一共 1 分钟，只有前 30 秒里转弯，走到时还是红：0.5/1 = 1/2。
+
+**等多久。**看到绿灯又停下，是刚变红，要等 0.5 到 1 分钟；看到红灯停下，红灯已经过了一半以上，只等 0 到 0.5 分钟。
+
+**这和题目有什么关系。**少停车：要绿灯。平均等待：1/6 × 0.75 = 1/2 × 0.25 = 1/8，一样。
+
+**要小心的地方。**“停车概率”和“平均等待”是两个不同的目标，答案不一样。
+
+**记住这一句。**到达时刻是“转弯时刻 + 30 秒”，在时间轴上平移一段区间就能读出来。
+:::
+
+```{python}
+#| fig-cap: "一个周期的时间轴（分钟）。上一行：转弯时刻；橙色区间里转弯，30 秒后到路口会碰上红灯。绿灯里只有最后 0.5 分钟（占绿灯的 1/6），红灯里是前 0.5 分钟（占红灯的 1/2）。"
+fig, ax = ps.small((7.2, 1.9))
+ax.add_patch(plt.Rectangle((0, 1), 3, 0.5, color=ps.BLUE, alpha=0.35)); ax.add_patch(plt.Rectangle((3, 1), 1, 0.5, color=ps.MUTED, alpha=0.6))
+ax.text(1.5, 1.25, "绿灯（转弯时看到）", ha="center", va="center", fontsize=9, color=ps.TEXT)
+ax.text(3.5, 1.25, "红灯", ha="center", va="center", fontsize=9, color=ps.TEXT)
+ax.add_patch(plt.Rectangle((2.5, 0.35), 0.5, 0.45, color=ps.ORANGE)); ax.add_patch(plt.Rectangle((3, 0.35), 0.5, 0.45, color=ps.ORANGE, alpha=0.6))
+ax.plot([3, 3], [0.3, 1.55], color=ps.TEXT, lw=1, ls=":")
+ax.text(2.45, 0.575, "1/6 的绿灯 →", ha="right", va="center", fontsize=8.5, color=ps.TEXT2); ax.text(3.55, 0.575, "← 1/2 的红灯", ha="left", va="center", fontsize=8.5, color=ps.TEXT2)
+ax.text(2.75, 0.12, "绿里会停", ha="center", fontsize=8.5, color=ps.TEXT); ax.text(3.25, 0.12, "红里会停", ha="center", fontsize=8.5, color=ps.TEXT)
+for x in range(5):
+    ax.text(x, 1.62, str(x), ha="center", fontsize=8.5, color=ps.MUTED)
+ax.set_xlim(-0.1, 4.1); ax.set_ylim(-0.1, 1.8); ax.axis("off")
+plt.show()
+```
+
+### 2 工具箱：从零讲起
+
+#### 2.1 条件概率 = 区间长度之比
+
+转弯时刻均匀，看到绿灯就是落在 [0, 3)，在这个条件下仍然均匀；某件事的条件概率 = 对应区间的长度 ÷ 3。
+
+#### 2.2 平均等待
+
+等待 = 下一次变绿的时刻 − 到达时刻（到达时是红灯的话）。
+
+### 3 一步一步
+
+#### 3.1 看到绿灯
+
+会停 ⇔ t + 0.5 ≥ 3 ⇔ t ∈ [2.5, 3)：
+
+$$
+P(\text{停}\mid \text{绿}) = \frac{0.5}{3} = \frac16 .
+$$
+
+停的话，到达时刻在 [3, 3.5)，等 4 − (t + 0.5) ∈ (0.5, 1]，平均 0.75：
+
+$$
+E[\text{等}\mid \text{绿}] = \frac16\times 0.75 = \frac18 .
+$$
+
+#### 3.2 看到红灯
+
+会停 ⇔ t + 0.5 < 4 ⇔ t ∈ [3, 3.5)：
+
+$$
+P(\text{停}\mid \text{红}) = \frac{0.5}{1} = \frac12 .
+$$
+
+停的话等 4 − (t + 0.5) ∈ (0, 0.5]，平均 0.25：
+
+$$
+E[\text{等}\mid \text{红}] = \frac12\times 0.25 = \frac18 .
+$$
+
+#### 3.3 合起来
+
+不管看到什么，平均都是 1/8 分钟；这也等于“随便什么时候到路口”的平均等待 R²/(2(G + R)) = 1/8。
+
+### 4 考场上怎么想：用简单的数学现场想清楚
+
+#### 4.1 画时间轴
+
+把转弯时刻往后平移 30 秒，看哪一段会落到红灯里：绿灯末尾 30 秒、红灯开头 30 秒。
+
+#### 4.2 两个比例
+
+1/6 和 1/2。所以要绿灯。
+
+#### 4.3 等待
+
+“绿灯停的少但停得久，红灯停的多但停得短。”算一下都是 1/8 分钟。
+
+### 5 严格推导和证明
+
+**一般公式。**绿 G、红 R、路上 d（d ≤ min(G, R)）：
+
+$$
+P(\text{停}\mid \text{绿}) = \frac{d}{G} , \qquad E[\text{等}\mid \text{绿}] = \frac dG\Big(R - \frac d2\Big) ,
+$$
+
+$$
+P(\text{停}\mid \text{红}) = \frac{R - d}{R} , \qquad E[\text{等}\mid \text{红}] = \frac{(R - d)^2}{2R} .
+$$
+
+两种平均等待相等当且仅当 (d/G)(R − d/2) = (R − d)²/(2R)；G = 3、R = 1、d = 0.5 时两边都是 1/8，是巧合。代码对一般的 (G, R, d) 用模拟核对。
+
+### 6 文献和博客里的说法
+
+- **条件在时间上的分布**：均匀到达时刻在一个子区间里仍然均匀，是这类题的全部工具。
+- **两个目标不一样**：最小化“停车概率”和最小化“平均等待”可以给出不同的偏好；这里平均等待恰好相等。
+
+### 7 在高频交易和量化研究里的应用
+
+- **信号的延迟**：你看到的状态（灯色、报价）在你行动时可能已经变了；状态持续时间越短，越不可靠。
+- **目标函数决定答案**：成交概率和平均等待成本是两个不同的指标，选策略前先说清楚优化什么。
+
+### 8 Python 代码（逐行注释）
+
+这一节和下一节只是核对纸笔推导。
+
+```{python}
+#| output: asis
+nb.show_code("code/trafficlight.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `stop_prob`、`mean_wait` | 第 5 节的公式 |
+| `simulate` | 随机转弯时刻，按颜色统计 |
+
+### 9 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/trafficlight.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `fmod(t + d, g + r)` | 到达路口时在周期里的位置 |
+
+运行（100 万次）：
+
+```{python}
+print(subprocess.run([str(EXE), "1000000"], capture_output=True, text=True).stdout.strip())
+```
+
+### 10 考场上最简洁的写法
+
+```{python}
+#| output: asis
+nb.show_code("code/exam.py")
+```
+
+```{python}
+#| echo: false
+print(subprocess.run([sys.executable, "code/exam.py"], capture_output=True, text=True).stdout.strip())
+```
+
+| 代码 | 意思 |
+|---|---|
+| `d / g`、`(r - d) / r` | 两个停车概率 |
+
+### 11 追问
+
+**路上要 2 分钟呢？**d > R 时，看到红灯就一定能赶上绿灯（红灯最多剩 1 分钟）；看到绿灯，只有转弯时刻落在 [3 − d, 4 − d) 才会碰上红灯，概率 1/3：这时更希望看到红灯。
+
+**你可以选择走快一点（d 变小）？**看到绿灯时 d 越小越好；看到红灯时 d 越大越好（等灯变绿再到）。
+
+### 12 面试时一分钟
+
+::: {.oneliner}
+把转弯时刻往后推 30 秒看落在哪。看到绿灯只有在绿灯最后 30 秒转弯才会碰上红灯，1/6；看到红灯只有在红灯前 30 秒转弯才会还是红灯，1/2。所以想少停车要看到绿灯。但平均等待一样：绿灯停的话要等 0.5 到 1 分钟，平均 0.75，乘 1/6 是 1/8 分钟；红灯停的话等 0 到 0.5 分钟，平均 0.25，乘 1/2 也是 1/8 分钟，都是 7.5 秒。
+:::
+
+**English version:** “Shift the turning time by 30 seconds. Seeing green, I only hit red if I turned in the last 30 seconds of the green, 1/6; seeing red, I’m still stopped only if I turned in the first 30 seconds of the red, 1/2. So to avoid stopping I want green. But the average wait is the same: a green-then-stop waits 0.5 to 1 minute, 0.75 on average, times 1/6 is 1/8 minute; a red-then-stop waits 0 to 0.5, average 0.25, times 1/2 is also 1/8 — 7.5 seconds either way.”
+
+## 参考资料
+
+- 本站：[第 197 题：两个公交站](../two-bus-stops/index.qmd)（同样是“到达时刻和周期”的问题）。

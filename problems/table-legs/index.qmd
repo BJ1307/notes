@@ -1,0 +1,232 @@
+---
+title: "随机装三条腿的圆桌：不倒的概率"
+subtitle: '桌面的重心在圆心，三条腿围成的三角形把圆心包在里面，桌子才站得住。圆心在三角形里，当且仅当三个点的方向不挤在同一个半圆里。固定第一个点，其他两个点都落在“从它开始顺时针的半圆”里的概率是 1/4，三个点各当一次“起点”，这三件事互斥：都在某个半圆里的概率 3/4，不倒的概率 1/4。在圆周上取点和在整个圆盘里均匀取点，答案都是 1/4：包不包住圆心只看方向，而圆盘里均匀点的方向也是均匀的。n 条腿时是 1 − n/2^(n−1)。'
+categories: [Jane Street, r1-r3]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import subprocess
+from fractions import Fraction as F
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import tablelegs as L
+
+EXE = cpprun.compile_cpp("code/tablelegs.cpp")
+```
+
+## 第一部分：问题
+
+### 题目（整理版）
+
+1. **设定：**在圆形桌面上随机选三个位置装桌腿。
+2. **问题：**桌子不会倾倒的概率是多少？
+3. **原记录的缺口：**没说是在圆周上取点，还是在整个圆盘内取点（本页两种都算）。
+
+### 面经原文
+
+> 随机装三条腿的圆桌。在圆形桌面上随机选三个位置装桌腿，桌子不会倾倒的概率是多少？原记录未明确是在圆周上还是在整个圆盘内取点。
+
+这道题不是重复题。
+
+### 题意的补充
+
+- 桌面均匀，重心在圆心；腿是点。
+- 圆心落在三条腿围成的三角形内部，桌子就站得住；落在外面就倒。
+
+### 先问清楚的问题
+
+在圆周上还是圆盘内取点（两种都算，答案相同）？“不倒”是不是指重心在三角形内（是）？
+
+### 答案一览
+
+| 情况 | 不倒的概率 |
+|---|---|
+| 三个点在圆周上均匀 | 1/4 |
+| 三个点在圆盘内均匀 | 1/4 |
+| n 条腿（任一种） | 1 − n/2^(n−1)：4 条 1/2，5 条 11/16 |
+
+## 第二部分：解答
+
+### 统一记号
+
+- 每个点的方向是它和圆心连线的角度 θ ∈ [0, 2π)。
+- “半圆”：某条过圆心的直线一侧的半个圆。
+
+**最简单的例子。**三个点都在桌子的上半边：三角形整个在上半边，圆心在外面，桌子往下倒。
+
+### 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：圆心在三角形外，等价于三个点挤在某个半圆里；挤在一起的概率是 3/4
+
+**先想一个生活里的场景。**三根钉子钉在圆盘边上，用一根绳子绕一圈。绳圈把圆心围住，当且仅当钉子不全在某一边。
+
+**为什么只看方向。**一条过圆心的直线把桌面分两半。如果三个点都在一侧，三角形也在那一侧，圆心在外面；反过来，圆心在外面时，总能找到一条过圆心、和三角形不相交的直线，三个点都在它一侧。所以只看三个点的方向。
+
+**3/4 怎么来。**给每个点一个“从它开始、逆时针转半圈”的半圆。三个点都在某个半圆里，等价于恰好有一个点“打头”：其他两个都在它的半圆里。某个点打头的概率是 (1/2)² = 1/4，三个点不可能同时打头（互斥），所以 3 × 1/4 = 3/4。
+
+**这和题目有什么关系。**不倒的概率 1 − 3/4 = 1/4。
+
+**要小心的地方。**圆盘内取点时，点离圆心远近不影响“在不在半圆里”；圆盘内均匀点的方向也是均匀的，所以答案不变。
+
+**记住这一句。**n 个方向挤在某个半圆的概率 n/2^(n−1)。
+:::
+
+```{python}
+#| fig-cap: "两个例子。左：三个点挤在一个半圆里，三角形不包圆心，桌子倒。右：三个点分散，三角形包住圆心（十字），桌子站得住。"
+fig, axs = plt.subplots(1, 2, figsize=(7.0, 3.3), layout="constrained")
+for ax, angs, title in ((axs[0], (0.3, 1.2, 2.6), "挤在一个半圆：倒"), (axs[1], (0.3, 2.3, 4.2), "分散：不倒")):
+    ax.add_patch(plt.Circle((0, 0), 1, fill=False, ec=ps.EDGE, lw=1.2))
+    pts = [(np.cos(a), np.sin(a)) for a in angs]
+    ax.add_patch(plt.Polygon(pts, closed=True, color=ps.BLUE, alpha=0.4))
+    for x, y in pts:
+        ax.plot(x, y, "o", color=ps.BLUE, ms=8)
+    ax.plot(0, 0, "+", color=ps.ORANGE, ms=12, mew=2)
+    ax.set_title(title, fontsize=9); ax.set_aspect("equal"); ax.axis("off"); ax.set_xlim(-1.15, 1.15); ax.set_ylim(-1.15, 1.15)
+plt.show()
+```
+
+### 2 工具箱：从零讲起
+
+#### 2.1 凸包包含圆心 ⇔ 不在同一个半平面
+
+一组点的凸包不包含圆心，当且仅当有一条过圆心的直线，所有点都在它的同一侧（分离定理在平面上的简单版本）。
+
+#### 2.2 互斥事件相加
+
+“第 i 个点打头”（其他点都在它逆时针的半圆里）对不同的 i 不能同时成立（几乎处处），概率可以相加。
+
+#### 2.3 圆盘里均匀点的方向
+
+圆盘里均匀取点，方向 θ 在 [0, 2π) 上均匀（转一个角度，分布不变），而且和半径独立。
+
+### 3 一步一步
+
+#### 3.1 圆周
+
+第 1 个点打头：另外两个都在它逆时针的半圆，(1/2)² = 1/4。三个点各一次：
+
+$$
+P(\text{挤在一个半圆}) = 3 \times \frac14 = \frac34 , \qquad P(\text{不倒}) = \frac14 .
+$$
+
+#### 3.2 圆盘
+
+只看方向，方向均匀独立，同样是 1/4。
+
+#### 3.3 n 条腿
+
+$$
+P(\text{挤在一个半圆}) = n\Big(\frac12\Big)^{n-1} , \qquad P(\text{不倒}) = 1 - \frac{n}{2^{n-1}} .
+$$
+
+```{python}
+#| echo: false
+#| output: asis
+nb.table(["腿数 n", "不倒（公式）", "圆周模拟", "圆盘模拟"], [[str(n), str(L.wendel(n)), f"{L.simulate(n, 'circle', 60000):.3f}", f"{L.simulate(n, 'disk', 60000):.3f}"] for n in (3, 4, 5, 6)])
+```
+
+### 4 考场上怎么想：用简单的数学现场想清楚
+
+#### 4.1 先把几何变成“半圆”
+
+“桌子倒 ⇔ 圆心在三角形外 ⇔ 三个点在某条直径的同一侧。”
+
+#### 4.2 再数
+
+“谁打头”：每个点打头的概率 1/4，互斥，加起来 3/4。答案 1/4。
+
+#### 4.3 回答原记录的缺口
+
+“只看方向，所以圆周和圆盘一样。”
+
+### 5 严格推导和证明
+
+**等价性。**若圆心 O 在三角形 ABC 内（含边界的情况概率为 0），任何过 O 的直线两侧都有顶点；若 O 在外，取三角形上离 O 最近的点 P，过 O 垂直于 OP 的直线把三角形整个放在一侧。
+
+**互斥。**如果点 i 和点 j 都打头，那么 j 在 i 的逆时针半圆里、i 也在 j 的逆时针半圆里，两段弧加起来是 2π，只有在两点正好相对时才可能，概率为 0。
+
+**Wendel 定理。**在 d 维里，n 个关于原点对称分布的点，凸包不含原点的概率是 2^{−(n−1)} Σ_{k=0}^{d−1} C(n − 1, k)；d = 2 时就是 n/2^(n−1)。
+
+### 6 文献和博客里的说法
+
+- **经典题**：“圆上随机三点构成的三角形包含圆心的概率是 1/4”，是概率面试的高频题。
+- **Wendel（1962）**：给出了一般维数的公式。
+- **面经**：原记录没说清取点区域，答案恰好不受影响，这一点本身是个好的追问点。
+
+### 7 在高频交易和量化研究里的应用
+
+- **把几何问题化成一维**：只保留决定结果的那个量（这里是方向），其余的（半径）丢掉。
+- **互斥事件拆分**：“存在某个……”的概率，如果能找到互斥的“谁打头”拆法，就能直接相加。
+
+### 8 Python 代码（逐行注释）
+
+这一节和下一节只是核对纸笔推导。
+
+```{python}
+#| output: asis
+nb.show_code("code/tablelegs.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `contains_center` | 相邻方向的最大夹角 < π |
+| `sqrt(rng.random())` | 圆盘内均匀取点的半径 |
+| `wendel(n)` | 1 − n/2^(n−1) |
+
+### 9 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/tablelegs.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `std::max({...}) < M_PI` | 三个方向不在同一个半圆 |
+
+运行（各 100 万次）：
+
+```{python}
+print(subprocess.run([str(EXE), "1000000"], capture_output=True, text=True).stdout.strip())
+```
+
+### 10 考场上最简洁的写法
+
+```{python}
+#| output: asis
+nb.show_code("code/exam.py")
+```
+
+```{python}
+#| echo: false
+print(subprocess.run([sys.executable, "code/exam.py"], capture_output=True, text=True).stdout.strip())
+```
+
+| 代码 | 意思 |
+|---|---|
+| `1 - n / 2 ** (n - 1)` | n 条腿不倒的概率 |
+
+### 11 追问
+
+**三维：球面上随机 4 点构成的四面体包含球心？**Wendel 公式 d = 3、n = 4：1 − (1 + 3 + 3)/8 = 1/8。
+
+**桌面不是圆，而是正方形？**正方形里均匀点的方向不均匀（往角的方向更多），答案会偏离 1/4，需要积分或模拟。
+
+### 12 面试时一分钟
+
+::: {.oneliner}
+桌子站得住当且仅当圆心在三条腿的三角形里，也就是三个点不挤在某个半圆里。每个点“打头”、其他两个都在它逆时针半圆里的概率是 1/4，三个点不可能同时打头，所以挤在一起的概率 3/4，不倒的概率 1/4。只看方向，所以在圆周上还是圆盘里取点都一样。n 条腿是 1 − n/2^(n−1)。
+:::
+
+**English version:** “The table stands iff the centre lies inside the triangle of the legs, i.e. the three points aren’t all in one semicircle. A given point ‘leads’ — the other two lie in the half-circle counter-clockwise from it — with probability 1/4, and two points can’t both lead, so the points fit in a semicircle with probability 3/4 and the table stands with probability 1/4. Only directions matter, so it’s the same on the rim or in the disc. With n legs it’s 1 − n/2^(n−1).”
+
+## 参考资料
+
+- J. G. Wendel (1962). A problem in geometric probability. *Mathematica Scandinavica* 11, 109–111.

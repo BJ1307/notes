@@ -1,0 +1,310 @@
+---
+title: "买画前的验货权：看一眼值多少钱，转卖能不能多赚"
+subtitle: '合约就是“先看价值、再决定花 50 买不买”的期权：值 E[(V − 50)⁺] = 0.1 × 150 + 0.2 × 40 = 23。不看直接买值 59.5 − 50 = 9.5，所以“看一眼”本身多值 13.5。追问：看完能把买画权卖给只知道分布的买家。买家如果天真（按 9.5 出价），你只在看到 50、5 时卖，合约值 15 + 8 + 0.7 × 9.5 = 29.65；买家如果理性，知道你只卖差的，E[V | 你卖] = 215/7 ≈ 30.7 < 50，买画权一文不值，任何正价格都不成交，合约还是 23。这就是二手车市场的逆向选择。'
+categories: [Jane Street, r1-r3]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import subprocess
+from fractions import Fraction as F
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import paintopt as P
+
+EXE = cpprun.compile_cpp("code/paintopt.cpp")
+OPT, BLIND = P.contract_value(), P.blind_value()
+NAIVE, BID = P.resale_naive()
+BAD = P.conditional_mean({50, 5})
+```
+
+## 第一部分：问题
+
+### 题目（整理版）
+
+一幅画售价 50 美元，真实价值是：
+
+| 价值 V | 200 | 90 | 50 | 5 |
+|---|---|---|---|---|
+| 概率 | 10% | 20% | 40% | 30% |
+
+有人出售一份合约：允许你先知道真实价值，再决定是否花 50 美元买画。
+
+1. 合约值多少钱？
+2. **追问：**如果验货后，你还可以把购买权卖给一位只知道价值分布的买家，合约的公平价格怎么变？
+
+### 面经原文
+
+> 买画前的验货权。一幅画售价 50 美元。它的真实价值可能是 200、90、50 或 5 美元，概率依次为 10%、20%、40%、30%。有人出售一份合约，允许你先知道真实价值，再决定是否花 50 美元买画。合约值多少钱？追问：如果验货后，你还可以将购买权卖给一位只知道价值分布的买家，合约的公平价格如何变化？
+
+这道题不是重复题。追问和[第 224 题（二手车）](../lemons-car/index.qmd)是同一个道理：卖方知道得多，买方就要从“对方愿意卖”里推断。
+
+### 题意的补充
+
+- 风险中性，按期望算。
+- 买家“只知道价值分布”：看不到 V，但可能会（也可能不会）想到“你愿意卖，说明 V 不好”。
+
+### 先问清楚的问题
+
+没有这份合约时，我能不能不看就花 50 买？（能的话，合约多出来的价值是 13.5；不能的话，合约值 23。）转卖时买家理不理性？（两种都算。）
+
+### 答案一览
+
+| 问题 | 结果 |
+|---|---|
+| 合约（看了再买） | 23 |
+| 不看直接买 | 9.5，所以“看一眼”多值 13.5 |
+| 能转卖、买家天真 | 29.65（多了 6.65） |
+| 能转卖、买家理性 | 还是 23：E[V \| 你卖] ≈ 30.7 < 50，没人接 |
+
+## 第二部分：解答
+
+### 统一记号
+
+- V：画的真实价值；K = 50：买价。
+- (x)⁺ = max(x, 0)。合约的收益是 (V − K)⁺，和看涨期权一样。
+
+**最简单的例子。**画只有两种可能：100 或 0，各一半。不看直接买：50 − 50 = 0。看了再买：一半时候赚 50，一半时候不买，期望 25。看一眼值 25。
+
+### 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：验货权就是一份看涨期权；转卖时，你只会卖掉差的，聪明的买家知道这一点
+
+**先想一个生活里的场景。**买二手车之前请技师检查：查出好车就买，查出坏车就走。检查费值多少？就是“避开坏车省下的钱”。
+
+**手算。**
+
+- 看到 200：买，赚 150。看到 90：买，赚 40。看到 50、5：不买。
+- 期望：0.1 × 150 + 0.2 × 40 = 15 + 8 = 23。
+- 不看直接买：E[V] = 20 + 18 + 20 + 1.5 = 59.5，赚 9.5。
+
+**追问。**看完以后，好画你自己买，差画你没用，就想把“买画权”卖掉。如果买家按平均情况出 9.5，你就在差画时卖给他，多赚 0.7 × 9.5 = 6.65。但买家如果想一想：“你要卖给我，说明画是 50 或 5”，平均只有 30.7，花 50 买就亏，一分钱都不会出。
+
+**这和题目有什么关系。**合约的价值是“信息 + 选择权”；转卖能不能多赚，取决于买家会不会从你的行为里读出信息。
+
+**要小心的地方。**“只知道分布”不等于“天真”：只要他知道你看过 V，就该按条件分布算。
+
+**记住这一句。**卖方挑着卖，理性买家就只按“被挑剩下的”出价。
+:::
+
+```{python}
+#| fig-cap: "左：每种价值下你的收益（看了再买），V = 50、5 时不买，收益 0；柱上标概率。右：四种情况下合约（或策略）的价值。"
+fig, axs = plt.subplots(1, 2, figsize=(9.6, 3.2), layout="constrained")
+vals = list(P.VALUES); probs = [float(p) for p in P.PROBS]
+gain = [max(v - 50, 0) for v in vals]
+cols = [ps.BLUE if g > 0 else ps.MUTED for g in gain]
+xs = np.arange(4)
+axs[0].bar(xs, gain, color=cols, width=0.6)
+for x, g, p in zip(xs, gain, probs):
+    axs[0].text(x, g + 4, f"{p:.0%}", ha="center", fontsize=8)
+axs[0].set_xticks(xs, [f"V = {v}" for v in vals]); axs[0].set_ylabel("(V − 50)⁺"); axs[0].set_ylim(0, 175); axs[0].grid(axis="x", visible=False)
+names = ["不看直接买", "看了再买", "转卖：天真买家", "转卖：理性买家"]
+nums = [float(BLIND), float(OPT), float(NAIVE), float(OPT)]
+axs[1].barh(names[::-1], nums[::-1], color=[ps.BLUE, ps.ORANGE, ps.BLUE, ps.MUTED][::-1], height=0.55)
+for y, v in enumerate(nums[::-1]):
+    axs[1].text(v + 0.5, y, f"{v:.2f}", va="center", fontsize=8)
+axs[1].set_axisbelow(True); axs[1].set_xlim(0, 34); axs[1].set_xlabel("价值（美元）"); axs[1].grid(axis="y", visible=False)
+plt.show()
+```
+
+### 2 工具箱：从零讲起
+
+#### 2.1 期望
+
+E[X] = Σ 取值 × 概率。
+
+#### 2.2 选择权的价值
+
+先看信息再决定，收益是 max(两个选择)；不看就决定，收益是 max(两个选择的期望)。因为 E[max] ≥ max(E)，信息永远不亏，差值就是“信息的价值”。
+
+#### 2.3 条件期望和逆向选择
+
+知道“事件 A 发生了”以后，
+
+$$
+E[V \mid A] = \frac{\sum_{v \in A} v\,P(v)}{\sum_{v \in A} P(v)} .
+$$
+
+如果 A 是“卖方愿意卖”，A 里面都是差的，条件期望就低。
+
+### 3 一步一步
+
+#### 3.1 合约值
+
+$$
+E[(V - 50)^+] = 0.1 \times 150 + 0.2 \times 40 + 0.4 \times 0 + 0.3 \times 0
+$$
+
+$$
+= 15 + 8 = 23 .
+$$
+
+#### 3.2 不看直接买
+
+$$
+E[V] = 0.1 \times 200 + 0.2 \times 90 + 0.4 \times 50 + 0.3 \times 5
+$$
+
+$$
+= 20 + 18 + 20 + 1.5 = 59.5 .
+$$
+
+不看就买赚 59.5 − 50 = 9.5 > 0，所以没有合约时你也会买。合约多出来的价值：
+
+$$
+23 - 9.5 = 13.5 .
+$$
+
+这 13.5 就是避开差画省下的钱：0.4 × (50 − 50) + 0.3 × (50 − 5) = 0 + 13.5。
+
+#### 3.3 追问：天真买家
+
+买家不看 V，按平均算，买画权值 9.5，所以出价最多 9.5。你看到 V 以后，自己留着值 (V − 50)⁺，卖掉值 9.5，取大的：
+
+| V | 留着 | 卖掉 | 你选 |
+|---|---|---|---|
+| 200 | 150 | 9.5 | 留着 150 |
+| 90 | 40 | 9.5 | 留着 40 |
+| 50 | 0 | 9.5 | 卖掉 9.5 |
+| 5 | 0 | 9.5 | 卖掉 9.5 |
+
+$$
+0.1 \times 150 + 0.2 \times 40 + 0.7 \times 9.5 = 15 + 8 + 6.65 = 29.65 .
+$$
+
+买家亏了：他拿到的画平均值
+
+$$
+E[V \mid V \in \{50, 5\}] = \frac{0.4 \times 50 + 0.3 \times 5}{0.7} = \frac{21.5}{0.7} = \frac{215}{7} \approx 30.71 ,
+$$
+
+花 50 买、再加 9.5 的权利金，每次亏约 28.8。
+
+#### 3.4 追问：理性买家
+
+设买家出价 q > 0。你会在 (V − 50)⁺ < q 时卖：
+
+```{python}
+#| echo: false
+#| output: asis
+rows = []
+for (lo, hi), sell, bv, ok in P.rational_market():
+    rng = f"{lo} < q < {hi}" if hi < 151 else f"q > {lo}"
+    rows.append([rng, "、".join(map(str, sell)), f"{float(P.conditional_mean(set(sell))):.2f}", f"{float(bv):.2f}", "能" if ok else "不能"])
+nb.table(["报价 q", "你会卖的 V", "E[V \\| 你卖]", "买画权对买家值", "成交？"], rows)
+```
+
+- q < 40：你只卖 50、5，条件均值 30.71 < 50，买画权值 0 < q。
+- 40 < q < 150：你连 90 也卖，条件均值 (18 + 20 + 1.5)/0.9 ≈ 43.9 < 50，还是 0。
+- q > 150：你全卖，条件均值 59.5，值 9.5 < q。
+
+哪个区间都不成交，所以转卖权一文不值，合约还是 23。
+
+### 4 考场上怎么想：用简单的数学现场想清楚
+
+#### 4.1 期权
+
+“看了再决定”= 看涨期权，行权价 50。只算赚钱的两种：15 + 8。
+
+#### 4.2 转卖
+
+先问：谁会卖？只有看到差画的人。再问：差画的平均值够不够 50？不够，所以理性买家不接。
+
+### 5 严格推导和证明
+
+**命题。**理性买家时，没有正价格的成交。
+
+**证明。**任何价格 q > 0 下，你卖的集合是 S(q) = {V : (V − 50)⁺ < q}。买家买到的买画权值 (E[V | S(q)] − 50)⁺。
+
+- 如果 S(q) 不含 200：50 和 5 一定在 S(q) 里（它们留着值 0 < q），S(q) 最多再加上 90。两种可能的条件均值是 215/7 ≈ 30.7 和 (18 + 20 + 1.5)/0.9 ≈ 43.9，都低于 50，买画权值 0 < q。
+- 如果 S(q) 含 200：q > 150，而买画权最多值 E[V] − 50 = 9.5 < q。
+
+两种情况买家都不接。∎
+
+### 6 文献和博客里的说法
+
+- **信息的价值**：决策论里叫“完美信息的期望价值”（EVPI），就是 E[max] − max(E)，这里是 13.5。
+- **柠檬市场**：Akerlof（1970）指出，卖方知道质量、买方不知道时，好东西退出，市场可能完全崩掉；这里买画权的转卖就是一个小例子。
+- **期权定价**：合约的收益 (V − K)⁺ 和看涨期权完全一样。
+
+### 7 在高频交易和量化研究里的应用
+
+- **逆向选择（adverse selection）**：做市商挂出的报价被成交，往往是因为对方知道得更多。成交本身就是坏消息，报价要把这一点算进去。
+- **信息的价值**：花钱买数据（另类数据、更快的行情）值不值，就看它让你的决策变好了多少，即 E[max] − max(E)。
+
+### 8 Python 代码（逐行注释）
+
+这一节和下一节只是核对纸笔推导。
+
+```{python}
+#| output: asis
+nb.show_code("code/paintopt.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `contract_value` | E[(V − 50)⁺] |
+| `resale_naive` | 天真买家：每种 V 取“留着”和“卖掉”大的 |
+| `rational_market` | 按报价区间检查理性买家会不会接 |
+
+### 9 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/paintopt.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `keep < b` | 留着不如卖：只有差画 |
+| `sold_v / sold` | 买家拿到的画的平均值 |
+
+运行（100 万次）：
+
+```{python}
+print(subprocess.run([str(EXE), "1000000"], capture_output=True, text=True).stdout.strip())
+```
+
+### 10 考场上最简洁的写法
+
+```{python}
+#| output: asis
+nb.show_code("code/exam.py")
+```
+
+```{python}
+#| echo: false
+print(subprocess.run([sys.executable, "code/exam.py"], capture_output=True, text=True).stdout.strip())
+```
+
+| 代码 | 意思 |
+|---|---|
+| `max(v - 50, blind)` | 天真买家时：留着和卖掉取大的 |
+| `bad` | 你会卖的那些 V 的平均值 |
+
+### 11 追问
+
+**如果你能可信地把 V 告诉买家？**那就没有信息差：好画你留着，差画没人要，还是 23。
+
+**如果买家可以先付钱请你验货、再决定？**那他买的就是这份合约本身，公平价 23。
+
+**如果买画价不是 50 而是 30？**合约值 0.1 × 170 + 0.2 × 60 + 0.4 × 20 = 37；不看直接买值 59.5 − 30 = 29.5；信息只在 V = 5 时有用（不买，省 25），值 0.3 × 25 = 7.5 = 37 − 29.5。
+
+### 12 面试时一分钟
+
+::: {.oneliner}
+合约就是行权价 50 的看涨期权：看到 200 买赚 150，看到 90 买赚 40，其他不买，期望 15 + 8 = 23。不看直接买值 59.5 − 50 = 9.5，所以信息本身值 13.5，就是避开 5 那张画省下的 0.3 × 45。追问：看完能把买画权卖掉。买家天真、按 9.5 出价的话，我只在看到 50 或 5 时卖，合约值 29.65；但理性买家知道我只卖差的，那时画平均只值 30.7，低于 50，他一分钱都不出，任何价格都不成交，合约还是 23。这是柠檬市场。
+:::
+
+**English version:** “The contract is a call struck at 50: buy at 200 for +150, at 90 for +40, otherwise walk, so 15 + 8 = 23. Buying blind is worth 59.5 − 50 = 9.5, so the information alone is worth 13.5, exactly the 0.3 × 45 saved by avoiding the 5. Follow-up: if I can resell the purchase right, a naive buyer paying 9.5 lets me dump it whenever I see 50 or 5, worth 29.65. A rational buyer knows I only sell the bad ones; conditional on my selling, the painting averages 30.7, below 50, so he pays nothing, no price clears, and the contract stays at 23. It's a lemons market.”
+
+## 参考资料
+
+- G. Akerlof (1970). The market for “lemons”: quality uncertainty and the market mechanism. *Quarterly Journal of Economics* 84(3), 488–500.
+- 本站：[第 224 题：二手车](../lemons-car/index.qmd)。

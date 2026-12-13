@@ -1,0 +1,230 @@
+---
+title: "二手车成交价：监管者定价，为什么谈不成"
+subtitle: '卖家知道车值 X，买家只知道 X ~ U[0, 100]，车对买家值 1.5X。价格定为 P：卖家只在 X ≤ P 时愿意卖，所以“愿意卖”本身就是坏消息，买家眼里这辆车平均只值 1.5 × P/2 = 0.75P < P。P = 40 时买家只肯出 30，不成交；而且任何价格都不成交（柠檬市场）。试驾后买家知道 X ~ U[10, 100]：愿意卖的车平均 (10 + P)/2，值 1.5 × (10 + P)/2，不低于 P 当且仅当 P ≤ 30。所以 10 < P ≤ 30 都能成交，P = 30 成交最多（2/9 的车）。'
+categories: [Jane Street, r1-r3]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import subprocess
+from fractions import Fraction as F
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import lemons as L
+
+EXE = cpprun.compile_cpp("code/lemons.cpp")
+```
+
+## 第一部分：问题
+
+### 题目（整理版）
+
+1. **设定：**卖家知道车对自己的价值 X，买家只知道 X ~ U[0, 100]；车对买家的价值是 1.5X。监管者指定价格 P，买卖双方都愿意才成交。
+2. **问题：**P = 40 时会成交吗？
+3. **追问：**试驾以后，买家知道 X ~ U[10, 100]。哪些指定价格能促成交易？
+
+### 面经原文
+
+> 二手车成交价。卖家知道车对自己的价值 X，买家只知道 X~U[0,100]，且车对买家的价值是 1.5X。监管者指定价格 P，买卖双方都愿意才成交。若 P=40，会成交吗？追问：试驾后，买家知道 X~U[10,100]。哪些指定价格能促成交易？
+
+这道题不是重复题。
+
+### 题意的补充
+
+- 双方风险中性；卖家 X ≤ P 就愿意卖（价格不低于车对自己的价值）。
+- 买家知道卖家的这个规则，用“卖家愿意卖”这个信息更新判断。
+- 买家愿意买：车对他的期望价值不低于 P。
+
+### 先问清楚的问题
+
+买家是否会考虑“卖家为什么愿意卖”（会，这是本题的关键）？正好相等时算不算愿意（算，不影响结论）？
+
+### 答案一览
+
+| 买家知道的 | 愿意卖的车对买家平均值 | 能成交的价格 |
+|---|---|---|
+| X ~ U[0, 100] | 0.75P | 没有（P = 40 时只值 30） |
+| X ~ U[10, 100] | 0.75(10 + P) | 10 < P ≤ 30（P = 30 成交最多） |
+
+## 第二部分：解答
+
+### 统一记号
+
+- 卖家愿意卖：X ≤ P。
+- 买家眼里的价值：1.5 × E[X | 卖家愿意卖]。
+
+**最简单的例子。**P = 40：只有 X ≤ 40 的卖家会卖，这些车平均 X = 20，对买家值 30，比 40 少，买家不买。
+
+### 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：价格定下来，愿意卖的只有车不好的卖家；“愿意卖”本身就是坏消息
+
+**先想一个生活里的场景。**一口价 40 万的二手房，房主自己觉得值 60 万的不会卖，愿意卖的都是自己觉得不值 40 万的。买家想到这一点，就不愿意付 40 万。
+
+**为什么 1.5 倍不够。**愿意卖的车平均只值 P/2（卖家价值在 0 到 P 之间均匀），对买家值 0.75P。不管 P 多少，都比 P 小。
+
+**试驾的作用。**排除了最烂的车（X < 10）。愿意卖的车平均是 (10 + P)/2，P 不大时离 P 不远，乘 1.5 就够了。
+
+**这和题目有什么关系。**P = 40 不成交；试驾后 P 在 (10, 30] 能成交。
+
+**要小心的地方。**不能拿无条件的平均值 E[X] = 50 去算（1.5 × 50 = 75 > 40），要用“卖家愿意卖”条件下的平均。
+
+**记住这一句。**逆向选择：用条件期望，不用无条件期望。
+:::
+
+```{python}
+#| fig-cap: "买家眼里愿意卖的车值多少（实线，1.5 × E[X | X ≤ P]）和价格 P（虚线）。X ~ U[0, 100] 时实线 0.75P 一直在虚线下面；X ~ U[10, 100] 时实线 0.75(10 + P) 在 P ≤ 30 时不低于虚线。"
+Ps = np.linspace(0.5, 100, 400)
+fig, ax = ps.small((6.4, 3.0))
+ax.plot(Ps, 0.75 * Ps, color=ps.BLUE, lw=2, label="X ~ U[0, 100]")
+P2 = Ps[Ps > 10]
+ax.plot(P2, 0.75 * (10 + P2), color=ps.ORANGE, lw=2, label="X ~ U[10, 100]")
+ax.plot(Ps, Ps, "--", color=ps.MUTED, lw=1.2, label="价格 P")
+ax.axvspan(10, 30, color=ps.ORANGE, alpha=0.15)
+ax.set_xlabel("监管价格 P"); ax.set_ylabel("买家眼里的价值"); ax.legend(fontsize=8.5)
+plt.show()
+```
+
+### 2 工具箱：从零讲起
+
+#### 2.1 条件期望
+
+X ~ U[a, b]，已知 X ≤ P（a < P ≤ b），X 在 [a, P] 上均匀：
+
+$$
+E[X \mid X \le P] = \frac{a + P}{2} .
+$$
+
+#### 2.2 理性的买家
+
+买家知道卖家只在 X ≤ P 时卖，所以一旦成交，车的价值就是条件分布里的。
+
+### 3 一步一步
+
+#### 3.1 P = 40
+
+$$
+1.5 \times E[X \mid X \le 40] = 1.5 \times 20 = 30 < 40 .
+$$
+
+不成交。
+
+#### 3.2 任何 P
+
+$$
+1.5 \times \frac P2 = 0.75P < P .
+$$
+
+所有 P > 0 都不成交。
+
+#### 3.3 试驾后
+
+$$
+1.5 \times \frac{10 + P}{2} \ge P \iff 15 + 1.5P \ge 2P \iff P \le 30 .
+$$
+
+另外 P 要大于 10，才有卖家愿意卖。所以 10 < P ≤ 30。成交的比例 (P − 10)/90，P = 30 时最大，2/9。
+
+### 4 考场上怎么想：用简单的数学现场想清楚
+
+#### 4.1 先问“谁会卖”
+
+X ≤ P 的卖家。
+
+#### 4.2 再问“这些车值多少”
+
+均匀分布截一段，平均是两端的中点；乘 1.5 和 P 比。
+
+#### 4.3 解不等式
+
+0.75P < P：永远不成交；0.75(10 + P) ≥ P：P ≤ 30。
+
+### 5 严格推导和证明
+
+**成交条件。**卖家的最优反应：X ≤ P 时卖。给定这个反应，买家买的期望收益是 1.5 E[X | X ≤ P] − P。对 U[a, b]（a < P ≤ b）：1.5(a + P)/2 − P = (1.5a − 0.5P)/2，非负当且仅当 P ≤ 3a。a = 0 时只有 P = 0；a = 10 时 P ≤ 30。
+
+**福利。**成交的总剩余是 E[0.5X; 成交] = P(成交) × 0.5 × (a + P)/2，P 越大越多，所以在可行范围里取 P = 3a 最好。
+
+### 6 文献和博客里的说法
+
+- **Akerlof（1970）《柠檬市场》**：信息不对称让好车退出市场，极端情况下市场完全消失。
+- **信号和检验**：试驾、质保、第三方检测都能缩小信息差，让部分交易恢复。
+
+### 7 在高频交易和量化研究里的应用
+
+- **逆向选择**：做市商的报价被成交，往往说明对手知道得更多（被“挑走”的是坏单）；报价要考虑“成交本身是坏消息”。
+- **信息越不对称，价差越宽**：这里极端情况下没有任何价格能成交，对应市场的流动性枯竭。
+
+### 8 Python 代码（逐行注释）
+
+这一节和下一节只是核对纸笔推导。
+
+```{python}
+#| output: asis
+nb.show_code("code/lemons.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `buyer_value(P, lo, hi)` | 1.5 × E[X \| 卖家愿意卖] |
+| `trade_prices` | 能成交的整数价格 |
+| `surplus` | 成交带来的总剩余 |
+
+### 9 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/lemons.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `if (x <= P)` | 卖家愿意卖 |
+| `val / sell` | 成交车辆对买家的平均价值 |
+
+运行（X ~ U[0, 100]，各 20 万次）：
+
+```{python}
+print(subprocess.run([str(EXE), "0", "100", "200000"], capture_output=True, text=True).stdout.strip())
+```
+
+### 10 考场上最简洁的写法
+
+```{python}
+#| output: asis
+nb.show_code("code/exam.py")
+```
+
+```{python}
+#| echo: false
+print(subprocess.run([sys.executable, "code/exam.py"], capture_output=True, text=True).stdout.strip())
+```
+
+| 代码 | 意思 |
+|---|---|
+| `1.5 * (lo + P) / 2 >= P` | 成交条件 |
+
+### 11 追问
+
+**买家价值是 kX？**U[0, 100] 时要 k ≥ 2 才可能成交（k × P/2 ≥ P）；U[a, b] 时 P ≤ ka/(2 − k)（k < 2）。
+
+**如果价格由卖家开（不是监管者）？**卖家的开价本身会传递信息，可能出现信号均衡；但在这个模型里，任何能成交的价格都必须满足同样的条件。
+
+### 12 面试时一分钟
+
+::: {.oneliner}
+价格定在 P，只有车值不超过 P 的卖家会卖，所以“愿意卖”本身就是坏消息。愿意卖的车平均值 P/2，对买家值 0.75P，永远小于 P：P = 40 时买家只值 30，不成交，任何价格都不成交，这是柠檬市场。试驾后 X 在 10 到 100：愿意卖的车平均 (10 + P)/2，对买家值 0.75(10 + P)，不低于 P 当且仅当 P ≤ 30。所以 10 到 30 之间的价格都能成交，30 成交最多。
+:::
+
+**English version:** “At price P only owners with X ≤ P sell, so a willing seller is bad news. Those cars average P/2 and are worth 0.75P to the buyer — always below P. At P = 40 the buyer values them at 30, so no trade, and no price works: a market for lemons. After the test drive X ~ U[10, 100]: willing sellers average (10 + P)/2, worth 0.75(10 + P), which is at least P iff P ≤ 30. So any price in (10, 30] trades, with 30 trading the most.”
+
+## 参考资料
+
+- G. A. Akerlof (1970). The market for “lemons”: Quality uncertainty and the market mechanism. *Quarterly Journal of Economics* 84(3), 488–500.
+- 本站：[第 136 题：随机奖品的密封报价](../sealed-bid-binomial/index.qmd)（同样的赢家诅咒）。
