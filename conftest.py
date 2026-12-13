@@ -11,6 +11,7 @@ SLOW = (
     "problems/variable-screening/tests/test_screen.py::test_pca_issues_and_hft",
     "problems/convince-improvement/tests/test_improve.py::test_selection_bias_and_holdout",
     "problems/feature-inclusion-test/tests/test_featuretest.py::test_calibration_and_hac",
+    "problems/five-person-app/tests/test_fiveapp.py::test_lower_bound",
 )
 
 
