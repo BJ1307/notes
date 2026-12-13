@@ -70,3 +70,19 @@ def continuing(R, B):
 def with_replacement_threshold(p, rule="flip"):
     """放回（每张蓝的概率 p）：flip 规则 k < p/(2(1−p)) 时翻；zero 规则 k < p/(1−p) 时翻。"""
     return p / (2 * (1 - p)) if rule == "flip" else p / (1 - p)
+
+
+def flip_continue(B):
+    """1 张红、B 张蓝（另一份面经的第 14 题）：红牌把当前分数 k 变成 −k，但游戏继续（之后的蓝照样 +1），随时可停。
+    翻到红以后只剩蓝，一直翻到底：最后 −k + (B − k) = B − 2k。翻到红之前：W(k) = max(k, 蓝·W(k+1) + 红·(B − 2k))。"""
+    from fractions import Fraction as Fr
+
+    @lru_cache(maxsize=None)
+    def W(k):
+        if k == B:
+            return Fr(B)                              # 只剩红：停
+        n = B - k + 1                                 # 剩下的牌：B − k 张蓝、1 张红
+        go = Fr(B - k, n) * W(k + 1) + Fr(1, n) * (B - 2 * k)
+        return max(Fr(k), go)
+    stop_at = min(k for k in range(B + 1) if W(k) == k)   # 第一次“停”不比“翻”差的分数
+    return W(0), stop_at

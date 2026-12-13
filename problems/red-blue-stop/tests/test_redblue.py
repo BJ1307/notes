@@ -28,3 +28,11 @@ def test_cpp_matches_python():
             assert abs(float(rows[rule][0]) - RB.value(r, b, rule)) < 1e-7
             assert int(rows[rule][1]) == RB.threshold(r, b, rule)
         assert abs(float(rows["continuing"][0]) - RB.continuing(r, b)) < 1e-7
+
+
+def test_nine_black_one_red():
+    from fractions import Fraction as Fr
+    assert abs(RB.value(1, 9, "zero") - 2.5) < 1e-12 and RB.threshold(1, 9, "zero") == 5
+    assert abs(RB.value(1, 9, "flip") - 1.8) < 1e-12 and RB.threshold(1, 9, "flip") == 3
+    assert abs(RB.ev_fixed(1, 9, 4) - 1.8) < 1e-12
+    assert RB.flip_continue(9) == (Fr(5), 5)

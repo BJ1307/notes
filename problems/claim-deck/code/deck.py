@@ -44,3 +44,60 @@ def best_with_size(n):
 def upper_bound():
     """Σ p_k = 1 ⇒ 存在 k 使 k/p_k ≤ Σ k = 15（否则 p_k < k/15，加起来 < 1）。"""
     return sum(range(1, 6))
+
+
+# ---------- 追问①：猜错的牌拿走（不放回） ----------
+
+from functools import lru_cache as _lru
+
+
+@_lru(maxsize=None)
+def removal_value(counts):
+    """牌堆 counts = (n_1, …, n_5)。对手每轮挑一个数 k（可以随时换，也可以挑牌堆里没有的数），付 k，翻顶牌：
+    对了结束；错了把翻出的牌拿走、洗牌、再猜。返回对手最少要付的期望（动态规划）。"""
+    N = sum(counts)
+    if N == 0:
+        return 0.0
+    best = float("inf")
+    for k in range(1, 6):
+        v = float(k)
+        for j in range(5):
+            if j != k - 1 and counts[j] > 0:
+                t = list(counts); t[j] -= 1
+                v += counts[j] / N * removal_value(tuple(t))
+        best = min(best, v)
+    return best
+
+
+def _compositions(N, parts=5):
+    if parts == 1:
+        yield (N,)
+        return
+    for i in range(N + 1):
+        for rest in _compositions(N - i, parts - 1):
+            yield (i,) + rest
+
+
+def best_removal(N):
+    """N 张牌时让对手付最多的牌堆（穷举）。返回 (牌堆, 对手的期望付出)。"""
+    best = max(_compositions(N), key=removal_value)
+    return best, removal_value(best)
+
+
+def static_removal_cost(counts, k):
+    """对手一直猜 k 时的期望付出：不放回时第一张 k 出现的位置平均是 (N + 1)/(n_k + 1)。"""
+    N = sum(counts)
+    return k * (N + 1) / (counts[k - 1] + 1)
+
+
+# ---------- 追问②：放回，但猜对的那一轮免费 ----------
+
+def free_last_constant():
+    """对手猜 k 时付 k × (猜错的次数) = k(1/p_k − 1)。拉平：p_k = k/(C + k)，Σ p_k = 1 解出 C ≈ 11.44。"""
+    lo, hi = 1.0, 30.0
+    for _ in range(200):
+        mid = (lo + hi) / 2
+        s = sum(k / (mid + k) for k in range(1, 6))
+        lo, hi = (mid, hi) if s > 1 else (lo, mid)
+    C = (lo + hi) / 2
+    return C, [k / (C + k) for k in range(1, 6)]
