@@ -1,0 +1,269 @@
+---
+title: "R² 是什么、样本内加自变量会不会变小、上下界；y 对 x 和 x 对 y 为什么不一样；旋转坐标轴以后谁不变：主成分"
+subtitle: 'R² = 1 − SSE/SST：模型比“永远猜 ȳ”少了多大比例的平方误差。样本内、带截距时，加自变量是在更大的集合里求最小，SSE 不会变大，所以 R² 不会变小，并且 0 ≤ R² ≤ 1（0 是因为模型至少可以只用截距，1 是因为 SSE ≥ 0）。样本外没有下界：预测得比 ȳ 还差时可以任意负，上界仍是 1。只有一个 x 和一个 y 时，y 对 x 的斜率是 s_xy/s_x²，x 对 y 的斜率是 s_xy/s_y²，两者之积是 r²；画在同一张图上是两条不同的直线（只在 |r| = 1 时重合），因为一个最小化竖直距离、一个最小化水平距离。旋转坐标轴，OLS 拟合出的直线会跟着变（它把“竖直方向”当特殊）；最小化垂直距离的直线（总最小二乘）就是第一主成分的方向，坐标轴怎么转它都是同一条线。例子 (0,1)、(1,3)、(2,2)、(3,5)：R² = r² ≈ 0.691，两条回归线斜率 1.1 和 1.59，主成分斜率 1.40 夹在中间。'
+categories: [GQS, onsite]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+plt.rcParams["axes.axisbelow"] = True
+import nb
+import r2pca as R
+x, y = R.X1, R.Y1
+byx, bxy, r = R.slopes(x, y)
+bpc = R.pca_slope(x, y)
+```
+
+## 0 题目
+
+这是 GQS onsite 第一位面试官的第 3 题的后半部分（面经原文；前半部分见第 216 题）：
+
+> Let's talk about R². What is it? Write its formula. Does in-sample R² ever decrease if you increase the number of regressors? Can you get a lower and upper bound on R² in-sample? What about out-of-sample? Now let's say we have only one dimensional X and one dimensional y. Is regressing y on X same as X on y? Why not? What if I rotate by arbitrary angle the coordinate axes? What is a coordinate invariant regressor? Answer is PCA.
+
+中文：说说 R²：它是什么？写出公式。样本内加自变量，R² 会不会变小？样本内能给出 R² 的上下界吗？样本外呢？现在只有一维的 x 和一维的 y：y 对 x 回归和 x 对 y 回归一样吗？为什么不一样？如果把坐标轴旋转任意角度呢？什么是和坐标无关的回归？（答案是主成分分析。）
+
+### 0.1 先算一次
+
+沿用第 216 题的 4 个点 (0, 1)、(1, 3)、(2, 2)、(3, 5)。x̄ = 1.5，ȳ = 2.75。中心化以后：
+
+- Σ(x − x̄)² = 5，Σ(y − ȳ)² = 8.75，Σ(x − x̄)(y − ȳ) = 5.5。
+- y 对 x：斜率 5.5/5 = 1.1，SSE = 2.7，SST = 8.75，R² = 1 − 2.7/8.75 ≈ 0.691。
+- 相关系数 r = 5.5/√(5 × 8.75) ≈ 0.832，r² ≈ 0.691，和 R² 一样。
+- x 对 y：斜率 5.5/8.75 ≈ 0.629，即 x = 1.5 + 0.629(y − 2.75)；画在 x–y 平面上，斜率是 1/0.629 ≈ 1.59。
+- 第一主成分：斜率约 1.40，夹在 1.1 和 1.59 之间。
+
+下图三条线都过中心点 (1.5, 2.75)，但方向不同。蓝线（y 对 x）最平，它最小化的是竖直距离；橙线（x 对 y）最陡，它最小化的是水平距离；白线（主成分）在中间，它最小化的是到直线的垂直距离。
+
+```{python}
+#| fig-cap: "同样 4 个点的三条直线，都过中心 (1.5, 2.75)（白点）。蓝：y 对 x，斜率 1.1；橙：x 对 y，画在图上斜率 1/0.629 ≈ 1.59；白虚线：第一主成分，斜率 1.40。两条回归线斜率之积（按各自的方向）1.1 × 0.629 = r² ≈ 0.691。"
+xs = np.linspace(-0.4, 3.4, 50)
+mx, my = x.mean(), y.mean()
+fig, ax = plt.subplots(figsize=(5.6, 3.6), layout="constrained")
+ax.plot(xs, my + byx * (xs - mx), color=ps.BLUE, lw=2, label=f"y 对 x：斜率 {byx:.2f}")
+ax.plot(xs, my + (xs - mx) / bxy, color=ps.ORANGE, lw=2, label=f"x 对 y：斜率 {1 / bxy:.2f}")
+ax.plot(xs, my + bpc * (xs - mx), color=ps.TEXT, lw=1.6, ls="--", label=f"第一主成分：斜率 {bpc:.2f}")
+ax.plot(x, y, "o", color=ps.AQUA, ms=7)
+ax.plot([mx], [my], "o", color=ps.TEXT, ms=5)
+ax.set_xlabel("x"); ax.set_ylabel("y"); ax.set_ylim(-0.5, 6.5)
+ax.legend(fontsize=8, frameon=False, loc="upper left")
+plt.show()
+```
+
+**先问清楚的问题。**
+
+1. **模型带截距吗？**带。不带截距时 R² 的界会变（见 3.3）。
+2. **样本外 R² 用哪个均值做基准？**用训练集的均值（或零），不能用测试集自己的均值，否则偷看了测试数据。
+3. **“旋转坐标轴”是把 x、y 两个变量放在同一个平面里转，两个变量的单位相同？**是；单位不同时旋转没有意义，主成分要先标准化。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：R² 是“比猜平均数少了多少误差”；样本内带截距时只会随自变量增加而变大、夹在 0 和 1 之间；样本外可以任意负。OLS 把 y 和 x 的地位分得很清楚，所以反过来回归、旋转坐标都会变；只有对两者一视同仁的垂直距离（主成分）和坐标无关
+
+| 问 | 答 |
+|---|---|
+| R² | 1 − SSE/SST，SST = Σ(y − ȳ)² |
+| 样本内加自变量 | R² 不会变小（嵌套的最小化） |
+| 样本内的界（带截距） | 0 ≤ R² ≤ 1；也等于 corr(y, ŷ)² |
+| 样本外 | (−∞, 1]，比猜训练集均值差就是负的 |
+| y 对 x 与 x 对 y | 斜率 s_xy/s_x² 和 s_xy/s_y²，乘积 r²，不是倒数 |
+| 旋转坐标 | OLS 的直线会变；主成分的直线不变 |
+:::
+
+## 2 工具箱：从最简单的例子讲起
+
+### 2.1 R² 是和“猜平均数”比
+
+最简单的例子：y = (1, 2, 3)，ȳ = 2，“猜平均数”的平方误差 SST = 1 + 0 + 1 = 2。如果模型预测 (1.5, 2, 2.5)，SSE = 0.25 + 0 + 0.25 = 0.5，R² = 1 − 0.5/2 = 0.75：模型消掉了 75% 的平方误差。
+
+### 2.2 带截距时的分解
+
+带截距的 OLS 在样本内有 SST = SSR + SSE（SSR = Σ(ŷ − ȳ)²），因为残差和全 1 列、和 ŷ 都垂直（第 216 题的正规方程）。所以 R² = SSR/SST，而且 R² = corr(y, ŷ)²。一元时 corr(y, ŷ) = |r|，所以 R² = r²。
+
+### 2.3 相关系数和两个斜率
+
+记 s_xx = Σ(x − x̄)²，s_yy = Σ(y − ȳ)²，s_xy = Σ(x − x̄)(y − ȳ)。y 对 x 的斜率 b_yx = s_xy/s_xx；x 对 y 的斜率 b_xy = s_xy/s_yy；相关系数 r = s_xy/√(s_xx s_yy)。所以 b_yx × b_xy = r²。
+
+### 2.4 协方差矩阵的特征向量
+
+二维数据的协方差矩阵 C = [[s_xx, s_xy], [s_xy, s_yy]]（除以 n − 1 不影响方向）。它的最大特征值对应的特征向量，是数据“最分散”的方向，也就是第一主成分。最简单的例子：点都在直线 y = x 上，C = [[1, 1], [1, 1]]，特征向量 (1, 1)，主成分就是这条直线。
+
+## 3 逐问对话
+
+### 3.1 R² 是什么，写出公式
+
+**面试官：**“R² 是什么？”
+
+**你：**
+
+$$
+R^2 = 1 - \frac{\mathrm{SSE}}{\mathrm{SST}} = 1 - \frac{\sum_i (y_i - \hat y_i)^2}{\sum_i (y_i - \bar y)^2} .
+$$
+
+“它衡量模型比‘永远猜 ȳ’少了多大比例的平方误差。带截距的 OLS 在样本内还有 R² = SSR/SST = corr(y, ŷ)²。例子里 1 − 2.7/8.75 ≈ 0.691。”
+
+### 3.2 样本内加自变量，R² 会变小吗
+
+**面试官：**“加自变量，样本内 R² 会不会降？”
+
+**你：**“不会。加了自变量以后的最小化是在更大的集合里做的：旧模型就是新模型把新系数设成 0 的特例，所以新的 SSE 不会超过旧的 SSE；SST 不变（只依赖 y），所以 R² 不降。只有新变量和旧变量线性相关、或者它对残差完全没有解释力时，才会保持不变。
+
+这也是为什么要看调整 R²：1 − (1 − R²)(n − 1)/(n − p − 1)，或者直接看样本外。”
+
+下图是模拟：真模型 y = x + 噪声（真实 R² = 0.5），n = 50 个训练样本，再逐个加入纯噪声的自变量。蓝线（样本内）一路往上，加到 40 个噪声变量时接近 0.92；橙线（同样的模型在新的 50 个样本上）一路往下，最后是 −2.7。
+
+```{python}
+#| fig-cap: "真模型 y = x + 噪声（真实 R² = 0.5），训练 50 个样本，额外加入 k 个纯噪声自变量（200 次模拟的平均）。蓝：样本内 R²，单调上升，k = 40 时约 0.92。橙：在新的 50 个样本上的 R²（以训练集均值为基准），k = 0 时约 0.49，之后下降，k = 40 时约 −2.7。"
+ins, outs = R.r2_vs_regressors()
+k = np.arange(len(ins))
+fig, ax = plt.subplots(figsize=(6.4, 3.0), layout="constrained")
+ax.plot(k, ins, color=ps.BLUE, lw=2, label="样本内")
+ax.plot(k, outs, color=ps.ORANGE, lw=2, label="样本外")
+ax.axhline(0.5, color=ps.EDGE, ls="--", lw=1); ax.text(26, 0.3, "真实 R² = 0.5", fontsize=8.5, color=ps.TEXT2)
+ax.axhline(0, color=ps.MUTED, lw=0.8)
+ax.set_xlabel("额外的纯噪声自变量个数 k"); ax.set_ylabel(r"$R^2$"); ax.set_ylim(-3, 1.1)
+ax.legend(fontsize=8.5, frameon=False, loc="lower left")
+plt.show()
+```
+
+### 3.3 样本内和样本外的界
+
+**面试官：**“样本内能给出上下界吗？样本外呢？”
+
+**你：**“样本内、带截距：
+
+- **下界 0**：只用截距的模型给出 ŷ = ȳ，SSE = SST；OLS 的 SSE 不会比它大，所以 R² ≥ 0。
+- **上界 1**：SSE ≥ 0。等于 1 当且仅当完全拟合。
+
+注意下界依赖截距：不带截距时，OLS 不一定能选到‘猜 ȳ’，R² = 1 − SSE/SST 可以是负的（有的软件这时改用不中心化的 SST = Σy²，那个版本又在 [0, 1] 里）。
+
+样本外：上界还是 1；没有下界。模型在新数据上可以错得任意离谱，SSE 可以远大于 SST，R² 任意负。上图里 40 个噪声变量就到了 −2.7。”
+
+### 3.4 y 对 x 和 x 对 y 一样吗
+
+**面试官：**“只有一个 x、一个 y，y 对 x 回归和 x 对 y 回归一样吗？”
+
+**你：**“不一样。y 对 x 最小化竖直距离，斜率 b_yx = s_xy/s_xx；x 对 y 最小化水平距离，斜率 b_xy = s_xy/s_yy。如果它们是同一条直线，画在 x–y 平面上第二条的斜率是 1/b_xy，应该等于 b_yx，即 b_yx b_xy = 1。但 b_yx b_xy = r² ≤ 1，只有 |r| = 1（点全在一条直线上）时才相等。
+
+例子：b_yx = 1.1，b_xy = 0.629，乘积 0.691 = r²。画在图上一条斜率 1.1、一条 1.59。
+
+直观：两次回归问的是两个不同的问题，‘给定 x 时 y 的平均’和‘给定 y 时 x 的平均’。都会向均值回归：x 偏高一个标准差时，y 平均只偏高 r 个标准差；反过来也一样，所以两条线都比‘对角线’更靠近各自的水平方向。
+
+两者的 R² 相同，都是 r²。”
+
+### 3.5 旋转坐标轴
+
+**面试官：**“如果把坐标轴旋转任意角度，再做回归呢？”
+
+**你：**“OLS 的结果会变。OLS 把‘竖直方向’当作误差方向，旋转以后‘竖直’变成了原来平面里的另一个方向，最小化的是另一组距离。拟合出的直线转回原来的坐标，一般不是原来那条线。
+
+例子：转 0° 时直线方向是 47.7°（斜率 1.1），转 30° 再转回来是 52.2°，转 60° 是 54.9°，转 90°（相当于 x 对 y 回归，再加一个符号）是 57.9°（斜率 1.59）。”
+
+**面试官：**“什么回归和坐标无关？”
+
+**你：**“最小化点到直线的**垂直**距离平方和（总最小二乘、正交回归）。垂直距离是几何量，旋转不改变它，所以无论坐标怎么转，找到的都是同一条直线。这条直线的方向就是协方差矩阵最大特征值的特征向量，也就是第一主成分。
+
+为什么：直线过中心、方向是单位向量 u，点 z（中心化后）到直线的垂直距离平方是 ‖z‖² − (uᵀz)²。总和最小 ⇔ Σ(uᵀz)² = uᵀCu 最大 ⇔ u 是 C 最大特征值的特征向量。方向角满足 tan 2θ = 2s_xy/(s_xx − s_yy)。例子里 2 × 5.5/(5 − 8.75) = −2.93，2θ ≈ 108.8°，θ ≈ 54.4°，斜率 tan 54.4° ≈ 1.40，在两条 OLS 线之间。”
+
+下图横轴是坐标轴旋转的角度，纵轴是“在旋转后的坐标里拟合、再转回原坐标”的直线方向。蓝线（OLS）随旋转角变化：大部分角度下变化不大，但当旋转后的 x 轴几乎和数据的主方向垂直时（θ 在 145° 附近），x 方向上几乎没有分散，OLS 给出的直线急剧转动，转过所有方向；白线（主成分）是一条水平线，任何角度都是 54.4°。
+
+```{python}
+#| fig-cap: "把坐标轴旋转 θ，在新坐标里拟合直线，再转回原坐标，直线的方向角（度，连续展开：方向相差 180° 是同一条线）。蓝：OLS，θ = 0 时 47.7°（斜率 1.1），θ = 90° 时 57.9°（相当于 x 对 y 回归），θ 在 140°–150° 之间急剧转动，θ 走完 180° 时方向正好转了一整圈。白：第一主成分，恒为 54.4°（斜率 1.40）。"
+th = np.linspace(0, 179, 180)
+ols_ang = [R.line_angle_after_rotation(x, y, np.radians(t)) for t in th]
+ols_ang = np.degrees(np.unwrap(np.radians(np.array(ols_ang)) * 2) / 2)
+pca_ang = [R.line_angle_after_rotation(x, y, np.radians(t), "pca") for t in th]
+fig, ax = plt.subplots(figsize=(6.4, 2.9), layout="constrained")
+ax.plot(th, ols_ang, color=ps.BLUE, lw=2, label="OLS（转回原坐标）")
+ax.plot(th, pca_ang, color=ps.TEXT, lw=2, ls="--", label="第一主成分")
+ax.axhline(pca_ang[0] + 180, color=ps.TEXT2, lw=1, ls=":")
+ax.text(2, pca_ang[0] + 186, "同一条线（方向差 180°）", fontsize=8, color=ps.TEXT2)
+ax.set_xlabel("坐标轴旋转角 θ（度）"); ax.set_ylabel("直线方向（度，连续展开）"); ax.set_xticks(range(0, 181, 30)); ax.set_yticks(range(0, 271, 45))
+ax.legend(fontsize=8.5, frameon=False, loc="center left")
+plt.show()
+```
+
+#### 这一串追问的得分点
+
+- R² 的公式和含义；带截距时 = corr(y, ŷ)²。
+- 样本内不降（嵌套最小化），[0, 1] 的界依赖截距；样本外 (−∞, 1]。
+- 两条回归线斜率之积是 r²，原因是最小化的距离不同、都向均值回归。
+- 旋转后 OLS 改变；垂直距离与坐标无关，解是第一主成分。
+
+## 4 考场上怎么想：一张纸写完
+
+| 问 | 写什么 | 例子 |
+|---|---|---|
+| R² | 1 − SSE/SST | 1 − 2.7/8.75 = 0.691 |
+| 加自变量 | 旧模型是新模型的特例 | 只升不降 |
+| 界 | 样本内 [0, 1]（要截距）；样本外 (−∞, 1] | |
+| 反向回归 | b_yx = s_xy/s_xx，b_xy = s_xy/s_yy，积 r² | 1.1 × 0.629 = 0.691 |
+| 不变的回归 | 垂直距离 → C 的最大特征向量 | 斜率 1.40 |
+
+## 5 严格推导
+
+**样本内单调。**设 X₁ ⊂ X₂（X₂ 多了几列）。min_β ‖y − X₂β‖² ≤ min_{β, 新系数 = 0} ‖y − X₂β‖² = min_γ ‖y − X₁γ‖²。
+
+**下界 0。**带截距时，β = (ȳ, 0, …, 0) 可行，SSE(OLS) ≤ SST。
+
+**corr(y, ŷ)² = R²。**带截距的 OLS 有 Σ(y − ŷ) = 0 和 (y − ŷ) ⊥ ŷ，所以 Σ(y − ȳ)(ŷ − ȳ) = Σ(ŷ − ȳ)² = SSR，corr² = SSR²/(SST · SSR) = SSR/SST = R²。
+
+**垂直距离与主成分。**对单位向量 u，点 z 到方向 u 的直线的距离平方 = ‖z‖² − (uᵀz)²。Σ_i 距离² = Σ‖z_i‖² − uᵀ(Σ z_i z_iᵀ)u。第一项与 u 无关，第二项在 ‖u‖ = 1 下的最大值是最大特征值，取在对应特征向量上（瑞利商）。旋转 Q 把每个 z_i 变成 Qz_i，C 变成 QCQᵀ，特征向量变成 Qu：直线跟着数据一起转，在原坐标里是同一条线。
+
+**主成分斜率在两条回归线之间。**r > 0 时 b_yx ≤ tan θ ≤ 1/b_xy（本页的数据 1.1 ≤ 1.40 ≤ 1.59），三者在 |r| = 1 时重合。
+
+## 6 文献和博客里的说法
+
+- **Galton（1886）的“向均值回归”**：父母和子女身高互相回归得到两条不同的线，这就是“回归”一词的来源。
+- **Pearson（1901），“On lines and planes of closest fit”**：最早提出用垂直距离拟合直线，就是主成分分析的起点。
+- **总最小二乘与误差变量模型**：x 也有误差时，OLS 斜率被压向 0（衰减偏差），本站第 77 题讲了什么时候改用垂直距离。
+- **本站相关页**：第 92 题（R² 什么时候是负的）、第 38 题（合并 R² 的界）、第 37 题（加自变量时拟合值的变化）、第 77 题（正交回归）。
+
+## 7 在量化研究里的应用
+
+- **样本外 R²**：收益预测里，样本外 R² 常常是负的或者只有百分之零点几；Campbell–Thompson 用“以历史均值为基准”的样本外 R² 来评价收益预测，正负号比大小更重要。
+- **对冲比例的方向**：用 A 对冲 B，要用 B 对 A 回归的斜率；反过来回归得到的不是倒数。两只股票做配对交易时，“谁对谁回归”会改变价差的定义，用总最小二乘可以避免这种不对称。
+- **主成分在收益率曲线、因子模型里**：利率曲线的水平、斜率、曲率就是前三个主成分；PCA 对坐标（以及对各期限的地位）一视同仁，但对单位敏感，所以要先决定是否标准化。
+
+## 8 代码核对（只用来核对）
+
+```{python}
+#| output: asis
+nb.show_code("code/r2pca.py")
+```
+
+```{python}
+print(f"y 对 x 斜率 {byx:.4f}，x 对 y 斜率 {bxy:.4f}，r = {r:.4f}，r² = {r * r:.4f}，乘积 {byx * bxy:.4f}")
+print(f"R² = {R.r2(y, y.mean() + byx * (x - x.mean())):.4f}；主成分斜率 {bpc:.4f}")
+print("旋转 0°、30°、60°、90° 后 OLS 直线方向：", [round(R.line_angle_after_rotation(x, y, np.radians(t)), 1) for t in (0, 30, 60, 90)])
+print("主成分直线方向：", [round(R.line_angle_after_rotation(x, y, np.radians(t), "pca"), 1) for t in (0, 30, 60, 90)])
+ins, outs = R.r2_vs_regressors()
+print("k = 0, 10, 40 时样本内 / 样本外 R²：", ins[[0, 10, 40]].round(3), outs[[0, 10, 40]].round(3))
+```
+
+## 9 追问
+
+- **“调整 R² 会不会变小？”**会：新变量的 t 统计量绝对值小于 1 时调整 R² 下降。
+- **“两个变量单位不同，还能用 PCA 吗？”**先标准化（用相关矩阵）。标准化后两个方向的主成分斜率是 ±1，和 r 的符号有关，这时“坐标无关”只对旋转成立，对缩放不成立。
+- **“多个 x 时，坐标无关的回归是什么？”**对 (x, y) 一起做 PCA，取最小特征值的特征向量作为法向量（超平面拟合）。
+- **“样本外 R² 为负，模型就没用吗？”**说明它比训练集均值差；但对交易来说，方向是否对、和其他信号是否相关可能更重要。
+
+## 10 面试时一分钟
+
+::: {.oneliner}
+R² = 1 − SSE/SST，比“猜 ȳ”少了多少平方误差。样本内加自变量是在更大的集合里求最小，SSE 不升，R² 不降；带截距时 0 ≤ R² ≤ 1（只用截距就能做到 0），且等于 corr(y, ŷ)²。样本外上界 1、没有下界，模型比训练集均值差就是负的。y 对 x 的斜率 s_xy/s_xx，x 对 y 的斜率 s_xy/s_yy，乘积是 r²，所以两条线只在 |r| = 1 时重合：一个最小化竖直距离、一个最小化水平距离，都向均值回归。旋转坐标轴后 OLS 的直线会变；最小化垂直距离的直线和坐标无关，就是协方差矩阵最大特征值的特征向量，即第一主成分。
+:::
+
+**English version:** “R² is 1 minus SSE over SST, the fraction of squared error removed relative to always predicting the mean. In-sample, adding a regressor minimises over a larger set, so SSE can't go up and R² can't go down; with an intercept it lies between 0 and 1, since the intercept alone achieves 0, and it equals corr(y, ŷ)². Out of sample it's still at most 1 but has no lower bound: worse than the training mean means negative. Regressing y on x gives slope s_xy/s_xx and x on y gives s_xy/s_yy; their product is r², so the lines coincide only when |r| = 1, because one minimises vertical and the other horizontal distances and both regress toward the mean. Rotate the axes and the OLS line changes; minimising perpendicular distance is rotation invariant, and that line is the top eigenvector of the covariance matrix, the first principal component.”
+
+## 参考资料
+
+- Francis Galton, “Regression towards mediocrity in hereditary stature”（1886）。
+- Karl Pearson, “On lines and planes of closest fit to systems of points in space”（1901）。
+- John Y. Campbell, Samuel B. Thompson, “Predicting excess stock returns out of sample: Can anything beat the historical average?”, *Review of Financial Studies*（2008）。
+- 本站第 37、38、77、92 题。

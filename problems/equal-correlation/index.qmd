@@ -1,0 +1,244 @@
+---
+title: "相关系数的范围：Var(X + Y) 在 0 和 4 之间；三个变量两两相关系数相等时 ρ ≥ −1/2，四个时 ρ ≥ −1/3，无穷多个时 ρ ≥ 0"
+subtitle: 'X、Y 均值 0、方差 1：E[X + Y] = 0，Var(X + Y) = 2 + 2ρ，ρ ∈ [−1, 1]，所以方差在 0 到 4 之间。n 个方差为 1、两两相关系数都是 ρ 的变量：它们的和的方差 n + n(n − 1)ρ 不能是负的，所以 ρ ≥ −1/(n − 1)。n = 3 是 −1/2，n = 4 是 −1/3，n → ∞ 时下界趋于 0：无穷多个变量不可能两两负相关同样多。这个下界能取到：X = (A − B)/√2、Y = (B − C)/√2、Z = (C − A)/√2 两两相关 −1/2，而且 X + Y + Z ≡ 0。几何上把随机变量看成向量、相关系数是夹角的余弦：三个单位向量两两夹 120°，四个是正四面体的顶点方向（余弦 −1/3）。严格地说，等相关矩阵的特征值是 1 + (n − 1)ρ 和 1 − ρ，都 ≥ 0 才是合法的相关矩阵，正好给出 [−1/(n − 1), 1]。'
+categories: [GQS, onsite]
+---
+
+```{python}
+#| include: false
+import sys
+from fractions import Fraction as F
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+from matplotlib.patches import FancyArrowPatch, Arc
+import plotstyle as ps
+plt.rcParams["axes.axisbelow"] = True
+import nb
+import eqcorr as Q
+```
+
+## 0 题目
+
+这是 GQS onsite 第二位面试官的第 2 题（面经原文，约 10–13 分钟）：
+
+> Correlation range + follow ups. Given RV X and Y with zero mean and variance 1 for both. What is mean of X + Y? What is variance of X + Y? State a range if you can't answer specifically. Given RV X, Y, Z such that correlation of XY = YZ = ZX, what is the range of value that this correlation can take? What if it's XYZW with all pairwise correlation same, what's the range of the common correlation value now? What do you expect will happen to the range if you have infinitely many such RV each with same pairwise correlation?
+
+中文：X、Y 均值 0、方差 1。X + Y 的均值？方差？不能给具体数就给范围。X、Y、Z 两两相关系数相等，这个相关系数能取什么范围？四个变量 X、Y、Z、W 两两相关系数相同呢？无穷多个两两相关系数相同的变量，范围会怎样？
+
+### 0.1 先造一个例子
+
+取三个独立的标准正态 A、B、C，令
+
+$$
+X = \frac{A - B}{\sqrt2}, \quad Y = \frac{B - C}{\sqrt2}, \quad Z = \frac{C - A}{\sqrt2} .
+$$
+
+每个的方差都是 (1 + 1)/2 = 1。X 和 Y 只共享 B，且一正一负：Cov(X, Y) = −Var(B)/2 = −1/2。同理 Y 和 Z、Z 和 X 都是 −1/2。三个两两相关 −1/2。
+
+更特别的是 X + Y + Z = 0：三项加起来正好抵消。这说明 −1/2 已经“压到底”了：和的方差是 0，再负一点方差就要变成负数，不可能。
+
+几何看法：把每个变量看成一个向量，长度是标准差，两个向量的夹角余弦就是相关系数。下图三个单位向量两两夹 120°（余弦 −1/2），首尾相加回到原点，这就是 X + Y + Z = 0。
+
+```{python}
+#| fig-cap: "三个单位向量两两夹 120°，余弦（相关系数）都是 −1/2。把它们首尾相接（右）正好回到起点：和为零向量，对应 X + Y + Z = 0、Var(X + Y + Z) = 0。夹角再大一点，三个向量就不可能同时两两相等地张开。"
+fig, (a0, a1) = plt.subplots(1, 2, figsize=(7.0, 3.0), layout="constrained")
+angs = np.radians([90, 210, 330]); cols = [ps.BLUE, ps.ORANGE, ps.AQUA]; labs = ["X", "Y", "Z"]
+for a, c, l in zip(angs, cols, labs):
+    a0.add_patch(FancyArrowPatch((0, 0), (np.cos(a), np.sin(a)), arrowstyle="-|>", mutation_scale=14, color=c, lw=2))
+    a0.text(1.18 * np.cos(a), 1.18 * np.sin(a), l, ha="center", va="center", fontsize=11, color=c)
+a0.add_patch(Arc((0, 0), 0.6, 0.6, theta1=90, theta2=210, color=ps.TEXT2)); a0.text(-0.42, 0.28, "120°", fontsize=8.5, color=ps.TEXT2)
+a0.set_xlim(-1.4, 1.4); a0.set_ylim(-1.0, 1.4); a0.set_aspect("equal"); a0.axis("off")
+p = np.zeros(2)
+for a, c, l in zip(angs, cols, labs):
+    q = p + np.array([np.cos(a), np.sin(a)])
+    a1.add_patch(FancyArrowPatch(tuple(p), tuple(q), arrowstyle="-|>", mutation_scale=14, color=c, lw=2))
+    m = (p + q) / 2
+    a1.text(m[0] + 0.15 * np.cos(a - np.pi / 2), m[1] + 0.15 * np.sin(a - np.pi / 2), l, fontsize=11, color=c)
+    p = q
+a1.plot([0], [0], "o", color=ps.TEXT, ms=5); a1.text(0.08, -0.15, "起点 = 终点", fontsize=8.5, color=ps.TEXT)
+a1.set_xlim(-1.2, 0.6); a1.set_ylim(-0.3, 1.2); a1.set_aspect("equal"); a1.axis("off")
+plt.show()
+```
+
+**先问清楚的问题。**
+
+1. **第一问没有给 X、Y 的相关系数？**没有，所以方差只能给范围。
+2. **“两两相关系数相等”，各自的方差也都是 1？**相关系数和方差无关，可以都看成标准化以后的变量；为方便设方差 1。
+3. **要求是任意分布、还是正态？**任意分布；下界用正态（或任何分布）都能取到。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：所有变量的和的方差不能是负数，这一条就给出下界 −1/(n − 1)；变量越多，“大家互相抵消”越难，下界越接近 0
+
+| 问 | 答 |
+|---|---|
+| E[X + Y] | 0 |
+| Var(X + Y) | 2 + 2ρ，范围 [0, 4] |
+| 3 个两两等相关 | ρ ∈ [−1/2, 1] |
+| 4 个 | ρ ∈ [−1/3, 1] |
+| n 个 | ρ ∈ [−1/(n − 1), 1] |
+| 无穷多个 | ρ ∈ [0, 1] |
+:::
+
+## 2 工具箱：从最简单的例子讲起
+
+### 2.1 和的方差
+
+Var(X + Y) = Var X + Var Y + 2Cov(X, Y)。最简单的例子：X = Y 时 Var(2X) = 4，ρ = 1；Y = −X 时 Var(0) = 0，ρ = −1；X、Y 独立时 2，ρ = 0。
+
+n 个方差为 1、两两协方差 ρ 的变量：方差项 n 个，协方差项 n(n − 1) 个（有序对），所以 Var(ΣXᵢ) = n + n(n − 1)ρ。
+
+### 2.2 相关系数是夹角的余弦
+
+把均值为 0 的随机变量看成向量，内积定义为 E[XY]。长度 = 标准差，cos(夹角) = E[XY]/(σ_X σ_Y) = 相关系数。柯西–施瓦茨不等式说 |cos| ≤ 1，就是 |ρ| ≤ 1。问“n 个变量两两相关 ρ”，就是问“n 个单位向量能不能两两夹同一个角，余弦是 ρ”。
+
+### 2.3 合法的相关矩阵 = 半正定
+
+一个矩阵是某组随机变量的相关矩阵，当且仅当它对称、对角线为 1、半正定（所有特征值 ≥ 0）。必要：任何线性组合 Σaᵢ Xᵢ 的方差 aᵀCa ≥ 0。充分：给定半正定的 C，取 C = LLᵀ，令 X = LZ（Z 是独立标准正态），X 的协方差就是 C。
+
+等相关矩阵 C = (1 − ρ)I + ρJ（J 是全 1 矩阵）。全 1 向量是特征向量，特征值 1 + (n − 1)ρ；和全 1 垂直的向量也是特征向量，特征值 1 − ρ（n − 1 重）。
+
+## 3 逐问对话
+
+### 3.1 X + Y 的均值和方差
+
+**面试官：**“X + Y 的均值、方差？”
+
+**你：**“均值 0 + 0 = 0。方差 1 + 1 + 2Cov(X, Y) = 2 + 2ρ，ρ 是它们的相关系数。题目没给 ρ，只知道 ρ ∈ [−1, 1]，所以 Var(X + Y) ∈ [0, 4]：Y = −X 时是 0，Y = X 时是 4，独立时是 2。”
+
+### 3.2 三个变量两两相关相等
+
+**面试官：**“X、Y、Z 两两相关都等于 ρ，范围？”
+
+**你：**“上界 1（三个都相同）。下界看和的方差：Var(X + Y + Z) = 3 + 6ρ ≥ 0，所以 ρ ≥ −1/2。
+
+这个下界能取到：X = (A − B)/√2、Y = (B − C)/√2、Z = (C − A)/√2，两两相关 −1/2，和恒为 0。中间的值也都能取到：比如 ρ ≥ 0 时令 Xᵢ = √ρ W + √(1 − ρ) Eᵢ（W、Eᵢ 独立标准正态）。所以范围是 [−1/2, 1]。
+
+几何上：平面里三个单位向量两两夹 120° 就是余弦 −1/2；要更负，三个向量必须两两夹角更大，做不到。”
+
+### 3.3 四个变量
+
+**面试官：**“四个呢？”
+
+**你：**“同样：Var(X + Y + Z + W) = 4 + 12ρ ≥ 0，ρ ≥ −1/3。能取到：四个单位向量指向正四面体的四个顶点（从中心看），两两夹角余弦 −1/3；用随机变量写，Xᵢ = (Eᵢ − Ē)·√(4/3)，i = 1…4，两两相关 −1/3，和恒为 0。范围 [−1/3, 1]。
+
+一般 n 个：n + n(n − 1)ρ ≥ 0，ρ ≥ −1/(n − 1)。
+
+只用‘和的方差 ≥ 0’够不够？还要检查其他线性组合，比如 X − Y 的方差 2 − 2ρ ≥ 0，给出 ρ ≤ 1。严格地看特征值：1 + (n − 1)ρ ≥ 0 和 1 − ρ ≥ 0，就是这两个条件，所以 [−1/(n − 1), 1] 正好是全部可行范围。”
+
+下图横轴是 ρ，两条线是等相关矩阵的两个特征值（以 n = 4 为例）：1 − ρ（灰）在 ρ = 1 处变成 0，1 + 3ρ（蓝）在 ρ = −1/3 处变成 0。两条都在 0 以上的区间（阴影）就是合法的 ρ。
+
+```{python}
+#| fig-cap: "n = 4 时等相关矩阵的两个特征值随 ρ 的变化：1 + (n − 1)ρ = 1 + 3ρ（蓝，对应“四个加起来”的方向）和 1 − ρ（灰，对应“两两相减”的方向）。两者都 ≥ 0 的区间 [−1/3, 1]（阴影）就是 ρ 能取的范围；左端点由“和的方差为 0”决定。"
+rho = np.linspace(-0.6, 1.1, 200)
+fig, ax = plt.subplots(figsize=(6.4, 2.9), layout="constrained")
+ax.axvspan(-1 / 3, 1, color=ps.FILL, alpha=0.45)
+ax.plot(rho, 1 + 3 * rho, color=ps.BLUE, lw=2, label=r"$1+(n-1)\rho$（和的方向）")
+ax.plot(rho, 1 - rho, color=ps.EDGE, lw=2, label=r"$1-\rho$（差的方向）")
+ax.axhline(0, color=ps.TEXT2, lw=0.8)
+ax.plot([-1 / 3, 1], [0, 0], "o", color=ps.ORANGE, ms=6)
+ax.text(-1 / 3, -0.55, "−1/3", ha="center", fontsize=9, color=ps.ORANGE); ax.text(1, -0.55, "1", ha="center", fontsize=9, color=ps.ORANGE)
+ax.set_xlabel(r"共同的相关系数 $\rho$"); ax.set_ylabel("特征值"); ax.set_ylim(-1, 4.4)
+ax.legend(fontsize=8, frameon=False, loc="upper left")
+plt.show()
+```
+
+### 3.4 无穷多个变量
+
+**面试官：**“无穷多个两两相关相同呢？”
+
+**你：**“下界 −1/(n − 1) → 0，所以范围收缩到 [0, 1]。直观：负相关意味着彼此抵消，但每多一个变量，它要和所有已有的变量都同样负相关，这些‘抵消’加起来会让总和的方差变负。无穷多个变量只能非负相关。
+
+一个更深的说法（de Finetti）：无穷可交换的序列，可以写成‘先抽一个公共因子、再在给定因子下独立’，相关系数就是公共因子解释的那部分方差，一定 ≥ 0。
+
+另外：n 个两两相关 ρ > 0 的变量，平均数的方差是 ρ + (1 − ρ)/n → ρ，不会趋于 0：公共的部分分散不掉。”
+
+下图是下界 −1/(n − 1) 随 n 的变化，迅速趋向 0。
+
+```{python}
+#| fig-cap: "n 个变量两两相关系数相等时，ρ 的下界 −1/(n − 1)：n = 2 是 −1，n = 3 是 −1/2，n = 4 是 −1/3，n = 10 是 −1/9，n → ∞ 时趋于 0（白虚线）。上界始终是 1。"
+n = np.arange(2, 31)
+fig, ax = plt.subplots(figsize=(6.4, 2.7), layout="constrained")
+ax.plot(n, -1 / (n - 1), color=ps.BLUE, marker="o", ms=3.5, lw=1.6)
+ax.axhline(0, color=ps.TEXT, ls="--", lw=1)
+for k in (2, 3, 4, 10):
+    ax.text(k + 0.4, -1 / (k - 1) - 0.07, f"n = {k}：{str(Q.min_rho(k))}", fontsize=8.5, color=ps.ORANGE)
+ax.set_xlabel("变量个数 n"); ax.set_ylabel(r"$\rho$ 的下界"); ax.set_ylim(-1.15, 0.15)
+plt.show()
+```
+
+#### 这一串追问的得分点
+
+- Var(X + Y) = 2 + 2ρ ∈ [0, 4]。
+- 用“和的方差 ≥ 0”推出 −1/(n − 1)，并给出达到下界的构造（三个循环差、或去均值）。
+- 说出这也是充分条件（特征值、半正定），n → ∞ 时 [0, 1]。
+
+## 4 考场上怎么想：一张纸写完
+
+| 步骤 | 写什么 | 结果 |
+|---|---|---|
+| 两个 | 2 + 2ρ | [0, 4] |
+| n 个必要条件 | Var(Σ) = n + n(n − 1)ρ ≥ 0 | ρ ≥ −1/(n − 1) |
+| 能取到 | Xᵢ = (Eᵢ − Ē)√(n/(n − 1)) | 和恒为 0 |
+| 充分 | 特征值 1 + (n − 1)ρ、1 − ρ ≥ 0 | [−1/(n − 1), 1] |
+| n → ∞ | | [0, 1] |
+
+## 5 严格推导
+
+**特征值。**C = (1 − ρ)I + ρ𝟏𝟏ᵀ。C𝟏 = (1 − ρ)𝟏 + ρn𝟏 = (1 + (n − 1)ρ)𝟏。对任何 v ⊥ 𝟏，Cv = (1 − ρ)v。所以谱是 {1 + (n − 1)ρ, 1 − ρ (n − 1 重)}。C 半正定 ⇔ −1/(n − 1) ≤ ρ ≤ 1。
+
+**构造。**半正定的 C 有平方根 C^{1/2}，令 X = C^{1/2}Z，Z ~ N(0, I)，则 Cov(X) = C。下界处的显式构造：Xᵢ = (Eᵢ − Ē)c，Var(Eᵢ − Ē) = 1 − 1/n，Cov(Eᵢ − Ē, Eⱼ − Ē) = −1/n，相关系数 (−1/n)/(1 − 1/n) = −1/(n − 1)；取 c = √(n/(n − 1)) 让方差为 1。
+
+**无穷可交换序列的相关 ≥ 0。**若 X₁, X₂, … 两两相关 ρ，对任意 n，ρ ≥ −1/(n − 1)，令 n → ∞ 得 ρ ≥ 0。
+
+**三个变量一般情形。**ρ₁₂、ρ₂₃ 给定时，3 × 3 相关矩阵的行列式 ≥ 0 给出 ρ₁₃ ∈ [ρ₁₂ρ₂₃ − √((1 − ρ₁₂²)(1 − ρ₂₃²)), ρ₁₂ρ₂₃ + √((1 − ρ₁₂²)(1 − ρ₂₃²))]。几何上就是“夹角满足三角不等式”。
+
+## 6 文献和博客里的说法
+
+- **等相关（compound symmetry）矩阵**：混合效应模型、重复测量里的标准结构，正定的条件 −1/(n − 1) < ρ < 1 是教科书结论。
+- **de Finetti 定理**：无穷可交换序列是条件独立同分布的混合，因而两两相关非负。
+- **相关矩阵的几何**：相关矩阵 ⇔ 单位向量的 Gram 矩阵；n 个单位向量两两最大张开的构型是正单形，余弦 −1/(n − 1)。
+
+## 7 在量化研究里的应用
+
+- **压力测试里改相关矩阵**：把所有资产两两相关设成同一个负数做情景，n 个资产时不能低于 −1/(n − 1)，否则矩阵不是半正定，蒙特卡洛的 Cholesky 会失败。手动改相关矩阵后要检查最小特征值。
+- **分散化的极限**：n 个两两相关 ρ 的等权组合，方差 → ρσ²；平均相关性是分散化做不掉的部分。
+- **隐含相关性**：指数期权和成分股期权给出的“隐含平均相关性”（离散度交易），也必须满足这种可行性约束。
+
+## 8 代码核对（只用来核对）
+
+```{python}
+#| output: asis
+nb.show_code("code/eqcorr.py")
+```
+
+```{python}
+print("下界：", {n: str(Q.min_rho(n)) for n in (2, 3, 4, 10)})
+print("n = 3、ρ = −1/2 的特征值：", Q.eigenvalues(3, -0.5).round(6), "；ρ = −0.51 合法吗？", Q.is_valid(3, -0.51))
+S = Q.sample_three_cyclic()
+print("循环差构造的样本相关矩阵：\n", np.corrcoef(S).round(3), "\nX + Y + Z 的最大绝对值：", f"{abs(S.sum(0)).max():.1e}")
+S4 = Q.sample_min(4)
+print("四个去均值变量的样本相关（第一行）：", np.corrcoef(S4)[0].round(3))
+print("ρ₁₂ = ρ₂₃ = 0.5 时 ρ₁₃ 的范围：", Q.third_corr_range(0.5, 0.5))
+```
+
+## 9 追问
+
+- **“三个变量，ρ_XY = ρ_YZ = 0.9，ρ_XZ 最小是多少？”**0.81 − 0.19 = 0.62。高度相关不传递“到负”，但也不必是 0.81。
+- **“n 个变量两两相关 ρ，平均数的方差？”**(1 + (n − 1)ρ)/n，n → ∞ 时 → ρ。
+- **“给我一个 3 × 3 不是相关矩阵、但每个 2 × 2 子块都合法的例子？”**三个两两 −0.6：每对合法，但 3 + 6 × (−0.6) < 0。
+
+## 10 面试时一分钟
+
+::: {.oneliner}
+E[X + Y] = 0，Var(X + Y) = 2 + 2ρ，ρ 未知时在 [0, 4] 之间。n 个方差为 1、两两相关 ρ 的变量，和的方差 n + n(n − 1)ρ ≥ 0，所以 ρ ≥ −1/(n − 1)：三个是 −1/2，四个是 −1/3。下界能取到：X = (A − B)/√2、Y = (B − C)/√2、Z = (C − A)/√2 两两相关 −1/2，和恒为 0；一般是 (Eᵢ − Ē) 再标准化。等相关矩阵的特征值是 1 + (n − 1)ρ 和 1 − ρ，都非负就合法，所以范围正是 [−1/(n − 1), 1]。无穷多个时下界趋于 0，只能非负相关。
+:::
+
+**English version:** “E[X + Y] is 0 and Var(X + Y) = 2 + 2ρ, so without ρ it's somewhere in [0, 4]. For n unit-variance variables with common pairwise correlation ρ, the variance of their sum is n + n(n − 1)ρ, which must be non-negative, so ρ ≥ −1/(n − 1): −1/2 for three and −1/3 for four. The bound is attained: (A − B)/√2, (B − C)/√2 and (C − A)/√2 have pairwise correlation −1/2 and sum to zero, and in general you take Eᵢ minus the mean, rescaled. The equicorrelation matrix has eigenvalues 1 + (n − 1)ρ and 1 − ρ, and it's valid exactly when both are non-negative, so the range is [−1/(n − 1), 1]. With infinitely many variables the lower bound goes to zero, so they can only be non-negatively correlated.”
+
+## 参考资料
+
+- Bruno de Finetti（1931）关于可交换序列的表示定理；参见 David Aldous, “Exchangeability and related topics”（1985）。
+- Roger A. Horn, Charles R. Johnson, *Matrix Analysis*（半正定矩阵、Gram 矩阵）。

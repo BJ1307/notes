@@ -1,0 +1,301 @@
+---
+title: "OLS 的向量写法、闭式解、什么时候是最大似然、列线性相关怎么办、岭回归的闭式解"
+subtitle: 'y = Xβ + ε，X 是 n × p，目标是让残差向量 y − Xβ 的长度平方最小。对 β 求导（或者说残差必须和 X 的每一列垂直）得到正规方程 XᵀXβ = Xᵀy，X 列满秩时 β̂ = (XᵀX)⁻¹Xᵀy。它是最大似然估计的条件：误差在给定 X 时独立同分布于 N(0, σ²)；这时对数似然 = 常数 − RSS/(2σ²)，最大化似然就是最小化 RSS（σ² 的 MLE 是 RSS/n）。X 的列线性相关时 XᵀX 不可逆，最小化 RSS 的 β 有无穷多个（沿着零空间方向滑动 RSS 不变）：可以删掉多余的列、用伪逆取最小范数解，或者用岭回归 β̂ = (XᵀX + λI)⁻¹Xᵀy：加 λI 让所有特征值至少是 λ > 0，矩阵一定可逆，解唯一。例子：4 个点 (0,1)、(1,3)、(2,2)、(3,5)，β̂ = (1.1, 1.1)，RSS = 2.7。'
+categories: [GQS, onsite]
+---
+
+```{python}
+#| include: false
+import sys
+from fractions import Fraction as F
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+from matplotlib.patches import FancyArrowPatch, Polygon
+import plotstyle as ps
+plt.rcParams["axes.axisbelow"] = True
+import nb
+import olschain as O
+```
+
+## 0 题目
+
+这是 GQS onsite 第一位面试官的第 3 题的前半部分（面经原文，后半部分关于 R²、反向回归和主成分，见第 217 题）：
+
+> Formulate the OLS problem as a vector problem just to sync notation, then lots of follow ups on regression: What is closed form? What is assumptions for it to be MLE? What to do if columns of X are not linearly independent? What is closed form for ridge, which is a correction to solve the previous issue?
+
+中文：先把 OLS 写成向量形式，统一记号；然后是一串追问：闭式解是什么？要成为最大似然估计需要什么假设？X 的列不是线性无关时怎么办？岭回归（用来解决上一个问题的修正）的闭式解是什么？
+
+### 0.1 先拟合一次
+
+4 个点：(0, 1)、(1, 3)、(2, 2)、(3, 5)。想找一条直线 y = β₀ + β₁x。把每个点写成一行：
+
+$$
+\underbrace{\begin{pmatrix} 1 \\ 3 \\ 2 \\ 5 \end{pmatrix}}_{y}
+=
+\underbrace{\begin{pmatrix} 1 & 0 \\ 1 & 1 \\ 1 & 2 \\ 1 & 3 \end{pmatrix}}_{X}
+\underbrace{\begin{pmatrix} \beta_0 \\ \beta_1 \end{pmatrix}}_{\beta}
++ \underbrace{\begin{pmatrix} \varepsilon_1 \\ \varepsilon_2 \\ \varepsilon_3 \\ \varepsilon_4 \end{pmatrix}}_{\varepsilon} .
+$$
+
+X 的第一列全是 1（截距），第二列是 x。手算：
+
+- XᵀX = [[4, 6], [6, 14]]（4 = 行数，6 = Σx，14 = Σx²），Xᵀy = (11, 22)（11 = Σy，22 = Σxy）。
+- 行列式 4 × 14 − 6 × 6 = 20，逆矩阵 (1/20)[[14, −6], [−6, 4]]。
+- β̂ = (1/20)(14 × 11 − 6 × 22, −6 × 11 + 4 × 22) = (1/20)(22, 22) = (1.1, 1.1)。
+
+拟合值 1.1、2.2、3.3、4.4，残差 −0.1、0.8、−1.3、0.6（加起来是 0），RSS = 0.01 + 0.64 + 1.69 + 0.36 = 2.7。下图是这四个点、拟合的直线和竖直的残差（橙色线段）。OLS 做的就是让这四条橙色线段的平方和最小。
+
+```{python}
+#| fig-cap: "4 个点和 OLS 直线 y = 1.1 + 1.1x。橙色竖线是残差 y − ŷ（−0.1、0.8、−1.3、0.6），OLS 让它们的平方和 RSS = 2.7 最小。注意残差是竖直方向的：OLS 只把 y 当作有误差的那个变量。"
+x = O.X_EX[:, 1]; y = O.Y_EX; b = O.ols(O.X_EX, y)
+fig, ax = plt.subplots(figsize=(5.6, 3.1), layout="constrained")
+xs = np.linspace(-0.3, 3.3, 50)
+ax.plot(xs, b[0] + b[1] * xs, color=ps.BLUE, lw=2, label=r"$\hat y = 1.1 + 1.1x$")
+for xi, yi in zip(x, y):
+    ax.plot([xi, xi], [yi, b[0] + b[1] * xi], color=ps.ORANGE, lw=2)
+    ax.text(xi + 0.06, (yi + b[0] + b[1] * xi) / 2, f"{yi - b[0] - b[1] * xi:+.1f}", fontsize=8.5, color=ps.ORANGE)
+ax.plot(x, y, "o", color=ps.TEXT, ms=7)
+ax.set_xlabel("x"); ax.set_ylabel("y"); ax.legend(fontsize=8.5, frameon=False, loc="upper left")
+plt.show()
+```
+
+**先问清楚的问题。**
+
+1. **X 里包不包括截距列？**包括（第一列全 1）；不包括时有些结论会变（比如 R²，见第 217 题）。
+2. **n 和 p 的大小？**先假设 n ≥ p、X 列满秩；列线性相关是第 3.4 问。
+3. **“MLE”指对 β 和 σ² 同时做最大似然？**是。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：OLS 是把 y 投影到 X 的列张成的空间上；残差要和每一列垂直，这就是正规方程。误差是独立同方差的正态时，最小二乘就是最大似然。列线性相关时投影仍然唯一，但系数不唯一；岭回归加 λI 让解唯一
+
+| 问 | 答 |
+|---|---|
+| 向量形式 | min_β ‖y − Xβ‖²，X 是 n × p |
+| 闭式解 | β̂ = (XᵀX)⁻¹Xᵀy（X 列满秩） |
+| 是 MLE 的条件 | 给定 X 时 ε ~ N(0, σ²Iₙ)：独立、同方差、正态、均值 0 |
+| σ² 的 MLE | RSS/n（无偏估计是 RSS/(n − p)） |
+| 列线性相关 | XᵀX 奇异，解不唯一：删列、伪逆（最小范数解）、或加惩罚 |
+| 岭回归 | β̂ = (XᵀX + λI)⁻¹Xᵀy，λ > 0 时总可逆 |
+:::
+
+## 2 工具箱：从最简单的例子讲起
+
+### 2.1 只有截距的回归：最小二乘给出平均数
+
+最简单的例子：X 只有一列全 1，模型 y_i = β + ε_i。RSS(β) = Σ(y_i − β)²，求导 −2Σ(y_i − β) = 0，得 β̂ = ȳ。用矩阵写：XᵀX = n，Xᵀy = Σy_i，β̂ = (1/n)Σy_i。“平均数是最小二乘的解”是一切的起点。
+
+### 2.2 投影：残差和每一列垂直
+
+在 n 维空间里，Xβ（β 任意）构成 X 的列空间，是一个 p 维的平面。y 到这个平面最近的点是它的垂直投影 ŷ = Xβ̂，所以残差 y − Xβ̂ 和平面里的每个向量都垂直，特别是和 X 的每一列垂直：
+
+$$
+X^\top (y - X\hat\beta) = 0 \quad\Longleftrightarrow\quad X^\top X \hat\beta = X^\top y .
+$$
+
+在例子里：残差 (−0.1, 0.8, −1.3, 0.6) 和全 1 列的内积是 0（残差之和为 0），和 x 列 (0, 1, 2, 3) 的内积是 0 + 0.8 − 2.6 + 1.8 = 0。
+
+### 2.3 矩阵求导的两条规则
+
+∇_β(aᵀβ) = a，∇_β(βᵀAβ) = 2Aβ（A 对称）。展开 ‖y − Xβ‖² = yᵀy − 2βᵀXᵀy + βᵀXᵀXβ，梯度是 −2Xᵀy + 2XᵀXβ，令它为 0 也得到正规方程。
+
+### 2.4 正态密度和平方误差
+
+一个 N(μ, σ²) 观测的对数密度是 −½ ln(2πσ²) − (y − μ)²/(2σ²)。平方误差就藏在指数里：正态误差下，“似然最大”和“平方误差最小”是同一件事。
+
+## 3 逐问对话
+
+### 3.1 写成向量形式
+
+**面试官：**“先统一记号。”
+
+**你：**“n 个样本、p 个自变量（含截距列）。y ∈ ℝⁿ，X ∈ ℝⁿˣᵖ，β ∈ ℝᵖ，模型 y = Xβ + ε。OLS 是
+
+$$
+\hat\beta = \arg\min_{\beta} \lVert y - X\beta \rVert^2 = \arg\min_\beta (y - X\beta)^\top (y - X\beta) .
+$$
+
+”
+
+### 3.2 闭式解
+
+**面试官：**“闭式解？”
+
+**你：**“目标函数展开是 yᵀy − 2βᵀXᵀy + βᵀXᵀXβ，梯度 −2Xᵀy + 2XᵀXβ = 0，得正规方程 XᵀXβ = Xᵀy。X 列满秩时 XᵀX 正定、可逆，β̂ = (XᵀX)⁻¹Xᵀy。几何上 ŷ = X(XᵀX)⁻¹Xᵀy = Hy，H 是到列空间的投影矩阵。
+
+它是最小值而不是鞍点：海森矩阵 2XᵀX 半正定（vᵀXᵀXv = ‖Xv‖² ≥ 0），满秩时正定。”
+
+**面试官：**“实际中你会直接求逆吗？”
+
+**你：**“不会。数值上用 QR 分解（X = QR，β̂ = R⁻¹Qᵀy）或 SVD，避免把条件数平方：cond(XᵀX) = cond(X)²。”
+
+下图是投影的几何：把 n 维空间画成三维，蓝色平面是 X 的列空间，y 落在平面外，ŷ 是 y 在平面上的垂足，残差（橙）垂直于平面。
+
+```{python}
+#| fig-cap: "OLS 的几何：y（白）在列空间（蓝色平面）上的垂直投影是 ŷ = Xβ̂（蓝箭头），残差 y − ŷ（橙）垂直于整个平面，所以和 X 的每一列的内积都是 0，这就是正规方程 Xᵀ(y − Xβ̂) = 0。"
+fig, ax = plt.subplots(figsize=(5.6, 3.4), layout="constrained")
+plane = Polygon([[0.0, 0.0], [4.2, 0.0], [5.4, 1.4], [1.2, 1.4]], closed=True, facecolor=ps.FILL, edgecolor=ps.EDGE, alpha=0.7)
+ax.add_patch(plane)
+o, yh, yv = np.array([0.8, 0.3]), np.array([3.6, 1.0]), np.array([3.6, 3.2])
+for (a, bb, col, lab, off) in ((o, yv, ps.TEXT, r"$y$", (-0.45, 0.1)), (o, yh, ps.BLUE, r"$\hat y = X\hat\beta$", (-0.2, -0.45)), (yh, yv, ps.ORANGE, r"$y-\hat y$", (0.12, -0.9))):
+    ax.add_patch(FancyArrowPatch(a, bb, arrowstyle="-|>", mutation_scale=14, color=col, lw=2))
+    ax.text(bb[0] + off[0], bb[1] + off[1], lab, fontsize=10, color=col)
+ax.plot([3.6, 3.85, 3.85], [1.25, 1.25, 1.0], color=ps.TEXT2, lw=1)
+ax.text(4.3, 0.25, "X 的列空间", fontsize=9, color=ps.TEXT)
+ax.set_xlim(0, 5.6); ax.set_ylim(-0.1, 3.5); ax.axis("off")
+plt.show()
+```
+
+### 3.3 什么假设下是最大似然
+
+**面试官：**“OLS 什么时候是 MLE？”
+
+**你：**“要写出似然，就要给误差一个分布。假设：
+
+1. 线性：y = Xβ + ε；
+2. 给定 X，ε ~ N(0, σ²Iₙ)：误差均值为 0（外生）、同方差、互相独立、正态。
+
+这时 y | X ~ N(Xβ, σ²Iₙ)，对数似然
+
+$$
+\ell(\beta, \sigma^2) = -\frac n2 \ln(2\pi\sigma^2) - \frac{\lVert y - X\beta \rVert^2}{2\sigma^2} .
+$$
+
+对任何固定的 σ²，β 只出现在第二项里，最大化 ℓ 就是最小化 ‖y − Xβ‖²，所以 β̂_MLE = β̂_OLS。再对 σ² 求导：−n/(2σ²) + RSS/(2σ⁴) = 0，σ̂² = RSS/n。它是有偏的，无偏估计是 RSS/(n − p)。例子里 RSS = 2.7、n = 4、p = 2：MLE 0.675，无偏 1.35。”
+
+**面试官：**“如果误差不是正态的呢？”
+
+**你：**“OLS 还是无偏的（只要外生），在同方差无自相关时还是线性无偏估计里方差最小的（高斯–马尔可夫），但不再是 MLE。比如误差是拉普拉斯分布时，MLE 是最小化绝对误差（中位数回归）；误差异方差、协方差已知时，MLE 是广义最小二乘。”
+
+### 3.4 X 的列线性相关怎么办
+
+**面试官：**“X 的列不是线性无关呢？”
+
+**你：**“那 XᵀX 奇异，不可逆。投影 ŷ 仍然唯一（y 到一个平面的垂足只有一个），但写成 Xβ 的方式不唯一：如果 Xv = 0，β̂ + tv 给出同样的拟合值和同样的 RSS。
+
+例子：在 0.1 里再加一列 2x，X = [1, x, 2x]。只要 β₁ + 2β₂ = 1.1，拟合都一样。办法：
+
+- **删掉多余的列**（或者合并）：最干净，模型可解释。
+- **伪逆**：β̂ = X⁺y，在所有最优解里取长度最小的那个。例子里是 (1.1, 0.22, 0.44)：沿着 (1, 2) 方向分配 1.1 的斜率。
+- **加惩罚**：岭回归，下一问。”
+
+下图是中心化以后只看两个斜率 (β₁, β₂) 的 RSS 等高线：它们是一族平行的直线，最低处不是一个点而是一整条谷底线 β₁ + 2β₂ = 1.1（白虚线）；岭回归的解（橙点）随 λ 变化，λ → 0 时落在谷底线上离原点最近的那一点，就是伪逆的最小范数解。
+
+```{python}
+#| fig-cap: "列线性相关（第三列 = 2 × 第二列）时 RSS 关于 (β₁, β₂) 的等高线：平行直线，谷底是整条直线 β₁ + 2β₂ = 1.1（白虚线），没有唯一最小值。橙点是岭回归在 λ = 0.01、10、40、150 时的解，都在过原点、方向 (1, 2) 的直线上；λ → 0 时趋于最小范数解 (0.22, 0.44)。"
+b1, b2 = np.meshgrid(np.linspace(-0.6, 1.4, 200), np.linspace(-0.3, 1.0, 200))
+rss_c = 5 * (1.1 - (b1 + 2 * b2)) ** 2 + 8.75 - 6.05
+fig, ax = plt.subplots(figsize=(5.8, 3.4), layout="constrained")
+cs = ax.contour(b1, b2, rss_c, levels=[2.8, 3.2, 4, 5.5, 8, 12, 18], cmap=ps.SEQ, linewidths=1)
+bb = np.linspace(-0.6, 1.4, 10)
+ax.plot(bb, (1.1 - bb) / 2, color=ps.TEXT, ls="--", lw=1.3, label=r"谷底 $\beta_1+2\beta_2=1.1$")
+lams = [0.01, 10, 40, 150]
+pts = np.array([[O.ridge_centered_t(l), 2 * O.ridge_centered_t(l)] for l in lams])
+ax.plot(pts[:, 0], pts[:, 1], "o", color=ps.ORANGE, ms=6, label="岭回归的解")
+for (p1, p2), l in zip(pts, lams):
+    ax.text(p1 + 0.03, p2 - 0.06, rf"$\lambda={l:g}$", fontsize=8, color=ps.ORANGE)
+ax.plot([0], [0], "+", color=ps.TEXT2, ms=9)
+ax.set_xlabel(r"$\beta_1$（x 的系数）"); ax.set_ylabel(r"$\beta_2$（2x 的系数）"); ax.grid(False)
+ax.legend(fontsize=8, frameon=False, loc="upper right")
+plt.show()
+```
+
+### 3.5 岭回归的闭式解
+
+**面试官：**“岭回归的闭式解？”
+
+**你：**“目标加一项 λ‖β‖²：
+
+$$
+\min_\beta \lVert y - X\beta \rVert^2 + \lambda \lVert \beta \rVert^2 .
+$$
+
+梯度 −2Xᵀy + 2XᵀXβ + 2λβ = 0，得 β̂_ridge = (XᵀX + λI)⁻¹Xᵀy。
+
+为什么一定可逆：XᵀX 的特征值都 ≥ 0，加 λI 以后都 ≥ λ > 0，矩阵正定。所以不管列是否线性相关，解都唯一。代价是有偏：系数被往 0 压。
+
+实践里截距不惩罚（或者先把 X、y 中心化），各列先标准化，否则惩罚强度依赖单位。等价写法：在 X 下面加 p 行 √λ I、在 y 下面加 p 个 0，再做普通最小二乘（第 27 题）。贝叶斯看法：β 的先验是 N(0, (σ²/λ)I) 时，岭回归是后验众数。”
+
+**面试官：**“例子里呢？”
+
+**你：**“中心化后两列是 x_c 和 2x_c，x_cᵀx_c = 5、x_cᵀy_c = 5.5。解在 (1, 2) 方向上：β = t(1, 2)，t = 5.5/(25 + λ)。λ → 0 时 t → 0.22，正是伪逆解；λ 越大越往原点缩。”
+
+#### 这一串追问的得分点
+
+- 向量形式和正规方程（求导或投影两种推法都能讲）。
+- MLE 的条件说全：线性、外生、独立、同方差、正态；σ² 的 MLE 是 RSS/n。
+- 列线性相关：拟合值唯一、系数不唯一；三种处理。
+- 岭回归闭式解，并说出“特征值至少 λ”所以可逆。
+
+## 4 考场上怎么想：一张纸写完
+
+| 步骤 | 写什么 |
+|---|---|
+| 记号 | y = Xβ + ε，X 是 n × p |
+| 正规方程 | Xᵀ(y − Xβ̂) = 0 |
+| 闭式解 | (XᵀX)⁻¹Xᵀy |
+| MLE | 给定 X 时 ε ~ N(0, σ²I) ⇒ ℓ = 常数 − RSS/(2σ²)；σ̂² = RSS/n |
+| 共线 | Xv = 0 ⇒ β̂ + tv 同样好 |
+| 岭 | (XᵀX + λI)⁻¹Xᵀy，特征值 ≥ λ |
+
+## 5 严格推导
+
+**唯一性。**f(β) = ‖y − Xβ‖² 是凸的，海森 2XᵀX。X 列满秩 ⇔ Xv = 0 只有 v = 0 ⇔ vᵀXᵀXv = ‖Xv‖² > 0 对 v ≠ 0 ⇔ XᵀX 正定，此时 f 严格凸、最小值点唯一。否则最小值点集合是 β̂₀ + null(X)。
+
+**最小范数解。**X 的奇异值分解 X = UΣVᵀ，X⁺ = VΣ⁺Uᵀ。β = X⁺y 满足正规方程，且属于 row(X) = null(X)^⊥，所以在 β̂₀ + null(X) 里范数最小。
+
+**岭回归的极限。**用 SVD，β̂_ridge = V diag(σᵢ/(σᵢ² + λ)) Uᵀy。σᵢ > 0 的分量当 λ → 0 时趋于 1/σᵢ，σᵢ = 0 的分量恒为 0，所以 β̂_ridge → X⁺y。
+
+**σ² 的 MLE 有偏。**E[RSS] = σ² tr(I − H) = σ²(n − p)，所以 E[RSS/n] = σ²(n − p)/n。
+
+## 6 文献和博客里的说法
+
+- **Hoerl & Kennard (1970)**：岭回归最初就是为了处理 XᵀX 接近奇异（多重共线性）提出的；他们证明存在 λ > 0 使均方误差小于 OLS。
+- **Hastie, Tibshirani, Friedman, *The Elements of Statistical Learning*，第 3 章**：OLS 的几何、岭回归的 SVD 形式和“有效自由度”。
+- **本站相关页**：第 58 题（OLS 两句话和损失函数）、第 54 题（OLS 的假设）、第 91 题（最大似然的解析解）、第 27 题（用 OLS 求解器做岭回归）、第 36 题（岭回归的惩罚形式和约束形式）。
+
+## 7 在量化研究里的应用
+
+- **共线的因子**：行业哑变量加上截距、或者市值和它的对数同时进模型，都会造成完全或接近共线；结果是系数大幅摆动、符号不稳定，而拟合值几乎不变。先看 XᵀX 的条件数或特征值。
+- **岭回归做信号组合**：几十个高度相关的 alpha 信号一起回归时，OLS 权重会出现“大正大负”互相抵消，样本外很差；加一点岭惩罚，权重更平均、更稳定。
+- **误差不是正态**：收益率厚尾时，OLS 仍是无偏的，但不再是 MLE，个别极端点影响很大；可以考虑稳健回归（Huber 损失）或把极端值截尾。
+
+## 8 代码核对（只用来核对）
+
+```{python}
+#| output: asis
+nb.show_code("code/olschain.py")
+```
+
+```{python}
+b = O.ols(O.X_EX, O.Y_EX)
+print("例子：β̂ 精确 =", O.ols_exact(), "；数值 =", b.round(6), "；RSS =", round(O.rss(O.X_EX, O.Y_EX, b), 6))
+print("MLE 的 σ² =", round(O.mle(O.X_EX, O.Y_EX)[1], 6), "；无偏估计 =", round(O.rss(O.X_EX, O.Y_EX, b) / 2, 6))
+Xc = O.collinear_design()
+print("加一列 2x 后 XᵀX 的秩：", np.linalg.matrix_rank(Xc.T @ Xc), "；最小范数解：", O.min_norm(Xc, O.Y_EX).round(6))
+for lam in (0.01, 5, 25):
+    print(f"岭回归 λ = {lam}：", O.ridge(Xc, O.Y_EX, lam).round(4), "；中心化公式 t =", round(O.ridge_centered_t(lam), 4))
+```
+
+## 9 追问
+
+- **“p > n 怎么办？”**XᵀX 一定奇异（秩 ≤ n < p），OLS 有无穷多个完美拟合；必须正则化（岭、Lasso）或降维。
+- **“Lasso 有闭式解吗？”**一般没有（绝对值不可导），只有 X 正交时是软阈值；用坐标下降求解。
+- **“岭回归的 λ 怎么选？”**交叉验证；或广义交叉验证（GCV）。
+- **“近似共线而不是完全共线？”**OLS 有解但方差巨大：Var(β̂) = σ²(XᵀX)⁻¹，小特征值方向上的方差是 σ²/σᵢ²。
+
+## 10 面试时一分钟
+
+::: {.oneliner}
+y = Xβ + ε，X 是 n × p，OLS 最小化 ‖y − Xβ‖²。求导或者要求残差和每一列垂直，得正规方程 XᵀXβ = Xᵀy，列满秩时 β̂ = (XᵀX)⁻¹Xᵀy，ŷ 是 y 在列空间上的投影。给定 X 时误差独立、同方差、均值 0 的正态，对数似然是常数 − RSS/(2σ²)，所以 OLS 就是 MLE，σ² 的 MLE 是 RSS/n。列线性相关时 XᵀX 奇异，拟合值唯一但系数沿零空间不唯一：删列、伪逆取最小范数解，或岭回归 (XᵀX + λI)⁻¹Xᵀy，特征值都至少 λ，所以总可逆，λ → 0 时趋于伪逆解。
+:::
+
+**English version:** “Write y = Xβ + ε with X n by p; OLS minimises ‖y − Xβ‖². Setting the gradient to zero, or requiring the residual to be orthogonal to every column, gives the normal equations XᵀXβ = Xᵀy, so with full column rank β̂ = (XᵀX)⁻¹Xᵀy and ŷ is the projection of y onto the column space. If, given X, the errors are independent, homoskedastic, mean-zero normals, the log-likelihood is a constant minus RSS over 2σ², so OLS is the MLE and the MLE of σ² is RSS/n. With linearly dependent columns XᵀX is singular: fitted values are unique but coefficients aren't, since you can move along the null space. You can drop columns, take the minimum-norm pseudo-inverse solution, or use ridge, (XᵀX + λI)⁻¹Xᵀy, which is always invertible because every eigenvalue is at least λ, and tends to the pseudo-inverse solution as λ goes to zero.”
+
+## 参考资料
+
+- Arthur E. Hoerl, Robert W. Kennard, “Ridge Regression: Biased Estimation for Nonorthogonal Problems”, *Technometrics*（1970）。
+- Trevor Hastie, Robert Tibshirani, Jerome Friedman, *The Elements of Statistical Learning*, 第 3 章。
+- 本站第 27、36、54、58、91 题。
