@@ -1,0 +1,342 @@
+---
+title: "99 个绿球 1 个红球：什么时候停；再加一个翻倍的蓝球"
+subtitle: '绿球 +1 美元，摸到红球钱全没，随时可以停。最优：手里的钱 ≥ 剩下的绿球数就停，也就是摸到 50 个绿球停，期望 25 美元。追问加一个蓝球：蓝球出现之前永远不停，因为再摸一个时蓝球带来的 +k 正好抵消红球带来的 −k，绿球是白赚的。蓝球把当前的钱翻倍（之后绿球仍值 1）时，翻倍后继续用“手里的钱 ≥ 剩下的绿球数就停”，期望 90584/2525 ≈ 35.87；如果蓝球让之后的奖金也翻倍（每个绿球值 2），就是摸到 50 个绿球停，期望 41.5。'
+categories: [Jane Street, r1-r3]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import subprocess
+from fractions import Fraction as F
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import marble as M
+
+EXE = cpprun.compile_cpp("code/marble.cpp")
+V0 = M.solve(99, False)[0]
+VF = M.solve(99, True, "final")[0]
+VN = M.solve(99, True, "now")[0]
+
+
+def astar(gB, greens=99):
+    return max(0, -(-(greens - 3 * gB) // 2))
+
+
+def cond_now(gB):          # 已知蓝球前有 gB 个绿球（并且红球没有先出来之前一直摸），最优策略的期望
+    a = astar(gB)
+    return F((2 * gB + a) * (100 - gB - a), 101)
+
+
+def cond_final(gB):
+    return F(100 * 50, 101) if gB < 50 else F(2 * gB * (100 - gB), 101)
+```
+
+## 0 题目
+
+Jane Street 一面的题目。原文（面经记录）：
+
+> A box with 99 green and 1 red marble. You draw marbles one at a time without replacement. Each green gives you $1; if you draw the red one, you lose everything and the game ends. You can stop at any time. What is your strategy and expected payoff? Follow-up: add a blue marble that doubles your money.
+
+中文：盒子里 99 个绿球、1 个红球。一个个不放回地摸，每个绿球给 1 美元；摸到红球就失去所有钱，游戏结束。你随时可以停。最优策略和期望是多少？追问：再加一个蓝球，摸到它钱翻倍。
+
+**最可能的完整题意。**每次摸之前可以决定停；停下就拿走手里的钱。蓝球的“翻倍”按字面理解为：摸到蓝球时手里的钱翻倍，之后的绿球仍然各 1 美元。另一种读法（蓝球让最后的奖金翻倍，之后每个绿球值 2）也一起算。
+
+**先问清楚的问题。**红球是让钱清零还是变成负的（本页按清零）？蓝球翻倍的是当前的钱，还是之后的每个绿球也翻倍？
+
+**答案。**
+
+| 情形 | 最优策略 | 期望 |
+|---|---|---|
+| 99 绿 1 红 | 摸到 50 个绿球停 | 25 |
+| 加蓝球，当前的钱翻倍 | 蓝球前一直摸；之后手里的钱 ≥ 剩下的绿球数就停 | `{python} f"{VN} ≈ {float(VN):.2f}"` |
+| 加蓝球，奖金翻倍 | 蓝球前一直摸；之后摸到 50 个绿球停 | `{python} f"{VF} = {float(VF)}"` |
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：再摸一个，赢的是 1 块，输的是手里全部的钱；蓝球出现前，蓝球的“翻倍”正好抵消红球的“清零”，所以白赚绿球
+
+**先想一个生活里的场景。**你在玩一个“越玩越多，但有一颗地雷”的游戏。手里钱少时，碰上地雷也没什么；钱多了，每次多拿 1 块都在拿全部家当冒险。所以一定有一个点，钱多到不值得再冒险。
+
+**手算。**手里 k 元，还剩 G 个绿球和 1 个红球。再摸一个就停：以 G/(G+1) 的概率多 1 元，以 1/(G+1) 的概率失去 k 元。值得摸当且仅当 G > k。从头开始，摸了 g 个绿球时 k = g、G = 99 − g，所以 g ≤ 49 时继续，g = 50 时停。期望是 50 乘以“红球排在前 50 个绿球之后”的概率 50/100，等于 25。
+
+**加蓝球以后。**蓝球还没出现时，再摸一个：绿球 +1，蓝球 +k（翻倍），红球 −k。蓝球和红球的概率一样，正负抵消，剩下的是绿球白赚的部分，所以再摸一个一定比现在停好。蓝球出现以后就回到原来的问题，只是手里多了一笔钱。
+
+**这和题目有什么关系。**蓝球就像一张免费的保险：它和红球一样难碰到，但碰到它是好事。有了它，你敢一直摸下去，期望从 25 提高到约 36。
+
+**要小心的地方。**“一步法”在蓝球出现之后才能直接当作最优（那时问题是单调的）；蓝球出现之前，我们用的是“再摸一个就停都比现在停好”，所以现在一定不该停。
+
+**记住这一句。**手里的钱 ≥ 剩下绿球的总价值，就停；蓝球没出现之前永远别停。
+:::
+
+```{python}
+#| fig-cap: "已知蓝球前面有 $g_B$ 个绿球时，最优策略的期望（美元）。蓝球越晚出现，你翻倍时手里的钱越多，但红球先出来的机会也越大。横线是没有蓝球时的 25；对 $g_B$ 取平均就是表里的答案。"
+gs = np.arange(100)
+fig, ax = ps.small((7.2, 3.2))
+ax.plot(gs, [float(cond_now(g)) for g in gs], color=ps.BLUE, label="当前的钱翻倍（平均 35.87）")
+ax.plot(gs, [float(cond_final(g)) for g in gs], color=ps.ORANGE, label="奖金翻倍（平均 41.5）")
+ax.axhline(25, color=ps.EDGE, ls="--", lw=1)
+ax.text(62, 26.5, "没有蓝球：25", color=ps.MUTED, fontsize=9)
+ax.set_xlabel(r"蓝球前面的绿球数 $g_B$"); ax.set_ylabel("条件期望（美元）"); ax.legend(fontsize=8.5, loc="lower center")
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 状态
+
+任何时刻你需要知道的只有：手里多少钱 k，还剩几个绿球 G，蓝球还在不在。红球如果出来了游戏就结束，所以“红球还在”是默认的。
+
+### 2.2 一步法（one-step lookahead）
+
+比较“现在停”和“再摸一个然后停”。如果后者更好，那现在停一定不是最优（至少还有一个更好的选择）。如果前者更好，而且以后一直是前者更好（单调问题），那现在停就是最优。
+
+### 2.3 单调问题
+
+没有蓝球时，“停”的条件是 k ≥ G。摸到一个绿球后 k 加 1、G 减 1，条件只会更成立。所以一旦该停，以后也一直该停，一步法就是最优策略。这和第 126 题的论证一样。
+
+### 2.4 用“排列”算概率
+
+把 101 个球随机排成一行。红球前面有几个非红球，在 0 到 100 之间均匀，每种 1/101。“红球排在前 x 个非红球之后”的概率是 (101 − x)/101。
+
+## 3 一步一步
+
+### 3.1 没有蓝球：摸到第几个绿球停
+
+```{python}
+#| echo: false
+#| output: asis
+rows = []
+for t in (10, 30, 45, 49, 50, 51, 55, 70):
+    rows.append([str(t), str(M.ev_threshold(t)), f"{float(M.ev_threshold(t)):.2f}"])
+nb.table(["摸到 t 个绿球停", "期望 t(100 − t)/100", "小数"], rows)
+```
+
+t = 50 最好，期望 25；t = 49 和 51 都是 24.99，差别很小。
+
+### 3.2 加蓝球（当前的钱翻倍）：蓝球之后再摸几个
+
+蓝球前有 $g_B$ 个绿球，翻倍后手里 $2g_B$。之后每再摸一个绿球手里加 1、剩下的绿球减 1，停的条件是手里的钱 ≥ 剩下的绿球数：
+
+```{python}
+#| echo: false
+#| output: asis
+rows = []
+for gB in (0, 5, 10, 20, 30, 32, 33, 40, 60, 90):
+    a = astar(gB)
+    rows.append([str(gB), str(2 * gB), str(a), str(2 * gB + a), f"{100 - gB - a}/101", f"{float(cond_now(gB)):.2f}"])
+nb.table(["$g_B$", "翻倍后", "再摸 a*", "停时的钱", "红球不先来", "条件期望"], rows)
+```
+
+g_B ≥ 33 时翻倍后的钱已经 ≥ 剩下的绿球（3 × 33 = 99），摸到蓝球立刻停。对 100 个 g_B 取平均得到 `{python} f"{VN} ≈ {float(VN):.4f}"`。
+
+### 3.3 C++ 动态规划核对
+
+```{python}
+for mode in (0, 1, 2):
+    print(mode, subprocess.run([str(EXE), "99", str(mode)], capture_output=True, text=True).stdout.strip())
+```
+
+## 4 考场上怎么想：用简单的数学现场想清楚
+
+### 4.1 没有蓝球
+
+手里 k、剩 G 个绿球。再摸一个就停的期望减去现在停：
+
+$$
+\frac{G}{G+1}(k+1) - k = \frac{G - k}{G+1} .
+$$
+
+大于 0 当且仅当 G > k。摸了 g 个绿球时 G = 99 − g、k = g，所以 g < 49.5 继续，摸到 50 个绿球停。
+
+### 4.2 期望 25
+
+红球在 100 个位置里均匀。要拿到 50 元，红球得排在前 50 个绿球之后，概率 50/100：
+
+$$
+50 \times \frac{50}{100} = 25 .
+$$
+
+### 4.3 蓝球出现之前：永远不停
+
+剩 G 个绿球、1 红、1 蓝，共 G + 2 个。再摸一个就停的期望减去现在停：
+
+$$
+\frac{G}{G+2}(k+1) + \frac{1}{G+2}(2k) + \frac{1}{G+2}\cdot 0 - k = \frac{G}{G+2} > 0 .
+$$
+
+所以现在停一定不是最优，一直摸到蓝球出现（或者红球先出来）。
+
+### 4.4 蓝球出现之后（当前的钱翻倍）
+
+又回到 4.1：手里 $2g_B + a$，剩 $99 - g_B - a$ 个绿球，停的条件是
+
+$$
+2g_B + a \ge 99 - g_B - a \quad\Longleftrightarrow\quad a \ge \frac{99 - 3g_B}{2} .
+$$
+
+### 4.5 手算期望（当前的钱翻倍）
+
+蓝球在 99 个绿球之间的位置均匀，$g_B$ 在 0..99 上均匀，分两种情况：
+
+- $g_B \ge 33$：摸到蓝球立刻停，拿 $2g_B$；红球要排在蓝球之后，概率 $(100 - g_B)/101$。
+- $g_B < 33$：再摸大约 $(99 - 3g_B)/2$ 个绿球，手里约 $(99 + g_B)/2$；红球要排在这些球之后，概率约 $(101 + g_B)/202$。两者相乘约 $(100 + g_B)^2/404$。
+
+用积分近似：
+
+$$
+\frac{1}{100}\left[\int_0^{33} \frac{(100+g)^2}{404}\,dg + \int_{33}^{100} \frac{2g(100-g)}{101}\,dg\right]
+$$
+
+$$
+\approx \frac{1}{100}\,[\,1116 + 2459\,] \approx 35.8 .
+$$
+
+精确的求和是 90584/2525 ≈ 35.87。
+
+### 4.6 另一种读法：奖金翻倍
+
+蓝球之后每个绿球值 2，停的条件 2g ≥ 2(99 − g)，还是摸到 50 个绿球停。
+
+- $g_B < 50$：摸到 50 个绿球停，拿 100；红球要在前 51 个非红球之后，概率 50/101。
+- $g_B \ge 50$：摸到蓝球立刻停，拿 $2g_B$；概率 $(100 - g_B)/101$。
+
+平均起来：
+
+$$
+\frac{1}{100}\left[50 \cdot \frac{100 \cdot 50}{101} + \sum_{g=50}^{99} \frac{2g(100-g)}{101}\right]
+$$
+
+$$
+= \frac{1}{100} \cdot \frac{250000 + 169150}{101} = 41.5 .
+$$
+
+其中 $\sum_{j=1}^{50} j(100 - j) = 100 \cdot 1275 - 42925 = 84575$，乘 2 是 169150。
+
+## 5 严格推导和证明
+
+### 5.1 动态规划
+
+记 $V(G, b, k)$ 为剩 $G$ 个绿球、蓝球是否还在（$b \in \{0,1\}$）、手里 $k$ 时的最优期望，$n = G + 1 + b$：
+
+$$
+V(G, b, k) = \max\Big(k,\ \frac{G}{n} V(G-1, b, k+1) + \frac{b}{n} V(G, 0, 2k)\Big) .
+$$
+
+### 5.2 蓝球出现后是单调问题
+
+$b = 0$ 时停的区域是 $\{k \ge G\}$。从这里摸到绿球得到 $(G - 1, k + 1)$，仍满足 $k + 1 \ge G - 1$。单调的停止问题里一步法最优（第 126 题 5.2–5.3 节的引理），所以 $V(G, 0, k) = k$ 当 $k \ge G$。
+
+### 5.3 蓝球出现前不停
+
+对任何 $G \ge 1$：
+
+$$
+V(G, 1, k) \ge \frac{G}{G+2}(k+1) + \frac{1}{G+2}\cdot 2k = k + \frac{G}{G+2} > k ,
+$$
+
+因为摸一个之后停的期望是右边，而 $V \ge$ 任何具体策略的期望。所以 $G \ge 1$ 时不该停。$G = 0$ 时只剩红和蓝，摸和停一样（$\tfrac12 \cdot 2k = k$）。
+
+### 5.4 期望
+
+把 5.2 和 5.3 合起来就是正文的策略；期望按 $g_B$ 均匀分解，代码里的 `ev_blue_now` 和 `ev_blue_final` 是精确求和，和动态规划完全相等（对 1 到 14 个绿球也都验证过）。
+
+## 6 文献和博客里的说法
+
+- **最优停止**：这是“一步法 + 单调”的标准例子（Chow, Robbins & Siegmund, *Great Expectations*, 1971）。
+- **面经**：基础题答案“摸到 50 个停、期望 25”很常见；追问的关键是看出蓝球之前永远不停。
+- **本站**：第 126 题是同一类问题（红牌让分数变负），那里有单调问题的完整证明。
+
+## 7 在高频交易和量化研究里的应用
+
+- **仓位越大，越不该加**：每笔小利润都要拿全部积累去冒险时，积累到一定程度就该收手；止盈规则就是这个阈值。
+- **对冲工具改变最优策略**：蓝球像一张免费的保险，它让你敢承担更长时间的风险。有了对冲，最优的持有期会变长。
+- **一步法**：很多执行问题（什么时候撤单、什么时候吃单）都可以先看“再等一步”的边际收益。
+
+## 8 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/marble.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `V(G, b, k, m)` | 剩 G 个绿球、蓝球在不在、手里 k、每个绿球值 m 时的最优期望 |
+| `max(F(k), draw)` | 停和继续摸里取较大的 |
+| `ev_threshold` | 没有蓝球时摸到 t 个停的期望 |
+| `ev_blue_now` / `ev_blue_final` | 两种读法的精确求和 |
+| `simulate` | 按最优策略模拟 |
+
+## 9 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/marble.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `idx` | 把四维状态压成一维下标 |
+| `MODE == 1 ? 2 * m : m` | 奖金翻倍时之后的绿球值 2 |
+| `std::max(double(k), draw)` | 停或继续 |
+
+运行见 3.3 节。
+
+## 10 考场上最简洁的写法
+
+```{python}
+#| output: asis
+nb.show_code("code/exam.py")
+```
+
+```{python}
+#| echo: false
+print(subprocess.run([sys.executable, "code/exam.py"], capture_output=True, text=True).stdout.strip())
+```
+
+| 代码 | 意思 |
+|---|---|
+| `a = max(0, -(-(99 - 3 * g) // 2))` | 向上取整的 $(99 - 3g_B)/2$ |
+
+## 11 追问
+
+**红球让钱变成负的（−k）呢？**再摸一个就停的边际变成
+
+$$
+\frac{G}{G+1}(k+1) - \frac{1}{G+1}k - k = \frac{G - 2k}{G+1} ,
+$$
+
+停在 k ≥ G/2，也就是摸到 33 个绿球停。红球在第 j 个绿球之后出来（j < 33）时拿 −j，所以期望是
+
+$$
+33 \cdot \frac{67}{100} - \frac{0 + 1 + \cdots + 32}{100} = 22.11 - 5.28 = 16.83 .
+$$
+
+这就是第 126 题的版本。
+
+**有 r 个红球呢？**边际 [G − rk]/(G + r)，停在 k ≥ G/r。
+
+**模拟验证：**
+
+```{python}
+print("当前的钱翻倍", round(M.simulate(100_000, "now", seed=3), 2), "奖金翻倍", round(M.simulate(100_000, "final", seed=4), 2))
+```
+
+## 12 面试时一分钟
+
+::: {.oneliner}
+手里 k 元、剩 G 个绿球时，再摸一个的边际是 (G − k)/(G + 1)，所以手里的钱 ≥ 剩下的绿球就停：摸到 50 个停，期望 50 × 1/2 = 25。加蓝球以后，蓝球出现之前再摸一个，蓝球的 +k 和红球的 −k 概率相同、互相抵消，绿球白赚，所以永远不停；蓝球出现之后回到原来的规则。蓝球翻倍当前的钱时期望约 35.87；如果之后的奖金也翻倍，就是摸到 50 个停，期望 41.5。
+:::
+
+**English version:** “With k dollars and G greens left, one more draw is worth (G − k)/(G + 1), so I stop once my money is at least the number of greens left: stop at 50 greens, EV 50 × 1/2 = 25. With the blue marble, before it appears the +k from blue and the −k from red are equally likely and cancel, so a draw gains G/(G + 2) > 0 and I never stop; after blue it’s the original rule again. If blue doubles my current money the EV is about 35.87; if it doubles all future winnings, I still stop at 50 greens and the EV is 41.5.”
+
+## 参考资料
+
+- Y. S. Chow, H. Robbins, D. Siegmund (1971). *Great Expectations: The Theory of Optimal Stopping*. Houghton Mifflin.
+- 本站：[第 126 题：红蓝翻牌的最优停止](../red-blue-stop/index.qmd)（红牌让分数变负的版本，含单调问题的证明）。

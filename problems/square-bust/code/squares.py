@@ -52,15 +52,16 @@ def main_distribution(stop_at=8):
     return out
 
 
-def square_dp(cap=3000):
-    """追问：累计变成平方数就出局。浮点动态规划；累计超过 cap 时直接停（cap 足够大时不影响前面的策略）。"""
+def square_dp(cap=3000, smallest=1):
+    """追问：累计变成平方数就出局。浮点动态规划；累计超过 cap 时直接停（cap 足够大时不影响前面的策略）。
+    smallest=9 是另一份面经的读法：只有 9、16、25、…… 出局，1 和 4 安全。"""
     V = [0.0] * (cap + 7)
     act = [""] * (cap + 7)
     for s in range(cap + 6, -1, -1):
         if s > cap:
             V[s], act[s] = float(s), "停"
             continue
-        roll = sum(0.0 if is_square(s + r) else V[s + r] for r in range(1, 7)) / 6
+        roll = sum(0.0 if is_square(s + r) and s + r >= smallest else V[s + r] for r in range(1, 7)) / 6
         if roll > s + 1e-12:
             V[s], act[s] = roll, "掷"
         else:

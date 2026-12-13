@@ -21,6 +21,8 @@ def test_square_followup():
     V, act = S.square_dp()
     assert abs(V[0] - 7.175499312767) < 1e-9
     assert S.stop_blocks(act) == [(30, 31), (43, 45), (58, 62), (75, 80), (94, 99), (115, 120)]
+    V9, act9 = S.square_dp(smallest=9)                         # 另一份面经：1 和 4 不出局
+    assert S.stop_blocks(act9) == S.stop_blocks(act) and abs(V9[0] - 11.675028) < 1e-5
     ola = S.policy_value(lambda s: S.one_step_square(s) > 0)     # 只看一步不是最优
     assert ola < V[0] - 0.5
 

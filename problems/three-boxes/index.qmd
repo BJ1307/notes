@@ -1,0 +1,325 @@
+---
+title: "三个盒子扔球：空盒 +1，有球 −1，扔几个最好"
+subtitle: '每个球随机落进 3 个盒子之一。扔 2 个球的期望是 1 + (2/3 − 1/3) = 4/3。球不限、随时可以停时，再扔一个的期望是 (3 − 2j)/3（j 是已经有球的盒子数），所以只要有球的盒子不超过 1 个就扔，有 2 个就停：期望 1 + 1/2 = 3/2，比固定扔任何个数都好（固定扔 2 个最好，4/3）。n 个盒子时期望是 Σ_{j<n/2} (n − 2j)/(n − j)，大约 (1 − ln 2) n ≈ 0.31 n。'
+categories: [Jane Street, r1-r3]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import subprocess
+from fractions import Fraction as F
+import numpy as np
+import matplotlib.pyplot as plt
+from matplotlib.patches import Circle, FancyArrowPatch
+import plotstyle as ps
+import nb
+import cpprun
+import boxes as B
+
+EXE = cpprun.compile_cpp("code/boxes.cpp")
+```
+
+## 0 题目
+
+Jane Street 一面的题目。原文（面经记录）：
+
+> 3 boxes. You throw balls into them at random. If a ball lands in an empty box you get +1; if it lands in a non-empty box you get −1. What is the expected payoff with 2 balls? With unlimited balls, when should you stop and what is the expected payoff?
+
+中文：3 个盒子，你随机往里扔球。球落进空盒得 +1，落进已经有球的盒子得 −1。扔 2 个球的期望是多少？球不限、随时可以停，什么时候停，期望是多少？
+
+**最可能的完整题意。**每个球独立、等概率地落进 3 个盒子之一，你不能瞄准；每扔一个都看得到落在哪里，然后决定要不要继续。
+
+**先问清楚的问题。**能不能瞄准（能的话直接得 3）？扔之前能看到哪些盒子有球吗（本页假设能）？“2 个球”是必须扔完吗（是）？
+
+**答案。**
+
+| 问题 | 策略 | 期望 |
+|---|---|---|
+| 扔 2 个球 | 两个都扔 | 4/3 |
+| 球不限，随时停 | 有球的盒子 ≤ 1 个就扔，2 个就停 | 3/2 |
+| 固定扔 k 个 | k = 2 最好 | 4/3 |
+| n 个盒子，随时停 | 有球的盒子 < n/2 就扔 | Σ (n − 2j)/(n − j) ≈ 0.31 n |
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：再扔一个是赚还是亏，只看现在有几个空盒；空盒多于一半就扔，否则停
+
+**先想一个生活里的场景。**往几个杯子里随手扔硬币，扔进空杯子算赢，扔进已经有硬币的杯子算输。一开始杯子都空，随便扔都赢；越往后空杯越少，越容易输。停的时机就是“输的机会超过赢的机会”的那一刻。
+
+**手算。**有 j 个盒子有球时，再扔一个：落进空盒的概率 (3 − j)/3 得 +1，否则 −1，期望 (3 − 2j)/3。j = 0 时是 1，j = 1 时是 1/3，j = 2 时是 −1/3。所以 j ≤ 1 扔，j = 2 停。
+
+**2 个球。**第一个一定落进空盒，+1；第二个的期望是 1/3。合计 4/3。
+
+**球不限。**第一个 +1 以后 j = 1。从这里开始，每扔一个：以 2/3 落进新盒子（+1，然后 j = 2，停），以 1/3 落进同一个盒子（−1，还是 j = 1，再扔）。设从 j = 1 出发的期望是 V：
+
+$$
+V = \frac23 \cdot 1 + \frac13(-1 + V) \quad\Longrightarrow\quad V = \frac12 .
+$$
+
+合计 1 + 1/2 = 3/2。
+
+**这和题目有什么关系。**“扔 2 个”是固定的计划，“随时停”是看情况的计划。看情况的好处在于：第二个球落进同一个盒子时，你还可以再试一次，因为 j 没变，再扔一个仍然划算。
+
+**要小心的地方。**不要以为“扔到第一次输就停”：第二个球落进同一个盒子输了 1，但这时 j 还是 1，下一个球仍然是正期望。
+
+**记住这一句。**赚不赚只看状态（有几个盒子有球），不看已经输赢了多少。
+:::
+
+```{python}
+#| fig-cap: "球不限时的状态图（3 个盒子）。圆圈里是有球的盒子数 j；箭头上是概率和这一个球的收益。j = 0 和 j = 1 时继续扔，到 j = 2 停。"
+fig, ax = ps.small((7.2, 2.6))
+xs = [0, 3, 6]
+for x, lab, col in zip(xs, ["j = 0", "j = 1", "j = 2\n停"], [ps.NODE, ps.NODE, ps.FILL]):
+    ax.add_patch(Circle((x, 0), 0.62, facecolor=col, edgecolor=ps.EDGE, lw=1.5))
+    ax.text(x, 0, lab, ha="center", va="center", color=ps.TEXT, fontsize=11)
+for a, b, lab in ((0, 3, "概率 1，+1"), (3, 6, "概率 2/3，+1")):
+    ax.add_patch(FancyArrowPatch((a + 0.66, 0), (b - 0.66, 0), arrowstyle="-|>", mutation_scale=14, color=ps.BLUE, lw=1.6))
+    ax.text((a + b) / 2, 0.22, lab, ha="center", color=ps.TEXT, fontsize=9.5)
+ax.add_patch(FancyArrowPatch((2.7, 0.58), (3.3, 0.58), connectionstyle="arc3,rad=-2.2", arrowstyle="-|>", mutation_scale=12, color=ps.ORANGE, lw=1.5))
+ax.text(3, 1.55, "概率 1/3，−1（留在 j = 1）", ha="center", color=ps.TEXT, fontsize=9.5)
+ax.text(1.5, -0.55, "再扔一个的期望 1", ha="center", color=ps.MUTED, fontsize=9)
+ax.text(4.5, -0.55, "再扔一个的期望 1/3", ha="center", color=ps.MUTED, fontsize=9)
+ax.text(6, -1.0, "再扔一个的期望 −1/3", ha="center", color=ps.MUTED, fontsize=9)
+ax.set_xlim(-1, 7.2); ax.set_ylim(-1.3, 1.9); ax.set_aspect("equal"); ax.axis("off")
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 状态
+
+你要做决定时，唯一有用的信息是“现在有几个盒子有球”，记作 j。已经赚了多少钱是沉没的，不影响以后。
+
+### 2.2 一步收益
+
+再扔一个的期望收益：
+
+$$
+\frac{n - j}{n}\cdot(+1) + \frac{j}{n}\cdot(-1) = \frac{n - 2j}{n} .
+$$
+
+### 2.3 单调：一旦该停就一直该停
+
+j 只会增加不会减少，而一步收益随 j 减小。所以一旦一步收益 ≤ 0，以后也一直 ≤ 0，停下是最优的；一步收益 > 0 时继续扔更好（至少“再扔一个就停”比现在停好）。
+
+### 2.4 几何分布
+
+从 j 出发，每次以 p = (n − j)/n 的概率进入下一个状态。在 j 停留时，失败（落进有球的盒子）的次数平均是 (1 − p)/p = j/(n − j)。
+
+## 3 一步一步
+
+### 3.1 3 个盒子：每个状态的一步收益
+
+```{python}
+#| echo: false
+#| output: asis
+_, W = B.optimal(3)
+rows = [[str(j), str(F(3 - j, 3)), str(B.gain(3, j)), "扔" if B.gain(3, j) > 0 else "停", str(W[j])] for j in range(4)]
+nb.table(["有球的盒子数 j", "落进空盒的概率", "再扔一个的期望", "决定", "从这里出发的最优期望"], rows)
+```
+
+### 3.2 固定扔 k 个 对比 随时停
+
+```{python}
+#| fig-cap: "3 个盒子，固定扔 k 个球的期望（柱子）和随时停的最优期望 3/2（横线）。固定扔 2 个最好，但仍比看情况停少 1/6。"
+ks = range(1, 8)
+fig, ax = ps.small((6.6, 3.0))
+ax.bar(ks, [float(B.fixed(3, k)) for k in ks], color=ps.BLUE, width=0.6)
+ax.axhline(1.5, color=ps.ORANGE, lw=1.6)
+ax.text(5.6, 1.58, "随时停：3/2", color=ps.ORANGE, fontsize=9.5)
+ax.grid(axis="x", visible=False)
+for k in ks:
+    v = B.fixed(3, k)
+    ax.text(k, float(v) + (0.05 if v >= 0 else -0.18), str(v), ha="center", color=ps.TEXT, fontsize=8.5)
+ax.axhline(0, color=ps.EDGE, lw=0.8)
+ax.set_xlabel("固定扔的球数 k"); ax.set_ylabel("期望"); ax.set_ylim(-1.75, 1.95)
+plt.show()
+```
+
+固定扔 k 个的期望是“2 × 有球的盒子数 − k”的平均：
+
+```{python}
+#| echo: false
+#| output: asis
+rows = [[str(k), str(3 * (1 - (1 - F(1, 3)) ** k)), str(B.fixed(3, k))] for k in range(1, 6)]
+nb.table(["k", "平均有球的盒子数", "期望"], rows)
+```
+
+### 3.3 C++ 动态规划和模拟
+
+```{python}
+print(subprocess.run([str(EXE), "3", "1000000"], capture_output=True, text=True).stdout.strip())
+```
+
+三个数依次是：扔 2 个球的期望、动态规划的最优期望、按最优策略模拟一百万次的平均。
+
+## 4 考场上怎么想：用简单的数学现场想清楚
+
+### 4.1 2 个球
+
+第一个球一定 +1。第二个球：
+
+$$
+\frac23 \cdot (+1) + \frac13 \cdot (-1) = \frac13 .
+$$
+
+合计 4/3。
+
+### 4.2 随时停：先找停的条件
+
+j 个盒子有球时，再扔一个的期望是 (3 − 2j)/3。j = 0、1 时为正，j = 2 时为负。因为 j 不会减少，到 j = 2 就永远停。
+
+### 4.3 从 j = 1 到 j = 2 的净收益
+
+在 j = 1 停留期间，平均失败 (1/3)/(2/3) = 1/2 次，每次 −1；最后成功一次 +1：
+
+$$
+1 - \frac12 = \frac12 .
+$$
+
+### 4.4 合计
+
+$$
+\underbrace{1}_{j=0 \to 1} + \underbrace{\tfrac12}_{j=1 \to 2} = \frac32 .
+$$
+
+### 4.5 n 个盒子
+
+从 j 到 j + 1 的净收益是 1 减去平均失败次数：
+
+$$
+1 - \frac{j}{n - j} = \frac{n - 2j}{n - j} ,
+$$
+
+只在 j < n/2 时为正。所以
+
+$$
+V(n) = \sum_{j < n/2} \frac{n - 2j}{n - j} .
+$$
+
+## 5 严格推导和证明
+
+记 $W_j$ 为从“$j$ 个盒子有球”出发的最优期望：
+
+$$
+W_j = \max\Big(0,\ \frac{n-j}{n}\big(1 + W_{j+1}\big) + \frac{j}{n}\big(-1 + W_j\big)\Big) .
+$$
+
+若取第二项，把 $W_j$ 移到左边：
+
+$$
+\frac{n-j}{n} W_j = \frac{n-j}{n}\big(1 + W_{j+1}\big) - \frac{j}{n} ,
+$$
+
+$$
+W_j = 1 + W_{j+1} - \frac{j}{n - j} = \frac{n - 2j}{n - j} + W_{j+1} .
+$$
+
+从 $W_n = 0$ 往回算，分两种情况。
+
+- $j \ge n/2$：新加的一项 $(n-2j)/(n-j) \le 0$，后面的 $W_{j+1}$ 也是 0，所以继续不划算，$W_j = 0$（停）。
+- $j < n/2$：新加的一项为正，继续划算，于是
+
+$$
+W_j = \sum_{i=j}^{\lceil n/2 \rceil - 1} \frac{n - 2i}{n - i} .
+$$
+
+取 $j = 0$ 就是 4.5 节的公式。
+
+n 很大时把求和换成积分，令 $x = j/n$：
+
+$$
+\frac{V(n)}{n} \to \int_0^{1/2} \frac{1 - 2x}{1 - x}\,dx = \int_0^{1/2} \Big(2 - \frac{1}{1-x}\Big)dx = 1 - \ln 2 \approx 0.307 .
+$$
+
+## 6 文献和博客里的说法
+
+- **占位问题（occupancy）**：k 个球扔进 n 个盒子，平均有 $n(1 - (1 - 1/n)^k)$ 个盒子有球，这是经典的生日问题/优惠券问题的计算。
+- **最优停止**：状态只增不减、一步收益随状态减小，是“单调问题”，一步法最优（Chow, Robbins & Siegmund, 1971）。
+- **面经**：常见答案 4/3 和 3/2；容易错的地方是把“第一次输就停”当成最优。
+
+## 7 在高频交易和量化研究里的应用
+
+- **看状态，不看盈亏**：要不要继续，只取决于现在的环境（这里是空盒子的比例），不取决于之前赚了还是亏了。交易里“想回本所以继续”是常见的错误。
+- **拥挤**：空盒子越来越少，就像一个策略越来越拥挤，新加入的资金越来越容易亏。最优的做法是在拥挤度超过一半时停止加仓。
+- **固定计划 对比 自适应计划**：能根据结果调整的策略总是至少一样好；这里多出来的 1/6 就是信息的价值。
+
+## 8 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/boxes.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `gain(n, j)` | 再扔一个的期望收益 (n − 2j)/n |
+| `fixed(n, k)` | 固定扔 k 个的期望 |
+| `optimal(n)` | 从后往前的动态规划 |
+| `formula(n)` | 闭式求和 |
+| `limit_ratio()` | n 很大时的比例 1 − ln 2 |
+
+## 9 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/boxes.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `W[j] = std::max(0.0, cont)` | 停（0）或继续 |
+| `while (2 * j < n)` | 有球的盒子不到一半就继续扔 |
+
+运行见 3.3 节。
+
+## 10 考场上最简洁的写法
+
+```{python}
+#| output: asis
+nb.show_code("code/exam.py")
+```
+
+```{python}
+#| echo: false
+print(subprocess.run([sys.executable, "code/exam.py"], capture_output=True, text=True).stdout.strip())
+```
+
+| 代码 | 意思 |
+|---|---|
+| `V1 = F(1, 2)` | 解 V = 2/3 + (−1 + V)/3 |
+
+## 11 追问
+
+**能瞄准呢？**每个盒子扔一个，得 3，然后停。
+
+**n 个盒子的期望：**
+
+```{python}
+#| fig-cap: "n 个盒子时最优期望除以 n。随着 n 增大趋向 1 − ln 2 ≈ 0.307（虚线）。"
+ns = np.arange(1, 201)
+fig, ax = ps.small((6.8, 3.0))
+ax.plot(ns, [float(B.formula(int(n))) / n for n in ns], color=ps.BLUE)
+ax.axhline(B.limit_ratio(), color=ps.ORANGE, ls="--", lw=1.2)
+ax.set_xscale("log"); ax.set_xticks([1, 2, 5, 10, 20, 50, 100, 200]); ax.set_xticklabels(["1", "2", "5", "10", "20", "50", "100", "200"]); ax.set_xlabel("盒子数 n"); ax.set_ylabel("最优期望 / n")
+plt.show()
+```
+
+**落进有球的盒子罚 −c 呢？**一步收益 [(n − j) − cj]/n，停在 j ≥ n/(1 + c)。
+
+## 12 面试时一分钟
+
+::: {.oneliner}
+j 个盒子有球时再扔一个的期望是 (3 − 2j)/3。扔 2 个球：第一个一定 +1，第二个 1/3，合计 4/3。球不限时，j ≤ 1 就扔、j = 2 就停，因为 j 不会减少，一旦该停就一直该停。从 j = 1 出发，V = 2/3 + (−1 + V)/3，V = 1/2，所以总期望 3/2，比固定扔任何个数都好。n 个盒子时是 Σ_{j<n/2} (n − 2j)/(n − j)，约 0.31 n。
+:::
+
+**English version:** “With j boxes occupied, one more ball is worth (3 − 2j)/3. With 2 balls: the first is always +1 and the second is worth 1/3, so 4/3. With unlimited balls I throw while j ≤ 1 and stop at j = 2; j never decreases, so once stopping is right it stays right. From j = 1, V = 2/3 + (−1 + V)/3 gives V = 1/2, so the total is 3/2, better than any fixed number of balls. For n boxes it’s the sum over j < n/2 of (n − 2j)/(n − j), about 0.31n.”
+
+## 参考资料
+
+- Y. S. Chow, H. Robbins, D. Siegmund (1971). *Great Expectations: The Theory of Optimal Stopping*. Houghton Mifflin.
+- W. Feller (1968). *An Introduction to Probability Theory and Its Applications*, Vol. 1, 第 II 章（占位问题）。
+- 本站：[第 152 题：99 个绿球 1 个红球](../marble-blue/index.qmd)（同一面里的另一道最优停止题）。

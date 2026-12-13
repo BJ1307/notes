@@ -1,0 +1,318 @@
+---
+title: "电梯到你家之前平均停几次"
+subtitle: '把每一层单独看：这一层停，当且仅当至少有一个人选了它，概率是 1 − (没人选它的概率)。6 层楼、你住 5 楼、另外 2 人在 2 到 6 楼里随机选：2、3、4 楼各有 1 − (4/5)² = 9/25 的概率停，平均 27/25 = 1.08 次。7 层楼、你住 4 楼：2、3 楼各 1 − (5/6)² = 11/36，平均 11/18 ≈ 0.61 次。换假设只改“每层被选的概率”：两人不会去你家那层时是 18/25，两人同行时是 1/3。'
+categories: [Jane Street, r1-r3]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import subprocess
+from fractions import Fraction as F
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import elevator as E
+
+EXE = cpprun.compile_cpp("code/elevator.cpp")
+P6, P7 = E.uniform(6), E.uniform(7)
+```
+
+## 0 题目
+
+Jane Street 一面的题目，两份面经各一个版本。原文：
+
+> 电梯问题：6 层公寓，你住 5 楼，从 1 楼进电梯时有另外 2 人，各自随机在 2~6 楼选一层下。问到达 5 楼前平均停几次？
+
+> A building with 7 floors. You live at 4/F. Two people come into lift with you. How many times do you expect the lift to stop before 4/F? What assumption did you make? What if your assumptions changed?
+
+**最可能的完整题意。**三个人都从 1 楼进电梯；另外两人各自独立、等可能地选 2 楼到顶楼中的一层（可以和你同一层）；电梯只在有人要下的楼层停，中途没有人叫电梯。
+
+**先问清楚的问题。**另外两人会不会选你那一层？他们是不是一起的？中途有没有人在楼道里叫电梯？“停”指开门让人下吗？
+
+**答案。**
+
+| 情形 | 期望停的次数 |
+|---|---|
+| 6 层、住 5 楼、2 人在 2 到 6 楼均匀选 | 3 × 9/25 = 27/25 = 1.08 |
+| 7 层、住 4 楼、2 人在 2 到 7 楼均匀选 | 2 × 11/36 = 11/18 ≈ 0.611 |
+| 7 层、住 4 楼，两人不会去 4 楼 | 2 × 9/25 = 18/25 = 0.72 |
+| 7 层、住 4 楼，两人同行（去同一层） | 2 × 1/6 = 1/3 |
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：一层一层地问“这一层停不停”，停的概率 = 1 − 没人选它的概率，然后把各层加起来
+
+**先想一个生活里的场景。**你在电梯里，想知道路过的每一层会不会开门。2 楼开门，是因为至少有一个人要在 2 楼下。两个人都不在 2 楼下，2 楼就不停。
+
+**手算（6 层、住 5 楼）。**一个人不选 2 楼的概率是 4/5（2 到 6 楼共 5 层），两个人都不选 2 楼的概率是
+
+$$
+\frac45 \times \frac45 = \frac{16}{25} ,
+$$
+
+所以 2 楼停的概率是 1 − 16/25 = 9/25。3 楼、4 楼一样。你家之前有 3 层，平均停
+
+$$
+3 \times \frac{9}{25} = \frac{27}{25} = 1.08 \text{ 次} .
+$$
+
+**为什么可以直接加。**“平均停几次”等于“每一层停的概率之和”，不管各层之间有没有关系（两个人只能让最多两层停，各层并不独立，但期望照样能加）。这叫期望的线性。
+
+**这和题目有什么关系。**题目问的就是这个和；换假设时，只要重新算“每一层停的概率”。
+
+**要小心的地方。**两个人选同一层只停一次，所以不能简单地算“每个人在你之前下的概率 × 2”：那样得到 2 × 3/5 = 1.2，多算了两人同层的情况。
+
+**记住这一句。**数“停的楼层”，不要数“下的人”。
+:::
+
+```{python}
+#| fig-cap: "6 层、你住 5 楼时，每一层停的概率（另外 2 人在 2 到 6 楼均匀选）。蓝色是你到家之前的三层，各 9/25；加起来 27/25。"
+fig, ax = ps.small((7.0, 3.0))
+fl = list(range(2, 7))
+pr = [float(1 - (1 - P6[j]) ** 2) for j in fl]
+ax.bar([f"{j} 楼" for j in fl], pr, color=[ps.BLUE if j < 5 else ps.FILL for j in fl], width=0.6)
+for i, v in enumerate(pr):
+    ax.text(i, v + 0.01, "9/25", ha="center", fontsize=9, color=ps.TEXT)
+ax.set_ylabel("这一层停的概率"); ax.set_ylim(0, 0.5)
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 指示变量
+
+给每一层 j 一个数 I_j：这一层停就是 1，不停就是 0。停的总次数就是 I₂ + I₃ + ……。
+
+### 2.2 期望的线性
+
+不管各个 I_j 之间有没有关系，
+
+$$
+\mathbb E[I_2 + I_3 + \dots] = \mathbb E[I_2] + \mathbb E[I_3] + \dots ,
+$$
+
+而 E[I_j] 就是 j 层停的概率。
+
+### 2.3 补集
+
+“至少一个人选 j”不好直接算，换成“没人选 j”：k 个人各自独立地以概率 p_j 选 j 层，没人选的概率是 (1 − p_j)^k，所以
+
+$$
+P(j \text{ 层停}) = 1 - (1 - p_j)^k .
+$$
+
+## 3 一步一步
+
+### 3.1 把 25 种选法全部列出来（6 层、住 5 楼）
+
+```{python}
+#| echo: false
+#| output: asis
+rows = []
+for a in range(2, 7):
+    row = [f"{a} 楼"]
+    for b in range(2, 7):
+        row.append(str(len({j for j in (a, b) if j < 5})))
+    rows.append(row)
+nb.table(["第一人 ／ 第二人"] + [f"{b} 楼" for b in range(2, 7)], rows)
+```
+
+每格是这种选法下你到家之前停的次数。25 格加起来是 27，平均 27/25。
+
+### 3.2 停的次数的分布
+
+```{python}
+#| fig-cap: "你到家之前停 0、1、2 次的概率（左：6 层住 5 楼；右：7 层住 4 楼）。两个人最多让电梯停两次。"
+fig, axs = plt.subplots(1, 2, figsize=(8.6, 3.0), layout="constrained")
+for ax, (f, p, title) in zip(axs, ((5, P6, "6 层、住 5 楼"), (4, P7, "7 层、住 4 楼"))):
+    d, e = E.brute(f, 2, p)
+    ks = [0, 1, 2]
+    ax.bar(ks, [float(d.get(k, 0)) for k in ks], color=ps.BLUE, width=0.55)
+    for k in ks:
+        ax.text(k, float(d.get(k, 0)) + 0.01, str(d.get(k, 0)), ha="center", fontsize=9, color=ps.TEXT)
+    ax.set_title(f"{title}：平均 {e}", fontsize=10); ax.set_xticks(ks); ax.set_xlabel("停的次数"); ax.set_ylim(0, 0.75)
+axs[0].set_ylabel("概率")
+plt.show()
+```
+
+### 3.3 换假设
+
+```{python}
+#| echo: false
+#| output: asis
+rows = []
+cases = [("2 到 7 楼均匀，可以和你同层", E.expected_stops(4, 2, P7)),
+         ("2 到 7 楼均匀，但不会去 4 楼", E.expected_stops(4, 2, E.uniform(7, exclude=(4,)))),
+         ("两人同行，去同一层", E.together(4, P7)),
+         ("选楼层的概率和楼层号成正比（高层人多）", E.expected_stops(4, 2, E.weighted(7, lambda j: j))),
+         ("另外 3 个人", E.expected_stops(4, 3, P7)),
+         ("另外 10 个人", E.expected_stops(4, 10, P7))]
+for name, v in cases:
+    rows.append([name, str(v), f"{float(v):.3f}"])
+nb.table(["7 层、住 4 楼时的假设", "期望停的次数", "小数"], rows)
+```
+
+## 4 考场上怎么想：用简单的数学现场想清楚
+
+### 4.1 先说出假设
+
+两个人独立、等可能地选 2 楼到顶楼的一层，可以和我同层；电梯只为下人而停；中途没人上来。
+
+### 4.2 一层一层看（6 层、住 5 楼）
+
+我到家之前经过 2、3、4 楼。以 2 楼为例：一个人不选 2 楼的概率 4/5，两人都不选的概率 16/25，所以 2 楼停的概率 9/25。
+
+### 4.3 加起来
+
+三层一样：
+
+$$
+3 \times \frac{9}{25} = \frac{27}{25} = 1.08 .
+$$
+
+### 4.4 用列表核对
+
+两人的选法有 5 × 5 = 25 种。两人都在 5、6 楼下（4 种）：停 0 次。两人选同一个低楼层（3 种）：停 1 次。一个低一个高（3 × 2 × 2 = 12 种）：停 1 次。两人选不同的低楼层（3 × 2 = 6 种）：停 2 次。总共
+
+$$
+0 \times 4 + 1 \times (3 + 12) + 2 \times 6 = 27 ,
+$$
+
+平均 27/25。
+
+### 4.5 7 层、住 4 楼
+
+经过 2、3 楼。一个人不选 2 楼的概率 5/6（2 到 7 楼共 6 层）：
+
+$$
+2 \times \Big(1 - \frac{25}{36}\Big) = 2 \times \frac{11}{36} = \frac{11}{18} \approx 0.61 .
+$$
+
+### 4.6 换假设会怎样
+
+- **他们不会去 4 楼**（比如知道他们不住 4 楼）：只能在 5 层里选，一个人不选 2 楼的概率 4/5，答案 2 × 9/25 = 18/25 = 0.72。
+- **两人同行**：相当于一个人，每层停的概率 1/6，答案 1/3。
+- **高层住的人多**：低楼层被选的概率变小，停得更少。
+- **中途有人叫电梯、或者有人从地下室上来**：要另外加上这些停靠，题目需要给出它们的频率。
+
+## 5 严格推导和证明
+
+设楼层 2 到 n，另外 k 人独立地按分布 p 选楼层，你住 f 楼。到你家之前停的次数是
+
+$$
+S = \sum_{j=2}^{f-1} I_j, \qquad I_j = \mathbf 1[\text{至少一人选 } j] .
+$$
+
+由线性和独立，
+
+$$
+\mathbb E[S] = \sum_{j=2}^{f-1} \big(1 - (1 - p_j)^k\big) .
+$$
+
+均匀时 p_j = 1/(n − 1)，
+
+$$
+\mathbb E[S] = (f - 2)\Big(1 - \big(1 - \tfrac{1}{n-1}\big)^k\Big) .
+$$
+
+n = 6、f = 5、k = 2 得 27/25；n = 7、f = 4、k = 2 得 11/18。代码枚举了所有选法核对。
+
+## 6 文献和博客里的说法
+
+- **指示变量和期望的线性**：概率论教材里“期望不同生日的个数”“抽到的不同颜色数”都是同一个方法（比如 Ross 的 *A First Course in Probability*）。
+- **电梯问题**：Gamow 和 Stern 的《Puzzle-Math》里有关于电梯的经典问题（等电梯时先来的往往是向下的）；本题是另一类：数停靠的楼层。
+- **面经里的说法**：两份面经分别是 6 层住 5 楼（答案 1.08）和 7 层住 4 楼（答案 0.61），面试官会追问假设：同层、同行、楼层分布。
+
+## 7 在高频交易和量化研究里的应用
+
+- **数“发生了几次”用指示变量**：一段时间里有几个价位被成交、几个交易所有成交、几个时段触发了信号，都可以按“每个位置发生的概率”加起来，不用算联合分布。
+- **不要把“人”和“事件”混为一谈**：多个订单打在同一价位只算一次价位变动，就像两个人在同一层下只停一次。
+- **假设决定答案**：独立、均匀这些假设一变，答案就变；面试和研究里都要先说清楚。
+
+## 8 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/elevator.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `uniform(n, exclude)` | 2 到 n 楼均匀（可以排除某些层） |
+| `1 - (1 - p.get(j, 0)) ** k` | j 层停的概率 |
+| `product(floors, repeat=k)` | 枚举所有人的选法 |
+| `len({j for j in choice if j < f})` | 你家之前停的不同楼层数 |
+| `together`、`weighted` | 两人同行、按权重选楼层的变体 |
+
+## 9 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/elevator.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `pick[i] = 2 + c % m` | 把编号拆成每个人的选择 |
+| `sumStops += used[j]` | 你家之前每层停不停 |
+| `(f - 2) * (1 - std::pow(1 - 1.0 / m, k))` | 公式 |
+
+运行：
+
+```{python}
+for args in (["6", "5", "2"], ["7", "4", "2"]):
+    print(" ".join(args), "→", subprocess.run([str(EXE)] + args, capture_output=True, text=True).stdout.strip().replace("\n", "  "))
+```
+
+## 10 考场上最简洁的写法
+
+```{python}
+#| output: asis
+nb.show_code("code/exam.py")
+```
+
+```{python}
+#| echo: false
+print(subprocess.run([sys.executable, "code/exam.py"], capture_output=True, text=True).stdout.strip())
+```
+
+| 代码 | 意思 |
+|---|---|
+| `3 * (1 - F(4, 5) ** 2)` | 三层，每层停的概率 9/25 |
+
+## 11 追问
+
+**人越多会怎样？**
+
+```{python}
+#| fig-cap: "7 层、住 4 楼时，期望停的次数随另外的人数 k 变化（2 到 7 楼均匀）。人越多，2、3 楼几乎都会停，期望趋向 2。"
+ks = np.arange(1, 21)
+fig, ax = ps.small((7.0, 3.0))
+ax.plot(ks, [float(E.expected_stops(4, int(k), P7)) for k in ks], "o-", color=ps.BLUE, ms=4)
+ax.axhline(2, color=ps.EDGE, ls="--", lw=1)
+ax.set_xlabel("另外的人数 k"); ax.set_ylabel("期望停的次数")
+plt.show()
+```
+
+**停的次数的方差？**I₂、I₃ 不独立（两个人分在两层的情况把它们绑在一起），要算 E[I₂I₃] = P(两层都停)；两人时等于 2 × (1/6)(1/6) = 1/18，所以 Var = 2 × (11/36)(25/36) + 2 × (1/18 − (11/36)²)。
+
+**如果问的是“你之前有几个人下”？**那就是每个人在你之前下的概率之和：7 层住 4 楼时 2 × 2/6 = 2/3，比停的次数 11/18 多，因为两人同层只停一次。
+
+## 12 面试时一分钟
+
+::: {.oneliner}
+我假设另外两人独立、等可能地选 2 楼到顶楼，可以和我同层，电梯只为下人停。一层一层看：某一层停当且仅当至少一个人选它，概率是 1 − (没人选它)。6 层住 5 楼时一个人不选某层的概率是 4/5，所以 2、3、4 楼各停 1 − 16/25 = 9/25，加起来 27/25 = 1.08，用期望的线性，不用管各层之间的关系。7 层住 4 楼时 2、3 楼各 1 − 25/36 = 11/36，共 11/18 ≈ 0.61。换假设只改每层被选的概率：他们不会去 4 楼时是 18/25，两人同行时是 1/3，人越多越接近 2。
+:::
+
+**English version:** “I assume the other two pick floors 2 to the top independently and uniformly, possibly mine, and the lift only stops to let people out. Look floor by floor: a floor gets a stop iff at least one person picks it, probability 1 minus nobody picks it. With 6 floors and me on 5, each person avoids a given floor with probability 4/5, so floors 2, 3 and 4 each stop with probability 9/25, for 27/25 = 1.08 in total by linearity of expectation. With 7 floors and me on 4, floors 2 and 3 each stop with probability 11/36, total 11/18 ≈ 0.61. Changing assumptions only changes those per-floor probabilities: if they never go to 4 it’s 18/25; if they travel together it’s 1/3; with many people it approaches 2.”
+
+## 参考资料
+
+- S. Ross (2019). *A First Course in Probability*, 10th ed., Chapter 7 (expectation of sums, indicator variables).
+- G. Gamow, M. Stern (1958). *Puzzle-Math*. Viking.
+- 本站：[第 125 题：100 人换队](../queue-switch/index.qmd)（同一组面经里的另一道题）。

@@ -1,0 +1,296 @@
+---
+title: "一直掷骰子直到出 4：掷出的最大点数的期望"
+subtitle: '最大值只可能是 4、5、6。最大值 ≤ 4 当且仅当 4 比 5 和 6 都先出现，概率 1/3；最大值 ≤ 5 当且仅当 4 比 6 先出现，概率 1/2。所以 P(4) = 1/3、P(5) = 1/6、P(6) = 1/2，期望 4/3 + 5/6 + 3 = 31/6 ≈ 5.17。一般地，n 面骰子掷到 t 为止，P(最大值 ≤ m) = 1/(n − m + 1)。1、2、3 出现多少次都无关，“谁先出现”的比赛只在 {4, 5, 6} 之间进行。'
+categories: [Jane Street, r1-r3]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import subprocess
+from fractions import Fraction as F
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import rolls as R
+
+EXE = cpprun.compile_cpp("code/rolls.cpp")
+```
+
+## 0 题目
+
+Jane Street 一面的题目。原文：
+
+> Jim rolls a six-sided die until he gets a 4. What is the expected value of the highest number he rolls?
+
+中文：Jim 一直掷一个六面骰子，直到掷出 4 为止。他掷出过的最大点数的期望是多少？
+
+**最可能的完整题意。**骰子公平；“掷出过的最大点数”包括最后那个 4。
+
+**先问清楚的问题。**最后那个 4 算不算（算，所以最大值至少是 4）？如果不算，第一次就掷出 4 时“最大值”没有定义，所以题目一定是算的。
+
+**答案。**
+
+| 最大值 | 4 | 5 | 6 | 期望 |
+|---|---|---|---|---|
+| 概率 | 1/3 | 1/6 | 1/2 | 31/6 ≈ 5.17 |
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：1、2、3 是噪音，真正的比赛是 4、5、6 谁先出现
+
+**先想一个生活里的场景。**三个人（4、5、6）赛跑，每一轮每人被抽中的机会一样，1、2、3 是“这一轮没人被抽中”。比赛在 4 被抽中时结束。你想知道的是：比赛结束时，5 和 6 有没有被抽中过。
+
+**手算。**最大值 ≤ 4 意味着 5 和 6 都没在 4 之前出现。只看 4、5、6 这三个数，第一个出现的是 4 的概率是 1/3（三者对称）。最大值 ≤ 5 意味着 6 没在 4 之前出现，只看 4 和 6，概率 1/2。于是
+
+- 最大值 = 4 的概率 1/3；
+- 最大值 = 5 的概率 1/2 − 1/3 = 1/6；
+- 最大值 = 6 的概率 1 − 1/2 = 1/2。
+
+期望 4 × 1/3 + 5 × 1/6 + 6 × 1/2 = 31/6。
+
+**为什么可以“只看”这几个数。**不管 1、2、3 出现多少次，它们既不改变最大值（最大值至少是 4），也不改变 4、5、6 之间谁先出现。每一次掷出 4、5、6 之一时，三者的概率一样。
+
+**这和题目有什么关系。**期望最大值 = 4 加上“5 有没有出现”和“6 有没有出现”带来的额外部分。6 一半的时候会出现，所以期望超过 5。
+
+**要小心的地方。**不要算成“平均掷 6 次，6 次里的最大值”：掷的次数和结果有关（掷到 4 才停），不能当成固定的 6 次。
+
+**记住这一句。**“直到 X 出现为止，Y 有没有出现过”只看 X 和 Y 谁先出现，概率 1/(参与比赛的数的个数)。
+:::
+
+```{python}
+#| fig-cap: "最大值的分布（精确值，柱子）和模拟 20 万次的频率（白点）。最大值 = 6 的概率是 1/2，因为 4 和 6 谁先出现是公平的。"
+d = R.dist()
+rng = np.random.default_rng(3)
+sims = []
+for _ in range(200_000):
+    m = 0
+    while True:
+        r = rng.integers(1, 7)
+        m = max(m, r)
+        if r == 4:
+            break
+    sims.append(m)
+sims = np.array(sims)
+fig, ax = ps.small((6.4, 3.0))
+ax.bar(list(d), [float(v) for v in d.values()], color=ps.BLUE, width=0.55)
+ax.plot(list(d), [np.mean(sims == m) for m in d], "o", color="white", ms=5)
+for m, v in d.items():
+    ax.text(m, float(v) + 0.025, str(v), ha="center", color=ps.TEXT, fontsize=10)
+ax.set_xticks([4, 5, 6]); ax.set_xlabel("掷出过的最大点数"); ax.set_ylabel("概率"); ax.set_ylim(0, 0.6)
+ax.grid(axis="x", visible=False)
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 用“尾概率”求期望
+
+对取值为整数的随机变量 M，
+
+$$
+E[M] = \sum_{m \ge 0} P(M > m) .
+$$
+
+例子：M 只取 4、5、6 时，P(M > 0) 到 P(M > 3) 都是 1，所以 E[M] = 4 + P(M > 4) + P(M > 5)。
+
+### 2.2 “谁先出现”
+
+每次独立地从同一个分布里抽。只看属于集合 S 的那些次，第一个出现的元素在 S 里是均匀的（如果 S 里每个元素概率相同）。原因：每一次“抽到 S 里的某个数”时，抽到每个元素的条件概率都一样，和之前发生了什么无关。
+
+### 2.3 停时
+
+掷几次是随机的，并且由结果决定（掷到 4 就停）。所以不能把“平均掷 6 次”当成固定次数来算最大值。
+
+## 3 一步一步
+
+### 3.1 尾概率
+
+```{python}
+#| echo: false
+#| output: asis
+rows = []
+for m in (3, 4, 5, 6):
+    rows.append([str(m), str(R.cdf(m)), str(1 - R.cdf(m))])
+nb.table(["m", "P(最大值 ≤ m)", "P(最大值 > m)"], rows)
+```
+
+### 3.2 加起来
+
+$$
+E[M] = 4 + P(M > 4) + P(M > 5) = 4 + \frac23 + \frac12 = \frac{31}{6} .
+$$
+
+### 3.3 换别的目标点数
+
+```{python}
+#| echo: false
+#| output: asis
+rows = [[str(t), str(R.emax(6, t)), f"{float(R.emax(6, t)):.3f}"] for t in range(1, 7)]
+nb.table(["掷到 t 为止", "E[最大值]", "小数"], rows)
+```
+
+### 3.4 C++ 公式和模拟
+
+```{python}
+print(subprocess.run([str(EXE), "6", "4", "1000000"], capture_output=True, text=True).stdout.strip())
+```
+
+## 4 考场上怎么想：用简单的数学现场想清楚
+
+### 4.1 最大值能取哪些值
+
+最后一个是 4，所以最大值 ≥ 4，只能是 4、5、6。
+
+### 4.2 P(最大值 = 6)
+
+6 在 4 之前出现过。只看 4 和 6，谁先出现各一半：1/2。
+
+### 4.3 P(最大值 = 4)
+
+5 和 6 都没在 4 之前出现。只看 4、5、6，4 最先出现：1/3。
+
+### 4.4 剩下的
+
+P(最大值 = 5) = 1 − 1/2 − 1/3 = 1/6。
+
+### 4.5 期望
+
+$$
+4 \cdot \frac13 + 5 \cdot \frac16 + 6 \cdot \frac12 = \frac{8 + 5 + 18}{6} = \frac{31}{6} \approx 5.17 .
+$$
+
+### 4.6 一般公式
+
+n 面骰子掷到 t 为止，m ≥ t 时最大值 ≤ m 当且仅当 t 在 {t, m + 1, …, n} 里最先出现：
+
+$$
+P(M \le m) = \frac{1}{n - m + 1}, \qquad E[M] = t + \sum_{m=t}^{n-1} \Big(1 - \frac{1}{n - m + 1}\Big) .
+$$
+
+## 5 严格推导和证明
+
+记号：第 $k$ 次掷出 $X_k$，停下的时刻和最大值是
+
+$$
+N = \min\{k : X_k = t\}, \qquad M = \max_{k \le N} X_k .
+$$
+
+对 $m \ge t$，令参与比赛的集合为
+
+$$
+S = \{t, m+1, \dots, n\}, \qquad |S| = n - m + 1 .
+$$
+
+事件 $\{M \le m\}$ 等于“在第一次掷出 $S$ 里的数时，掷出的是 $t$”。记 $\tau = \min\{k : X_k \in S\}$，则
+
+$$
+P(X_\tau = s) = \sum_{k \ge 1} \Big(1 - \frac{|S|}{n}\Big)^{k-1} \frac1n = \frac{1}{|S|}, \qquad s \in S .
+$$
+
+所以 $P(M \le m) = 1/(n - m + 1)$。代入尾概率公式即得 4.6 节的结果。代码里另用“当前最大值”做状态的马尔可夫链求解，对 $n \le 11$ 的所有 $t$ 都和公式完全相等。
+
+## 6 文献和博客里的说法
+
+- **竞争的几何等待时间**：这是“哪个事件先发生”的标准技巧；第 152 题里“红球排在前 x 个非红球之后”的概率用的是同一种对称性。
+- **著名的陷阱题**：“掷到 6 为止，已知每次都是偶数，期望掷几次？”答案是 3/2 而不是 3。原因同样是：条件改变了“谁先出现”的比赛（见第 11 节）。
+- **面经**：答案 31/6 常见；常见错误是把掷的次数当成固定的 6 次。
+
+## 7 在高频交易和量化研究里的应用
+
+- **停时偏差**：以某个事件为终点（比如“直到价格触及止损为止”）观察的统计量，和固定窗口的统计量分布不同。回测里用“直到某事发生”切分的样本要特别小心。
+- **只看相关的事件**：很多“谁先到”的问题（止盈先到还是止损先到、哪个订单先成交），可以把无关的事件全部丢掉，只看参与比赛的几个事件的相对概率。
+- **尾概率求期望**：最大回撤、最大价格等“最大值”类统计，用 $E[M] = \sum P(M > m)$ 往往最快。
+
+## 8 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/rolls.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `cdf(m)` | P(最大值 ≤ m) = 1/(n − m + 1) |
+| `emax` | 尾概率求和 |
+| `emax_chain` | 用“当前最大值”做状态的马尔可夫链核对 |
+| `rolls_given_even` | 追问：已知全是偶数时的期望次数 |
+
+## 9 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/rolls.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `formula += 1.0 - 1.0 / (n - m + 1)` | 尾概率 P(M > m) |
+| `do { ... } while (r != t)` | 一直掷到 t |
+
+运行见 3.4 节。
+
+## 10 考场上最简洁的写法
+
+```{python}
+#| output: asis
+nb.show_code("code/exam.py")
+```
+
+```{python}
+#| echo: false
+print(subprocess.run([sys.executable, "code/exam.py"], capture_output=True, text=True).stdout.strip())
+```
+
+| 代码 | 意思 |
+|---|---|
+| `4 * p4 + 5 * (p5 - p4) + 6 * (1 - p5)` | 按分布求期望 |
+
+## 11 追问
+
+**期望掷几次？**每次 1/6 的概率掷出 4，平均 6 次。
+
+**所有点数之和的期望？**Wald 等式：6 × 3.5 = 21。
+
+**已知直到出 4 为止每次都是偶数，期望掷几次？**把“掷出 4 或任何奇数”都当成停止：每次停止的概率是 4/6，停止时是 4 还是奇数和掷了几次无关。所以
+
+$$
+E[N \mid \text{全是偶数}] = \frac{1}{4/6} = \frac32 ,
+$$
+
+而不是直觉上的“只在 2、4、6 里掷，平均 3 次”。条件“全是偶数”偏向于短的序列。
+
+```{python}
+m, k = R.simulate(200_000, seed=5)
+print("模拟：平均最大值", round(m, 3), "；已知全是偶数时平均掷", round(k, 3), "次")
+```
+
+**目标点数越大，最大值越大吗？**是的，见 3.3 节的表：掷到 1 为止平均最大值 4.55，掷到 6 为止是 6。
+
+```{python}
+#| fig-cap: "六面骰子掷到 t 为止，最大值的期望。t 越大，比赛里的“对手”越少，最大值越接近 t 本身，但也越大。"
+ts = range(1, 7)
+fig, ax = ps.small((6.4, 3.0))
+ax.plot(list(ts), [float(R.emax(6, t)) for t in ts], "o-", color=ps.BLUE)
+ax.plot(list(ts), list(ts), "--", color=ps.EDGE, lw=1)
+ax.text(2.3, 1.35, "虚线：最大值至少是 t", color=ps.MUTED, fontsize=9)
+ax.set_xlabel("目标点数 t"); ax.set_ylabel("E[最大值]"); ax.set_ylim(0.5, 6.5)
+plt.show()
+```
+
+## 12 面试时一分钟
+
+::: {.oneliner}
+最后一个是 4，所以最大值只能是 4、5、6。1、2、3 无关，只看 4、5、6 谁先出现：最大值是 4 等于 4 在 4、5、6 里最先出现，概率 1/3；最大值 ≤ 5 等于 4 比 6 先出现，概率 1/2。所以最大值是 4、5、6 的概率分别是 1/3、1/6、1/2，期望 4/3 + 5/6 + 3 = 31/6 ≈ 5.17。一般 n 面掷到 t，P(最大值 ≤ m) = 1/(n − m + 1)。
+:::
+
+**English version:** “The last roll is a 4, so the maximum is 4, 5 or 6. Rolls of 1–3 are irrelevant; only the race among 4, 5, 6 matters. The max is 4 iff 4 comes first among {4, 5, 6}, probability 1/3; the max is at most 5 iff 4 beats 6, probability 1/2. So the max is 4, 5, 6 with probabilities 1/3, 1/6, 1/2, and the expectation is 4/3 + 5/6 + 3 = 31/6 ≈ 5.17. In general, for an n-sided die rolled until t, P(max ≤ m) = 1/(n − m + 1).”
+
+## 参考资料
+
+- W. Feller (1968). *An Introduction to Probability Theory and Its Applications*, Vol. 1, 第 XIII 章（等待时间）。
+- 本站：[第 152 题：99 个绿球 1 个红球](../marble-blue/index.qmd)（同一面里的题，也用“排列里谁在前”的对称性）。

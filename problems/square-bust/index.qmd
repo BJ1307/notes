@@ -20,6 +20,7 @@ import squares as S
 EXE = cpprun.compile_cpp("code/squares.cpp")
 VM, AM = S.main_dp()
 VS, AS = S.square_dp()
+VS9, AS9 = S.square_dp(smallest=9)
 BUST_S, STOP_S = S.square_distribution(AS)
 OLA = S.policy_value(lambda s: S.one_step_square(s) > 0)
 ```
@@ -32,6 +33,12 @@ Jane Street 电话面试（r1–r3）的题目。原文：
 
 English: Roll a die repeatedly; before each roll you may stop and collect the running total. Rolling a perfect square (1 or 4) ends the game with zero; otherwise the roll is added. What stopping rule maximizes the expected payoff? Follow-up: what if the game ends when the running total becomes a perfect square?
 
+另一份 Jane Street 一面的面经也记了这道追问，原话是：
+
+> 掷骰子游戏（总分变成 9、16、25 这种完全平方数得 0，什么时候停）
+
+它举的例子从 9 开始。如果 1 和 4 也算平方数，就是本页的追问；如果只有 9、16、25、…… 出局（1 和 4 安全），停的区间完全一样，期望变成约 `{python} f"{VS9[0]:.3f}"`（见第 11 节）。
+
 **追问的完整题意。**每次掷出的 1 到 6 都先加进累计；加完如果累计是平方数（1、4、9、16、25、……）就出局、得 0，否则继续。开始时累计 0 不算。
 
 **先问清楚的问题。**掷出 1 或 4 时之前攒的也没了吗（是）？追问里 0 算不算平方数（开始的 0 不算）？
@@ -42,6 +49,7 @@ English: Roll a die repeatedly; before each roll you may stop and collect the ru
 |---|---|---|
 | 主问题 | 累计 ≤ 7 就掷，累计 ≥ 8 停（8 时一样） | 2393/648 ≈ 3.693 |
 | 追问 | 29 以下一直掷；在 30–31、43–45、58–62、75–80、94–99、115–120 停；再往后每个平方数 k² 前面的 k² − 6 到 k² − 1 都停 | ≈ 7.175 |
+| 追问（1 和 4 不算，只有 9、16、…… 出局） | 停的区间和上一行完全一样 | `{python} f"≈ {VS9[0]:.3f}"` |
 | 追问（只看一步） | 只要 25 或更大的平方数在一步之内就停 | ≈ 6.39（不是最优） |
 
 ## 1 先看直觉
@@ -337,6 +345,19 @@ rows = [["最优（动态规划）", "在 30–31、43–45、58–62、75–80�
         ["从不停（直到出局）", "—", "0"]]
 nb.table(["策略", "在哪里停", "期望"], rows)
 ```
+
+**只有 9、16、25、…… 出局（1 和 4 安全）呢？**另一份面经的说法。开头的累计 1 和 4 不再危险，所以前面一定掷；后面的决定只和“下一个平方数在不在一步之内”有关，而 9 以后的平方数一个都没变，所以停的区间不变：
+
+```{python}
+#| echo: false
+#| output: asis
+nb.table(["读法", "停的区间", "期望"], [
+    ["1、4、9、16、…… 都出局", "、".join(f"{a}–{b}" for a, b in S.stop_blocks(AS)), f"{VS[0]:.4f}"],
+    ["只有 9、16、25、…… 出局", "、".join(f"{a}–{b}" for a, b in S.stop_blocks(AS9)), f"{VS9[0]:.4f}"],
+])
+```
+
+期望多出来约 4.5，来自开头不会在 1 和 4 上出局。
 
 **主问题如果出局只丢一半？**掷到 1、4 时累计减半、游戏结束：再掷一次的期望变化是 16/6 − (2/6)(s/2)，阈值变成 16，仍然单调。
 

@@ -1,0 +1,297 @@
+---
+title: "带硬币的石头剪刀布：最多愿意付多少钱玩"
+subtitle: '最多付 100/6 ≈ 16.67 美元。对手一半时间被迫出石头，你应该以 2/3 出布、1/3 出石头、从不出剪刀；对手在反面时的最好应对是 1/3 出布、2/3 出剪刀、从不出石头。这样你每局赚 1/6 × 100。关键是对手“实际出石头”的概率至少 1/2，他只能在反面时用布和剪刀去平衡；你也只在布和石头之间混合，让他出布和出剪刀对你一样。正面概率是 h 时，价值是 0（h ≤ 1/3）、h − 1/3（1/3 ≤ h ≤ 2/3）、2h − 1（h ≥ 2/3）。'
+categories: [Jane Street, r1-r3]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import subprocess
+from fractions import Fraction as F
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import rpscoin as R
+
+EXE = cpprun.compile_cpp("code/rpscoin.cpp")
+V, P, Q = R.exact_half()
+```
+
+## 0 题目
+
+Jane Street 一面的题目。原文：
+
+> At the start of each round a judge flips a fair coin and tells your opponent result but not you. If the coin came up heads your opponent must play rock. Otherwise he can play whatever he wants. You can always play whatever you want. If the loser of the game must pay the winner $100, what is the most you should be willing pay to play it? In the event of a tie no money is exchanged.
+
+中文：每局开始时裁判抛一枚公平硬币，只告诉对手结果。正面时对手必须出石头，反面时他随便出。你随便出。输的人付给赢的人 100 美元，平局不给钱。你最多愿意付多少钱玩这个游戏？
+
+**最可能的完整题意。**双方都知道规则，都很聪明（对手会针对你的策略），你们同时出拳；问的是这个零和博弈对你的价值。
+
+**先问清楚的问题。**对手知道我的策略吗（按最坏情况：知道我的混合比例，但不知道我这一局实际出什么）？只玩一局还是很多局（每局价值一样）？
+
+**答案。**
+
+| 项目 | 结果 |
+|---|---|
+| 你的策略 | 布 2/3、石头 1/3、剪刀 0 |
+| 对手的策略 | 正面：石头；反面：布 1/3、剪刀 2/3、石头 0 |
+| 对手实际出的分布 | 石头 1/2、布 1/6、剪刀 1/3 |
+| 你每局的期望 | 1/6 × 100 ≈ 16.67 美元 |
+| 最多愿意付 | 16.67 美元 |
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：对手至少一半时间出石头，你就多出布；但你出布太多，他反面就全出剪刀，所以你要留一点石头去打他的剪刀
+
+**先想一个生活里的场景。**和一个“一半时间被绑住只能出石头”的人玩石头剪刀布。你当然多出布。他知道你会多出布，就在自由的那一半时间出剪刀来克你。你再用石头去打他的剪刀。最后会停在一个谁也占不到更多便宜的比例。
+
+**手算。**你不出剪刀（剪刀碰到石头就输，而对手出石头的机会最大），设你出石头的概率是 r，出布 1 − r。对手反面时有三种出法：
+
+- 反面也出石头（等于一直出石头）：你出布赢、出石头平，你的期望是 1 − r；
+- 反面出布：正面石头你出布赢、出石头平；反面布你出布平、出石头输。平均 (1 − 2r)/2；
+- 反面出剪刀：正面石头你出布赢；反面剪刀你出布输、出石头赢。平均 r/2。
+
+对手挑对你最差的。后两个一增一减，相等时 (1 − 2r)/2 = r/2，r = 1/3，你得 1/6。
+
+**为什么不用剪刀。**剪刀只赢布，而对手出布的概率最多一半（反面时）；剪刀输给石头，而对手出石头的概率至少一半。所以剪刀永远不如其他两个。
+
+**这和题目有什么关系。**题目问最多愿意付多少钱：就是这个游戏每局对你的期望 100/6。
+
+**要小心的地方。**不要以为对手反面会均匀地出：那样他出石头的总概率是 2/3，你全出布能赚 50 美元。聪明的对手会在反面避开石头。
+
+**记住这一句。**被迫的那部分固定了，对手只能用自由的那部分去平衡；你也只在有用的出法之间平衡。
+:::
+
+```{python}
+#| fig-cap: "你只在石头（概率 r）和布（1 − r）之间混合时，对手反面三种出法下你的期望（乘以 100 是美元）。对手挑最下面那条线；最下面那条线在 r = 1/3 时最高，等于 1/6。"
+rs = np.linspace(0, 1, 201)
+fig, ax = ps.small((7.2, 3.2))
+for j, (name, col) in enumerate((("对手反面出石头", ps.FILL), ("对手反面出布", ps.BLUE), ("对手反面出剪刀", ps.ORANGE))):
+    q = [int(k == j) for k in range(3)]
+    ax.plot(rs, [100 * float(R.payoff([F(r).limit_denominator(1000), 1 - F(r).limit_denominator(1000), 0], q)) for r in rs], color=col, label=name)
+low = [min(100 * float(R.payoff([F(r).limit_denominator(1000), 1 - F(r).limit_denominator(1000), 0], [int(k == j) for k in range(3)])) for j in range(3)) for r in rs]
+ax.fill_between(rs, -60, low, color=ps.MUTED, alpha=0.3)
+ax.plot(1 / 3, 100 / 6, "o", color="white", ms=5)
+ax.set_xlabel("你出石头的概率 r（其余出布）"); ax.set_ylabel("你的期望（美元）"); ax.set_ylim(-55, 105); ax.legend(fontsize=8.5)
+plt.show()
+```
+
+## 2 工具箱：从零讲起
+
+### 2.1 零和博弈的价值
+
+一方赢的就是另一方输的。你选一个混合策略（各种出法的概率），对手针对它做最坏的应对；你要让“最坏情况下的期望”最大。这个数叫博弈的价值，也就是你最多愿意付的入场费。
+
+### 2.2 极小极大定理
+
+冯·诺依曼的定理说：你“先选、对手再针对”能保证的最多，等于对手“先选、你再针对”能压到的最少。所以只要找到一对策略，你的那个让对手怎么出都 ≥ v，他的那个让你怎么出都 ≤ v，v 就是价值。
+
+### 2.3 对手实际出拳的分布
+
+正面（1/2）他出石头；反面（1/2）他按 q 出。所以他实际出石头、布、剪刀的概率是
+
+$$
+\Big(\tfrac12 + \tfrac12 q_R,\ \tfrac12 q_P,\ \tfrac12 q_S\Big) .
+$$
+
+出石头的概率至少 1/2，这是他唯一的限制。
+
+### 2.4 无差异原则
+
+在均衡里，一方会用到的每个出法，对另一方的策略来说期望都一样（否则他会只用更好的那个）。用它来解方程。
+
+## 3 一步一步
+
+### 3.1 验证你的策略：对手怎么出都不低于 1/6
+
+```{python}
+#| echo: false
+#| output: asis
+rows = []
+for j, name in enumerate(("石头", "布", "剪刀")):
+    rows.append([f"反面出{name}", str(R.payoff(P, [int(k == j) for k in range(3)]))])
+nb.table(["对手（你出 石头 1/3、布 2/3）", "你的期望（× 100 美元）"], rows)
+```
+
+### 3.2 验证对手的策略：你怎么出都不高于 1/6
+
+```{python}
+#| echo: false
+#| output: asis
+rows = []
+for i, name in enumerate(("石头", "布", "剪刀")):
+    rows.append([f"你出{name}", str(R.payoff([int(k == i) for k in range(3)], Q))])
+nb.table(["你（对手反面 布 1/3、剪刀 2/3）", "你的期望（× 100 美元）"], rows)
+```
+
+你出石头和出布都是 1/6，出剪刀是 −1/3，所以剪刀不用，石头和布怎么混都是 1/6。两张表合起来说明价值就是 1/6。
+
+## 4 考场上怎么想：用简单的数学现场想清楚
+
+### 4.1 先排除剪刀
+
+对手出石头的概率 ≥ 1/2，出布的概率 ≤ 1/2。你出剪刀：赢布、输石头，期望 ≤ 1/2 − 1/2 = 0；而出布至少能赢那一半的石头。所以只在石头和布之间混合。
+
+### 4.2 列出对手的三种应对
+
+你出石头 r、布 1 − r。对手反面出：
+
+- 石头：你的期望 1 − r（布赢石头）；
+- 布：正面时布赢石头得 1 − r，反面时石头输布得 −r，平均 (1 − 2r)/2；
+- 剪刀：正面时 1 − r，反面时石头赢剪刀 r、布输剪刀 −(1 − r)，平均是
+
+$$
+\frac{(1 - r) + r - (1 - r)}{2} = \frac r2 .
+$$
+
+### 4.3 解方程
+
+对手挑最小的。(1 − 2r)/2 随 r 减小、r/2 随 r 增大，两者相等时最小值最大：
+
+$$
+\frac{1 - 2r}{2} = \frac r2 \quad\Longrightarrow\quad r = \frac13, \qquad v = \frac16 .
+$$
+
+这时第一种应对给 2/3，比 1/6 大，对手不会用。
+
+### 4.4 对手那一边
+
+对手反面只用布（比例 x）和剪刀（1 − x），让你出石头和出布一样好。你出石头：正面平，反面输给布、赢剪刀：
+
+$$
+\text{石头} = \tfrac12 \cdot 0 + \tfrac12\big[(1 - x) - x\big] = \frac{1 - 2x}{2} .
+$$
+
+你出布：正面赢，反面和布平、输给剪刀：
+
+$$
+\text{布} = \tfrac12 \cdot 1 + \tfrac12\big[-(1 - x)\big] = \frac{x}{2} .
+$$
+
+令两者相等：
+
+$$
+\frac{1 - 2x}{2} = \frac x2 \quad\Longrightarrow\quad x = \frac13 .
+$$
+
+对手反面布 1/3、剪刀 2/3，你出什么都不超过 1/6。
+
+### 4.5 结论
+
+每局价值 100/6 ≈ 16.67 美元，这就是最多愿意付的钱。
+
+## 5 严格推导和证明
+
+设你的策略是 $p = (p_R, p_P, p_S)$，对手反面的策略是 $q$，你的期望是双线性函数 $u(p, q)$。取 $p^\ast = (1/3, 2/3, 0)$、$q^\ast = (0, 1/3, 2/3)$：
+
+$$
+\min_q u(p^\ast, q) = \min\Big(\tfrac23, \tfrac16, \tfrac16\Big) = \tfrac16, \qquad \max_p u(p, q^\ast) = \max\Big(\tfrac16, \tfrac16, -\tfrac13\Big) = \tfrac16 .
+$$
+
+所以 max_p min_q u ≥ 1/6 ≥ min_q max_p u，而极小极大定理给出两者相等，价值恰好是 1/6。对一般的正面概率 h，同样的线性规划给出价值
+
+$$
+v(h) = \begin{cases} 0, & h \le 1/3 \\ h - 1/3, & 1/3 \le h \le 2/3 \\ 2h - 1, & h \ge 2/3 \end{cases}
+$$
+
+h ≤ 1/3 时对手可以在反面少出石头，让总分布正好是均匀的 (1/3, 1/3, 1/3)，你赚不到钱；h ≥ 2/3 时对手反面全出剪刀也挡不住，你全出布。
+
+## 6 文献和博客里的说法
+
+- **极小极大定理**：von Neumann（1928）证明了有限零和博弈的价值存在；用线性规划求解是标准方法。
+- **信息不对称**：这里告诉对手硬币结果其实没给他额外好处：正面时他反正只能出石头，反面时他知道自己自由。真正的限制是“至少一半时间出石头”。
+- **面经里的说法**：答案 100/6 ≈ 16.67；常见的错误是假设对手反面均匀地出（会得到 50）。
+
+## 7 在高频交易和量化研究里的应用
+
+- **对手有被迫的流量**：有些交易对手一部分时间是被迫交易的（指数调仓、期权到期对冲），这部分可以预测。聪明的对手会用自由的部分去抵消，你能赚的是“被迫部分”超出他能抵消的那一块。
+- **不要假设对手是均匀的**：假设对手随机、不针对你，会严重高估收益（这里是 50 对 16.67）。
+- **只用有用的动作**：剪刀这样“被占优”的动作应该直接去掉，问题会简单很多。
+
+## 8 Python 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/rpscoin.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `A` | 你出 i、对手出 j 时你的收益（赢 1、输 −1） |
+| `m = [h * (j == 0) + (1 - h) * q[j] ...]` | 对手实际出拳的分布 |
+| `value_lp` | 你的线性规划：最大化最坏情况 |
+| `opponent_lp` | 对手的线性规划：最小化你的最好情况 |
+| `exact_half` | h = 1/2 的精确解 |
+
+## 9 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/rpscoin.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `for (int a ...) for (int b ...)` | 在你的混合策略单纯形上逐点搜索 |
+| `h * A[i][0] + (1 - h) * A[i][j]` | 正面对手出石头、反面出 j |
+| `worst = std::min(worst, v)` | 对手挑对你最差的 |
+
+运行：
+
+```{python}
+print(subprocess.run([str(EXE), "0.5", "600"], capture_output=True, text=True).stdout.strip())
+```
+
+## 10 考场上最简洁的写法
+
+```{python}
+#| output: asis
+nb.show_code("code/exam.py")
+```
+
+```{python}
+#| echo: false
+print(subprocess.run([sys.executable, "code/exam.py"], capture_output=True, text=True).stdout.strip())
+```
+
+| 代码 | 意思 |
+|---|---|
+| `vals = [pP, (pP - pR) / 2, pR / 2]` | 对手反面三种出法下你的期望 |
+
+## 11 追问
+
+**正面概率不是 1/2 呢？**
+
+```{python}
+#| fig-cap: "正面概率 h 时游戏的价值（× 100 美元）。h ≤ 1/3 时对手可以把总分布调成均匀，价值 0；1/3 到 2/3 之间是 h − 1/3；h ≥ 2/3 时对手反面全出剪刀也挡不住，价值 2h − 1。"
+hs = np.linspace(0, 1, 101)
+fig, ax = ps.small((7.0, 3.2))
+ax.plot(hs, [100 * R.value_lp(h)[0] for h in hs], color=ps.BLUE)
+ax.plot(0.5, 100 / 6, "o", color=ps.ORANGE, ms=6)
+for x in (1 / 3, 2 / 3):
+    ax.axvline(x, color=ps.EDGE, ls="--", lw=1)
+ax.set_xlabel("正面概率 h"); ax.set_ylabel("游戏的价值（美元）")
+plt.show()
+```
+
+**如果对手反面随机均匀地出？**他实际出石头的概率是 2/3、布和剪刀各 1/6。你全出布：赢 2/3、输 1/6，每局赚 50 美元。
+
+**如果你也知道硬币结果？**正面时你出布必赢；反面时是普通的石头剪刀布（价值 0）。每局 50 美元。
+
+## 12 面试时一分钟
+
+::: {.oneliner}
+这是零和博弈，最多愿意付的钱就是它的价值。对手至少一半时间出石头，所以我不出剪刀，只在石头 r 和布 1 − r 之间混合。对手反面出布时我的期望是 (1 − 2r)/2，出剪刀时是 r/2，出石头时是 1 − r；他挑最小的，后两个相等时 r = 1/3，我得 1/6。反过来，对手反面出布 1/3、剪刀 2/3，我出石头或布都是 1/6、出剪刀更差，所以价值正好 1/6，最多付 100/6 ≈ 16.67 美元。如果误以为对手反面均匀地出，会算出 50，那是高估。
+:::
+
+**English version:** “It’s a zero-sum game, so the most I’d pay is its value. The opponent plays rock at least half the time, so I never play scissors and mix rock r with paper 1 − r. If on tails he plays paper my expected payoff is (1 − 2r)/2, if scissors r/2, if rock 1 − r; he picks the smallest, and the last two are equal at r = 1/3, giving 1/6. Conversely, if on tails he plays paper 1/3 and scissors 2/3, my rock and paper both give 1/6 and scissors is worse, so the value is exactly 1/6 — I’d pay up to 100/6 ≈ $16.67. Assuming he randomizes uniformly on tails would give $50, an overestimate.”
+
+## 参考资料
+
+- J. von Neumann (1928). Zur Theorie der Gesellschaftsspiele. *Mathematische Annalen* 100, 295–320.
+- 本站：[第 143 题：五人轮流领钱、抢 1 号位](../seat-claim/index.qmd)（同一组面经里的另一道博弈题）。
