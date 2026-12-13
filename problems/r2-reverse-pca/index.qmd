@@ -1,6 +1,6 @@
 ---
-title: "R² 是什么、样本内加自变量会不会变小、上下界；y 对 x 和 x 对 y 为什么不一样；旋转坐标轴以后谁不变：主成分"
-subtitle: 'R² = 1 − SSE/SST：模型比“永远猜 ȳ”少了多大比例的平方误差。样本内、带截距时，加自变量是在更大的集合里求最小，SSE 不会变大，所以 R² 不会变小，并且 0 ≤ R² ≤ 1（0 是因为模型至少可以只用截距，1 是因为 SSE ≥ 0）。样本外没有下界：预测得比 ȳ 还差时可以任意负，上界仍是 1。只有一个 x 和一个 y 时，y 对 x 的斜率是 s_xy/s_x²，x 对 y 的斜率是 s_xy/s_y²，两者之积是 r²；画在同一张图上是两条不同的直线（只在 |r| = 1 时重合），因为一个最小化竖直距离、一个最小化水平距离。旋转坐标轴，OLS 拟合出的直线会跟着变（它把“竖直方向”当特殊）；最小化垂直距离的直线（总最小二乘）就是第一主成分的方向，坐标轴怎么转它都是同一条线。例子 (0,1)、(1,3)、(2,2)、(3,5)：R² = r² ≈ 0.691，两条回归线斜率 1.1 和 1.59，主成分斜率 1.40 夹在中间。'
+title: "R² 是什么、加自变量会不会变小、上下界；y 对 x 和 x 对 y 为什么不一样；旋转坐标轴以后谁不变"
+subtitle: "R² 和“永远猜平均数”比；OLS 只最小化竖直方向的距离，所以反过来回归、旋转坐标都会变；最小化垂直距离的直线和坐标无关，它就是第一主成分。"
 categories: [GQS, onsite]
 ---
 
@@ -19,103 +19,157 @@ byx, bxy, r = R.slopes(x, y)
 bpc = R.pca_slope(x, y)
 ```
 
-## 0 题目
+## 题目
 
-这是 GQS onsite 第一位面试官的第 3 题的后半部分（面经原文；前半部分见第 216 题）：
+GQS onsite 第一位面试官的第 3 题，后半部分（面经原文；前半部分见第 216 题）：
 
 > Let's talk about R². What is it? Write its formula. Does in-sample R² ever decrease if you increase the number of regressors? Can you get a lower and upper bound on R² in-sample? What about out-of-sample? Now let's say we have only one dimensional X and one dimensional y. Is regressing y on X same as X on y? Why not? What if I rotate by arbitrary angle the coordinate axes? What is a coordinate invariant regressor? Answer is PCA.
 
-中文：说说 R²：它是什么？写出公式。样本内加自变量，R² 会不会变小？样本内能给出 R² 的上下界吗？样本外呢？现在只有一维的 x 和一维的 y：y 对 x 回归和 x 对 y 回归一样吗？为什么不一样？如果把坐标轴旋转任意角度呢？什么是和坐标无关的回归？（答案是主成分分析。）
+面试官依次问了七件事：
 
-### 0.1 先算一次
+1. $R^2$ 是什么？写出公式。
+2. 样本内，增加自变量的个数，$R^2$ 会不会变小？
+3. 样本内的 $R^2$ 有上下界吗？
+4. 样本外呢？
+5. 只有一维的 $x$ 和一维的 $y$ 时，$y$ 对 $x$ 回归和 $x$ 对 $y$ 回归一样吗？为什么不一样？
+6. 把坐标轴旋转任意角度，会怎样？
+7. 什么样的回归和坐标无关？（答案：主成分分析。）
 
-沿用第 216 题的 4 个点 (0, 1)、(1, 3)、(2, 2)、(3, 5)。x̄ = 1.5，ȳ = 2.75。中心化以后：
+## 答案一览
 
-- Σ(x − x̄)² = 5，Σ(y − ȳ)² = 8.75，Σ(x − x̄)(y − ȳ) = 5.5。
-- y 对 x：斜率 5.5/5 = 1.1，SSE = 2.7，SST = 8.75，R² = 1 − 2.7/8.75 ≈ 0.691。
-- 相关系数 r = 5.5/√(5 × 8.75) ≈ 0.832，r² ≈ 0.691，和 R² 一样。
-- x 对 y：斜率 5.5/8.75 ≈ 0.629，即 x = 1.5 + 0.629(y − 2.75)；画在 x–y 平面上，斜率是 1/0.629 ≈ 1.59。
-- 第一主成分：斜率约 1.40，夹在 1.1 和 1.59 之间。
-
-下图三条线都过中心点 (1.5, 2.75)，但方向不同。蓝线（y 对 x）最平，它最小化的是竖直距离；橙线（x 对 y）最陡，它最小化的是水平距离；白线（主成分）在中间，它最小化的是到直线的垂直距离。
-
-```{python}
-#| fig-cap: "同样 4 个点的三条直线，都过中心 (1.5, 2.75)（白点）。蓝：y 对 x，斜率 1.1；橙：x 对 y，画在图上斜率 1/0.629 ≈ 1.59；白虚线：第一主成分，斜率 1.40。两条回归线斜率之积（按各自的方向）1.1 × 0.629 = r² ≈ 0.691。"
-xs = np.linspace(-0.4, 3.4, 50)
-mx, my = x.mean(), y.mean()
-fig, ax = plt.subplots(figsize=(5.6, 3.6), layout="constrained")
-ax.plot(xs, my + byx * (xs - mx), color=ps.BLUE, lw=2, label=f"y 对 x：斜率 {byx:.2f}")
-ax.plot(xs, my + (xs - mx) / bxy, color=ps.ORANGE, lw=2, label=f"x 对 y：斜率 {1 / bxy:.2f}")
-ax.plot(xs, my + bpc * (xs - mx), color=ps.TEXT, lw=1.6, ls="--", label=f"第一主成分：斜率 {bpc:.2f}")
-ax.plot(x, y, "o", color=ps.AQUA, ms=7)
-ax.plot([mx], [my], "o", color=ps.TEXT, ms=5)
-ax.set_xlabel("x"); ax.set_ylabel("y"); ax.set_ylim(-0.5, 6.5)
-ax.legend(fontsize=8, frameon=False, loc="upper left")
-plt.show()
-```
-
-**先问清楚的问题。**
-
-1. **模型带截距吗？**带。不带截距时 R² 的界会变（见 3.3）。
-2. **样本外 R² 用哪个均值做基准？**用训练集的均值（或零），不能用测试集自己的均值，否则偷看了测试数据。
-3. **“旋转坐标轴”是把 x、y 两个变量放在同一个平面里转，两个变量的单位相同？**是；单位不同时旋转没有意义，主成分要先标准化。
-
-## 1 先看直觉
-
-::: {.callout-tip}
-## 一句话：R² 是“比猜平均数少了多少误差”；样本内带截距时只会随自变量增加而变大、夹在 0 和 1 之间；样本外可以任意负。OLS 把 y 和 x 的地位分得很清楚，所以反过来回归、旋转坐标都会变；只有对两者一视同仁的垂直距离（主成分）和坐标无关
-
-| 问 | 答 |
+| 问 | 答案 |
 |---|---|
-| R² | 1 − SSE/SST，SST = Σ(y − ȳ)² |
-| 样本内加自变量 | R² 不会变小（嵌套的最小化） |
-| 样本内的界（带截距） | 0 ≤ R² ≤ 1；也等于 corr(y, ŷ)² |
-| 样本外 | (−∞, 1]，比猜训练集均值差就是负的 |
-| y 对 x 与 x 对 y | 斜率 s_xy/s_x² 和 s_xy/s_y²，乘积 r²，不是倒数 |
-| 旋转坐标 | OLS 的直线会变；主成分的直线不变 |
-:::
+| 第 1 问 | $R^2 = 1 - \text{SSE}/\text{SST}$ |
+| 第 2 问 | 不会变小 |
+| 第 3 问 | 带截距时 $0 \le R^2 \le 1$ |
+| 第 4 问 | 上界 1，没有下界 |
+| 第 5 问 | 不一样：两个斜率之积是 $r^2$，只有 $\lvert r\rvert = 1$ 时是同一条直线 |
+| 第 6 问 | OLS 拟合出的直线会随旋转改变 |
+| 第 7 问 | 最小化垂直距离的直线，方向是协方差矩阵最大特征值的特征向量 |
 
-## 2 工具箱：从最简单的例子讲起
+## 需要的背景
 
-### 2.1 R² 是和“猜平均数”比
+### 背景 1：三个平方和
 
-最简单的例子：y = (1, 2, 3)，ȳ = 2，“猜平均数”的平方误差 SST = 1 + 0 + 1 = 2。如果模型预测 (1.5, 2, 2.5)，SSE = 0.25 + 0 + 0.25 = 0.5，R² = 1 − 0.5/2 = 0.75：模型消掉了 75% 的平方误差。
-
-### 2.2 带截距时的分解
-
-带截距的 OLS 在样本内有 SST = SSR + SSE（SSR = Σ(ŷ − ȳ)²），因为残差和全 1 列、和 ŷ 都垂直（第 216 题的正规方程）。所以 R² = SSR/SST，而且 R² = corr(y, ŷ)²。一元时 corr(y, ŷ) = |r|，所以 R² = r²。
-
-### 2.3 相关系数和两个斜率
-
-记 s_xx = Σ(x − x̄)²，s_yy = Σ(y − ȳ)²，s_xy = Σ(x − x̄)(y − ȳ)。y 对 x 的斜率 b_yx = s_xy/s_xx；x 对 y 的斜率 b_xy = s_xy/s_yy；相关系数 r = s_xy/√(s_xx s_yy)。所以 b_yx × b_xy = r²。
-
-### 2.4 协方差矩阵的特征向量
-
-二维数据的协方差矩阵 C = [[s_xx, s_xy], [s_xy, s_yy]]（除以 n − 1 不影响方向）。它的最大特征值对应的特征向量，是数据“最分散”的方向，也就是第一主成分。最简单的例子：点都在直线 y = x 上，C = [[1, 1], [1, 1]]，特征向量 (1, 1)，主成分就是这条直线。
-
-## 3 逐问对话
-
-### 3.1 R² 是什么，写出公式
-
-**面试官：**“R² 是什么？”
-
-**你：**
+有 $n$ 个观测 $y_i$ 和模型的预测 $\hat y_i$，$\bar y$ 是 $y$ 的平均数。定义
 
 $$
-R^2 = 1 - \frac{\mathrm{SSE}}{\mathrm{SST}} = 1 - \frac{\sum_i (y_i - \hat y_i)^2}{\sum_i (y_i - \bar y)^2} .
+\text{SST} = \sum_i (y_i - \bar y)^2, \qquad
+\text{SSE} = \sum_i (y_i - \hat y_i)^2, \qquad
+\text{SSR} = \sum_i (\hat y_i - \bar y)^2 .
 $$
 
-“它衡量模型比‘永远猜 ȳ’少了多大比例的平方误差。带截距的 OLS 在样本内还有 R² = SSR/SST = corr(y, ŷ)²。例子里 1 − 2.7/8.75 ≈ 0.691。”
+SST 是“永远猜 $\bar y$”的平方误差，SSE 是模型的平方误差。
 
-### 3.2 样本内加自变量，R² 会变小吗
+### 背景 2：带截距的 OLS，残差和两样东西垂直
 
-**面试官：**“加自变量，样本内 R² 会不会降？”
+第 216 题的正规方程说残差和 $X$ 的每一列垂直。带截距时，全 1 列是其中一列，所以残差之和为 0；拟合值 $\hat y$ 是各列的组合，所以残差也和 $\hat y$ 垂直：
 
-**你：**“不会。加了自变量以后的最小化是在更大的集合里做的：旧模型就是新模型把新系数设成 0 的特例，所以新的 SSE 不会超过旧的 SSE；SST 不变（只依赖 y），所以 R² 不降。只有新变量和旧变量线性相关、或者它对残差完全没有解释力时，才会保持不变。
+$$
+\sum_i (y_i - \hat y_i) = 0, \qquad \sum_i (y_i - \hat y_i)\,\hat y_i = 0 .
+$$
 
-这也是为什么要看调整 R²：1 − (1 − R²)(n − 1)/(n − p − 1)，或者直接看样本外。”
+### 背景 3：一元回归的斜率
 
-下图是模拟：真模型 y = x + 噪声（真实 R² = 0.5），n = 50 个训练样本，再逐个加入纯噪声的自变量。蓝线（样本内）一路往上，加到 40 个噪声变量时接近 0.92；橙线（同样的模型在新的 50 个样本上）一路往下，最后是 −2.7。
+只有一个自变量 $x$ 加截距时，记中心化的平方和与交叉和
+
+$$
+s_{xx} = \sum_i (x_i - \bar x)^2, \qquad s_{yy} = \sum_i (y_i - \bar y)^2, \qquad s_{xy} = \sum_i (x_i - \bar x)(y_i - \bar y).
+$$
+
+OLS 直线过 $(\bar x, \bar y)$，斜率和相关系数分别是
+
+$$
+b_{y \mid x} = \frac{s_{xy}}{s_{xx}}, \qquad r = \frac{s_{xy}}{\sqrt{s_{xx}\, s_{yy}}} .
+$$
+
+（推导：对 $\sum(y_i - a - bx_i)^2$ 分别对 $a$、$b$ 求导令为 0；第一个方程给出 $a = \bar y - b\bar x$，代入第二个得到 $b = s_{xy}/s_{xx}$。）
+
+### 背景 4：点到过原点的直线的距离
+
+设直线过原点、方向是单位向量 $u$（$\lVert u\rVert = 1$）。点 $z$ 在直线上的投影长度是 $u^\top z$，由勾股定理，点到直线的垂直距离的平方是
+
+$$
+d^2 = \lVert z \rVert^2 - (u^\top z)^2 .
+$$
+
+### 背景 5：在单位长度约束下最大化 $u^\top C u$
+
+$C$ 是对称矩阵。在 $\lVert u \rVert = 1$ 的约束下最大化 $u^\top C u$，用拉格朗日乘子：
+
+$$
+\nabla_u\big(u^\top C u - \mu(u^\top u - 1)\big) = 2Cu - 2\mu u = 0 \quad\Longrightarrow\quad Cu = \mu u .
+$$
+
+所以最优的 $u$ 一定是 $C$ 的特征向量，此时 $u^\top C u = \mu$。要最大，就取最大的特征值对应的特征向量。
+
+### 贯穿全页的例子
+
+沿用第 216 题的 4 个点：$(0, 1)$、$(1, 3)$、$(2, 2)$、$(3, 5)$。$\bar x = 1.5$，$\bar y = 2.75$，
+
+$$
+s_{xx} = 5, \qquad s_{yy} = 8.75, \qquad s_{xy} = 5.5 .
+$$
+
+## 第 1 问：$R^2$ 是什么
+
+### 直觉
+
+最笨的预测是“永远猜平均数 $\bar y$”。$R^2$ 衡量模型比这个最笨的预测少了多大比例的平方误差。
+
+### 公式
+
+$$
+R^2 = 1 - \frac{\text{SSE}}{\text{SST}} = 1 - \frac{\sum_i (y_i - \hat y_i)^2}{\sum_i (y_i - \bar y)^2}.
+$$
+
+### 带截距时的另一个写法
+
+把 $y_i - \bar y$ 拆成两段再平方：
+
+$$
+\sum_i (y_i - \bar y)^2 = \sum_i (y_i - \hat y_i)^2 + \sum_i (\hat y_i - \bar y)^2 + 2\sum_i (y_i - \hat y_i)(\hat y_i - \bar y).
+$$
+
+由背景 2，交叉项里的 $\sum (y_i - \hat y_i)\hat y_i$ 和 $\bar y\sum(y_i - \hat y_i)$ 都是 0，所以交叉项为 0：
+
+$$
+\text{SST} = \text{SSE} + \text{SSR}, \qquad R^2 = \frac{\text{SSR}}{\text{SST}} .
+$$
+
+### 例子
+
+第 216 题算过 $\text{SSE} = 2.7$，而 $\text{SST} = s_{yy} = 8.75$：
+
+$$
+R^2 = 1 - \frac{2.7}{8.75} \approx 0.691 .
+$$
+
+## 第 2 问：样本内加自变量，$R^2$ 会不会变小
+
+### 直觉
+
+多一个自变量，模型可以选择“不用它”（系数设成 0），那就和原来一样好。所以最优的拟合只会更好或一样好。
+
+### 推导
+
+设原来的自变量矩阵是 $X_1$，加了几列以后是 $X_2 = [X_1,\ Z]$。旧模型是新模型在“新系数为 0”时的特例，所以新的最小值不会超过旧的：
+
+$$
+\min_{\gamma, \delta} \lVert y - X_1\gamma - Z\delta \rVert^2 \;\le\; \min_{\gamma} \lVert y - X_1\gamma - Z \cdot 0 \rVert^2 = \min_\gamma \lVert y - X_1 \gamma \rVert^2 .
+$$
+
+左边是新的 SSE，右边是旧的 SSE。SST 只依赖 $y$，不变。所以
+
+$$
+R^2_{\text{新}} = 1 - \frac{\text{SSE}_{\text{新}}}{\text{SST}} \;\ge\; 1 - \frac{\text{SSE}_{\text{旧}}}{\text{SST}} = R^2_{\text{旧}} .
+$$
+
+只有当新变量对残差完全没有解释力时才取等号。
+
+### 后果
+
+即使加进去的是纯噪声，样本内 $R^2$ 也会上升。下图是模拟：真模型是 $y = x + \text{噪声}$（真实 $R^2 = 0.5$），用 50 个样本训练，再逐个加入纯噪声的自变量。蓝线（样本内）一路上升；橙线（同样的模型在新的 50 个样本上）一路下降。这就是为什么要看调整 $R^2$ 或者样本外。
 
 ```{python}
 #| fig-cap: "真模型 y = x + 噪声（真实 R² = 0.5），训练 50 个样本，额外加入 k 个纯噪声自变量（200 次模拟的平均）。蓝：样本内 R²，单调上升，k = 40 时约 0.92。橙：在新的 50 个样本上的 R²（以训练集均值为基准），k = 0 时约 0.49，之后下降，k = 40 时约 −2.7。"
@@ -131,49 +185,161 @@ ax.legend(fontsize=8.5, frameon=False, loc="lower left")
 plt.show()
 ```
 
-### 3.3 样本内和样本外的界
+### 结论
 
-**面试官：**“样本内能给出上下界吗？样本外呢？”
+样本内 $R^2$ 随自变量增加不会变小。
 
-**你：**“样本内、带截距：
+## 第 3 问：样本内的上下界
 
-- **下界 0**：只用截距的模型给出 ŷ = ȳ，SSE = SST；OLS 的 SSE 不会比它大，所以 R² ≥ 0。
-- **上界 1**：SSE ≥ 0。等于 1 当且仅当完全拟合。
+### 上界 1
 
-注意下界依赖截距：不带截距时，OLS 不一定能选到‘猜 ȳ’，R² = 1 − SSE/SST 可以是负的（有的软件这时改用不中心化的 SST = Σy²，那个版本又在 [0, 1] 里）。
+SSE 是平方和，不小于 0，所以
 
-样本外：上界还是 1；没有下界。模型在新数据上可以错得任意离谱，SSE 可以远大于 SST，R² 任意负。上图里 40 个噪声变量就到了 −2.7。”
+$$
+R^2 = 1 - \frac{\text{SSE}}{\text{SST}} \le 1 ,
+$$
 
-### 3.4 y 对 x 和 x 对 y 一样吗
+等号当且仅当完全拟合（所有残差为 0）。
 
-**面试官：**“只有一个 x、一个 y，y 对 x 回归和 x 对 y 回归一样吗？”
+### 下界 0（要有截距）
 
-**你：**“不一样。y 对 x 最小化竖直距离，斜率 b_yx = s_xy/s_xx；x 对 y 最小化水平距离，斜率 b_xy = s_xy/s_yy。如果它们是同一条直线，画在 x–y 平面上第二条的斜率是 1/b_xy，应该等于 b_yx，即 b_yx b_xy = 1。但 b_yx b_xy = r² ≤ 1，只有 |r| = 1（点全在一条直线上）时才相等。
+带截距时，“只用截距、其他系数全为 0”是一个可选的模型。只用截距时最优的截距是 $\bar y$（第 216 题的背景：平均数是最小二乘解），这时 $\text{SSE} = \text{SST}$。OLS 在所有可选的模型里取最小，所以
 
-例子：b_yx = 1.1，b_xy = 0.629，乘积 0.691 = r²。画在图上一条斜率 1.1、一条 1.59。
+$$
+\text{SSE}_{\text{OLS}} \le \text{SST} \quad\Longrightarrow\quad R^2 \ge 0 .
+$$
 
-直观：两次回归问的是两个不同的问题，‘给定 x 时 y 的平均’和‘给定 y 时 x 的平均’。都会向均值回归：x 偏高一个标准差时，y 平均只偏高 r 个标准差；反过来也一样，所以两条线都比‘对角线’更靠近各自的水平方向。
+### 没有截距时
 
-两者的 R² 相同，都是 r²。”
+如果模型不带截距，OLS 不一定能选到“猜 $\bar y$”，SSE 可以比 SST 大，按上面的定义 $R^2$ 可以是负的。例子：$y$ 的值都在 100 附近、和 $x$ 无关，而模型被迫过原点，拟合会很差。（有些软件在不带截距时改用不中心化的 $\sum y_i^2$ 当分母，那个版本又落回 $[0, 1]$。）
 
-### 3.5 旋转坐标轴
+### 结论
 
-**面试官：**“如果把坐标轴旋转任意角度，再做回归呢？”
+带截距的样本内 OLS：
 
-**你：**“OLS 的结果会变。OLS 把‘竖直方向’当作误差方向，旋转以后‘竖直’变成了原来平面里的另一个方向，最小化的是另一组距离。拟合出的直线转回原来的坐标，一般不是原来那条线。
+$$
+0 \le R^2 \le 1 .
+$$
 
-例子：转 0° 时直线方向是 47.7°（斜率 1.1），转 30° 再转回来是 52.2°，转 60° 是 54.9°，转 90°（相当于 x 对 y 回归，再加一个符号）是 57.9°（斜率 1.59）。”
+## 第 4 问：样本外
 
-**面试官：**“什么回归和坐标无关？”
+### 定义
 
-**你：**“最小化点到直线的**垂直**距离平方和（总最小二乘、正交回归）。垂直距离是几何量，旋转不改变它，所以无论坐标怎么转，找到的都是同一条直线。这条直线的方向就是协方差矩阵最大特征值的特征向量，也就是第一主成分。
+用训练集拟合的模型，在测试集上预测，基准用训练集的平均数 $\bar y_{\text{train}}$（不能用测试集自己的平均数，那等于偷看了测试数据）：
 
-为什么：直线过中心、方向是单位向量 u，点 z（中心化后）到直线的垂直距离平方是 ‖z‖² − (uᵀz)²。总和最小 ⇔ Σ(uᵀz)² = uᵀCu 最大 ⇔ u 是 C 最大特征值的特征向量。方向角满足 tan 2θ = 2s_xy/(s_xx − s_yy)。例子里 2 × 5.5/(5 − 8.75) = −2.93，2θ ≈ 108.8°，θ ≈ 54.4°，斜率 tan 54.4° ≈ 1.40，在两条 OLS 线之间。”
+$$
+R^2_{\text{oos}} = 1 - \frac{\sum_{i \in \text{test}} (y_i - \hat y_i)^2}{\sum_{i \in \text{test}} (y_i - \bar y_{\text{train}})^2}.
+$$
 
-下图横轴是坐标轴旋转的角度，纵轴是“在旋转后的坐标里拟合、再转回原坐标”的直线方向。蓝线（OLS）随旋转角变化：大部分角度下变化不大，但当旋转后的 x 轴几乎和数据的主方向垂直时（θ 在 145° 附近），x 方向上几乎没有分散，OLS 给出的直线急剧转动，转过所有方向；白线（主成分）是一条水平线，任何角度都是 54.4°。
+### 上界仍是 1
+
+分子是平方和，不小于 0。
+
+### 没有下界
+
+样本外的预测没有任何保证：模型可以比“猜训练集平均数”差得任意多，分子可以是分母的任意倍。例如一个过拟合的模型把噪声当成了规律，在新数据上给出离谱的预测。上一问的图里，加了 40 个噪声变量以后样本外 $R^2$ 约为 $-2.7$。
+
+### 结论
+
+$$
+R^2_{\text{oos}} \in (-\infty,\ 1] .
+$$
+
+## 第 5 问：$y$ 对 $x$ 和 $x$ 对 $y$ 一样吗
+
+### 直觉
+
+$y$ 对 $x$ 回归，最小化的是每个点到直线的**竖直**距离；$x$ 对 $y$ 回归，最小化的是**水平**距离。两个问题不同，答案自然不同。另一种说法：前者回答“给定 $x$ 时 $y$ 平均是多少”，后者回答“给定 $y$ 时 $x$ 平均是多少”，两者都会“向均值回归”。
+
+### 推导
+
+**第一步：两个斜率。**由背景 3，交换 $x$ 和 $y$ 的角色：
+
+$$
+b_{y \mid x} = \frac{s_{xy}}{s_{xx}} \qquad (y = a + b_{y \mid x}\, x), \qquad\qquad
+b_{x \mid y} = \frac{s_{xy}}{s_{yy}} \qquad (x = c + b_{x \mid y}\, y).
+$$
+
+**第二步：画在同一张 $x$–$y$ 图上。**第二条直线写成 $y$ 关于 $x$ 的形式，斜率是 $1/b_{x \mid y}$。两条线都过 $(\bar x, \bar y)$，所以它们是同一条直线当且仅当斜率相等：
+
+$$
+b_{y \mid x} = \frac{1}{b_{x \mid y}} \quad\Longleftrightarrow\quad b_{y \mid x}\, b_{x \mid y} = 1 .
+$$
+
+**第三步：两个斜率之积。**
+
+$$
+b_{y \mid x}\, b_{x \mid y} = \frac{s_{xy}}{s_{xx}} \cdot \frac{s_{xy}}{s_{yy}} = \frac{s_{xy}^2}{s_{xx}\, s_{yy}} = r^2 .
+$$
+
+由柯西–施瓦茨 $r^2 \le 1$，所以两条线重合当且仅当 $r^2 = 1$，也就是所有点恰好在一条直线上。其他情况下 $y$ 对 $x$ 的线更平、$x$ 对 $y$ 的线更陡。
+
+### 例子
+
+$$
+b_{y \mid x} = \frac{5.5}{5} = 1.1, \qquad
+b_{x \mid y} = \frac{5.5}{8.75} \approx 0.629, \qquad
+b_{y \mid x}\, b_{x \mid y} \approx 0.691 = r^2 .
+$$
+
+画在图上，一条斜率 1.1，另一条斜率 $1/0.629 \approx 1.59$。两次回归的 $R^2$ 一样，都是 $r^2 \approx 0.691$。
 
 ```{python}
-#| fig-cap: "把坐标轴旋转 θ，在新坐标里拟合直线，再转回原坐标，直线的方向角（度，连续展开：方向相差 180° 是同一条线）。蓝：OLS，θ = 0 时 47.7°（斜率 1.1），θ = 90° 时 57.9°（相当于 x 对 y 回归），θ 在 140°–150° 之间急剧转动，θ 走完 180° 时方向正好转了一整圈。白：第一主成分，恒为 54.4°（斜率 1.40）。"
+#| fig-cap: "同样 4 个点的三条直线，都过中心 (1.5, 2.75)（白点）。蓝：y 对 x，斜率 1.1；橙：x 对 y，画在图上斜率约 1.59；白虚线：第一主成分（第 7 问），斜率约 1.40，夹在两者之间。"
+xs = np.linspace(-0.4, 3.4, 50)
+mx, my = x.mean(), y.mean()
+fig, ax = plt.subplots(figsize=(5.6, 3.6), layout="constrained")
+ax.plot(xs, my + byx * (xs - mx), color=ps.BLUE, lw=2, label=f"y 对 x：斜率 {byx:.2f}")
+ax.plot(xs, my + (xs - mx) / bxy, color=ps.ORANGE, lw=2, label=f"x 对 y：斜率 {1 / bxy:.2f}")
+ax.plot(xs, my + bpc * (xs - mx), color=ps.TEXT, lw=1.6, ls="--", label=f"第一主成分：斜率 {bpc:.2f}")
+ax.plot(x, y, "o", color=ps.AQUA, ms=7)
+ax.plot([mx], [my], "o", color=ps.TEXT, ms=5)
+ax.set_xlabel("x"); ax.set_ylabel("y"); ax.set_ylim(-0.5, 6.5)
+ax.legend(fontsize=8, frameon=False, loc="upper left")
+plt.show()
+```
+
+### 结论
+
+不一样。两个斜率之积是 $r^2$，只有 $\lvert r \rvert = 1$ 时两条线重合；原因是一个最小化竖直距离、一个最小化水平距离。
+
+## 第 6 问：旋转坐标轴
+
+### 直觉
+
+OLS 把“竖直方向”当作误差的方向。坐标轴一转，“竖直”就变成了原来平面里的另一个方向，OLS 最小化的是另一组距离，拟合出的直线一般会变。第 5 问其实是一个特例：转 $90^\circ$ 相当于交换 $x$ 和 $y$ 的角色。
+
+### 做法
+
+把坐标轴转 $\theta$ 角。一个点在新坐标里是
+
+$$
+\begin{pmatrix} u \\ v \end{pmatrix} = \begin{pmatrix} \cos\theta & \sin\theta \\ -\sin\theta & \cos\theta \end{pmatrix} \begin{pmatrix} x \\ y \end{pmatrix}.
+$$
+
+在新坐标里做 $v$ 对 $u$ 的 OLS，得到斜率 $b(\theta)$，也就是新坐标里方向角 $\arctan b(\theta)$。转回原坐标，直线的方向角是
+
+$$
+\alpha(\theta) = \theta + \arctan b(\theta) .
+$$
+
+如果 OLS 和坐标无关，$\alpha(\theta)$ 应该是常数。
+
+### 例子
+
+在 4 个点上计算：
+
+| 旋转角 $\theta$ | 转回原坐标后的直线方向 |
+|---|---|
+| $0^\circ$ | $47.7^\circ$（斜率 1.1） |
+| $30^\circ$ | $52.2^\circ$ |
+| $60^\circ$ | $54.9^\circ$ |
+| $90^\circ$ | $57.9^\circ$（就是 $x$ 对 $y$ 回归，斜率 1.59） |
+
+方向随 $\theta$ 改变。下图画出 $\theta$ 从 $0^\circ$ 到 $180^\circ$ 的完整变化（蓝线）。大部分角度下变化不大；但当旋转后的横轴几乎和数据的主方向垂直时（$\theta$ 在 $145^\circ$ 附近），横轴方向上几乎没有分散，OLS 的直线急剧转动，转过所有方向。
+
+```{python}
+#| fig-cap: "把坐标轴旋转 θ，在新坐标里拟合直线，再转回原坐标，直线的方向角（度，连续展开：方向相差 180° 是同一条线）。蓝：OLS，θ = 0 时 47.7°，θ = 90° 时 57.9°，θ 在 140°–150° 之间急剧转动，θ 走完 180° 时方向正好转了一整圈。白：第一主成分（第 7 问），恒为 54.4°。"
 th = np.linspace(0, 179, 180)
 ols_ang = [R.line_angle_after_rotation(x, y, np.radians(t)) for t in th]
 ols_ang = np.degrees(np.unwrap(np.radians(np.array(ols_ang)) * 2) / 2)
@@ -188,49 +354,90 @@ ax.legend(fontsize=8.5, frameon=False, loc="center left")
 plt.show()
 ```
 
-#### 这一串追问的得分点
+### 结论
 
-- R² 的公式和含义；带截距时 = corr(y, ŷ)²。
-- 样本内不降（嵌套最小化），[0, 1] 的界依赖截距；样本外 (−∞, 1]。
-- 两条回归线斜率之积是 r²，原因是最小化的距离不同、都向均值回归。
-- 旋转后 OLS 改变；垂直距离与坐标无关，解是第一主成分。
+OLS 拟合出的直线依赖于坐标轴的方向，不是旋转不变的。
 
-## 4 考场上怎么想：一张纸写完
+## 第 7 问：和坐标无关的回归
 
-| 问 | 写什么 | 例子 |
-|---|---|---|
-| R² | 1 − SSE/SST | 1 − 2.7/8.75 = 0.691 |
-| 加自变量 | 旧模型是新模型的特例 | 只升不降 |
-| 界 | 样本内 [0, 1]（要截距）；样本外 (−∞, 1] | |
-| 反向回归 | b_yx = s_xy/s_xx，b_xy = s_xy/s_yy，积 r² | 1.1 × 0.629 = 0.691 |
-| 不变的回归 | 垂直距离 → C 的最大特征向量 | 斜率 1.40 |
+### 直觉
 
-## 5 严格推导
+要和坐标无关，度量误差的方式就不能偏向任何一个坐标方向。最自然的选择是点到直线的**垂直**距离：它是纯几何的量，坐标轴怎么转都不变。最小化垂直距离平方和的直线叫总最小二乘（正交回归），下面证明它的方向就是第一主成分。
 
-**样本内单调。**设 X₁ ⊂ X₂（X₂ 多了几列）。min_β ‖y − X₂β‖² ≤ min_{β, 新系数 = 0} ‖y − X₂β‖² = min_γ ‖y − X₁γ‖²。
+### 推导
 
-**下界 0。**带截距时，β = (ȳ, 0, …, 0) 可行，SSE(OLS) ≤ SST。
+**第一步：直线过中心。**对任意方向，把直线平移到过数据的中心 $(\bar x, \bar y)$ 只会让垂直距离平方和变小（和“平均数是最小二乘解”是同一个道理）。所以先把数据中心化，记第 $i$ 个点为 $z_i$，只考虑过原点的直线，方向为单位向量 $u$。
 
-**corr(y, ŷ)² = R²。**带截距的 OLS 有 Σ(y − ŷ) = 0 和 (y − ŷ) ⊥ ŷ，所以 Σ(y − ȳ)(ŷ − ȳ) = Σ(ŷ − ȳ)² = SSR，corr² = SSR²/(SST · SSR) = SSR/SST = R²。
+**第二步：写出目标。**由背景 4：
 
-**垂直距离与主成分。**对单位向量 u，点 z 到方向 u 的直线的距离平方 = ‖z‖² − (uᵀz)²。Σ_i 距离² = Σ‖z_i‖² − uᵀ(Σ z_i z_iᵀ)u。第一项与 u 无关，第二项在 ‖u‖ = 1 下的最大值是最大特征值，取在对应特征向量上（瑞利商）。旋转 Q 把每个 z_i 变成 Qz_i，C 变成 QCQᵀ，特征向量变成 Qu：直线跟着数据一起转，在原坐标里是同一条线。
+$$
+\sum_i d_i^2 = \sum_i \lVert z_i \rVert^2 - \sum_i (u^\top z_i)^2 .
+$$
 
-**主成分斜率在两条回归线之间。**r > 0 时 b_yx ≤ tan θ ≤ 1/b_xy（本页的数据 1.1 ≤ 1.40 ≤ 1.59），三者在 |r| = 1 时重合。
+**第三步：化成二次型。**第一项和 $u$ 无关。第二项可以写成
 
-## 6 文献和博客里的说法
+$$
+\sum_i (u^\top z_i)^2 = \sum_i u^\top z_i z_i^\top u = u^\top \Big(\sum_i z_i z_i^\top\Big) u = u^\top C u ,
+$$
 
-- **Galton（1886）的“向均值回归”**：父母和子女身高互相回归得到两条不同的线，这就是“回归”一词的来源。
-- **Pearson（1901），“On lines and planes of closest fit”**：最早提出用垂直距离拟合直线，就是主成分分析的起点。
-- **总最小二乘与误差变量模型**：x 也有误差时，OLS 斜率被压向 0（衰减偏差），本站第 77 题讲了什么时候改用垂直距离。
-- **本站相关页**：第 92 题（R² 什么时候是负的）、第 38 题（合并 R² 的界）、第 37 题（加自变量时拟合值的变化）、第 77 题（正交回归）。
+其中
 
-## 7 在量化研究里的应用
+$$
+C = \sum_i z_i z_i^\top = \begin{pmatrix} s_{xx} & s_{xy} \\ s_{xy} & s_{yy} \end{pmatrix}
+$$
 
-- **样本外 R²**：收益预测里，样本外 R² 常常是负的或者只有百分之零点几；Campbell–Thompson 用“以历史均值为基准”的样本外 R² 来评价收益预测，正负号比大小更重要。
-- **对冲比例的方向**：用 A 对冲 B，要用 B 对 A 回归的斜率；反过来回归得到的不是倒数。两只股票做配对交易时，“谁对谁回归”会改变价差的定义，用总最小二乘可以避免这种不对称。
-- **主成分在收益率曲线、因子模型里**：利率曲线的水平、斜率、曲率就是前三个主成分；PCA 对坐标（以及对各期限的地位）一视同仁，但对单位敏感，所以要先决定是否标准化。
+是（未除以 $n$ 的）协方差矩阵。
 
-## 8 代码核对（只用来核对）
+**第四步：最大化。**垂直距离平方和最小，等价于在 $\lVert u \rVert = 1$ 下让 $u^\top C u$ 最大。由背景 5，$u$ 是 $C$ 最大特征值对应的特征向量，也就是第一主成分的方向。
+
+**第五步：为什么和坐标无关。**把所有点用同一个旋转矩阵 $Q$ 变换，$z_i \to Qz_i$，那么
+
+$$
+C \to \sum_i Qz_i z_i^\top Q^\top = QCQ^\top .
+$$
+
+如果 $Cu = \mu u$，那么
+
+$$
+(QCQ^\top)(Qu) = QCu = \mu\, Qu ,
+$$
+
+新的最大特征向量就是 $Qu$：直线和数据一起旋转，在原来的坐标里看是同一条线。
+
+### 例子
+
+$$
+C = \begin{pmatrix} 5 & 5.5 \\ 5.5 & 8.75 \end{pmatrix}.
+$$
+
+二阶矩阵的特征值满足 $\mu^2 - (\text{迹})\,\mu + (\text{行列式}) = 0$，其中
+
+$$
+\text{迹} = 5 + 8.75 = 13.75, \qquad \text{行列式} = 5 \times 8.75 - 5.5^2 = 13.5 .
+$$
+
+解这个二次方程：
+
+$$
+\mu = \frac{13.75 \pm \sqrt{13.75^2 - 4 \times 13.5}}{2} = \frac{13.75 \pm 11.62}{2}, \qquad \mu_1 \approx 12.686,\quad \mu_2 \approx 1.064 .
+$$
+
+最大特征值的特征向量满足 $(5 - \mu_1)u_1 + 5.5\,u_2 = 0$，所以直线的斜率是
+
+$$
+\frac{u_2}{u_1} = \frac{\mu_1 - 5}{5.5} \approx \frac{7.686}{5.5} \approx 1.40 ,
+$$
+
+方向角约 $54.4^\circ$。它夹在两条 OLS 线的斜率 1.1 和 1.59 之间（第 5 问的图），而且在第 6 问的图里是一条水平线：怎么旋转都是 $54.4^\circ$。
+
+### 结论
+
+和坐标无关的回归是最小化垂直距离的直线（总最小二乘），它的方向是协方差矩阵最大特征值的特征向量，即第一主成分。注意它对旋转不变，但对单位（缩放）敏感：两个变量单位不同时，要先标准化。
+
+## 代码核对
+
+::: {.callout-note collapse="true"}
+## 展开：斜率、R²、主成分和旋转的数值
 
 ```{python}
 #| output: asis
@@ -238,32 +445,15 @@ nb.show_code("code/r2pca.py")
 ```
 
 ```{python}
-print(f"y 对 x 斜率 {byx:.4f}，x 对 y 斜率 {bxy:.4f}，r = {r:.4f}，r² = {r * r:.4f}，乘积 {byx * bxy:.4f}")
+print(f"y 对 x 斜率 {byx:.4f}，x 对 y 斜率 {bxy:.4f}，r² = {r * r:.4f}，乘积 {byx * bxy:.4f}")
 print(f"R² = {R.r2(y, y.mean() + byx * (x - x.mean())):.4f}；主成分斜率 {bpc:.4f}")
 print("旋转 0°、30°、60°、90° 后 OLS 直线方向：", [round(R.line_angle_after_rotation(x, y, np.radians(t)), 1) for t in (0, 30, 60, 90)])
 print("主成分直线方向：", [round(R.line_angle_after_rotation(x, y, np.radians(t), "pca"), 1) for t in (0, 30, 60, 90)])
-ins, outs = R.r2_vs_regressors()
-print("k = 0, 10, 40 时样本内 / 样本外 R²：", ins[[0, 10, 40]].round(3), outs[[0, 10, 40]].round(3))
 ```
-
-## 9 追问
-
-- **“调整 R² 会不会变小？”**会：新变量的 t 统计量绝对值小于 1 时调整 R² 下降。
-- **“两个变量单位不同，还能用 PCA 吗？”**先标准化（用相关矩阵）。标准化后两个方向的主成分斜率是 ±1，和 r 的符号有关，这时“坐标无关”只对旋转成立，对缩放不成立。
-- **“多个 x 时，坐标无关的回归是什么？”**对 (x, y) 一起做 PCA，取最小特征值的特征向量作为法向量（超平面拟合）。
-- **“样本外 R² 为负，模型就没用吗？”**说明它比训练集均值差；但对交易来说，方向是否对、和其他信号是否相关可能更重要。
-
-## 10 面试时一分钟
-
-::: {.oneliner}
-R² = 1 − SSE/SST，比“猜 ȳ”少了多少平方误差。样本内加自变量是在更大的集合里求最小，SSE 不升，R² 不降；带截距时 0 ≤ R² ≤ 1（只用截距就能做到 0），且等于 corr(y, ŷ)²。样本外上界 1、没有下界，模型比训练集均值差就是负的。y 对 x 的斜率 s_xy/s_xx，x 对 y 的斜率 s_xy/s_yy，乘积是 r²，所以两条线只在 |r| = 1 时重合：一个最小化竖直距离、一个最小化水平距离，都向均值回归。旋转坐标轴后 OLS 的直线会变；最小化垂直距离的直线和坐标无关，就是协方差矩阵最大特征值的特征向量，即第一主成分。
 :::
-
-**English version:** “R² is 1 minus SSE over SST, the fraction of squared error removed relative to always predicting the mean. In-sample, adding a regressor minimises over a larger set, so SSE can't go up and R² can't go down; with an intercept it lies between 0 and 1, since the intercept alone achieves 0, and it equals corr(y, ŷ)². Out of sample it's still at most 1 but has no lower bound: worse than the training mean means negative. Regressing y on x gives slope s_xy/s_xx and x on y gives s_xy/s_yy; their product is r², so the lines coincide only when |r| = 1, because one minimises vertical and the other horizontal distances and both regress toward the mean. Rotate the axes and the OLS line changes; minimising perpendicular distance is rotation invariant, and that line is the top eigenvector of the covariance matrix, the first principal component.”
 
 ## 参考资料
 
-- Francis Galton, “Regression towards mediocrity in hereditary stature”（1886）。
-- Karl Pearson, “On lines and planes of closest fit to systems of points in space”（1901）。
-- John Y. Campbell, Samuel B. Thompson, “Predicting excess stock returns out of sample: Can anything beat the historical average?”, *Review of Financial Studies*（2008）。
-- 本站第 37、38、77、92 题。
+- Karl Pearson, “On lines and planes of closest fit to systems of points in space”（1901），垂直距离拟合和主成分的起点。
+- Francis Galton, “Regression towards mediocrity in hereditary stature”（1886），两条回归线和“向均值回归”。
+- 本站第 77 题（正交回归）、第 92 题（R² 什么时候是负的）。
