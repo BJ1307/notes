@@ -1,0 +1,526 @@
+---
+title: "三人各抽一张 1 到 10 的牌：对三张牌之和给每人报零价差的价，先问出牌再赚钱；整数报价和实数报价的区别"
+subtitle: '每人心里的价值是 v = 11 + 自己的牌，他比你多知道三分之一的答案。只报一次价时你一定亏：平均亏 E|v − m|，报 16.5（或 16、17）最少，每人亏 2.5。每人只做一次时，按顺序报价、用前面的人的买卖调整后面的报价，三人合计最好也是亏 5.36（整数报价亏 5.82）。如果一局里能反复报价，前几轮用二分查找问出每个人的牌（16.5 → 14.5 或 19.5 → ……，平均 3.4 次、最多 4 次），三张都知道以后 S 就确定了，而每个人还以为是 11 + 自己的牌：报在他的价值旁边、让他站错边，每人每次赚 |另外两张之和 − 11|，平均 3.3（实数）或 2.4（整数，因为只能报在价值旁边一格）。整数报价还有一个麻烦：正好报在对方价值上时他无所谓、随机买卖，这一手既不赚钱也不给信息，二分查找分不清最后两个值。'
+categories: [Five Rings]
+---
+
+```{python}
+#| include: false
+import sys, subprocess, json
+from fractions import Fraction as F
+from itertools import product
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import threecards as T
+
+exe = __import__("cpprun").compile_cpp("cpp/threecards.cpp")
+_out = subprocess.run([str(exe), "20000", "7", "8"], capture_output=True, text=True).stdout.split("\n")
+SIM = {(int(a), int(b), c): (float(d), float(e)) for a, b, c, d, e in (l.split() for l in _out if l)}
+ONE_REAL, _ = T.one_shot_sequential(True)
+ONE_INT, _ = T.one_shot_sequential(False)
+POL_REAL = T.one_shot_policy(True)
+def fq(m):
+    """报价的显示：整数、x.5，或者“整数 ± ε”。"""
+    x = float(m)
+    k = round(x)
+    if abs(x - k) < 1e-3:
+        if abs(x - k) < 1e-12:
+            return str(k)
+        return f"{k} + ε" if x > k else f"{k} − ε"
+    return f"{x:.1f}"
+```
+
+## 0 题目
+
+原题（英文，面经原样）：
+
+> **3 people pick cards from 1 to 10.** Three rational people each secretly pick a card from a set of cards numbered 1 to 10. You play a game where you make a market with each of them individually on the sum of the three cards with zero spread. You need to split into 2 cases: 1) where you can only make an over/under market with integer numbers, and 2) with real numbers. You must do 1 lot with each player. They are rational but do not know about your trades with the others. Consider two sample rounds: Round 1 numbers selected: 3, 10, 6. Round 2 numbers selected: 2, 1, 1.
+>
+> **Game setup & objective.** Make points by setting markets for three different players. You can set a unique market for each player. The setup is based on "the sum of 3 cards." Each player draws a card (their hidden value) from a uniform discrete distribution of 1 through 10, with replacement.
+>
+> **Gameplay.** You start by giving each player a market (e.g., 15.5). Players will "buy" or "sell" at the market you set. Based on their action, you update your market (if they buy at 15.5, you might move the market up to 18). A player's decision is based on their "true value," 11 + (their hidden card value). The goal of the first 2–3 rounds is to observe their actions to determine their exact hidden card value. Once you know their true value, you use this information to maximize profit. You have 30 seconds per round.
+
+中文：三个理性的人各自从 1 到 10 的牌里秘密抽一张（有放回，可以相同）。你分别和每个人对“三张牌之和”做零价差的市场。分两种情况：（1）只能报整数的 over/under；（2）可以报实数。每次和每个人成交 1 手。他们是理性的，但不知道你和别人的交易。样例：第一局牌是 3、10、6；第二局是 2、1、1。玩法：先给每人一个价（比如 15.5），他们买或卖；你根据他们的动作调整价格（在 15.5 买了，可能把价提到 18）。每个人按自己心里的价值 11 + 自己的牌决定买卖。前两三轮的目的是从动作里推出每个人的牌；知道以后就用来赚钱。每轮 30 秒。
+
+**先问清楚的问题（面经没说清的地方，本页这样假设）。**
+
+1. **“市场”的盈亏怎么算？**按“对三张牌之和的价格”：他在 m 买，结算时你付他 S − m（你亏 S − m）；他卖，你赚 S − m。第 11 节讨论“赢 1 输 1 的 over/under 赌注”的版本，买卖的规则完全一样。
+2. **他什么时候买？**他心里的价值 v = 11 + 自己的牌（另外两张平均各 5.5）。m < v 买，m > v 卖，m = v 无所谓——这只会在整数报价时出现，假设他随机选一边（因为必须成交 1 手）。
+3. **一局里牌变不变？**不变。一局里你可以一轮一轮地反复报价，每轮给每个人报一次、各成交 1 手；下一局重新发牌。题目的“前两三轮问出牌”说的就是一局里的前几轮。
+4. **他会不会从你的报价里猜到什么？**不会：他只按 11 + 自己的牌决定（题目说他不知道你和别人的交易）。
+5. **实数报价有什么用？**可以报 15.5 这种“不可能等于任何人的价值”的价，也可以报“16 往下一点点”（16 − ε）。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：每个人都知道三分之一的答案，你一张都不知道。只报一次价，你一定亏——他觉得便宜才买、贵才卖。所以前几轮的报价是“交学费”：用他们的买卖问出每张牌。三张都知道以后，S 就确定了，而每个人还以为是 11 + 自己的牌；把价报在他以为的价值旁边、站在他的反面，每次稳赚“另外两张之和离 11 有多远”
+
+**几个数先记住。**
+
+| 问题 | 答案 |
+|---|---|
+| 什么都不知道报一次价 | 报 16.5（或 16、17），每人平均亏 2.5 |
+| 每人只做一次，按顺序报价 | 合计最好亏 5.36（实数）、5.82（整数） |
+| 问出一张牌要几次 | 二分查找，平均 3.4 次，最多 4 次（实数） |
+| 知道三张牌以后每人每次赚 | \|另外两张之和 − 11\|，平均 3.3（实数）、2.4（整数） |
+| 样例一（3、10、6，S = 19） | 之后每轮赚 5 + 2 + 2 = 9（实数）、4 + 1 + 1 = 6（整数） |
+| 样例二（2、1、1，S = 4） | 之后每轮赚 9 + 8 + 8 = 25（实数）、22（整数） |
+| 整数报价的麻烦 | 报在对方价值上他随机买卖：不赚钱、不给信息；赚钱时只能报在旁边一格 |
+
+**手算的线索。**
+
+- **为什么一次一定亏：**他在 m 买，说明 11 + c > m；在他的信息下，S 的期望就是 11 + c，所以你平均亏 (11 + c) − m。卖的时候同理。平均下来亏“他的价值离你的报价有多远”。
+- **怎么赚：**第一局三张都知道以后 S = 19。第一个人以为是 14：报 14 往上一点，他觉得贵就卖给你，你在 14 买、结算 19，赚 5。第二个人以为是 21：报 21 往下一点，他买，你在 21 卖、结算 19，赚 2。第三个人以为是 17，同样赚 2。
+:::
+
+## 2 工具箱：从零讲起
+
+### 2.1 一笔交易的盈亏
+
+你报价 m，他买（你卖出 1 手）：结算时你得到 m − S。他卖（你买入）：你得到 S − m。可以合起来写成
+
+$$
+\text{你的盈亏} = \operatorname{sign}(v - m)\,(m - S) ,
+$$
+
+其中 sign 是“他买记 +1、他卖记 −1”。
+
+### 2.2 和一个知情的人交易：逆向选择
+
+给定他的牌 c，S 的期望是 c + 11 = v（另外两张平均 5.5）。所以
+
+$$
+E[\text{你的盈亏} \mid c] = \operatorname{sign}(v - m)(m - v) = -|v - m| .
+$$
+
+不管报多少，平均都亏。这叫**逆向选择**：愿意和你成交的人，恰恰是知道这笔交易对你不利的人。零价差的时候没有任何补偿。
+
+### 2.3 用买卖问问题
+
+报 m，他买就说明 v > m，卖就说明 v < m。每报一次价相当于问一个“是 / 否”问题。10 张牌，用二分查找：
+
+- 第一次 16.5：牌 ≤ 5 的人卖，≥ 6 的人买；
+- 第二次 14.5（如果卖了）或 19.5（如果买了）；
+- ……
+
+10 个可能，每次一分为二，最多 4 次（2³ = 8 < 10 ≤ 16），平均 (6 × 3 + 4 × 4)/10 = 3.4 次。
+
+### 2.4 另外两张牌之和的分布
+
+两张 1 到 10 的牌之和 X 在 2 到 20 之间，是一个三角形分布，中心 11：
+
+$$
+P(X = 11 + d) = \frac{10 - |d|}{100}, \qquad |d| \le 9 .
+$$
+
+知道 S 以后，你从第 i 个人身上每次能赚的是 |S − v_i| = |X_i − 11|，X_i 是另外两个人的牌之和。
+
+### 2.5 整数报价和实数报价
+
+- **实数**：可以报 16.5——谁的价值都不等于它，买卖一定是干净的“是 / 否”；也可以报 16 − ε（价值是 16 的人买）或 16 + ε（他卖），相当于“自己决定平局往哪边”。
+- **整数**：报 16 时，价值正好 16 的人无所谓、随机买卖。这一手对你的期望是 0（他在 16 成交，你对 S 的期望也是 16），但你看到的买卖是随机的，**没有信息**。赚钱的时候也只能报在他的价值旁边一格（v ± 1），少赚 1。
+
+## 3 逐问对话
+
+### 3.1 先报一个价：报多少，为什么亏
+
+#### 完整的问题
+
+什么都不知道，给一个人报一个价（零价差、成交 1 手）。报多少？期望盈亏是多少？
+
+#### 面试官可能怎么变
+
+- **为什么题目里先报 15.5：**15.5 把牌分成 ≤ 4 和 ≥ 5，平均亏 2.6，比 16.5 的 2.5 稍差。
+- **如果对方不知道自己的牌：**那他的价值就是 16.5，你报 16.5 两边都不赚不亏。
+- **报 11 或 22：**所有人都买（或都卖），平均亏 5.5。
+
+#### 对话
+
+**面试官：**“第一个价报多少？”
+
+**你：**“他心里的价值是 11 + c。他在 m 买，说明 11 + c > m，而在他的信息下 S 的期望正是 11 + c，所以平均我亏 (11 + c) − m；他卖的话亏 m − (11 + c)。合起来平均亏
+
+$$
+E\,|11 + c - m| .
+$$
+
+这个绝对值期望在 m 取中位数时最小。11 + c 在 12 到 21 之间均匀，中位数在 16 和 17 之间，所以报 16.5：
+
+$$
+E\,|c - 5.5| = \frac{4.5 + 3.5 + 2.5 + 1.5 + 0.5}{5} = 2.5 .
+$$
+
+每人平均亏 2.5。报 16 或 17 也是 2.5（价值正好等于报价的那个人随机买卖，期望 0）。题目举例的 15.5 是 2.6，差一点。”
+
+**面试官：**“那为什么还要报？”
+
+**你：**“因为他的买卖告诉我他的牌是 ≤ 5 还是 ≥ 6。这 2.5 是学费。”
+
+```{python}
+#| fig-cap: "什么都不知道时，报价 m 的期望盈亏（每人）。实数报价（蓝点，包括 k − ε 和 k + ε）和整数报价（橙）的最好值都是 −2.5，在 16 到 17 之间；离中位数越远亏得越多。"
+fig, ax = plt.subplots(figsize=(7.6, 3.0), layout="constrained")
+ms = np.linspace(11, 22, 441)
+ax.plot(ms, [-np.mean([abs(c + 11 - m) for c in range(1, 11)]) for m in ms], color=ps.BLUE, lw=1.6, label="实数报价")
+ks = np.arange(11, 23)
+ax.plot(ks, [float(T.single_quote_best(False)[2][F(int(k))]) for k in ks], "o", color=ps.ORANGE, ms=5, label="整数报价")
+ax.axhline(-2.5, color=ps.TEXT2, ls="--", lw=0.8); ax.axvline(16.5, color=ps.TEXT2, ls=":", lw=0.8)
+ax.set_xlabel("报价 m"); ax.set_ylabel("期望盈亏"); ax.legend(frameon=False, fontsize=8)
+plt.show()
+```
+
+#### 这一问的得分点
+
+- 和知情的人做零价差的交易，平均亏 E|v − m|（逆向选择）。
+- 报中位数 16.5 亏得最少，每人 2.5；第一个价的作用是问出信息。
+
+### 3.2 每人只做一次：按顺序报价
+
+#### 完整的问题
+
+每人只成交 1 手（“You must do 1 lot with each player”），但可以一个一个来，后面的报价可以用前面的人的买卖。三人合计最多能做到多少？
+
+#### 面试官可能怎么变
+
+- **三个人同时报价：**每人 −2.5，合计 −7.5。
+- **整数报价：**合计 −5.82，比实数差约 0.46。
+- **问第三个人什么时候能赚：**前两个人都显示“牌大”（或都“牌小”）时，第三个人的偏差够大，期望 +1.5。
+
+#### 对话
+
+**面试官：**“每人只做一次，你能不亏吗？”
+
+**你：**“第一个人什么都不知道，只能报 16.5（或 16 + ε），平均亏 2.5，但知道了他的牌是大是小。
+
+第二个人：如果第一个人买了（牌在 6 到 10，平均 8），S 的期望变成 c₂ + 8 + 5.5 = c₂ + 13.5，比第二个人以为的 c₂ + 11 高 2.5。我就把价往上挪，报 18 左右——这样只有牌大的人买，牌小的人卖给我，而我知道 S 偏高。电脑算的最优是 18 + ε，这一笔平均还是亏 1.7（他对自己的牌知道得比我多），但比 2.5 少。
+
+第三个人：前两个人的信息合起来。比如前两个人都显示‘牌大’（6 到 10 和 8 到 10），另外两张平均 17，比他以为的 11 高 6，这时报 21，平均能赚 1.5。如果信息互相抵消，就只能少亏一点。”
+
+```{python}
+#| echo: false
+#| output: asis
+rows = [[str(k), "、".join(rng) if rng else "（什么都不知道）", fq(m), f"{float(e):+.2f}", f"{float(tot):+.2f}"] for k, rng, m, e, tot in POL_REAL]
+nb.table(["第几个人", "前面的人的牌（从买卖推出的范围）", "最优报价", "这一笔的期望", "从这一步起的总期望"], rows)
+print(f"\n实数报价合计 {float(ONE_REAL):.2f}，整数报价合计 {float(ONE_INT):.3f}（{ONE_INT}）。三个人同时报价是 −7.5。\n")
+```
+
+**你：**“所以每人只做一次的话，最好也是合计亏 5.36。零价差对知情交易者，信息再多也只能少亏，除非像第三个人那样别人的信息让他偏得很远。”
+
+#### 这一问的得分点
+
+- 后面的报价用前面的人的信息“偏”过去：第一个人买了，第二个人报高一点。
+- 最优合计 −5.36（实数）、−5.82（整数），比同时报价的 −7.5 好；只有第三个人在信息一致时能赚。
+
+### 3.3 多轮：怎么最快问出每个人的牌
+
+#### 完整的问题
+
+一局里可以反复报价，每轮给每人报一次。前几轮用来问出牌，怎么报最快？30 秒来得及吗？
+
+#### 面试官可能怎么变
+
+- **问平均几轮：**每张牌平均 3.4 次；三张都问出来要等最慢的那张，最多 4 轮。
+- **整数报价：**报在某个可能的价值上时那个人随机买卖，最后两个可能值分不清（第 3.6 节）。
+
+#### 对话
+
+**面试官：**“怎么问出牌？”
+
+**你：**“二分查找，事先把报价梯子写好，30 秒里只是查表：
+
+- 第 1 轮报 16.5：卖 → 牌 1 到 5；买 → 6 到 10。
+- 第 2 轮：1 到 5 报 14.5（卖 → 1 到 3，买 → 4、5）；6 到 10 报 19.5（卖 → 6 到 8，买 → 9、10）。
+- 第 3 轮：1 到 3 报 13.5（卖 → 1、2；买 → 3）；4、5 报 15.5；6 到 8 报 18.5（卖 → 6、7；买 → 8）；9、10 报 20.5。
+- 第 4 轮：还剩两个的，报中间。
+
+每张牌最多 4 次、平均 3.4 次。用 .5 的价，买卖一定是干净的是 / 否。”
+
+**面试官：**“学费多少？”
+
+**你：**“每一次问的时候，我都是在和比我知道更多的人交易，平均亏他的价值离报价的距离：第一次 2.5，第二次在 5 个值里问是 1.3，第三次 0.7，第四次 0.2，一张牌问完平均亏
+
+$$
+2.5 + 1.3 + 0.7 + 0.2 = 4.7 ,
+$$
+
+三个人合计 14.1。问完以后每轮能赚 9.9，一轮半左右才回本。所以要么轮数够多，要么——更好——问的时候就利用别人的信息（第 3.5、3.6 节）。”
+
+#### 这一问的得分点
+
+- 二分查找梯子：16.5 → 14.5 / 19.5 → ……，平均 3.4 次、最多 4 次。
+- 知道问的过程本身在亏钱（学费）。
+
+### 3.4 三张都知道以后怎么赚；整数和实数
+
+#### 完整的问题
+
+已经知道三张牌（所以知道 S）。每个人还按 11 + 自己的牌交易。怎么报价？能赚多少？整数报价和实数报价有什么区别？
+
+#### 面试官可能怎么变
+
+- **只知道另外两个人的牌：**S − v_i = 另外两张之和 − 11，和他自己的牌无关，所以你知道他站错哪一边、错多少；但不知道他的价值在哪，没法报在他旁边，还得问出他的牌才能赚满。
+- **S 正好等于他的价值：**赚不到（实数报 v ± ε 约等于 0；整数报 v 让他随机，期望 0）。
+
+#### 对话
+
+**面试官：**“知道 S 了，怎么赚？”
+
+**你：**“每个人以为 S 是 v_i = 11 + c_i。真实的 S 和他的价值差
+
+$$
+S - v_i = (\text{另外两张之和}) - 11 .
+$$
+
+- 如果 S < v_i：他高估了。我报略低于 v_i 的价，他觉得便宜就买，我在 v_i − ε 卖、结算 S，赚 v_i − S。
+- 如果 S > v_i：他低估了。我报略高于 v_i 的价，他觉得贵就卖，我赚 S − v_i。
+
+每次赚 |S − v_i| = |另外两张之和 − 11|。第一局 S = 19：第一个人 v = 14 赚 5，第二个人 v = 21 赚 2，第三个人 v = 17 赚 2，每轮 9。第二局 S = 4：13、12、12，每轮赚 9 + 8 + 8 = 25。”
+
+**面试官：**“整数报价呢？”
+
+**你：**“不能报 v − ε，只能报 v − 1（他买）或 v + 1（他卖），每次少赚 1：
+
+$$
+\text{整数：} \max(|S - v_i| - 1,\ 0) .
+$$
+
+第一局变成 4 + 1 + 1 = 6，第二局 8 + 7 + 7 = 22。如果只差 1，报 v ± 1 赚 0；报 v 他随机，期望也是 0。”
+
+**面试官：**“平均能赚多少？”
+
+**你：**“另外两张之和是三角形分布，|X − 11| 的期望：
+
+$$
+E|X - 11| = \sum_{d=-9}^{9} |d|\,\frac{10 - |d|}{100} = \frac{2}{100}\sum_{d=1}^{9} d\,(10 - d) = \frac{2 \times 165}{100} = 3.3 .
+$$
+
+整数是 3.3 − P(|X − 11| ≥ 1) = 3.3 − 0.9 = 2.4。三个人合计每轮 9.9（实数）或 7.2（整数）。”
+
+```{python}
+#| fig-cap: "知道 S 以后，从一个人身上每次能赚的钱（= 另外两张之和离 11 的距离）的分布。实数报价（蓝）平均 3.3；整数报价（橙）每次少 1、最少 0，平均 2.4。"
+fig, ax = plt.subplots(figsize=(7.4, 2.9), layout="constrained")
+ds = np.arange(0, 10)
+pr = np.array([(10 - d) / 100 * (1 if d == 0 else 2) for d in ds])
+ax.bar(ds - 0.18, pr, width=0.36, color=ps.BLUE, label="实数：|X − 11|")
+pi = np.zeros(10)
+for d, p in zip(ds, pr):
+    pi[max(d - 1, 0)] += p
+ax.bar(ds + 0.18, pi, width=0.36, color=ps.ORANGE, label="整数：max(|X − 11| − 1, 0)")
+ax.set_xlabel("每次赚的钱"); ax.set_ylabel("概率"); ax.set_xticks(ds); ax.legend(frameon=False, fontsize=8)
+plt.show()
+```
+
+#### 这一问的得分点
+
+- 报在他的价值旁边、站在他的反面；每次赚 |另外两张之和 − 11|。
+- 实数平均 3.3，整数 2.4（少一格）；样例 9 对 6、25 对 22。
+- 加分：知道另外两个人的牌就知道第三个人错在哪边、错多少（S − v_i 和他自己的牌无关）。
+
+### 3.5 两个样例回合
+
+#### 完整的问题
+
+用样例的牌走一遍：第一局 3、10、6；第二局 2、1、1。每局 6 轮，看两种做法：先学后赚（二分查找问出三张，再赚）和边学边赚（问的时候就用别人的信息挑报价）。
+
+#### 对话
+
+**面试官：**“第一局走一遍。”
+
+**你：**“先学后赚：第一轮三个人都报 16.5。第一个人（牌 3）卖，我在 16.5 买、结算 19，这一笔赚 2.5——运气好；另外两个人买，各亏 2.5。第二、三轮继续二分，到第三轮末第一个人（3）和第二个人（10）问出来了；第三个人（6）第四轮问出来。之后每轮赚 5 + 2 + 2。”
+
+```{python}
+#| echo: false
+#| output: asis
+def show(cards, strategy, real=True, rounds=6):
+    tot, log = T.play(cards, rounds, real, strategy)
+    rows = [[str(r), str(i), fq(m), "买" if a == "B" else "卖", f"{float(p):+.1f}"] for r, i, m, a, p in log]
+    nb.table(["轮", "人", "报价", "他", "你的盈亏"], rows)
+    print(f"\n合计 {float(tot):+.1f}。\n")
+print("**第一局（3、10、6，S = 19），先学后赚：**\n")
+show([3, 10, 6], "learn")
+```
+
+**你：**“第二局 2、1、1，S = 4，非常极端。先学后赚的问题在这里暴露了：前三轮所有人都在卖（牌都很小），我每次在 16.5、14.5、13.5 买进，而 S 只有 4，每人亏 12.5 + 10.5 + 9.5 = 32.5，三个人将近 100；后面赚回来一些，六轮合计 −56。”
+
+```{python}
+#| echo: false
+#| output: asis
+print("**第二局（2、1、1，S = 4），先学后赚：**\n")
+show([2, 1, 1], "learn")
+print("**第二局，边学边赚：**\n")
+show([2, 1, 1], "hybrid")
+```
+
+**你：**“边学边赚：第一轮第一个人卖了（牌 ≤ 5），轮到第二个人时我已经知道 S 偏低，就把他的价压到 14；他也卖了，第三个人的价压到 13。第二、三轮还在问，有赚有亏；但我已经知道三个人的牌都很小、S 远低于每个人的价值，所以问的价都尽量让他们买。从第四轮起三张都确定，每轮赚 9 + 8 + 8。六轮合计 +59，而先学后赚是 −56。”
+
+#### 这一问的得分点
+
+- 能按梯子把报价和盈亏一步步写出来。
+- 看到“问的时候也在交易”：问的价可以按别人的信息偏，而不是机械地报中位数。
+
+### 3.6 先学后赚还是边学边赚；整数和实数的总结
+
+#### 完整的问题
+
+平均来看（随机发牌），一局 K 轮，哪种做法赚得多？整数报价和实数报价差多少？
+
+#### 对话
+
+**面试官：**“哪种做法好？”
+
+**你：**“用电脑模拟两万局（第 9 节的 C++）。三种做法：先学后赚（二分查找、问完再赚）、贪心（每次报当前期望最高的价）、边学边赚（还没问出这个人的牌时，只在能把他的牌分成两半的报价里挑期望最高的；问出来以后按期望最高报价）。”
+
+```{python}
+#| echo: false
+#| output: asis
+names = {"learn": "先学后赚", "greedy": "贪心", "hybrid": "边学边赚"}
+rows = []
+for K in range(1, 9):
+    rows.append([str(K)] + [f"{SIM[(K, 1, s)][0]:+.1f}" for s in names] + [f"{SIM[(K, 0, s)][0]:+.1f}" for s in names])
+nb.table(["轮数 K"] + [f"实数：{v}" for v in names.values()] + [f"整数：{v}" for v in names.values()], rows)
+```
+
+```{python}
+#| fig-cap: "一局 K 轮的平均盈亏（两万局模拟）。实线是实数报价，虚线是整数报价。只玩一两轮时贪心最好（就是少亏）；轮数多了，边学边赚最好，每多一轮接近多赚 9.9（实数的上限）。整数报价的“先学后赚”一直亏：二分查找分不清最后两个值，永远进不了赚钱阶段。"
+fig, ax = plt.subplots(figsize=(7.8, 3.3), layout="constrained")
+Ks = np.arange(1, 9)
+for s, col in zip(names, (ps.ORANGE, ps.AQUA, ps.BLUE)):
+    ax.plot(Ks, [SIM[(K, 1, s)][0] for K in Ks], "o-", color=col, ms=4, label=f"实数 · {names[s]}")
+    ax.plot(Ks, [SIM[(K, 0, s)][0] for K in Ks], "s--", color=col, ms=3, alpha=0.75, label=f"整数 · {names[s]}")
+ax.axhline(0, color=ps.MUTED, lw=0.8)
+ax.set_xlabel("一局的轮数 K"); ax.set_ylabel("平均盈亏"); ax.legend(frameon=False, fontsize=7, ncol=2)
+plt.show()
+```
+
+**你：**“结论：
+
+1. **轮数很少**（每人一两次）时，根本来不及赚，目标是少亏：按顺序报价、用前面的人的信息偏价，接近 −5.4。
+2. **轮数多**时，边学边赚最好：问的价不机械地报中位数，而是在‘还能分开他的牌’的价里挑对我最有利的。8 轮平均 +33。
+3. **整数报价**全面吃亏：一是赚钱时每次少一格（2.4 对 3.3）；二是报在某人价值上时他随机买卖，既不赚钱也不给信息，二分查找最后两个值分不清，所以‘一定要先问清楚’的做法在整数下会卡住。整数下要接受一点不确定，直接按后验期望报价。”
+
+#### 这一问的得分点
+
+- 少轮数：少亏；多轮数：边学边赚。
+- 整数和实数的两个区别：少赚一格；平局没有信息。
+
+## 4 考场上怎么想：一张纸写完
+
+| 问题 | 先说什么 | 关键数字 |
+|---|---|---|
+| 第一个价 | 中位数，逆向选择 | 16.5，每人 −2.5 |
+| 每人一次 | 前面的买卖偏后面的价 | −5.36（实数）、−5.82（整数） |
+| 问牌 | 二分梯子 16.5 → 14.5 / 19.5 → … | 平均 3.4 次、最多 4 次 |
+| 赚钱 | 报在 v 旁边，站反面 | \|另外两张 − 11\|：3.3 / 2.4 |
+| 样例一 | S = 19，v = 14、21、17 | 每轮 9 / 6 |
+| 样例二 | S = 4，v = 13、12、12 | 每轮 25 / 22 |
+| 整数 vs 实数 | 少一格；平局随机没信息 | 长期每轮 7.2 对 9.9 |
+
+## 5 严格推导
+
+### 5.1 最优报价只需要看“整数 ± ε”
+
+给定你对每张牌的信息，对第 i 个人报 m 的期望
+
+$$
+f(m) = E\big[\operatorname{sign}(v_i - m)\,(m - S)\big] .
+$$
+
+在两个相邻整数之间，谁买谁卖不变，f 对 m 是一次函数（斜率 = 买的概率 − 卖的概率），所以最大值在区间端点附近：k − ε 或 k + ε。实数报价等于“报整数，但自己决定平局往哪边”；整数报价是“报整数，平局随机”。所以实数报价至少和整数一样好。
+
+### 5.2 用别人的信息时，一笔交易的期望
+
+把 S 写成 c_i + X_i（X_i 是另外两张之和），你对 X_i 的期望是 μ_i。他按 c_i + 11 交易：
+
+$$
+f(m) = E\big[\operatorname{sign}(c_i + 11 - m)\,(m - c_i - \mu_i)\big]
+     = -E\,|c_i + 11 - m| + (11 - \mu_i)\,E\big[\operatorname{sign}(c_i + 11 - m)\big] .
+$$
+
+第一项是逆向选择的亏损，第二项是“你比他多知道的那部分”：μ_i 离 11 越远，越能把价偏过去赚钱。问出另外两张牌以后 μ_i 就是 X_i，第二项最大可以到 |X_i − 11|。
+
+### 5.3 每人只做一次的动态规划
+
+按 1、2、3 的顺序：对第 k 个人，状态是前面每个人的牌的可能范围（由他们的买卖推出）；选报价 m 时，加上这一笔的期望，再加上“他买 / 卖以后”后面的最优值的期望。候选报价是 11 到 22 的整数 ± ε（或整数）。精确结果：实数 −5.36、整数 −727/125 ≈ −5.82（第 8 节的 `one_shot_sequential`）。
+
+### 5.4 二分查找的平均次数
+
+10 个值的有序二分查找，最好的情况是 6 个值用 3 次、4 个值用 4 次（树的叶子在第 3、4 层），平均 3.4。这和第 140 题“猜 1 到 11”的计数论证一样：第 d 次最多分出 2^(d−1) 组。
+
+## 6 文献和博客里的说法
+
+- **Bagehot（1971）**：做市商和知情交易者交易一定亏，要靠和不知情的交易者交易赚回来——本题零价差、三个人都知情，所以只能靠“知道别人的牌”赚钱。
+- **Glosten 和 Milgrom（1985）**：做市商根据成交方向更新对价值的估计，买卖价差就是逆向选择的补偿；本题的“按买卖调整报价”就是这个更新过程。
+- **Kyle（1985）**：知情交易者逐步把信息带进价格。
+- **交易公司的做市游戏**：面试里常见“对几张牌的和做市”的游戏，考的是快速更新、二分问信息和利用别人的信息。
+
+## 7 在量化研究里的应用
+
+- **做市和报价偏移**：和一个比你知道得多的对手交易，零价差一定亏；价差、偏移报价（skew）都是在补偿逆向选择。
+- **从订单流里读信息**：对手一买一卖都在透露信息，把多个对手的信息合起来，可能比任何一个对手都知道得多——这就是本题的赚钱来源。
+- **探索和利用**：前几轮“问问题”和后几轮“赚钱”之间的取舍，就是多臂老虎机里的探索 / 利用；最好的做法是探索时也尽量利用。
+
+## 8 Python 代码
+
+```{python}
+#| output: asis
+nb.show_code("code/threecards.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `expected_trade` | 给定后验，对一个人报价的期望盈亏（第 5.2 节） |
+| `single_quote_best` | 什么都不知道时的最好报价 |
+| `one_shot_sequential` / `one_shot_policy` | 每人只做一次的精确动态规划和最优报价表 |
+| `search_quote` / `exploit_quote` | 二分查找的报价、知道 S 以后的报价 |
+| `play` | 玩一局：先学后赚、贪心、边学边赚 |
+| `exploit_mean` / `search_depths` | 3.3 / 2.4，以及每张牌问几次 |
+
+```{python}
+print("单次报价：", T.single_quote_best(True)[0], "；每人只做一次（实数 / 整数）：", round(float(ONE_REAL), 4), ONE_INT)
+print("知道 S 后每人每次：", T.exploit_mean(True), "/", T.exploit_mean(False), "；问牌次数：", T.search_depths())
+```
+
+## 9 C++ 代码
+
+```{python}
+#| output: asis
+nb.show_code("cpp/threecards.cpp")
+```
+
+C++ 用同样的规则模拟三种做法，每种两万局，结果就是第 3.6 节的表（实数一列和 Python 的 `play` 对得上，测试里检查 K = 1 时贪心接近 −5.36）。
+
+## 10 考场上最简洁的写法
+
+```{python}
+#| output: asis
+nb.show_code("code/exam.py")
+```
+
+```{python}
+print(subprocess.run([sys.executable, "code/exam.py"], capture_output=True, text=True).stdout)
+```
+
+## 11 追问
+
+- **“如果是赢 1 输 1 的 over/under 赌注呢？”**买卖规则一样（三角形分布对称，他押 over 当且仅当线低于 11 + c）。赚钱时只要把线放在 S 和他的价值之间，他就押错边、你赢 1：实数线要求 S ≠ v，整数线要求两者至少差 2；只差 1 时可以把线放在 S 上，结果是“平局退款”。
+- **“对手会从你的报价里学习吗？”**如果会（比如看到你一直报在他价值旁边），他就该怀疑你知道别的人的牌；题目假设不会。
+- **“允许价差呢？”**价差能补偿逆向选择：第一次报 15.5 / 17.5，价值 16、17 的人不交易，亏得少，但信息也少。
+- **“只知道两个人的牌就能赚第三个人吗？”**能知道他错在哪边、错多少，但要报在他的价值旁边还得知道他的牌；不知道时只能报得保守一些，赚不满（第 3.4 节）。
+- **“为什么样例二先学后赚亏那么多？”**牌很极端时，每一次‘问’都在 16.5、14.5 这种远离 S 的价成交；平均来看学费约十几，但单局波动很大。
+
+## 12 面试时一分钟
+
+::: {.oneliner}
+每个人心里的价值是 11 加自己的牌，他知道三分之一的答案、我一张都不知道，零价差和他交易平均亏他的价值离我报价的距离，所以第一个价报中位数 16.5，每人亏 2.5，换来“牌大还是牌小”的信息。每人只做一次的话，按顺序报价，前面的人买了就把后面的价往上偏，三人合计最好也是亏 5.36。能反复报价时，前几轮二分查找：16.5，再 14.5 或 19.5，平均 3.4 次、最多 4 次问出一张牌。三张都知道以后 S 就确定了，而每个人还以为是 11 加自己的牌：对高估的人报略低于他价值的价让他买，对低估的人报略高的价让他卖，每次赚另外两张之和离 11 的距离，平均 3.3，第一局每轮 5 + 2 + 2 = 9，第二局 9 + 8 + 8 = 25。整数报价吃两次亏：只能报在价值旁边一格，每次少赚 1，平均 2.4；报在某人价值上时他随机买卖，这一手不赚钱也不给信息，二分查找分不清最后两个值。更好的做法是边学边赚：问的价也按别人的信息偏，8 轮平均能赚三十多。
+:::
+
+**English version:** “Each player values the sum at 11 plus his own card: he knows a third of the answer and I know none, so a zero-spread trade loses me, on average, the distance between his value and my price. The first quote should be the median, 16.5, losing 2.5 per player but revealing high or low. If each player trades only once, I quote them in sequence and skew later quotes using earlier trades — the best total is still a loss of 5.36. With repeated quotes, I binary-search each card: 16.5, then 14.5 or 19.5, 3.4 quotes on average and at most 4. Once I know all three cards I know S, while each player still thinks it's 11 plus his card: quote just below the value of anyone who overestimates so he buys, just above for anyone who underestimates so he sells, earning the distance between the other two cards' sum and 11 — 3.3 on average; 5 + 2 + 2 = 9 per round in the first sample and 9 + 8 + 8 = 25 in the second. Integer quotes cost twice: I can only quote one tick away from a value, losing a point per trade (2.4 on average), and quoting exactly at someone's value makes him indifferent, so that trade earns nothing and reveals nothing, and the search can't separate the last two values. Better still is to earn while learning — skew even the probing quotes with what the others revealed — which averages over 30 in eight rounds.”
+
+## 参考资料
+
+- W. Bagehot (1971), *The Only Game in Town*, Financial Analysts Journal 27(2), 12–14.
+- L. R. Glosten, P. R. Milgrom (1985), *Bid, ask and transaction prices in a specialist market with heterogeneously informed traders*, Journal of Financial Economics 14(1), 71–100.
+- A. S. Kyle (1985), *Continuous Auctions and Insider Trading*, Econometrica 53(6), 1315–1335.
+- 本站：[第 122 题：基础做市](../card-mm-basic/index.qmd)；[第 140 题：猜 1 到 11 的秘密数](../guess-number/index.qmd)（二分查找的计数论证）。

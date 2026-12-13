@@ -37,3 +37,13 @@ def test_n5_positions():
     assert abs(S.value([(0, 0.1), (3, 0.8), (0, 0.1)], Pf) - 0.8 ** 3 * 377 / 726) < 1e-12
     vals = [S.value([(k - 1, 0.5), (5 - k, 0.5)], Pf) for k in range(1, 6)]
     assert max(vals) == vals[2] == 27 / 128
+
+
+def test_walkthrough():
+    PEX, _ = S.exact_probs(6)
+    P = [float(p) for p in PEX]
+    rows = S.walkthrough(5, [0.197, 0.769, 0.733], P)
+    assert [r[2] for r in rows] == [2, 4, 3]
+    assert abs(rows[1][3] - 6 * 0.197 * 0.572 * 0.231) < 1e-9
+    assert abs(rows[2][3] - 2 * 0.197 * 0.231) < 1e-9 and len(rows[2][1]) == 1
+    assert abs(dict(rows[1][1])[5] - 3 * 0.197 * 0.572 ** 2 * 0.75) < 1e-9

@@ -102,3 +102,39 @@ def exact_probs(nmax=7):
         P.append(sum(coef[k - 1] * _poly_int(k, n, t[k - 1], t[k]) for k in range(1, n + 1)))
         cuts[n] = t
     return P, cuts
+
+
+def position_gaps(n, filled):
+    """filled = {格子编号(1..n): 数}。返回 [(空格数 m, 区间长度 L, 左端点, 右端点, 第一个空格编号)]。"""
+    pts = [(0, 0.0)] + sorted(filled.items()) + [(n + 1, 1.0)]
+    out = []
+    for (s0, v0), (s1, v1) in zip(pts, pts[1:]):
+        if s1 - s0 > 1:
+            out.append((s1 - s0 - 1, v1 - v0, v0, v1, s0 + 1))
+    return out
+
+
+def options(n, filled, x, P):
+    """新数 x 来了：所有合法的格子，以及放下以后局面的获胜概率。没有合法格子时返回空列表（输了）。"""
+    res = []
+    for m, L, a, b, first in position_gaps(n, filled):
+        if a < x < b:
+            for s in range(first, first + m):
+                nf = dict(filled)
+                nf[s] = x
+                res.append((s, value([(g[0], g[1]) for g in position_gaps(n, nf)], P)))
+    return res
+
+
+def walkthrough(n, draws, P):
+    """按最优一步一步放，返回每一步的 (数, 各选项的值, 选的格子, 放完以后的获胜概率)。"""
+    filled, rows = {}, []
+    for x in draws:
+        opts = options(n, filled, x, P)
+        if not opts:
+            rows.append((x, [], None, 0.0))
+            break
+        s, v = max(opts, key=lambda t: t[1])
+        filled[s] = x
+        rows.append((x, opts, s, v))
+    return rows

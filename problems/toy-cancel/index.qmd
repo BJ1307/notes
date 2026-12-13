@@ -1,0 +1,654 @@
+---
+title: "成对抵消的收集：3 种玩具期望 10 次才同时集齐，第一次之后先回到空的概率 3/5；抽 4 次后平均 40/27 种；n 种时期望约 2ⁿ"
+subtitle: '只看“手里有几种” k：抽到已有的那 k 种之一（概率 k/n）就少一种，抽到没有的（概率 (n − k)/n）就多一种。这是 Ehrenfest 罐子模型。爬一级的期望 h_k = 1 + (k/n)(h_{k−1} + h_k)，即 h_k = (n + k h_{k−1})/(n − k)：n = 3 时 1、2、7，合计 10。先回到空：a₁ = 1/3 + (2/3)a₂、a₂ = (2/3)a₁，得 3/5。每一种被抽到奇数次才留在手里，E[种数] = (n/2)(1 − (1 − 2/n)^t)：n = 3、t = 4 是 40/27；t 很大时趋于 n/2，偶数次后只可能有 0 或 2 种（比例 1 : 3），奇数次后 1 或 3 种（3 : 1）。h_k 只用到 h_{k−1}，所以常数空间；最后一级 h_{n−1} = 2ⁿ − 1 就占了大头，T_n = 2ⁿ(1 + 1/n + O(1/n²))；平稳分布是 Binomial(n, 1/2)，集齐只占 2⁻ⁿ 的时间。'
+categories: [Five Rings]
+---
+
+```{python}
+#| include: false
+import sys, subprocess
+from fractions import Fraction as F
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+from matplotlib.patches import Circle, FancyArrowPatch
+import plotstyle as ps
+import nb
+import toys as T
+
+H3 = T.step_up_times(3)
+E3 = T.hitting_system(3)
+SIM = T.simulate_collect(3, games=100000, seed=5)
+f3 = lambda x: f"{float(x):.3f}"
+```
+
+## 0 题目
+
+这是 Five Rings 的一道题。原题（英文）：
+
+> You start with an empty collection. Each draw independently gives you one of three equally likely toy types. If you don't own that type, you keep it. If you already own it, your existing copy and the new toy cancel, leaving you with zero of that type.
+>
+> 1. **Collect all three.** Starting from empty, how many draws do you expect it will take to hold all three types simultaneously?
+> 2. **Return to empty.** After your first draw, what is the probability that your collection becomes empty again before you ever hold all three types?
+> 3. **After four draws.** Suppose you keep drawing even if you collect all three along the way. How many types do you expect to hold after exactly four draws?
+> 4. **After many draws.** As the number of draws tends to infinity, what happens to the expected number of types you hold? How do the possible collection sizes differ after even and odd numbers of draws?
+> 5. **Generalize to n types.** With n equally likely types, set up a recurrence for the expected time to hold all n, starting from empty.
+> 6. **Simplify the recurrence.** Consider the expected time to go from holding k types to first holding k+1. Can you express that quantity using only one previously computed value? How would you recover the total expected time?
+> 7. **Space complexity.** How much memory does your method require? If you only need the answer for an initially empty collection, can you compute it using constant auxiliary space?
+> 8. **Growth rate.** As n grows, how quickly does the expected time to collect all n grow? Give an asymptotic bound and justify it. What does the Markov chain's stationary distribution tell you?
+
+中文：一开始手里什么都没有。每次独立地抽到三种玩具之一，三种等可能。如果手里没有这一种，就留下；如果已经有了，旧的和新的一起抵消，这一种变成 0 个。
+
+1. **集齐。**从空开始，期望抽几次才第一次同时拥有三种？
+2. **回到空。**第一次抽完以后，在集齐之前先回到空的概率是多少？
+3. **抽 4 次以后。**即使中途集齐也继续抽。正好抽 4 次以后，期望手里有几种？
+4. **抽很多次以后。**抽的次数趋于无穷时，期望种数怎样？抽偶数次和奇数次以后，可能的种数有什么不同？
+5. **推广到 n 种。**n 种等可能，写出从空开始集齐 n 种的期望时间的递推。
+6. **简化递推。**考虑从“有 k 种”到第一次“有 k + 1 种”的期望时间。能不能只用一个已经算出的值来表示它？总时间怎么得到？
+7. **空间复杂度。**你的方法要多少内存？如果只要从空开始的答案，能不能只用常数额外空间？
+8. **增长速度。**n 变大时，集齐 n 种的期望时间增长多快？给出渐近界并说明理由。这个马尔可夫链的平稳分布告诉你什么？
+
+**先问清楚的问题。**
+
+1. **“抵消”以后这一种是 0 个？**是。所以每一种只有“有”和“没有”两种状态：被抽到奇数次就有，偶数次就没有。
+2. **“集齐”是同时拥有三种？**是，第一次出现“三种都在手里”的那一刻。
+3. **第 3、4 问集齐以后还抽？**题目说继续抽；集齐以后下一次一定抵消掉一种。
+
+## 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：只需要看“手里有几种”。有 k 种时，抽到手里已有的那 k 种之一（概率 k/3）就少一种，抽到没有的就多一种。越接近集齐，越容易被打回去：有 2 种时，只有 1/3 的机会抽到缺的那种，2/3 的机会把手里的抵消掉。所以最后一步最贵
+
+**几个数先记住（n = 3）。**
+
+| 问题 | 答案 |
+|---|---|
+| 爬一级的期望 h₀、h₁、h₂ | 1、2、7 |
+| 从空集齐 | 1 + 2 + 7 = 10 次 |
+| 第一次之后先回到空 | 3/5 |
+| 抽 4 次后的期望种数 | 40/27 ≈ 1.48（0 种的概率 7/27，2 种的概率 20/27） |
+| 抽很多次以后 | 期望 → 3/2；偶数次后 0 或 2 种（1 : 3），奇数次后 1 或 3 种（3 : 1） |
+| n 种的递推 | h_k = (n + k h_{k−1})/(n − k)，T_n = Σ h_k |
+| 增长速度 | T_n ≈ 2ⁿ(1 + 1/n)；最后一级就是 2ⁿ − 1 |
+
+**手算的线索。**
+
+- **爬一级：**有 1 种时，2/3 的机会直接到 2 种；1/3 的机会掉回 0 种，再花 1 次回到 1 种，然后重新来。“重新来”的意思是又要花 h₁：h₁ = 1 + (1/3)(1 + h₁)，h₁ = 2。有 2 种时同理：h₂ = 1 + (2/3)(2 + h₂)，h₂ = 7。
+- **奇偶性：**每抽一次，种数正好加 1 或减 1，所以抽偶数次后种数是偶数（0 或 2），奇数次后是奇数（1 或 3）。
+- **为什么是 2ⁿ：**每一种玩具“有 / 没有”像一枚硬币。抽很多次以后，每种玩具差不多一半时间在手里，“全部都在”的时间只占 1/2ⁿ，所以平均要等 2ⁿ 这个量级。
+:::
+
+## 2 工具箱：从零讲起
+
+### 2.1 状态只看“有几种”
+
+三种玩具各自有没有，一共 8 种情况。但三种是对称的，下一步怎么变只取决于“有几种”。设有 k 种：
+
+- 抽到手里有的那 k 种之一，概率 k/3，抵消，变成 k − 1 种；
+- 抽到没有的那 3 − k 种之一，概率 (3 − k)/3，留下，变成 k + 1 种。
+
+```{python}
+#| fig-cap: "n = 3 时的状态图。从 0 一定到 1；从 1 往上 2/3、往下 1/3；从 2 往上只有 1/3、往下 2/3。越往右越难爬。"
+fig, ax = plt.subplots(figsize=(8.0, 2.4), layout="constrained")
+xs = [0, 2.3, 4.6, 6.9]
+for k, x in enumerate(xs):
+    ax.add_patch(Circle((x, 0), 0.42, facecolor=[ps.BLUE, ps.AQUA, ps.VIOLET, ps.ORANGE][k], edgecolor="white", lw=1.5))
+    ax.text(x, 0, f"{k} 种", ha="center", va="center", color="white", fontsize=11, fontweight="bold")
+up = ["1", "2/3", "1/3"]
+down = ["1/3", "2/3", "1"]
+for k in range(3):
+    a, b = xs[k], xs[k + 1]
+    ax.add_patch(FancyArrowPatch((a + 0.45, 0.18), (b - 0.45, 0.18), connectionstyle="arc3,rad=-0.35", arrowstyle="-|>", mutation_scale=14, color=ps.TEXT2, lw=1.2))
+    ax.text((a + b) / 2, 0.78, up[k], ha="center", fontsize=10, color=ps.TEXT)
+    if k < 2:
+        ax.add_patch(FancyArrowPatch((b - 0.45, -0.18), (a + 0.45, -0.18), connectionstyle="arc3,rad=-0.35", arrowstyle="-|>", mutation_scale=14, color=ps.MUTED, lw=1.2))
+        ax.text((a + b) / 2, -0.92, down[k], ha="center", fontsize=10, color=ps.TEXT2)
+ax.text(xs[3], -0.8, "（集齐就停）", ha="center", fontsize=8, color=ps.TEXT2)
+ax.set_xlim(-0.7, 7.6); ax.set_ylim(-1.2, 1.1); ax.set_aspect("equal"); ax.axis("off")
+plt.show()
+```
+
+### 2.2 首步分析
+
+“从这里出发还要多久 / 概率多少”，就看第一步去哪：先付这一步，再加上从下一个状态出发的值，按概率加权。
+
+### 2.3 爬一级的期望 h_k
+
+设 h_k 是从“有 k 种”第一次到“有 k + 1 种”的期望抽数。第一步：
+
+- 概率 (n − k)/n 直接上去，用了 1 次；
+- 概率 k/n 掉到 k − 1。要再上来，先得从 k − 1 爬回 k（期望 h_{k−1}），然后又站在 k，还要 h_k。
+
+$$
+h_k = 1 + \frac{k}{n}\big(h_{k-1} + h_k\big) .
+$$
+
+把 h_k 移到一边：
+
+$$
+h_k = \frac{n + k\, h_{k-1}}{n - k}, \qquad h_0 = 1 .
+$$
+
+从空集齐就是一级一级爬上去：T_n = h₀ + h₁ + ⋯ + h_{n−1}。
+
+### 2.4 奇偶性
+
+某一种玩具在手里，当且仅当它被抽到奇数次。抽 t 次以后，一种指定的玩具被抽到奇数次的概率可以这样算：每次抽到它的概率 1/n。设 p_t 是“抽 t 次后它是奇数次”的概率，
+
+$$
+p_{t+1} = p_t\Big(1 - \frac1n\Big) + (1 - p_t)\frac1n .
+$$
+
+令 q_t = 1 − 2p_t，就是 q_{t+1} = (1 − 2/n) q_t，q₀ = 1，所以
+
+$$
+p_t = \frac{1 - (1 - 2/n)^t}{2} .
+$$
+
+种数是 n 个“是不是奇数次”加起来，期望是 n p_t。
+
+### 2.5 平稳分布和 Kac 公式
+
+长期来看，每种玩具一半时间在手里，而且各种之间近似独立，所以“有几种”的长期分布是 Binomial(n, 1/2)：
+
+$$
+\pi_k = \binom{n}{k} \frac{1}{2^n} .
+$$
+
+**Kac 公式**：一个状态的平均回访时间等于 1 除以它的平稳概率。集齐的状态 π_n = 1/2ⁿ，所以从集齐出发、再回到集齐，平均 2ⁿ 次。
+
+## 3 逐问对话
+
+### 3.1 第 1 问：从空集齐三种的期望
+
+#### 完整的问题
+
+三种等可能，抽到已有的就抵消。从空开始，期望抽几次第一次同时有三种？
+
+#### 面试官可能怎么变
+
+- **两种玩具：**h₀ = 1、h₁ = (2 + 1)/1 = 3，合计 4。
+- **四种：**1 + 5/3 + 11/3 + 15 = 64/3 ≈ 21.3。
+- **从“有 1 种”开始：**少掉 h₀，9 次。
+
+#### 对话
+
+**面试官：**“期望几次集齐？”
+
+**你：**“只看手里有几种。从 0 种到 1 种一定只要 1 次：h₀ = 1。
+
+从 1 种到 2 种：2/3 的机会直接上去；1/3 的机会抽到手里那种，抵消回到 0 种，再花 1 次回到 1 种，然后从头再爬：
+
+$$
+h_1 = 1 + \frac13\,(1 + h_1) \quad\Longrightarrow\quad \frac23 h_1 = \frac43 \quad\Longrightarrow\quad h_1 = 2 .
+$$
+
+从 2 种到 3 种：只有 1/3 的机会抽到缺的那种；2/3 的机会掉回 1 种，要先花 h₁ = 2 爬回来：
+
+$$
+h_2 = 1 + \frac23\,(2 + h_2) \quad\Longrightarrow\quad \frac13 h_2 = \frac73 \quad\Longrightarrow\quad h_2 = 7 .
+$$
+
+合计
+
+$$
+T = 1 + 2 + 7 = 10 .
+$$
+”
+
+**面试官：**“用另一种方法核对？”
+
+**你：**“设 E_k 是从 k 种出发集齐的期望，直接列方程：
+
+$$
+E_0 = 1 + E_1, \qquad E_1 = 1 + \frac13 E_0 + \frac23 E_2, \qquad E_2 = 1 + \frac23 E_1 .
+$$
+
+代入 E₀ = 10、E₁ = 9、E₂ = 7：第三个是 1 + 6 = 7，第二个是 1 + 10/3 + 14/3 = 9，都对。”
+
+#### 这一问的得分点
+
+- 只看“有几种”这个状态。
+- 爬一级的期望：1、2、7，合计 10；用方程组核对。
+
+### 3.2 第 2 问：第一次之后先回到空的概率
+
+#### 完整的问题
+
+第一次抽完手里有 1 种。在集齐三种之前，先回到 0 种的概率？
+
+#### 面试官可能怎么变
+
+- **n 种：**公式见第 5.2 节；n 很大时趋于 1/2。
+- **问回到空的平均时间：**Kac 公式：从空出发再回到空，平均 1/π₀ = 8 次（集齐了也继续抽的情况下）。
+
+#### 对话
+
+**面试官：**“先回到空的概率？”
+
+**你：**“设 a_k 是从 k 种出发、先到 0 种（在到 3 种之前）的概率。a₀ = 1、a₃ = 0。
+
+$$
+a_1 = \frac13 \cdot 1 + \frac23\, a_2, \qquad a_2 = \frac23\, a_1 + \frac13 \cdot 0 .
+$$
+
+把第二个代进第一个：
+
+$$
+a_1 = \frac13 + \frac49\, a_1 \quad\Longrightarrow\quad \frac59\, a_1 = \frac13 \quad\Longrightarrow\quad a_1 = \frac35 .
+$$
+”
+
+**面试官：**“直觉上为什么超过一半？”
+
+**你：**“从 1 种直接掉回 0 种就有 1/3；就算上到 2 种，也只有 1/3 的机会再往上，2/3 会掉回 1 种重新来。往上的路很窄。”
+
+#### 这一问的得分点
+
+- 首步分析，两个方程两个未知数，a₁ = 3/5。
+
+### 3.3 第 3 问：抽 4 次以后的期望种数
+
+#### 完整的问题
+
+一直抽（集齐了也继续），正好 4 次以后期望有几种？
+
+#### 面试官可能怎么变
+
+- **抽 3 次：**13/9。
+- **问分布：**4 次以后 0 种 7/27、2 种 20/27。
+
+#### 对话
+
+**面试官：**“4 次以后期望有几种？”
+
+**你：**“一步一步递推期望。有 k 种时，下一次 +1 的概率 (3 − k)/3、−1 的概率 k/3，期望变化
+
+$$
+\frac{3 - k}{3} - \frac{k}{3} = 1 - \frac{2k}{3} .
+$$
+
+所以
+
+$$
+E[X_{t+1}] = E[X_t] + 1 - \frac23 E[X_t] = \frac13 E[X_t] + 1 .
+$$
+
+从 0 开始：1、4/3、13/9、40/27。4 次以后是 40/27 ≈ 1.48。”
+
+**面试官：**“能直接写出来吗？”
+
+**你：**“每一种被抽到奇数次的概率是 (1 − (1/3)^t)/2，三种相加：
+
+$$
+E[X_4] = 3 \times \frac{1 - 1/81}{2} = \frac{3 \times 80}{162} = \frac{40}{27} .
+$$
+
+也可以数分布：4 次以后种数是偶数，0 或 2。三种都是偶数次：(4, 0, 0) 型 3 种排列各 1 种顺序，(2, 2, 0) 型 3 种各 6 种顺序，
+
+$$
+P(X_4 = 0) = \frac{3 \times 1 + 3 \times 6}{81} = \frac{21}{81} = \frac{7}{27} ,
+$$
+
+所以 P(X₄ = 2) = 20/27，期望 2 × 20/27 = 40/27。”
+
+#### 这一问的得分点
+
+- 期望的递推 E[X_{t+1}] = E[X_t]/3 + 1，或者“每种奇数次”的概率相加。
+- 能用分布核对：0 种 7/27、2 种 20/27。
+
+### 3.4 第 4 问：抽很多次以后；奇偶
+
+#### 完整的问题
+
+t → ∞ 时期望种数怎样？偶数次和奇数次以后可能的种数有什么不同？
+
+#### 面试官可能怎么变
+
+- **问分布的极限：**偶数次后 0 种 1/4、2 种 3/4；奇数次后 1 种 3/4、3 种 1/4。
+- **问为什么分布不收敛：**链是周期 2 的，偶数次和奇数次分开收敛。
+
+#### 对话
+
+**面试官：**“很多次以后呢？”
+
+**你：**“(1/3)^t → 0，期望 → 3/2。每种玩具一半时间在手里。
+
+但分布不会收敛到一个，因为每抽一次种数正好变 1，奇偶交替：偶数次以后只能是 0 或 2，奇数次以后只能是 1 或 3。
+
+长期来看，三种玩具的奇偶近似是三枚独立硬币，但受一个约束：三个奇偶加起来和 t 同奇偶。偶数次时，满足条件的 4 种组合是（偶偶偶）和 3 种（两奇一偶），所以 0 种的概率 1/4、2 种 3/4；奇数次时 1 种 3/4、3 种 1/4。两种情况期望都是 3/2。”
+
+```{python}
+#| fig-cap: "一直抽时各种数的精确概率。偶数次只有 0 和 2（灰、紫），奇数次只有 1 和 3（青、橙）；很快稳定在 1 : 3 和 3 : 1。黑点是期望种数，(3/2)(1 − (1/3)ᵗ)，趋于 1.5。"
+fig, ax = plt.subplots(figsize=(8.2, 3.0), layout="constrained")
+ts = np.arange(0, 13)
+D = np.array([[float(x) for x in T.distribution(3, t)] for t in ts])
+cols = [ps.MUTED, ps.AQUA, ps.VIOLET, ps.ORANGE]
+bottom = np.zeros(len(ts))
+for k in range(4):
+    ax.bar(ts, D[:, k], bottom=bottom, color=cols[k], width=0.75, label=f"{k} 种")
+    bottom += D[:, k]
+ax2 = ax.twinx()
+ax2.plot(ts, [float(T.mean_after(3, t)) for t in ts], "o-", color=ps.TEXT, ms=4, lw=1)
+ax2.set_ylim(0, 3); ax2.set_ylabel("期望种数")
+ax.set_xlabel("抽了几次"); ax.set_ylabel("概率"); ax.set_xticks(ts)
+ax.legend(frameon=False, fontsize=8, ncol=4, loc="upper center", bbox_to_anchor=(0.5, 1.18))
+plt.show()
+```
+
+#### 这一问的得分点
+
+- 期望 → n/2 = 3/2。
+- 奇偶交替（周期 2）：偶数次后 {0, 2}，奇数次后 {1, 3}；极限比例 1 : 3 和 3 : 1。
+
+### 3.5 第 5 问：n 种的递推
+
+#### 完整的问题
+
+n 种等可能，写出从空开始集齐 n 种的期望时间的递推。
+
+#### 对话
+
+**面试官：**“n 种的递推？”
+
+**你：**“E_k 是从 k 种出发集齐的期望：
+
+$$
+E_k = 1 + \frac{k}{n}\, E_{k-1} + \frac{n - k}{n}\, E_{k+1}, \qquad E_n = 0 ,
+$$
+
+k = 0 时没有往下的项，E₀ = 1 + E₁。这是 n 个未知数的三对角方程组，答案是 E₀。”
+
+#### 这一问的得分点
+
+- 写对边界：E_n = 0，k = 0 只能往上。
+- 认出是三对角方程组。
+
+### 3.6 第 6 问：只用一个前面的值
+
+#### 完整的问题
+
+从 k 种到第一次 k + 1 种的期望 h_k，能不能只用一个已经算出来的值表示？总时间怎么得到？
+
+#### 面试官可能怎么变
+
+- **问闭式：**h_k = (C(n,0) + ⋯ + C(n,k)) / C(n − 1, k)（第 5.1 节）。
+- **问最后一级：**h_{n−1} = 2ⁿ − 1。
+
+#### 对话
+
+**面试官：**“三对角方程组太麻烦，能不能简化？”
+
+**你：**“看‘爬一级’。从 k 种出发，要么直接上去，要么掉到 k − 1。掉下去以后，想回到 k 只能一级一级爬，这正是 h_{k−1}，回来以后又要 h_k：
+
+$$
+h_k = 1 + \frac{k}{n}\big(h_{k-1} + h_k\big) \quad\Longrightarrow\quad h_k = \frac{n + k\, h_{k-1}}{n - k} .
+$$
+
+只用到 h_{k−1}。从 h₀ = 1 开始往上算，总时间就是加起来：
+
+$$
+T_n = \sum_{k=0}^{n-1} h_k .
+$$
+
+关键是：想从 k 走到 k + 1，必须经过 k 和 k + 1 之间那一步，所以总时间能按‘级’拆开。”
+
+#### 这一问的得分点
+
+- h_k = (n + k h_{k−1})/(n − k)，只依赖 h_{k−1}。
+- 总时间 = 各级之和，因为一定要一级一级上去。
+
+### 3.7 第 7 问：空间复杂度
+
+#### 完整的问题
+
+方法需要多少内存？只要 E₀ 的话能不能常数额外空间？
+
+#### 对话
+
+**面试官：**“要多少内存？”
+
+**你：**“直接解三对角方程组用追赶法要 O(n) 的数组（一般的高斯消元是 O(n²)）。用 h_k 的递推，算 h_k 只要上一个 h_{k−1}，再维护一个累加的总和：两个变量，常数额外空间，时间 O(n)。
+
+```python
+h = tot = 0.0
+for k in range(n):
+    h = (n + k * h) / (n - k)
+    tot += h
+```
+
+唯一要注意的是数字本身有 2ⁿ 那么大：用浮点数没问题（n 到一千左右才溢出）；要精确的话，大整数本身有 O(n) 位。”
+
+#### 这一问的得分点
+
+- 方程组 O(n)；h 递推 O(1) 额外空间（两个变量）。
+- 提醒数值大小约 2ⁿ。
+
+### 3.8 第 8 问：增长速度和平稳分布
+
+#### 完整的问题
+
+n 变大时，集齐 n 种的期望时间增长多快？给出渐近界并说明理由。平稳分布告诉你什么？
+
+#### 面试官可能怎么变
+
+- **问下界：**T_n ≥ h_{n−1} = 2ⁿ − 1。
+- **问“比 2ⁿ 多多少”：**T_n = 2ⁿ(1 + 1/n + O(1/n²))。
+
+#### 对话
+
+**面试官：**“增长多快？”
+
+**你：**“先看最后一级。有 n − 1 种时只有 1/n 的机会抽到缺的那种，其余都把手里的抵消掉。用闭式（第 5.1 节）：
+
+$$
+h_{n-1} = \frac{\binom{n}{0} + \cdots + \binom{n}{n-1}}{\binom{n-1}{n-1}} = 2^n - 1 .
+$$
+
+所以 T_n ≥ 2ⁿ − 1，至少指数增长。
+
+上界：倒数第二级 h_{n−2} = (2ⁿ − 1 − n)/(n − 1) ≈ 2ⁿ/n，再往前每一级都小一个 n 的因子；前一半的级都很小（多项式量级）。合起来
+
+$$
+T_n = 2^n\Big(1 + \frac1n + O\Big(\frac{1}{n^2}\Big)\Big) .
+$$
+”
+
+**面试官：**“平稳分布说明什么？”
+
+**你：**“平稳分布是 Binomial(n, 1/2)：长期来看种数集中在 n/2 附近，偏离 n/2 大约 √n/2。集齐是最极端的状态，概率只有 2⁻ⁿ——就像 n 枚硬币同时正面。Kac 公式说平均回访时间是 1/π_n = 2ⁿ；从集齐出发，第一步一定掉到 n − 1，再爬回来要 h_{n−1}，所以 1 + h_{n−1} = 2ⁿ，和上面一致。这就是热力学里‘所有分子同时跑到一边’几乎不会发生的原因：Ehrenfest 当年就是用这个模型说明的。”
+
+```{python}
+#| fig-cap: "集齐 n 种的期望 T_n（点，对数坐标）和 2ⁿ（线）。右图是比值 T_n / 2ⁿ：先升到 4/3 左右，再慢慢降到 1，几乎贴着 1 + 1/n（虚线）。"
+fig, axs = plt.subplots(1, 2, figsize=(9.2, 3.0), layout="constrained")
+ns = np.arange(1, 31)
+Tn = np.array([float(T.total_time(int(m))) for m in ns])
+axs[0].semilogy(ns, Tn, "o", color=ps.BLUE, ms=4, label="T_n")
+axs[0].semilogy(ns, 2.0 ** ns, color=ps.ORANGE, lw=1.2, label="2ⁿ")
+axs[0].set_xlabel("n"); axs[0].legend(frameon=False, fontsize=8)
+axs[1].plot(ns, Tn / 2.0 ** ns, "o-", color=ps.BLUE, ms=3)
+axs[1].plot(ns[2:], 1 + 1 / ns[2:], "--", color=ps.TEXT2, lw=1)
+axs[1].axhline(1, color=ps.MUTED, lw=0.8)
+axs[1].set_xlabel("n"); axs[1].set_ylabel("T_n / 2ⁿ")
+plt.show()
+```
+
+#### 这一问的得分点
+
+- 下界：最后一级就是 2ⁿ − 1。
+- 渐近：T_n ~ 2ⁿ，更精确 2ⁿ(1 + 1/n)。
+- 平稳分布 Binomial(n, 1/2)，集齐的概率 2⁻ⁿ，Kac 公式给出 2ⁿ 的回访时间。
+
+## 4 考场上怎么想：一张纸写完
+
+| 问题 | 先说什么 | 关键数字 |
+|---|---|---|
+| 集齐 | 状态 = 有几种；爬一级 | 1 + 2 + 7 = 10 |
+| 回到空 | 首步分析 | 3/5 |
+| 4 次后 | E[X_{t+1}] = E[X_t]/3 + 1 | 40/27 |
+| 很多次 | 每种一半时间在手里；奇偶交替 | 3/2；1 : 3 和 3 : 1 |
+| n 种递推 | E_k = 1 + (k/n)E_{k−1} + ((n−k)/n)E_{k+1} | 三对角 |
+| 简化 | h_k = (n + k h_{k−1})/(n − k) | T = Σ h_k |
+| 空间 | 两个变量 | O(1) |
+| 增长 | 最后一级 2ⁿ − 1；Binomial(n, 1/2) | T_n ≈ 2ⁿ(1 + 1/n) |
+
+## 5 严格推导
+
+### 5.1 h_k 的闭式
+
+把递推写成 (n − k) h_k = n + k h_{k−1}。猜 h_k = S_k / C(n − 1, k)，其中 S_k = C(n,0) + ⋯ + C(n,k)。验证：
+
+$$
+(n - k)\,\frac{S_k}{\binom{n-1}{k}} = n\,\frac{S_k}{\binom{n}{k}}, \qquad k\,\frac{S_{k-1}}{\binom{n-1}{k-1}} = n\,\frac{S_{k-1}}{\binom{n}{k}} ,
+$$
+
+（用了 (n − k) C(n, k) = n C(n − 1, k) 和 k C(n, k) = n C(n − 1, k − 1)），于是递推变成
+
+$$
+n\,\frac{S_k}{\binom{n}{k}} = n + n\,\frac{S_{k-1}}{\binom{n}{k}} \quad\Longleftrightarrow\quad S_k = \binom{n}{k} + S_{k-1} ,
+$$
+
+正好成立。另一种理解：长期来看，“从 k 往上走”的次数等于“从 k + 1 往下走”的次数，h_k 等于“k 及以下的平稳概率”除以“从 k 往上走的频率”。
+
+```{python}
+#| echo: false
+#| output: asis
+rows = []
+for n in (3, 4, 5, 6):
+    hs = T.step_up_times(n)
+    rows.append([str(n), "、".join(str(h) for h in hs), str(T.total_time(n)), f"{float(T.total_time(n)) / 2 ** n:.3f}"])
+nb.table(["n", "h₀ … h_{n−1}", "T_n", "T_n / 2ⁿ"], rows)
+```
+
+### 5.2 一般 n 的“先回到空”
+
+生灭链的赌徒破产公式。令
+
+$$
+\rho_k = \prod_{j=1}^{k} \frac{j/n}{(n - j)/n} = \frac{k!\,(n-k-1)!}{(n-1)!} = \frac{1}{\binom{n-1}{k}} .
+$$
+
+从 1 出发先到 n 的概率是
+
+$$
+\frac{1}{\sum_{k=0}^{n-1} \rho_k} ,
+$$
+
+先回到 0 的概率是 1 减去它。n = 3：ρ = 1、1/2、1，先到 3 的概率 2/5，先回空 3/5。n 很大时 Σρ_k → 2（两端各一个 1，中间的项很小），先回空的概率 → 1/2。
+
+```{python}
+#| echo: false
+#| output: asis
+nb.table(["n", "先回到空的概率"], [[str(n), f"{T.return_prob(n)} ≈ {float(T.return_prob(n)):.4f}"] for n in (2, 3, 4, 5, 6, 10)] +
+         [["30", f"≈ {float(T.return_prob(30)):.4f}"]])
+```
+
+### 5.3 抽 t 次后的分布
+
+每种玩具的奇偶是一个 0/1 坐标，n 个坐标组成 n 维超立方体上的一个点；每抽一次随机翻转一个坐标。这是超立方体上的随机游走。用 ±1 的“特征”可以写出精确分布，比如三种都是偶数次的概率
+
+$$
+P(X_t = 0) = \frac18\Big[1 + 3\Big(\frac13\Big)^t + 3\Big(-\frac13\Big)^t + (-1)^t\Big] .
+$$
+
+t = 4：(1/8)(2 + 6/81) = 21/81 = 7/27，和第 3.3 节一致。t → ∞ 时偶数 t 趋于 1/4、奇数 t 为 0。
+
+### 5.4 T_n 的渐近
+
+用闭式。k = n − 1 一项是 2ⁿ − 1；k = n − 2 一项是 (2ⁿ − 1 − n)/(n − 1)。对 n/2 ≤ k ≤ n − 3，
+
+$$
+h_k \le \frac{2^n}{\binom{n-1}{k}}, \qquad \sum_{k=n/2}^{n-3} \frac{1}{\binom{n-1}{k}} = O\Big(\frac{1}{n^2}\Big) .
+$$
+
+对 k < n/2，S_k 不超过 C(n,k) 乘一个有界的几何级数因子，h_k = O(n) 量级，这些项加起来是多项式，相对 2ⁿ 可以忽略。所以
+
+$$
+T_n = 2^n\Big(1 + \frac{1}{n-1} + O\Big(\frac{1}{n^2}\Big)\Big) = 2^n\Big(1 + \frac1n + O\Big(\frac{1}{n^2}\Big)\Big) .
+$$
+
+## 6 文献和博客里的说法
+
+- **Ehrenfest 罐子模型**：1907 年 Paul 和 Tatiana Ehrenfest 提出，用来说明热力学的不可逆和 Poincaré 回归可以共存。本题把“球在左罐还是右罐”换成“玩具有还是没有”。
+- **Kac 的分析**：Kac 把它称为物理里最有启发性的模型之一，并算出了回归时间；最远离平衡的状态的平均回归时间按 2^N 增长，这就是现实中看不到“所有分子跑到一边”的原因。
+- **Bellman 和 Harris（1951）**研究了 Ehrenfest 模型的回归时间分布。
+- **超立方体随机游走**：每种玩具的奇偶是一个坐标，整个系统是 (Z/2Z)ⁿ 上的随机游走；Diaconis 用群表示论分析它的混合时间。
+
+## 7 在量化研究里的应用
+
+- **会互相抵消的头寸**：同一个合约一买一卖就平掉，只剩净头寸。“同时持有所有品种”这种全满的状态，在随机下单下指数级难达到。
+- **奇偶 / 异或的思路**：只关心“奇数次还是偶数次”的计数问题，用异或（XOR）和超立方体随机游走处理最干净。
+- **生灭链的“爬一级”分解**：排队长度、库存水平、订单簿深度这类每次只变 1 的过程，首次到达某个水平的时间都可以这样一级一级拆开算，常数空间。
+
+## 8 Python 代码
+
+```{python}
+#| output: asis
+nb.show_code("code/toys.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `step_up_times` / `step_up_closed` | 爬一级的期望，递推和闭式 |
+| `total_time` / `total_time_const_space` | T_n，精确和两个变量的版本 |
+| `hitting_system` | 第 5 问的三对角方程组（追赶法） |
+| `return_prob` | 先回到空的概率（赌徒破产公式） |
+| `distribution` / `mean_after` | 抽 t 次后的精确分布和期望 |
+| `simulate_collect` | 真的抽 |
+
+```{python}
+print("h:", H3, "T_3 =", T.total_time(3), "；方程组 E_0..E_3 =", E3)
+print("先回到空：", T.return_prob(3), "；4 次后：", T.distribution(3, 4), "期望", T.mean_after(3, 4))
+print(f"模拟 10 万局：平均 {SIM[0]:.3f} 次集齐，先回到空的比例 {SIM[1]:.4f}")
+print("T_20 =", round(float(T.total_time(20)), 2), "常数空间版本", round(T.total_time_const_space(20), 2))
+```
+
+## 9 C++ 代码
+
+```{python}
+#| output: asis
+nb.show_code("cpp/toys.cpp")
+```
+
+```{python}
+exe = __import__("cpprun").compile_cpp("cpp/toys.cpp")
+out = subprocess.run([str(exe), "6", "1000000", "1"], capture_output=True, text=True).stdout
+print(out)
+```
+
+C++ 用两个变量算 T_n（第 1 到 6 行），最后一行是 n = 3 的一百万局模拟，用一个 3 位的整数记录三种玩具的奇偶，每抽一次异或一位。
+
+## 10 考场上最简洁的写法
+
+```{python}
+#| output: asis
+nb.show_code("code/exam.py")
+```
+
+```{python}
+print(subprocess.run([sys.executable, "code/exam.py"], capture_output=True, text=True).stdout)
+```
+
+## 11 追问
+
+- **“集齐的那一刻手里有几个玩具？”**正好 n 个，每种一个。
+- **“种类不等可能呢？”**状态就不能只看“有几种”了，要看具体哪些种在手里：2ⁿ 个状态，一般要解 2ⁿ 个方程。
+- **“抽到已有的不抵消，只是丢掉新的呢？”**那就是普通的集卡问题，期望 n(1 + 1/2 + ⋯ + 1/n)，n = 3 是 5.5，只是多项式增长。抵消让它变成了指数。
+- **“从空回到空的平均时间？”**Kac 公式：1/π₀ = 2ⁿ，n = 3 是 8。
+- **“集齐以后再集齐一次的平均时间？”**同样 2ⁿ，n = 3 是 8 = 1 + h₂。
+
+## 12 面试时一分钟
+
+::: {.oneliner}
+只需要看手里有几种：有 k 种时，k/n 的概率抽到已有的、少一种，否则多一种，这是 Ehrenfest 罐子模型。从 k 爬到 k + 1：直接上去，或者掉下去、先花 h_{k−1} 爬回来、再花 h_k，所以 h_k = 1 + (k/n)(h_{k−1} + h_k)，也就是 h_k = (n + k h_{k−1})/(n − k)。三种时是 1、2、7，合计 10 次。第一次之后先回到空：a₁ = 1/3 + (2/3)a₂、a₂ = (2/3)a₁，得 3/5。一直抽的话，期望满足 E[X_{t+1}] = E[X_t]/3 + 1，4 次以后是 40/27；很多次以后趋于 3/2，而且奇偶交替：偶数次后只有 0 或 2 种，比例 1 比 3，奇数次后 1 或 3 种，3 比 1。一般 n：原始递推是三对角方程组，用 h_k 的递推只要两个变量、常数空间。最后一级 h_{n−1} 正好是 2ⁿ − 1，所以至少指数增长，总共 2ⁿ(1 + 1/n) 左右。平稳分布是 Binomial(n, 1/2)，集齐只占 2⁻ⁿ 的时间，Kac 公式给出 2ⁿ 的回访时间。
+:::
+
+**English version:** “Only the number of types held matters: with k types, a draw cancels one with probability k/n and adds one otherwise — the Ehrenfest urn. To climb from k to k + 1 you either step up, or fall back, spend h_{k−1} climbing back and then h_k again, so h_k = 1 + (k/n)(h_{k−1} + h_k), i.e. h_k = (n + k h_{k−1})/(n − k). For three types that's 1, 2, 7, so 10 draws in total. Returning to empty first: a₁ = 1/3 + (2/3)a₂ and a₂ = (2/3)a₁ give 3/5. If you keep drawing, E[X_{t+1}] = E[X_t]/3 + 1, so after four draws you expect 40/27 types; in the limit 3/2, with a parity effect: after an even number of draws you hold 0 or 2 types in ratio 1 : 3, after an odd number 1 or 3 in ratio 3 : 1. For general n the direct recurrence is a tridiagonal system, but the h_k recurrence needs only two variables — constant space. The last step alone is h_{n−1} = 2ⁿ − 1, so growth is exponential, about 2ⁿ(1 + 1/n) overall. The stationary distribution is Binomial(n, 1/2): the full collection has probability 2⁻ⁿ, and Kac's formula gives a return time of 2ⁿ.”
+
+## 参考资料
+
+- P. Ehrenfest, T. Ehrenfest (1907), *Über zwei bekannte Einwände gegen das Boltzmannsche H-Theorem*, Physikalische Zeitschrift 8, 311–314.
+- M. Kac (1947), *Random walk and the theory of Brownian motion*, American Mathematical Monthly 54(7), 369–391.
+- R. Bellman, T. E. Harris (1951), *Recurrence times for the Ehrenfest model*, Pacific Journal of Mathematics 1(2), 179–193. <https://msp.org/pjm/1951/1-2/pjm-v1-n2-p03-s.pdf>
+- Wikipedia: [Ehrenfest model](https://en.wikipedia.org/wiki/Ehrenfest_model)
+- 本站：[第 141 题：五人 app 公平抽人](../five-person-app/index.qmd)（同一场 Five Rings 面试）。
