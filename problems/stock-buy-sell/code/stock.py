@@ -69,6 +69,47 @@ def max_drawdown(v):
     return best, a, b
 
 
+def with_fee_brute(p, fee):
+    """枚举每一天"持仓还是空仓"，每次从空仓变成持仓（买入）付一次手续费。只用于小 n 的对照。"""
+    n, best = len(p), 0
+    for mask in range(1 << max(n - 1, 0)):
+        hold = [mask >> t & 1 for t in range(n - 1)]
+        gain = sum(p[t + 1] - p[t] for t in range(n - 1) if hold[t])
+        buys = sum(1 for t in range(n - 1) if hold[t] and (t == 0 or not hold[t - 1]))
+        best = max(best, gain - fee * buys)
+    return best
+
+
+def at_most_k(p, k):
+    """最多 k 笔交易（LeetCode 188）：buy[j] = 已经开始第 j 笔、手里持仓时的最多现金；sell[j] = 已经卖完第 j 笔时的最多现金。"""
+    buy = [-float("inf")] * (k + 1)
+    sell = [0.0] * (k + 1)
+    for x in p:
+        for j in range(1, k + 1):
+            buy[j] = max(buy[j], sell[j - 1] - x)      # 今天买入第 j 笔
+            sell[j] = max(sell[j], buy[j] + x)         # 今天卖出第 j 笔
+    return sell[k]
+
+
+def at_most_k_brute(p, k):
+    """枚举持仓方案，只保留"连续持仓的段数"不超过 k 的。"""
+    n, best = len(p), 0
+    for mask in range(1 << max(n - 1, 0)):
+        hold = [mask >> t & 1 for t in range(n - 1)]
+        segs = sum(1 for t in range(n - 1) if hold[t] and (t == 0 or not hold[t - 1]))
+        if segs <= k:
+            best = max(best, sum(p[t + 1] - p[t] for t in range(n - 1) if hold[t]))
+    return best
+
+
+def max_drawdown_brute(v):
+    best = 0
+    for i in range(len(v)):
+        for j in range(i + 1, len(v)):
+            best = max(best, v[i] - v[j])
+    return best
+
+
 def random_walk(n, seed, step=1.0, start=100.0):
     import numpy as np
     rng = np.random.default_rng(seed)
