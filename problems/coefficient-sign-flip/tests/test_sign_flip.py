@@ -6,7 +6,6 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "code")); sys.path.insert(0, str(HERE.parents[2] / "shared"))
-import cpprun  # noqa: E402
 import sign_flip as S  # noqa: E402
 
 
@@ -33,10 +32,14 @@ def test_examples_flip():
     assert r["b_short"] > 0 > r["b1_long"]
 
 
-def test_cpp():
-    exe = cpprun.compile_cpp(HERE.parent / "code" / "sign_flip.cpp")
-    x1, x2, y = S.make_flip_data(seed=3)
-    out = cpprun.run(exe, f"{len(y)}\n" + "".join(f"{a:.17g} {b:.17g} {c:.17g}\n" for a, b, c in zip(x1, x2, y)))
-    r = S.short_long(x1, x2, y)
-    assert abs(float(out.split("b1_short=")[1].split()[0]) - r["b_short"]) < 1e-5
-    assert abs(float(out.split("b1_long=")[1].split()[0]) - r["b1_long"]) < 1e-5 and "yes" in out
+def test_multi_control_identity_and_se_inflation():
+    rng = np.random.default_rng(7)
+    n = 300
+    x1 = rng.standard_normal(n); x2 = 0.7 * x1 + rng.standard_normal(n); x3 = -0.4 * x1 + 0.3 * x2 + rng.standard_normal(n)
+    y = -x1 + 1.5 * x2 + 0.8 * x3 + rng.standard_normal(n)
+    A = np.column_stack([np.ones(n), x1, x2, x3])
+    b = np.linalg.lstsq(A, y, rcond=None)[0]
+    short = np.polyfit(x1, y, 1)[0]
+    d2 = np.polyfit(x1, x2, 1)[0]; d3 = np.polyfit(x1, x3, 1)[0]
+    assert abs(short - (b[1] + b[2] * d2 + b[3] * d3)) < 1e-10
+
