@@ -52,23 +52,24 @@ def buy_game(p_me, p_op, mine, theirs, instant, my_turn, passes):
     return max(options) if my_turn else min(options)
 
 
-def trigger_value(a, b, who="me", first="other"):
+def trigger_value(a, b, who="me", first="other", F=5, p=0.5):
     """第一阶段在点数 (a, b) 时，who 买一张行动牌触发第二阶段。返回“我”的期望收益。
-    first="other"：第二阶段从没触发的人开始买；first="trigger"：从触发的人开始。"""
+    first="other"：第二阶段从没触发的人开始买；first="trigger"：从触发的人开始。
+    F：第二阶段先抛几次（原题 5）；p：每次我得分的概率（原题 1/2）。"""
     total = 0.0
-    for h in range(6):                                    # 5 次里正面（我得分）h 次
-        pr = comb(5, h) / 32
+    for h in range(F + 1):                                # F 次里正面（我得分）h 次
+        pr = comb(F, h) * p ** h * (1 - p) ** (F - h)
         if who == "me":
-            pm, po, mine, theirs = a - 10 + h, b + 5 - h, frozenset({0}), frozenset()
+            pm, po, mine, theirs = a - 10 + h, b + F - h, frozenset({0}), frozenset()
             my_turn = first == "trigger"
         else:
-            pm, po, mine, theirs = a + h, b - 10 + 5 - h, frozenset(), frozenset({0})
+            pm, po, mine, theirs = a + h, b - 10 + F - h, frozenset(), frozenset({0})
             my_turn = first == "other"
         total += pr * buy_game(pm, po, mine, theirs, True, my_turn, 0)
     return total
 
 
-def solve(first="other"):
+def solve(first="other", F=5, p=0.5):
     """第一阶段的动态规划。V[(a,b)]：抛硬币前点数 (a, b) 时我的期望收益。
     act[(a,b,mover)]：刚抛完、轮到 mover（"me"/"op"）选择时，他买不买（True = 触发）。"""
     V, act = {}, {}
@@ -85,7 +86,7 @@ def solve(first="other"):
         second = order[1]
         val2 = cont
         if (a if second == "me" else b) >= 10:
-            tv = trigger_value(a, b, second, first)
+            tv = trigger_value(a, b, second, first, F, p)
             if (second == "me" and tv > cont) or (second == "op" and tv < cont):
                 val2 = tv
                 act[(a, b, second, "second")] = True
@@ -93,7 +94,7 @@ def solve(first="other"):
         first_mover = order[0]
         val1 = val2
         if (a if first_mover == "me" else b) >= 10:
-            tv = trigger_value(a, b, first_mover, first)
+            tv = trigger_value(a, b, first_mover, first, F, p)
             if (first_mover == "me" and tv > val2) or (first_mover == "op" and tv < val2):
                 val1 = tv
                 act[(a, b, first_mover, "first")] = True
@@ -102,7 +103,7 @@ def solve(first="other"):
     for tot in range(58, -1, -1):                          # 点数总和越大越靠后，从后往前算
         for a in range(max(0, tot - 29), min(29, tot) + 1):
             b = tot - a
-            V[(a, b)] = 0.5 * after_flip(a + 1, b, "me") + 0.5 * after_flip(a, b + 1, "op")
+            V[(a, b)] = p * after_flip(a + 1, b, "me") + (1 - p) * after_flip(a, b + 1, "op")
     return V, act
 
 
@@ -117,16 +118,16 @@ def trigger_win_prob(a, b):
     return p
 
 
-def classify(V, a, b, first="other", eps=1e-9):
+def classify(V, a, b, first="other", eps=1e-9, F=5, p=0.5):
     """我刚得分、先选择时，在 (a, b) 触发和不触发（交给对手选，再继续）相比：
     返回 "must"（触发严格更好）、"tie"（一样好）、"no"（触发更差）、"na"（点数不够）。"""
     if a < 10:
         return "na"
-    tv = trigger_value(a, b, "me", first)
+    tv = trigger_value(a, b, "me", first, F, p)
     # 不触发：对手（后选）在 (a, b) 的最优反应
     cont = V[(a, b)]
     if b >= 10:
-        cont = min(cont, trigger_value(a, b, "op", first))
+        cont = min(cont, trigger_value(a, b, "op", first, F, p))
     if tv > cont + eps:
         return "must"
     if tv > cont - eps:
@@ -139,7 +140,7 @@ def sure_win(a, b):
     return a >= 10 and b <= 24 and (b <= 4 or a >= 20)
 
 
-def forward(V, first="other", eps=1e-9):
+def forward(V, first="other", eps=1e-9, F=5, p=0.5):
     """按最优策略（一样好时选择触发）从 (0, 0) 往前推概率：
     返回 立即获胜牌结束的概率、我触发的概率、对手触发的概率、触发时点数的分布。"""
     prob = {(0, 0): 1.0}
@@ -147,11 +148,11 @@ def forward(V, first="other", eps=1e-9):
     for tot in range(0, 59):
         for a in range(max(0, tot - 29), min(29, tot) + 1):
             b = tot - a
-            p = prob.get((a, b), 0.0)
-            if p == 0:
+            pr = prob.get((a, b), 0.0)
+            if pr == 0:
                 continue
-            for (na, nb, w) in ((a + 1, b, "me"), (a, b + 1, "op")):
-                q = p / 2
+            for (na, nb, w, pw) in ((a + 1, b, "me", p), (a, b + 1, "op", 1 - p)):
+                q = pr * pw
                 if na >= 30 or nb >= 30:
                     out["instant"] += q
                     continue
@@ -162,13 +163,13 @@ def forward(V, first="other", eps=1e-9):
                     pts = na if mover == "me" else nb
                     if pts < 10:
                         continue
-                    tv = trigger_value(na, nb, mover, first)
+                    tv = trigger_value(na, nb, mover, first, F, p)
                     # 后选的人如果不触发就继续；先选的人比较的是“后选的人的最优反应”
                     if mover == order[0]:
                         other = order[1]
                         ref = cont
                         if (na if other == "me" else nb) >= 10:
-                            to = trigger_value(na, nb, other, first)
+                            to = trigger_value(na, nb, other, first, F, p)
                             ref = max(cont, to) if other == "me" else min(cont, to)
                     else:
                         ref = cont
@@ -181,3 +182,9 @@ def forward(V, first="other", eps=1e-9):
                 if not done:
                     prob[(na, nb)] = prob.get((na, nb), 0.0) + q
     return out
+
+
+def race(n, p=0.5):
+    """拓展：两人比谁先拿到 n 分（每次我得分的概率 p）时我赢的概率。"""
+    q = 1 - p
+    return sum(comb(n - 1 + k, k) * p ** n * q ** k for k in range(n))
