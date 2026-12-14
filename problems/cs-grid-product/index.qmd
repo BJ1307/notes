@@ -25,6 +25,28 @@ OBS = {"middle": 5, "rounds": [(r[1], r[2], r[3], s[1]) for r, s in zip(REC[0::2
 POST, EV = P.posterior_lines(OBS)
 LB = max(EV, key=EV.get)
 PR = POST[:, list(LB)].prod(1)
+NAMES = {(0, 1, 2): "上面一行", (3, 4, 5): "中间一行", (6, 7, 8): "下面一行", (0, 3, 6): "左边一列", (1, 4, 7): "中间一列", (2, 5, 8): "右边一列"}
+
+
+def card_grid(ax, main, title="", corner=None, sel=(), hl=(), arrows=(), colors=None, size=13):
+    """画一个 3×3 牌阵。main：每格的大字；corner：每格左上角的小字（位置编号或上帝视角的真实点数）；
+    sel：浅色底（这一轮选的线）；hl：深色底（最后选的线）；arrows：面试官的交换；colors：每格大字的颜色。"""
+    ax.set_xlim(0, 3); ax.set_ylim(-0.05, 3.05); ax.set_aspect("equal"); ax.axis("off")
+    if title:
+        ax.set_title(title, fontsize=9.5)
+    for p in range(9):
+        r, c = divmod(p, 3)
+        face = ps.FILL if p in hl else (ps.FILL_SOFT if p in sel else ps.NODE)
+        ax.add_patch(mpatches.FancyBboxPatch((c + 0.06, 2 - r + 0.06), 0.88, 0.88, boxstyle="round,pad=0,rounding_size=0.08",
+                                             fc=face, ec=ps.EDGE, lw=1))
+        col = (colors or {}).get(p, ps.TEXT)
+        ax.text(c + 0.5, 2 - r + 0.47, main[p], ha="center", va="center", fontsize=size, color=col)
+        if corner is not None and corner[p] != "":
+            ax.text(c + 0.14, 2 - r + 0.84, corner[p], ha="left", va="center", fontsize=7, color=ps.TEXT2)
+    for a, b in arrows:
+        ra, ca = divmod(a, 3); rb, cb = divmod(b, 3)
+        ax.annotate("", xy=(cb + 0.5, 2 - rb + 0.5), xytext=(ca + 0.5, 2 - ra + 0.5),
+                    arrowprops=dict(arrowstyle="<->", color=ps.ORANGE, lw=2, shrinkA=13, shrinkB=13))
 ```
 
 ## 第一部分：问题
@@ -40,6 +62,37 @@ PR = POST[:, list(LB)].prod(1)
 
 两轮之后，你选最终的一行或一列。问：这个游戏的公平价值（FV）是多少？95% 区间是多少？玩完之后你的 FV 变不变？
 
+先把牌阵画出来。左上角的小字是位置编号（下面一直用它），中间那张翻开（记作 m），其余扣着。能选的“线”一共 6 条：3 行、3 列，没有对角线。
+
+```{python}
+#| fig-cap: "左：牌阵和位置编号，中间（位置 4）一开始就翻开。右：可以选的 6 条线，每条三张牌，得分是三张之积。"
+fig = plt.figure(figsize=(10.4, 3.6), layout="constrained")
+gs = fig.add_gridspec(2, 5, width_ratios=[2.2, 1, 1, 1, 0.01])
+ax0 = fig.add_subplot(gs[:, 0])
+card_grid(ax0, ["?"] * 4 + ["m"] + ["?"] * 4, "开局：你只看到中间", corner=[str(i) for i in range(9)], colors={4: ps.ORANGE}, size=15)
+for k, (L, nm) in enumerate(NAMES.items()):
+    ax = fig.add_subplot(gs[k // 3, 1 + k % 3])
+    card_grid(ax, [""] * 9, nm, hl=L)
+plt.show()
+```
+
+一轮里发生的事，用一副具体的牌演示（灰色小字是“上帝视角”的真实点数，你看不到；大字是你知道的）：
+
+```{python}
+#| fig-cap: "一轮的三步。① 你选上面一行，翻开位置 0，看到 13。② 面试官找这条线里最大的牌（位置 0 的 13）和线外最小的牌（位置 5 的 2）。③ 两张对调：上面一行的乘积从 13 × 8 × 9 = 936 掉到 2 × 8 × 9 = 144；但你看见了对调，知道 13 现在在位置 5。"
+god = [str(v) for v in EX]
+fig, axs = plt.subplots(1, 3, figsize=(10.2, 3.5), layout="constrained")
+card_grid(axs[0], ["13", "?", "?", "?", "5", "?", "?", "?", "?"], "① 选上面一行，翻开位置 0", corner=god, sel=(0, 1, 2))
+card_grid(axs[1], ["13", "?", "?", "?", "5", "?", "?", "?", "?"], "② 线里最大 13 ↔ 线外最小 2", corner=god, sel=(0, 1, 2), arrows=[(0, 5)],
+          colors={0: ps.ORANGE})
+after = list(EX); after[0], after[5] = after[5], after[0]
+card_grid(axs[2], ["小", "?", "?", "?", "5", "13", "?", "?", "?"], "③ 对调后：你知道 13 在位置 5", corner=[str(v) for v in after],
+          sel=(0, 1, 2), colors={0: ps.AQUA, 5: ps.ORANGE})
+plt.show()
+```
+
+这张图就是整道题的关键：面试官压低的是“你这一轮选的线”，但他每换一次，都把一张大牌挪到了一个你看得见的位置。
+
 ### 面经原文
 
 > Cards: 3x3 Grid Game. The Rules: 9 cards (numbered 1-13) are arranged in a 3x3 grid. The middle card is revealed to you. Your final score is the product of the three cards in a row or column of your choice. The game lasts for 2 rounds. In each round: You pick a row or column and select one card from it to show the interviewer. The interviewer will then swap a card in the 3x3 grid specifically to minimize the product of the row/column you originally chose. (They do not care about your final goal; they act purely to minimize that specific line). After the 2 rounds of swaps, you choose your final row/column. You are asked for the fair value (FV) and a 95% confidence interval of the FV, followed by questions like, "Does this change your estimate of the FV after playing?"
@@ -51,7 +104,7 @@ PR = POST[:, list(LB)].prod(1)
 - 9 张牌是 1 到 13 里**不重复**的 9 个数（一套花色里发 9 张）。如果是有放回的（每张独立均匀），数字会略有不同，思路一样。
 - 面试官知道所有牌。交换是“两张牌对调位置”。
 - 你看得到哪两个位置被对调了；你翻开过的牌被换走时，你知道它去了哪里。
-- 位置编号：上面一行 0、1、2，中间一行 3、4、5，下面一行 6、7、8；中间是 4。
+- 位置编号见上面第一张图（格子左上角的小字）：上面一行 0、1、2，中间一行 3、4、5，下面一行 6、7、8；中间是 4。
 
 ### 先问清楚的问题
 
@@ -80,7 +133,20 @@ PR = POST[:, list(LB)].prod(1)
 - 面试官在你第 r 轮选线 Lᵣ 之后的交换记为 (iᵣ, jᵣ)：iᵣ 在线内，jᵣ 在线外。
 - 交换之后，iᵣ 上是一张小牌，jᵣ 上是一张大牌。
 
-**最简单的例子。**把牌阵缩小成一行三张、牌是 1 到 4 里的 3 张（不重复）。四种组合 {1,2,3}、{1,2,4}、{1,3,4}、{2,3,4}，乘积 6、8、12、24，平均 12.5。如果允许你在面试官动手之前知道“3 张里最大的那张会被换走”，这条线就不能要了——但被换走的那张大牌去了哪里，你是看得见的。这一题就是把这个观察用两次。
+**最简单的例子。**把牌阵缩小成一行三张、牌是 1 到 4 里的 3 张（不重复）。四种组合 {1,2,3}、{1,2,4}、{1,3,4}、{2,3,4}，乘积 6、8、12、24，平均 12.5。面试官会把三张里最大的那张（下图橙色）换走，这条线就不能要了——但被换走的那张大牌去了哪里，你是看得见的。这一题就是把这个观察用两次。
+
+```{python}
+#| fig-cap: "最简单的例子：一行三张、牌从 1 到 4 里取。四种可能，乘积平均 12.5；橙色是面试官会换走的那张（这一行最大的），它被换到哪里你看得见。"
+fig, ax = plt.subplots(figsize=(6.4, 2.6), layout="constrained")
+ax.set_xlim(0, 4.6); ax.set_ylim(-0.1, 4.1); ax.axis("off")
+for k, trip in enumerate([(1, 2, 3), (1, 2, 4), (1, 3, 4), (2, 3, 4)]):
+    y0 = 3 - k
+    for c, v in enumerate(trip):
+        ax.add_patch(mpatches.FancyBboxPatch((c * 0.9 + 0.05, y0 + 0.1), 0.8, 0.8, boxstyle="round,pad=0,rounding_size=0.08", fc=ps.NODE, ec=ps.EDGE))
+        ax.text(c * 0.9 + 0.45, y0 + 0.5, str(v), ha="center", va="center", fontsize=12, color=ps.ORANGE if v == max(trip) else ps.TEXT)
+    ax.text(2.9, y0 + 0.5, f"乘积 {np.prod(trip)}", va="center", fontsize=10, color=ps.TEXT2)
+plt.show()
+```
 
 ### 1 先看直觉
 
@@ -187,11 +253,41 @@ $$
 - iᵣ（线内）现在放的是线外原来最小的牌，平均约 2；
 - 没有被换的位置也有一点信息：它们“不是线外最小的”，所以比平均略大。
 
+这两个平均值来自两个精确的分布（从 1 到 13 里不放回地取）：
+
+```{python}
+#| fig-cap: "被换出去的牌 = 线内 3 张里最大的，分布偏向大数，平均 10.5；被换进来的牌 = 线外 6 张里最小的，几乎总是 1、2、3，平均 2。"
+from math import comb
+v = np.arange(1, 14)
+pmax = np.array([comb(k - 1, 2) for k in v]) / comb(13, 3)
+pmin = np.array([comb(13 - k, 5) for k in v]) / comb(13, 6)
+fig, ax = plt.subplots(figsize=(7.6, 3.1), layout="constrained")
+ax.bar(v - 0.2, pmin, width=0.38, color=ps.AQUA, label="换进来的：线外 6 张的最小（平均 2）")
+ax.bar(v + 0.2, pmax, width=0.38, color=ps.ORANGE, label="换出去的：线内 3 张的最大（平均 10.5）")
+ax.set_xticks(v); ax.set_xlabel("点数"); ax.set_ylabel("概率"); ax.legend(fontsize=8.5, loc="upper center")
+plt.show()
+```
+
 #### 3.3 本页的策略
 
 - **第 1 轮：**选上面一行（不含中间），翻位置 0。交换后，i₁ 在上面一行里（小牌），j₁ 在下面两行里（大牌）。
 - **第 2 轮：**选过 i₁ 的那一列（如果它不含 j₁）——这条线里已经有一张小牌，本来就不想要，牺牲它最便宜；否则选另一条不含 j₁ 的线。翻其中一张既没翻过、也不是已知小牌的位置。面试官把这条线里最大的牌换到线外最小的位置。
 - **最后：**每个位置给一个估计：翻开过的用真值；被换出去的大牌用 10.5（或剩余牌的平均，取大的）；被换进来的小牌用 2；其他用剩余牌的平均。选估计乘积最大的线。
+
+用图把这三步画出来（只画你知道的东西：“大”是被换出去的大牌、“小”是被换进来的小牌）：
+
+```{python}
+#| fig-cap: "策略示意。第 1 轮选上面一行：一张小牌留在上面一行（位置 1），一张大牌去了线外（这里是位置 6）。第 2 轮选过小牌的中间一列（它不含位置 6）：这一列的最大牌又被换到线外最小的位置（这里是 3），这一列里留下一张小牌（位置 7）。最后选同时经过两张大牌的左边一列。"
+fig, axs = plt.subplots(1, 3, figsize=(10.2, 3.5), layout="constrained")
+card_grid(axs[0], ["?", "?", "?", "?", "m", "?", "?", "?", "?"], "第 1 轮：选一条不要的线", sel=(0, 1, 2), arrows=[(1, 6)])
+card_grid(axs[1], ["?", "小", "?", "?", "m", "?", "大", "?", "?"], "第 2 轮：选过“小”、不含“大”的线", sel=(1, 4, 7), arrows=[(7, 3)],
+          colors={1: ps.AQUA, 6: ps.ORANGE})
+card_grid(axs[2], ["?", "小", "?", "大", "m", "?", "大", "小", "?"], "最后：选经过两张“大”的线", hl=(0, 3, 6),
+          colors={1: ps.AQUA, 3: ps.ORANGE, 6: ps.ORANGE, 7: ps.AQUA})
+plt.show()
+```
+
+最后一步里，左边一列有两张“大”（各约 10.5）和一张不知道的牌（约 7），估计约 10.5 × 10.5 × 7 ≈ 770。两张大牌不一定正好在一条线上；如果不在，或者中间 m 很大，就要比较“一张大牌 + m + 一张普通牌”之类的线——这就是最后一步“给每个位置一个估计、选乘积最大的线”的意思。
 
 #### 3.4 公平价值和区间
 
@@ -219,62 +315,48 @@ nb.table(["情形", "平均", "中位数", "标准差", "95% 区间"], rows)
 
 #### 3.5 玩完之后：一个完整的例子
 
-原始牌阵（你一开始只看到中间的 5）：
+原始牌阵（上帝视角；你一开始只看到中间的 5）：
 
 ```{python}
 #| echo: false
-print(np.array(EX).reshape(3, 3))
+#| fig-cap: "例子的原始牌阵（上帝视角）。"
+fig, ax = plt.subplots(figsize=(2.6, 2.6), layout="constrained")
+card_grid(ax, [str(v) for v in EX], corner=[str(i) for i in range(9)], colors={4: ps.ORANGE})
+plt.show()
 ```
 
 - 第 1 轮：选上面一行，翻位置 0，看到 13。面试官把位置 0（13，上面一行最大）和位置 5（2，线外最小）对调。你知道：位置 5 现在是 13，位置 0 现在是一张很小的牌。
 - 第 2 轮：选左边一列 (0, 3, 6)（过小牌 0、不含 13 所在的 5），翻位置 3，看到 7。面试官把位置 6（这一列最大，一定大于 7）和位置 4（中间的 5，线外最小）对调。你知道：位置 6 现在是 5，位置 4 现在是一张大于 7 的牌。
 
-最后的牌阵（你不知道全部）：
 
-```{python}
-#| echo: false
-print(np.array(GF).reshape(3, 3))
-```
-
-在所有和你看到的一致的发牌里（拒绝抽样，留下 `{python} len(POST)` 个），每条线乘积的后验期望：
+两轮之后，在所有和你看到的一致的发牌里（拒绝抽样，留下 `{python} len(POST)` 个），每条线乘积的后验期望：
 
 ```{python}
 #| echo: false
 #| output: asis
-names = {(0, 1, 2): "上面一行", (3, 4, 5): "中间一行", (6, 7, 8): "下面一行", (0, 3, 6): "左边一列", (1, 4, 7): "中间一列", (2, 5, 8): "右边一列"}
-nb.table(["线", "后验期望", "实际乘积"], [[names[L], f"{v:.0f}", str(int(np.prod([GF[i] for i in L])))] for L, v in sorted(EV.items(), key=lambda x: -x[1])])
+nb.table(["线", "后验期望", "实际乘积"], [[NAMES[L], f"{v:.0f}", str(int(np.prod([GF[i] for i in L])))] for L, v in sorted(EV.items(), key=lambda x: -x[1])])
 ```
 
-每个位置的后验平均：
+最后的牌阵（上帝视角，你不知道全部）和每个位置的后验平均（只用你看到的信息算出来）：
 
 ```{python}
 #| echo: false
-print(POST.mean(0).reshape(3, 3).round(1))
+#| fig-cap: "左：两轮交换之后的真实牌阵。右：只用你看到的东西（中间 5、翻开的 13 和 7、两次交换的位置）算出的每个位置的后验平均；高亮的是后验期望最高的右边一列。"
+fig, axs = plt.subplots(1, 2, figsize=(6.2, 3.1), layout="constrained")
+card_grid(axs[0], [str(v) for v in GF], "真实（上帝视角）", corner=[str(i) for i in range(9)])
+card_grid(axs[1], [f"{v:.1f}" for v in POST.mean(0)], "你的后验平均", hl=LB, size=11)
+plt.show()
 ```
 
 右边一列 (2, 5, 8) 的后验期望最高（约 `{python} f"{EV[LB]:.0f}"`）：位置 5 确定是 13，位置 2 和 8 在线外时都没有被选作“线外最小”，所以比剩余牌的平均略大（约 9.2）。简单估计法（没被换的位置按剩余平均）选的是中间一行（实际 1001），后验法选右边一列（实际 1170）。玩完之后，你的 FV 就是这个后验期望 `{python} f"{EV[LB]:.0f}"`，而它的 95% 后验区间是 `{python} f"[{np.percentile(PR, 2.5):.0f}, {np.percentile(PR, 97.5):.0f}]"`，比玩之前窄得多。
 
 ```{python}
 #| fig-cap: "上面例子的三个阶段。数字是你知道的牌（“大”“小”是只知道大小的位置，“?”是不知道的），箭头是面试官的交换，最右边高亮的是后验期望最高的右边一列。"
-def draw(ax, cells, title, arrow=None, hl=None, sel=None):
-    ax.set_xlim(0, 3); ax.set_ylim(0, 3); ax.set_aspect("equal"); ax.axis("off"); ax.set_title(title, fontsize=9.5)
-    for p in range(9):
-        r, c = divmod(p, 3)
-        face = ps.FILL_SOFT if (sel and p in sel) else ps.NODE
-        if hl and p in hl:
-            face = ps.FILL
-        ax.add_patch(mpatches.FancyBboxPatch((c + 0.06, 2 - r + 0.06), 0.88, 0.88, boxstyle="round,pad=0,rounding_size=0.08",
-                                             fc=face, ec=ps.EDGE, lw=1))
-        ax.text(c + 0.5, 2 - r + 0.5, cells[p], ha="center", va="center", fontsize=12, color=ps.TEXT)
-    if arrow:
-        (a, b) = arrow
-        ra, ca = divmod(a, 3); rb, cb = divmod(b, 3)
-        ax.annotate("", xy=(cb + 0.5, 2 - rb + 0.5), xytext=(ca + 0.5, 2 - ra + 0.5),
-                    arrowprops=dict(arrowstyle="<->", color=ps.ORANGE, lw=2, shrinkA=14, shrinkB=14))
 fig, axs = plt.subplots(1, 3, figsize=(9.6, 3.4), layout="constrained")
-draw(axs[0], ["13", "?", "?", "?", "5", "?", "?", "?", "?"], "第 1 轮：选上面一行，翻出 13", arrow=(0, 5), sel=(0, 1, 2))
-draw(axs[1], ["小", "?", "?", "7", "5", "13", "?", "?", "?"], "第 2 轮：选左边一列，翻出 7", arrow=(6, 4), sel=(0, 3, 6))
-draw(axs[2], ["小", "?", "?", "7", "大", "13", "5", "?", "?"], "最后：选右边一列", hl=(2, 5, 8))
+card_grid(axs[0], ["13", "?", "?", "?", "5", "?", "?", "?", "?"], "第 1 轮：选上面一行，翻出 13", arrows=[(0, 5)], sel=(0, 1, 2))
+card_grid(axs[1], ["小", "?", "?", "7", "5", "13", "?", "?", "?"], "第 2 轮：选左边一列，翻出 7", arrows=[(6, 4)], sel=(0, 3, 6),
+          colors={0: ps.AQUA, 5: ps.ORANGE})
+card_grid(axs[2], ["小", "?", "?", "7", "大", "13", "5", "?", "?"], "最后：选右边一列", hl=(2, 5, 8), colors={0: ps.AQUA, 4: ps.ORANGE, 5: ps.ORANGE})
 plt.show()
 ```
 

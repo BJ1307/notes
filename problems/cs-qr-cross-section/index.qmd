@@ -1,0 +1,392 @@
+---
+title: "QR 一面的研究讨论：股票之间高度相关时怎么学横截面关系；数据非常吵怎么办"
+subtitle: '先把收益拆成“公共因子 + 特质收益”：几千个特征或几千只股票的相关矩阵通常只有几十个特征值高于随机噪声的上界（Marchenko–Pastur），这就是“3000 个特征能被 70 个因子解释”。预测横截面收益时，目标先去掉公共部分（每天减去横截面均值，或者去掉估出来的因子），特征每天做横截面的排序或标准化，然后把所有股票、所有天放在一起学，标准误按天聚类；估协方差时用因子模型或收缩估计，否则组合会被噪声主导。数据很吵时：减少目标里的噪声（去因子、用更合适的期限）、用稳健的统计量（截尾、秩、Huber）、用强正则化和简单模型、跨股票合并样本、严格按时间做样本外检验并修正多重检验。模拟市场里，去掉 11 个因子再用秩，信号的 IC 从 0.027 升到 0.037；因子模型的最小方差组合波动只有样本协方差的一半。'
+categories: [Citadel Securities, onsite]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import subprocess
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import cs_xsection as X
+
+EXE = cpprun.compile_cpp("code/cs_xsection.cpp")
+M = X.market()
+CM = X.corr_with_market(M["R"], M["mkt"])
+EV, MP = X.eigen_spectrum(M["R"])
+ICT = X.ic_table(M)
+MV5 = X.minvar_oos(M, train_len=500)
+MV3 = X.minvar_oos(M, train_len=300)
+ROB = X.robust_efficiency(trials=3000, raw=True)
+```
+
+## 第一部分：问题
+
+### 题目（整理版）
+
+一面先讲了半小时的研究经历。面试官听完两个模型后，主要问了两个开放问题：
+
+1. 怎么学习横截面（cross-sectional）的关系？尤其是很多股票高度相关时：比如 3000 个特征最后可以用 70 个因子解释，或者个股和大盘的相关在 60% 左右。
+2. 怎么处理非常吵（noisy）的数据？
+
+同一轮后面的线性回归连环问在第 338 题。
+
+### 面经原文
+
+（去掉了面试官姓名。）
+
+> 10.20 一面。讲了半小时的 research，我讲了两个模型后他主要问了两个问题：1. 怎么学习 cross-sectional 的关系，尤其是很多股票 highly correlated，比如 3000 个 feature 最后可以用 70 个 factor 解释，或者个股和 market 的 corr 在 60%。2. 怎么处理非常 noisy 的数据。
+
+### 题意的补充
+
+这是开放题，没有唯一答案。面试官想听的是：你能不能把“高度相关”和“很吵”这两个现象说成具体的统计结构，然后给出对应的做法，并且知道每种做法的代价。下面用一个**模拟市场**把每个说法都验证一遍：
+
+- 400 只股票、1000 天的日收益（单位按百分比理解）。
+- 收益 = 贝塔 × 市场因子 + 10 个行业/风格因子 + 特质收益；特质收益是厚尾的（自由度 4 的 t 分布）。个股和市场的相关平均 `{python} f"{CM.mean():.2f}"`，和题目说的 60% 一致。
+- 一个信号 s，只能预测下一天的**特质**收益，而且很弱。
+
+### 先问清楚的问题
+
+- “学横截面关系”是指预测（哪只股票明天相对更好），还是风险（股票之间的协方差）？两者都要讲，做法不同。
+- 预测期限是多长？日内、日度还是月度？
+- 3000 个特征是不同股票的收益，还是同一批股票的 3000 个特征（因子暴露）？
+- “吵”是目标（收益）吵，还是特征吵（测量误差、缺失、异常值）？
+
+### 答案一览
+
+| 问题 | 要点 |
+|---|---|
+| 结构 | 收益 = 少数公共因子 + 特质收益；相关矩阵的特征值里只有几十个高于噪声上界 |
+| 因子个数 | Marchenko–Pastur 上界、碎石图、平行分析、Bai–Ng 信息准则；用样本外的解释力检验 |
+| 预测横截面 | 目标去掉公共部分（每天去均值、去行业、去估出的因子）；特征每天横截面排序或标准化；所有股票和天合在一起学；标准误按天聚类 |
+| 风险 / 协方差 | 因子模型或收缩估计（Ledoit–Wolf），N 接近或超过 T 时样本协方差不能直接用 |
+| 很吵的数据 | 去掉目标里能解释的噪声；截尾、秩、Huber；强正则化、简单模型；跨股票合并；时间上的样本外检验和多重检验修正 |
+| 模拟里的数 | IC：混在一起 0.021 → 每天横截面 0.027 → 去因子 0.032 → 再用秩 0.037；最小方差组合年化波动：样本协方差 8.6%、收缩 6.2%、因子模型 3.9% |
+
+## 第二部分：解答
+
+### 统一记号
+
+- r_{i,t}：股票 i 在第 t 天的收益；N 只股票、T 天。
+- 因子模型：r_{i,t} = β_i m_t + Σ_k b_{ik} f_{k,t} + ε_{i,t}；m 是市场，f 是其他因子，ε 是特质收益。
+- IC：某一天所有股票的“信号”和“下一天收益”之间的横截面相关系数。
+
+**最简单的例子。**两只股票 A、B，各自和市场相关 0.6：
+
+$$
+A = 0.6\,m + 0.8\,e_A
+$$
+
+$$
+B = 0.6\,m + 0.8\,e_B
+$$
+
+（m、e_A、e_B 独立、方差 1。）那么 corr(A, B) = 0.6 × 0.6 = 0.36：两只股票 36% 的波动来自同一个市场。假设一个信号 s 和 A 的特质部分 e_A 的相关是 c。A 的方差里只有 0.64 来自 e_A，所以 s 和 A 本身的相关只有 0.8c：市场那 36% 的波动对信号来说全是噪声。把市场去掉（预测 A − 0.6m，或者看 A 相对 B 的表现），信号面对的只有特质部分，相关回到 c。这就是“学横截面关系”的第一步。
+
+### 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：股票之间的相关来自少数几个公共因子；把它们识别出来，预测时从目标里去掉，估风险时只估它们，剩下的才是值得学的部分
+
+**先想一个生活里的场景。**一个班 40 个学生的考试成绩：题目难、大家都低；题目容易、大家都高。想知道“谁学得更好”，要看每个人相对全班平均的位置，而不是原始分。如果班里还分文科组、理科组，就再减去组平均。
+
+**手算。**
+
+- 个股和市场相关 0.6：市场解释 0.36 的方差。400 只股票的相关矩阵里，最大的特征值大约是 400 × 0.36 ≈ 144（模拟里是 `{python} f"{EV[0]:.0f}"`），代表市场。
+- 纯随机的 400 × 1000 数据，相关矩阵的特征值最大只到 (1 + √0.4)² ≈ 2.66。超过它的特征值才是真正的因子：模拟里恰好 11 个（市场 + 10 个）。
+- 信号只预测特质收益时，去掉公共部分后 IC 大约放大 1/√(1 − 公共部分占比) 倍。
+
+**这和题目有什么关系。**“3000 个特征能被 70 个因子解释”说的就是这种低秩结构；“和大盘相关 60%”说的是第一个因子特别大。两件事都告诉你：原始收益里大部分是公共噪声，必须先处理掉。
+
+**要小心的地方。**因子是在历史上估的，必须只用训练段估载荷，再用到测试段；用全样本估再回测，会把未来信息漏进来。
+
+**记住这一句。**先分解（因子 + 特质），预测时去掉公共部分，风险上只估公共部分，噪声上用稳健统计量和正则化。
+:::
+
+```{python}
+#| fig-cap: "模拟市场（400 只股票、1000 天）。左：收益相关矩阵的前 30 个特征值（对数坐标）和随机矩阵的噪声上界；有 11 个明显高于上界，第一个（市场）占总方差的三分之一以上。右：测试段上信号和下一天收益的关系，四种算法（误差线是每天 IC 均值的 ±1 标准误）。"
+fig, axs = plt.subplots(1, 2, figsize=(10.4, 3.6), layout="constrained")
+k = np.arange(1, 31)
+axs[0].semilogy(k, EV[:30], marker="o", ms=4, color=ps.BLUE)
+axs[0].axhline(MP, color=ps.ORANGE, ls="--", lw=1.2); axs[0].text(30, MP * 1.15, f"噪声上界 {MP:.2f}", ha="right", fontsize=8.5, color=ps.ORANGE)
+axs[0].set_xlabel("特征值序号"); axs[0].set_ylabel("特征值")
+names = list(ICT)
+vals = [ICT[n][0] for n in names]
+errs = [0 if np.isnan(ICT[n][1]) else ICT[n][1] / np.sqrt(500) for n in names]
+labs = ["① 混在一起", "② 每天横截面", "③ 去掉因子", "④ 去因子 + 秩"]
+axs[1].bar(range(4), vals, yerr=errs, color=[ps.MUTED, ps.BLUE, ps.ORANGE, ps.AQUA], capsize=4, ecolor=ps.TEXT2)
+for i, v in enumerate(vals):
+    axs[1].text(i, v + 0.003, f"{v:.3f}", ha="center", fontsize=8.5)
+axs[1].set_xticks(range(4)); axs[1].set_xticklabels(labs, fontsize=8.5); axs[1].set_ylabel("信号和下一天收益的相关"); axs[1].set_ylim(0, 0.045)
+plt.show()
+```
+
+### 2 工具箱：从零讲起
+
+#### 2.1 因子模型和主成分
+
+把 N 只股票的收益看成 N 维向量。如果它们由 K 个公共因子驱动，协方差矩阵可以写成
+
+$$
+\Sigma = B\,\Sigma_f\,B^{\top} + D
+$$
+
+B 是 N × K 的暴露，Σ_f 是因子的协方差，D 是对角的特质方差。前一项的秩只有 K。主成分分析（对相关矩阵做特征分解）找到的前几个方向，就是在估这个低秩部分。
+
+#### 2.2 Marchenko–Pastur 上界
+
+如果 N 只股票完全独立（没有任何因子），用 T 天数据估出的相关矩阵，特征值也不会都是 1，而是散布在
+
+$$
+\Big[\big(1 - \sqrt{N/T}\big)^2,\ \big(1 + \sqrt{N/T}\big)^2\Big]
+$$
+
+之间（N、T 都大时）。超过上界的特征值才可能是真实的因子。N = 400、T = 1000 时上界是 2.66。3000 个特征、几年的日数据时，这个上界告诉你“70 个因子”里有多少是真的。
+
+#### 2.3 横截面标准化和固定效应
+
+每天把所有股票的收益减去当天的横截面均值，等价于在回归里给每一天一个自己的截距（时间固定效应）。它去掉的是“所有股票同涨同跌”的部分；只有贝塔都是 1 时才等于去掉市场，贝塔不同时还要减去 β_i × 市场收益，或者去掉估出的因子。
+
+#### 2.4 收缩估计
+
+N 和 T 同量级时，样本协方差的特征值被系统性地拉开：最大的偏大、最小的偏小（N > T 时甚至有 0）。Ledoit–Wolf 收缩把样本协方差往一个简单的目标（比如单位矩阵乘平均方差）拉：
+
+$$
+\hat\Sigma = a\,\bar\sigma^2 I + (1 - a)\,S
+$$
+
+收缩强度 a 由数据估计，使期望的估计误差最小。
+
+#### 2.5 稳健统计量
+
+收益的分布厚尾，几个极端值就能左右最小二乘的结果。三种常用的稳健做法：
+
+- **截尾（winsorize）：**超过中位数 ± 3 倍尺度的值压到边界；
+- **秩：**用排序代替数值（横截面里最常用）；
+- **Huber 损失：**残差小的用平方、大的用绝对值，等价于给大残差降权。
+
+### 3 一步一步
+
+#### 3.1 第 1 问：结构有多少维
+
+模拟数据的特征值（前 14 个）：
+
+```{python}
+#| echo: false
+print("特征值：", EV[:14].round(2))
+print(f"噪声上界 {MP:.2f}，超过的有 {(EV > MP).sum()} 个；第一个占总方差 {EV[0] / len(EV):.0%}，前 11 个合计 {EV[:11].sum() / len(EV):.0%}")
+```
+
+第 1 个是市场；第 2 到 11 个是 10 个行业/风格因子；之后的都在噪声范围内。真实数据里，因子个数不会这么干净，常见的判断方法：
+
+- **噪声上界：**超过 (1 + √(N/T))² 的个数；
+- **碎石图：**特征值曲线的“拐点”；
+- **平行分析：**把每只股票的时间顺序打乱（破坏股票之间的相关），重新算特征值，作为基准；
+- **信息准则：**Bai 和 Ng (2002) 的 IC_p；
+- **样本外检验：**用训练段估出的 K 个因子，看测试段能解释多少方差。
+
+#### 3.2 第 1 问：预测横截面收益
+
+做法分三步：
+
+1. **目标去掉公共部分：**每天减横截面均值；再去掉行业均值或者估出的因子（载荷只在训练段估）。
+2. **特征横截面标准化：**每天把特征换成排序或 z 分数，这样不同日子的特征可比，也去掉了整体的漂移。
+3. **合起来学：**把所有股票、所有天放在一起做回归（面板回归），或者每天做一次横截面回归再对系数取平均（Fama–MacBeth）。同一天的残差相关，所以标准误要按天聚类，或者直接看“每天 IC”这个时间序列的 t 值。
+
+模拟数据测试段（后 500 天）上，四种算法：
+
+```{python}
+#| echo: false
+#| output: asis
+rows = []
+for k, (m, s, t) in ICT.items():
+    rows.append([k, f"{m:.4f}", "—" if np.isnan(s) else f"{s:.4f}", "—（同一天的残差相关，不可信）" if np.isnan(t) else f"{t:.1f}"])
+nb.table(["算法", "平均相关", "每天相关的标准差", "t 值"], rows)
+```
+
+逐行解读：
+
+- ① 把所有“股票 × 天”混在一起，市场每天的涨跌全部算进噪声，相关被稀释到 0.021。
+- ② 每天只在股票之间比较，自动去掉了“当天所有股票的平均涨跌”。
+- ③ 再去掉估出的 11 个因子（贝塔不同、行业不同的部分），相关提高到 0.032，t 值从 12.7 到 15.5。
+- ④ 用秩代替数值，厚尾的特质收益不再被几个极端值左右，再提高到 0.037。
+
+#### 3.3 第 1 问：学股票之间的协方差
+
+用过去 T 天估协方差，算最小方差组合，持有接下来 50 天，滚动地看样本外的年化波动：
+
+```{python}
+#| echo: false
+#| output: asis
+nb.table(["协方差的估法", "用 500 天估（T > N）", "用 300 天估（T < N）"],
+         [[k, f"{MV5[k]:.1f}%", f"{MV3[k]:.1f}%"] for k in MV5])
+```
+
+- 样本协方差在 T = 500 时还能用但很差；T = 300 < N = 400 时奇异，求出的组合毫无意义（年化波动上千）。
+- Ledoit–Wolf 收缩稳定得多；因子模型（只估 11 个因子和对角的特质方差）最好，因为它的结构和数据真正的结构一致。
+- 3000 只股票时，样本协方差有 450 万个参数，几年的日数据（约 750 天）根本估不准；因子模型只需要 3000 × 70 个暴露加 3000 个特质方差。
+
+#### 3.4 第 2 问：数据很吵
+
+吵的来源和对策：
+
+| 来源 | 对策 |
+|---|---|
+| 目标里有能解释的公共噪声 | 去掉市场、行业、因子（3.2 的 ③） |
+| 目标厚尾、有极端值 | 截尾、秩、Huber 损失（下面的模拟） |
+| 信号太弱、样本相对参数太少 | 强正则化（岭回归、收缩）、少用参数、简单模型；跨股票合并样本 |
+| 特征有测量误差 | 平均或平滑多个相近的特征；知道回归系数会被衰减（第 9 题） |
+| 期限选择 | 太短：微观结构噪声大；太长：样本少、相互重叠。按信号的衰减速度选 |
+| 过拟合和多重检验 | 严格按时间切分、净化（purge）重叠的样本；试了很多次时提高门槛 |
+
+厚尾噪声下几种估计量的比较（y = 0.05x + 自由度 3 的 t 噪声，每次 500 个点，重复 3000 次）：
+
+```{python}
+#| echo: false
+#| output: asis
+rows = [[k, f"{v.mean():.4f}", f"{v.std():.4f}", f"{v.mean() / v.std():.2f}"] for k, v in ROB.items()]
+nb.table(["估计量", "平均", "标准差", "平均 ÷ 标准差"], rows)
+```
+
+“平均 ÷ 标准差”越大，越容易把真实存在的弱信号和 0 区分开。OLS 被极端值拖累；截尾、Huber、秩都高出 20% 到 30%，相当于样本量多了 40% 到 70%。（秩相关的尺度和斜率不同，所以只比“平均 ÷ 标准差”。）
+
+```{python}
+#| fig-cap: "上表的估计值分布（3000 次模拟，真实斜率 0.05，虚线）。厚尾噪声下 OLS 的估计最分散；Huber 回归更集中。"
+fig, ax = plt.subplots(figsize=(7.4, 3.2), layout="constrained")
+bins = np.linspace(-0.25, 0.35, 61)
+ax.hist(ROB["OLS"], bins=bins, histtype="step", lw=1.6, color=ps.BLUE, density=True, label="OLS")
+ax.hist(ROB["Huber"], bins=bins, histtype="step", lw=1.6, color=ps.ORANGE, density=True, label="Huber")
+ax.axvline(0.05, color=ps.TEXT2, ls="--", lw=1); ax.axvline(0, color=ps.MUTED, lw=1)
+ax.set_xlabel("估计的斜率"); ax.set_ylabel("密度"); ax.legend(fontsize=8.5)
+plt.show()
+```
+
+### 4 考场上怎么想：用简单的数学现场想清楚
+
+这一节把现场的思路按顺序写出来。研究讨论题没有标准答案，面试官看的是结构和深度。
+
+**第一步：先把现象翻译成结构。**“3000 个特征用 70 个因子解释”和“和大盘相关 60%”都说明：协方差矩阵是“低秩 + 对角”。说出这句话，再说它有两层含义：预测时公共部分是噪声，风险上公共部分是主要风险。
+
+**第二步：用一个数说明公共部分有多大。**相关 0.6 意味着市场解释 36% 的方差；N 只股票的相关矩阵最大特征值约 0.36N。用 Marchenko–Pastur 上界判断其余的特征值哪些是真的。这些数字能让面试官相信你真的算过。
+
+**第三步：预测的三步走。**目标去公共部分 → 特征横截面标准化 → 全部合起来学，标准误按天聚类。每一步说一句为什么：去公共部分，是因为信号只预测相对表现；横截面标准化，是为了让不同日子可比；合起来学，是因为单只股票的样本太少。
+
+**第四步：风险的一句话。**N 和 T 同量级时样本协方差不能直接用：N > T 时奇异，接近时最小特征值被严重低估，组合优化会把仓位压到这些“假的低风险方向”上。用因子模型或收缩。
+
+**第五步：噪声的分类。**不要列一长串技巧。先问“噪声来自哪里”，再对症：能解释的噪声就去掉（因子），厚尾就用稳健统计量，信噪比低就减少参数、加正则化、合并样本，过拟合就严格样本外。每一类给一个具体例子。
+
+**第六步：讲代价。**去因子会去掉一部分真实的信号（如果信号本身和因子有关）；截尾会让估计有偏；正则化会把真实的效应往 0 拉。面试官通常会追问这些，主动说出来更好。
+
+**一个常见的错误。**用全部数据做 PCA 去因子，再在同一段数据上检验信号。因子载荷用到了未来的信息，检验结果会偏好。
+
+### 5 严格推导和证明
+
+**最大特征值约 0.36N。**若每只股票的标准化收益是 0.6m + 0.8e_i，相关矩阵约为 0.36·11ᵀ + 0.64·I，特征值是 0.36N + 0.64（方向 1/√N）和 0.64（其余 N − 1 个）。
+
+**去掉公共部分后相关变大。**r = c + e，c 是公共部分、e 是特质部分，信号 s 和 c 不相关。corr(s, r) = cov(s, e)/(sd(s)·sd(r))，而 corr(s, e) = cov(s, e)/(sd(s)·sd(e))，所以 corr(s, e) = corr(s, r) · sd(r)/sd(e) ≥ corr(s, r)。
+
+**Huber 估计的效率。**在 t 分布这类厚尾分布下，最大似然估计给大残差降权；Huber 损失是“平方损失和绝对值损失”之间的折中，在正态时效率约 95%，在厚尾时远高于最小二乘（Huber 1964）。
+
+### 6 文献和博客里的说法
+
+- 因子模型和风险模型：Barra 风格的基本面因子模型；Connor 和 Korajczyk 的统计因子；Fama 和 French 的因子。
+- 随机矩阵和相关矩阵的噪声：Laloux、Cizeau、Bouchaud、Potters (1999)。
+- 因子个数：Bai、Ng (2002)。
+- 收缩估计：Ledoit、Wolf (2004)。
+- 横截面回归：Fama、MacBeth (1973)；按时间聚类的标准误：Petersen (2009)。
+- 稳健统计：Huber (1964)。
+
+### 7 在高频交易和量化研究里的应用
+
+- **残差收益：**几乎所有横截面股票策略都在残差收益上训练和评估：先去市场、行业，有时再去风格因子。
+- **风险模型：**组合构建、风险预算、对冲都依赖因子协方差；样本协方差几乎从不直接使用。
+- **信号评估：**每天的 IC 时间序列、它的 t 值、按年份的稳定性，比全样本的一个回归系数更可靠。
+- **日内数据：**更吵、更厚尾，秩和截尾几乎是默认操作。
+
+### 8 Python 代码（逐行注释）
+
+这一节和下一节只是核对上面的说法。
+
+```{python}
+#| output: asis
+nb.show_code("code/cs_xsection.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `market` | 模拟市场：市场因子 + 10 个因子 + 厚尾特质收益 + 弱信号 |
+| `eigen_spectrum` | 相关矩阵的特征值和噪声上界 |
+| `residualize` | 用训练段的主成分去掉公共部分 |
+| `ic_table` | 四种算法的 IC |
+| `ledoit_wolf`、`factor_cov`、`minvar_oos` | 协方差的三种估法和样本外的最小方差组合 |
+| `huber_fit`、`robust_efficiency` | 稳健估计和它们的效率 |
+
+### 9 C++ 代码（逐行注释）
+
+厚尾噪声下 OLS、截尾后 OLS、Huber 回归的效率（更多次模拟）。
+
+```{python}
+#| output: asis
+nb.show_code("code/cs_xsection.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `std::student_t_distribution<double> T3(3.0)` | 自由度 3 的厚尾噪声 |
+| `median`、`mad` | 稳健的中心和尺度 |
+| `w = u <= 1 ? 1.0 : 1.0 / u` | Huber 权重 |
+
+运行（每次 500 个点，重复 5000 次）：
+
+```{python}
+print(subprocess.run([str(EXE), "500", "5000"], capture_output=True, text=True).stdout.strip())
+```
+
+### 10 考场上最简洁的写法
+
+```{python}
+#| output: asis
+nb.show_code("code/exam.py")
+```
+
+```{python}
+#| echo: false
+print(subprocess.run([sys.executable, "code/exam.py"], capture_output=True, text=True).stdout.strip())
+```
+
+| 代码 | 意思 |
+|---|---|
+| `eigen_spectrum` | 数特征值，判断因子个数 |
+| `R - R @ V @ V.T` | 去掉训练段的前 11 个主成分 |
+| `np.clip(y, m - 3 * d, m + 3 * d)` | 截尾 |
+
+### 11 追问
+
+**去因子会不会把信号也去掉？**会，如果信号本身和因子相关（比如动量信号和市场贝塔相关）。做法是先把信号对因子做正交化，或者只去掉和信号无关的因子。
+
+**为什么不直接预测原始收益？**原始收益的大部分方差来自市场，任何横截面信号都解释不了它；把它留在目标里，只会让估计更吵、评估更不准。
+
+**数据量不够时还能怎么办？**合并相似的股票（同行业）共享参数；用先验（贝叶斯收缩）把系数拉向合理的值；降低模型复杂度。
+
+### 12 面试时一分钟
+
+::: {.oneliner}
+股票高度相关说明协方差是“少数公共因子 + 对角的特质方差”：和大盘相关 0.6 意味着市场解释 36%，相关矩阵最大特征值约 0.36N；超过随机噪声上界 (1 + √(N/T))² 的特征值才是真实因子，这就是 3000 个特征只需要 70 个因子。预测横截面收益时，目标先去掉公共部分，特征每天横截面排序，所有股票和天合起来学，标准误按天聚类；风险上用因子模型或收缩，不用样本协方差。数据很吵时先问噪声从哪来：能解释的就去掉，厚尾就截尾、用秩或 Huber，信噪比低就强正则化、简单模型、合并样本，最后严格按时间做样本外检验并修正多重检验。模拟里去因子加秩把 IC 从 0.027 提到 0.037，因子模型让最小方差组合的波动减半。
+:::
+
+**English version:** “High correlation means the covariance is a few common factors plus diagonal idiosyncratic variance. A 0.6 correlation with the market means it explains 36%, and the top eigenvalue is about 0.36N. Only eigenvalues above the random-matrix edge (1 + √(N/T))² are real factors, which is why 3,000 features need only 70. To predict cross-sectional returns I strip the common part from the target, rank features cross-sectionally each day, pool all stocks and days, and cluster standard errors by date. For risk I use a factor model or shrinkage, never the raw sample covariance. With noisy data I first ask where the noise comes from: remove what's explainable; winsorise, rank or use Huber for fat tails; for low signal-to-noise, regularise hard, keep models simple and pool samples. Then validate strictly out of sample in time, correcting for multiple testing. In the simulation, removing factors and ranking lifts IC from 0.027 to 0.037, and the factor model halves the minimum-variance portfolio's volatility.”
+
+## 参考资料
+
+- L. Laloux, P. Cizeau, J.-P. Bouchaud, M. Potters (1999). Noise dressing of financial correlation matrices. *Physical Review Letters* 83(7), 1467–1470.
+- J. Bai, S. Ng (2002). Determining the number of factors in approximate factor models. *Econometrica* 70(1), 191–221.
+- O. Ledoit, M. Wolf (2004). A well-conditioned estimator for large-dimensional covariance matrices. *Journal of Multivariate Analysis* 88(2), 365–411.
+- E. F. Fama, J. D. MacBeth (1973). Risk, return, and equilibrium: Empirical tests. *Journal of Political Economy* 81(3), 607–636.
+- M. A. Petersen (2009). Estimating standard errors in finance panel data sets. *Review of Financial Studies* 22(1), 435–480.
+- P. J. Huber (1964). Robust estimation of a location parameter. *Annals of Mathematical Statistics* 35(1), 73–101.

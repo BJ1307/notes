@@ -1,0 +1,438 @@
+---
+title: "QR 二面：小时数据上选一个最好的特征；两个特征一起时相关系数的范围；多重共线性下什么扰动让预测剧变；一百万个特征时闭式解还能不能用"
+subtitle: '特征和 y 都标准化、样本数相同时，单变量回归的斜率就是相关系数 r，t 值是 r√((n − 2)/(1 − r²))，三者对 |r| 单调，所以按斜率、相关、t 值选出的是同一个特征；没标准化时只有斜率不可比。y 和 x1 相关 0.2、和 x2 相关 0.1，两个一起回归后 corr(y, ŷ) 在 0.2 到 1 之间：最小 0.2 在 corr(x1, x2) = 0.5 时取到（x2 的信息全被 x1 包含），最大 1 在相关矩阵退化时取到。共线时 XᵀX 的最小奇异值很小：沿最小奇异方向扰动训练数据，系数剧变、样本内预测完全不变；新数据点只要偏离“共线的方向”，预测的方差就放大 s_max/s_min 倍。一百万个特征时 XᵀX 要 8 TB、求逆 10¹⁸ 次运算，而且 n < d 时 OLS 不唯一，要加正则化，并改用对偶形式或共轭梯度这类只做矩阵乘向量的方法。'
+categories: [Citadel Securities, onsite]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import subprocess
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import cs_featchoice as F
+
+EXE = cpprun.compile_cpp("code/cs_featchoice.cpp")
+X, Y = F.hourly_panel()
+SL, R, T = F.single_stats(X, Y)
+LO, HI = F.r12_range(0.2, 0.1)
+D = F.collinear_demo()
+MC = F.memory_cost(10**6)
+```
+
+## 第一部分：问题
+
+### 题目（整理版）
+
+先讲了很久的研究经历，然后一道开放题和一串追问：
+
+1. 有一只股票（比如苹果）10 年的小时数据，怎么做预测？（面经里答的是线性回归。）
+2. 现在有 100 个特征，只选 1 个最好的做线性回归，怎么选？假设数据都干净、已标准化、满足线性回归的假设。（面经里答：比较系数的 t 值。）
+3. 如果改成比较斜率的大小，或者计算每个特征和 y 的相关系数，有什么不同？（面经里答：等价。）
+4. y 和 x1 的相关是 0.2、和 x2 的相关是 0.1；y 同时对两者回归，ŷ 和 y 的相关会是多少？（面经里答：0.2 到 1 之间，用几何方法。）
+5. 写出 OLS 的闭式解。
+6. 有多重共线性时会有什么问题？对 X 怎样的扰动会让预测的 y 变化很大？怎么解决？
+7. 如果有 d = 一百万个特征，OLS 的闭式解还能用吗？不能用怎么办？
+
+### 面经原文
+
+（去掉了面试官姓名和背景。）
+
+> 10.20 二面。首先讲了很久的 research，然后是一个 open question：假设我有一个股票（比如 apple）10 年的 hourly data，你要怎么做预测（我说 linear regression）。现在有 100 个 feature，要选择 1 个最好的做 LR，怎么选？假设所有数据都 clean 并且标准化了，也符合 LR 的假设。（coefficient 的 t-stats）如果我比较斜率的大小，或者计算每个 feature 和 y 的 corr，有什么不同？（是等价的）现在假设 y 和 x1 的 corr 是 0.2，和 x2 的 corr 是 0.1，现在 y 同时对两者做回归的 corr 会是多少？（大概是这个意思，范围是 0.2 到 1，用几何方法）写出 OLS 的 closed-form solution？假设存在多重共线性会有什么问题？对 X 怎样的扰动会造成 predict y 很大的变化？怎么解决（(XᵀX)⁻¹ ill-conditioned，对这个做 svd 找出最小的 singular value 的维度然后做扰动。解决方法同上）现在假设有 d = 1 million 个 feature，OLS 的 closed-form 还能用吗？不能用怎么办？
+
+### 题意的补充
+
+- 第 4 问的“回归的 corr”理解为 corr(y, ŷ)，也就是多元相关系数 R（R² 是回归的拟合优度）。
+- 第 6 问的“解决方法同上”指一面里讲过的：丢特征、岭回归、Lasso（见第 338 题）。
+- 这一页的数据全是模拟的：17,640 行（252 天 × 7 小时 × 10 年）、100 个特征，y 只和其中三个有很弱的关系。
+
+### 先问清楚的问题
+
+- 预测什么：下一小时的收益、方向，还是波动？
+- 特征是否都是同一时间点可得的（避免前视偏差）？
+- “最好”按样本内还是样本外？100 个里挑 1 个时要不要考虑多重检验？
+- d = 一百万时，样本数 n 是多少？特征稀疏吗？
+
+### 答案一览
+
+| 问题 | 答案 |
+|---|---|
+| 第 1 问 | 目标用下一小时的收益；特征只用当时可得的信息；先做线性回归基线；按时间切分做滚动的样本外检验 |
+| 第 2、3 问 | 标准化、n 相同时斜率 = r，\|t\| 是 \|r\| 的单调函数，三者选出同一个；没标准化时斜率不可比；还要注意 100 选 1 的多重检验 |
+| 第 4 问 | corr(y, ŷ) ∈ [0.2, 1]；最小值在 corr(x1, x2) = 0.5 时取到，最大值在相关矩阵退化时取到 |
+| 第 5 问 | β̂ = (XᵀX)⁻¹Xᵀy |
+| 第 6 问 | 系数方差 σ²/s_min² 很大；沿最小奇异方向的扰动让系数剧变，样本内 ŷ 不变；偏离共线方向的新数据点预测不稳；用岭回归、主成分回归、丢特征 |
+| 第 7 问 | 不能：XᵀX 要 8 TB、求逆约 10¹⁸ 次运算，n < d 时还不唯一；用岭回归的对偶形式、共轭梯度、随机梯度、先筛选特征 |
+
+## 第二部分：解答
+
+### 统一记号
+
+- n 行、d 个特征（这里 d = 100）；X 是 n × d 的特征矩阵，y 是目标；都已标准化（均值 0、方差 1）。
+- r_j = corr(x_j, y)；r₁₂ = corr(x1, x2)。
+- X 的奇异值分解 X = U S Vᵀ，奇异值 s₁ ≥ … ≥ s_d。
+
+**最简单的例子。**两个特征、三个相关系数：r₁ = 0.2、r₂ = 0.1，再假设 x1 和 x2 不相关（r₁₂ = 0）。两个特征各自贡献的 R² 直接相加：
+
+$$
+R^2 = 0.2^2 + 0.1^2 = 0.05
+$$
+
+corr(y, ŷ) = √0.05 ≈ 0.224，比单用 x1 的 0.2 大一点。r₁₂ 不是 0 时，情况会差很多（第 3.3 节）。
+
+### 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：标准化之后，一元回归的斜率、相关系数、t 值说的是同一件事；多元回归的 R 是“y 在特征张成的平面上的投影有多长”；共线就是这个平面被压扁了
+
+**先想一个生活里的场景。**你要从 100 个天气指标里挑一个来预测明天的客流。把所有指标都换成“标准分”之后，“客流对这个指标有多敏感”（斜率）和“它们一起涨跌的程度”（相关）是同一个数；“这个关系靠不靠谱”（t 值）只取决于这个数和样本量。
+
+**手算。**
+
+- 第 2、3 问：n = 17,640，r = 0.05 时 t ≈ 0.05 × √17,640 ≈ 6.6；r = 0.02 时 t ≈ 2.7。t 和 r 一一对应。
+- 第 4 问：如果 x2 完全通过 x1 和 y 相关（r₂ = r₁₂ × r₁），加 x2 什么都不带来，R 还是 0.2，这需要 r₁₂ = 0.1/0.2 = 0.5。
+- 第 6 问：两个特征相关 0.999，它们的差 x1 − x2 只有总波动的 √(2 × 0.001) ≈ 4.5%。系数在“差”这个方向上的估计误差就放大约 1/0.045 ≈ 22 倍。
+
+**这和题目有什么关系。**第 2、3 问是“一元回归的三种写法”；第 4 问是“三维空间里的投影”；第 6 问是“奇异值”；第 7 问是“计算量和存储”。
+
+**要小心的地方。**100 个特征里挑 t 最大的那个，就算全都没用，最大的 |t| 也平均约 2.75，99% 的情况下超过 2。挑出来的 t 值不能直接当显著性。
+
+**记住这一句。**选单个特征：看 |r|；两个一起：R² = (r₁² + r₂² − 2r₁r₂r₁₂)/(1 − r₁₂²)；共线：最小奇异值；特征太多：只做矩阵乘向量。
+:::
+
+```{python}
+#| fig-cap: "左：模拟数据里 100 个特征各自的 |相关系数| 和 |t 值|，全落在同一条单调曲线上，所以按哪个排序都一样；虚线是 |t| = 2。右：y 和 x1 相关 0.2、和 x2 相关 0.1 时，两者一起回归的 corr(y, ŷ) 随 corr(x1, x2) 的变化；最低 0.2 在 corr(x1, x2) = 0.5，两端（相关矩阵退化）趋于 1。"
+fig, axs = plt.subplots(1, 2, figsize=(10, 3.5), layout="constrained")
+rr = np.linspace(0, 0.06, 200)
+axs[0].plot(rr, rr * np.sqrt((len(Y) - 2) / (1 - rr**2)), color=ps.EDGE, lw=1)
+axs[0].scatter(np.abs(R), np.abs(T), s=14, color=ps.BLUE, zorder=3)
+axs[0].axhline(2, color=ps.TEXT2, ls="--", lw=1)
+axs[0].set_xlabel("|corr(x_j, y)|"); axs[0].set_ylabel("|t 值|")
+g = np.linspace(LO, HI, 4001)[1:-1]
+axs[1].plot(g, np.sqrt(F.multiple_r2(0.2, 0.1, g)), color=ps.BLUE)
+axs[1].scatter([0.5], [0.2], color=ps.ORANGE, zorder=3); axs[1].text(0.52, 0.16, "最小 0.2（r₁₂ = 0.5）", fontsize=8.5, color=ps.ORANGE)
+axs[1].scatter([0], [np.sqrt(0.05)], color=ps.AQUA, zorder=3); axs[1].text(-0.05, 0.28, "r₁₂ = 0：0.224", fontsize=8.5, color=ps.AQUA, ha="right")
+axs[1].set_xlabel("corr(x1, x2)"); axs[1].set_ylabel("corr(y, ŷ)"); axs[1].set_ylim(0, 1.05)
+plt.show()
+```
+
+### 2 工具箱：从零讲起
+
+#### 2.1 一元回归的斜率、相关和 t 值
+
+y 对 x 回归的斜率是 cov(x, y)/var(x)。都标准化后 var(x) = 1、cov(x, y) = r，所以斜率就是 r。斜率的 t 值：
+
+$$
+t = \frac{r\sqrt{n - 2}}{\sqrt{1 - r^2}}
+$$
+
+推导：残差方差是 (1 − r²) 乘以 y 的方差，斜率的标准误是残差标准差除以 √(Σ(x − x̄)²)，代进去就是上式。
+
+#### 2.2 两个特征一起回归的 R²
+
+标准化后，回归系数 β 解方程
+
+$$
+\begin{pmatrix} 1 & r_{12} \\ r_{12} & 1 \end{pmatrix} \beta = \begin{pmatrix} r_1 \\ r_2 \end{pmatrix}
+$$
+
+R² = βᵀ(r₁, r₂)ᵀ，展开得
+
+$$
+R^2 = \frac{r_1^2 + r_2^2 - 2r_1r_2r_{12}}{1 - r_{12}^2}
+$$
+
+#### 2.3 奇异值分解
+
+任何矩阵 X = U S Vᵀ：V 的列是特征空间里的正交方向，S 是这些方向上数据的“长度”（奇异值），U 是对应的样本方向。XᵀX = V S² Vᵀ，所以 (XᵀX)⁻¹ = V S⁻² Vᵀ：最小的奇异值在逆矩阵里变成最大的放大倍数。条件数 κ = s_max/s_min。
+
+#### 2.4 只做矩阵乘向量的解法
+
+要解 A β = b，但 A = XᵀX + λI 太大存不下。共轭梯度法只需要会算“A 乘一个向量”：A p = Xᵀ(X p) + λp，两次矩阵乘向量，代价 O(nd)，不需要形成 A。迭代步数大约和条件数的平方根成正比。
+
+### 3 一步一步
+
+#### 3.1 第 1 问：小时数据怎么做预测
+
+- **目标：**下一小时的对数收益（或者超额于大盘的收益）。
+- **特征：**只用当时已知的信息：过去几小时、几天的收益和成交量、日内时段、大盘和行业的同期收益、波动率等。
+- **模型：**先做线性回归作为基线，因为信噪比极低（单个特征的相关一般在 0.01 到 0.05），复杂模型更容易过拟合。
+- **检验：**按时间顺序切分，滚动地训练、在下一段上测；不能随机打乱（相邻小时高度相关）。
+- 10 年小时数据只有约 17,640 行，有效样本更少（收益的波动随时间变化），这决定了模型不能太复杂。
+
+#### 3.2 第 2、3 问：从 100 个里选 1 个
+
+模拟数据上按三种量排序的前 5 名：
+
+```{python}
+#| echo: false
+#| output: asis
+top = np.argsort(-np.abs(R))[:5]
+nb.table(["特征", "斜率", "相关系数", "t 值"], [[str(j), f"{SL[j]:.4f}", f"{R[j]:.4f}", f"{T[j]:.2f}"] for j in top])
+```
+
+三列排序完全一样（标准化后斜率就是相关系数）。不同之处只在前提不成立时：
+
+- **没标准化：**斜率的单位是“y 的单位 / x 的单位”，x 的尺度一变斜率就变，按斜率排序没有意义；相关和 t 值不受尺度影响。
+- **样本数不同（缺失值）：**同样的 r，样本多的 t 值大；这时 t 值比 r 更合适。
+- **多重检验：**100 个都没用时，最大的 |t| 平均约 2.75，99% 超过 2。选出来之后要在新数据上重新检验，或者用 Bonferroni 修正（门槛约 3.5）。
+- **稳定性：**分年份看相关系数的符号是否稳定，比全样本的 t 值更能说明问题。
+
+#### 3.3 第 4 问：r₁ = 0.2、r₂ = 0.1，两个一起回归
+
+R² 由 2.2 的公式决定，唯一的未知数是 r₁₂。可行的 r₁₂ 由三阶相关矩阵半正定决定（和第 340 题同一个公式）：
+
+$$
+r_{12} \in \big[r_1r_2 - \sqrt{(1 - r_1^2)(1 - r_2^2)},\ r_1r_2 + \sqrt{(1 - r_1^2)(1 - r_2^2)}\big] = [-0.955,\ 0.995]
+$$
+
+几个点：
+
+```{python}
+#| echo: false
+#| output: asis
+rows = []
+for g12 in (-0.9, -0.5, 0.0, 0.5, 0.9, 0.99):
+    r2 = F.multiple_r2(0.2, 0.1, g12)
+    rows.append([f"{g12}", f"{r2:.4f}", f"{np.sqrt(r2):.3f}"])
+nb.table(["corr(x1, x2)", "R²", "corr(y, ŷ)"], rows)
+```
+
+- **下界 0.2：**加一个特征，R² 不会变小，所以 R ≥ max(0.2, 0.1) = 0.2。等号在 r₁₂ = r₂/r₁ = 0.5 时：这时 x2 和 y 的相关完全是“通过 x1 传过去的”（0.5 × 0.2 = 0.1），x2 不带任何新信息。
+- **上界 1：**r₁₂ 趋于可行区间的端点时，三阶相关矩阵退化，y 落在 x1、x2 张成的平面里，R² → 1。例如 r₁₂ = −0.9：两个特征几乎相反，但和 y 的相关同号，它们的“和”几乎抵消了公共的噪声，R 达到 0.67。这叫抑制效应。
+- **几何解释：**把 y、x1、x2 看成单位向量，R 是 y 和“x1、x2 所在平面”的夹角的余弦；y 和 x1 的夹角 78.5°、和 x2 的夹角 84.3°，平面怎么转，y 到平面的夹角都不超过 78.5°，但可以一直小到 0。
+
+#### 3.4 第 5 问：闭式解
+
+最小化残差平方和 ‖y − Xβ‖²，对 β 求导令为 0：
+
+$$
+X^{\top}X\,\beta = X^{\top}y
+$$
+
+$$
+\hat\beta = (X^{\top}X)^{-1}X^{\top}y
+$$
+
+推导细节见本站第 216 题。
+
+#### 3.5 第 6 问：多重共线性，什么扰动让预测剧变
+
+模拟两个相关 0.999 的特征（500 行），真实系数都是 1。X 的两个奇异值：
+
+```{python}
+print("奇异值：", D["s"].round(3), " 条件数：", round(D["s"][0] / D["s"][1], 1))
+print("OLS 系数：", D["beta"].round(3), "（真实 1、1）")
+```
+
+三个现象：
+
+**(a) 系数不稳。**β̂ 的协方差是 σ²(XᵀX)⁻¹ = σ² V S⁻² Vᵀ：沿最小奇异方向 v_min（这里约是 (1, −1)/√2，“两个特征的差”）的方差是 σ²/s_min²。所以两个系数一个偏大、一个偏小，和却很准。
+
+**(b) 训练数据的微小扰动。**只把训练数据的最小奇异值减半（扰动的大小只有 X 的 `{python} f"{D['rel_dX']:.1%}"`）：
+
+```{python}
+print("扰动后的系数：", D["beta_p"].round(3))
+print("样本内 ŷ 的相对变化：", f"{D['rel_dyhat']:.1e}")
+```
+
+系数变了很多，样本内的预测完全不变（列空间没变，ŷ 是 y 在列空间上的投影）。
+
+**(c) 新数据点的预测。**新点 x* 的预测方差是 σ² x*ᵀ(XᵀX)⁻¹x*。
+
+```{python}
+#| echo: false
+#| output: asis
+nb.table(["新数据点", "预测的标准差（σ = 1）"], [[k, f"{v:.3f}"] for k, v in D["pred_sd"].items()])
+```
+
+沿着训练数据的共线方向（x1 ≈ x2），预测很稳；只要新数据打破了这个关系（x1 和 x2 不再相等），预测的标准差放大 s_max/s_min ≈ 39 倍。所以“让预测剧变的扰动”就是让新数据沿 v_min 方向偏离：例如两只历史上同涨同跌的股票突然分道扬镳。
+
+**解决：**岭回归把每个方向上的系数乘以 s²/(s² + λ)，最小奇异方向被压得最多；主成分回归直接丢掉小奇异值的方向；或者丢掉一个特征（第 338 题）；最根本的是收集能区分两个特征的数据。
+
+```{python}
+#| fig-cap: "左：两个相关 0.999 的特征（模拟 500 个点）几乎排成一条线；橙色箭头是最小奇异方向 v_min（两者之差），蓝色是最大奇异方向。右：在单位圆上的各个方向放一个新数据点，预测标准差随方向变化：OLS 在垂直于共线方向（135°）时放大约 39 倍；岭回归（λ = 10）把它压了下来。"
+fig, axs = plt.subplots(1, 2, figsize=(10, 3.6), layout="constrained")
+Xc = D["X"]; V = D["Vt"]
+axs[0].scatter(Xc[:, 0], Xc[:, 1], s=4, color=ps.FILL, alpha=0.7)
+for vec, col, lab in ((V[0] * np.sign(V[0][0]), ps.BLUE, "v_max"), (V[1] * np.sign(V[1][0]), ps.ORANGE, "v_min")):
+    axs[0].annotate("", xy=tuple(2 * vec), xytext=(0, 0), arrowprops=dict(arrowstyle="-|>", color=col, lw=2))
+    axs[0].text(*(2.3 * vec), lab, color=col, fontsize=9)
+axs[0].set_aspect("equal"); axs[0].set_xlabel("x1"); axs[0].set_ylabel("x2")
+ang = np.linspace(0, np.pi, 361)
+G = np.linalg.inv(Xc.T @ Xc)
+Gr = np.linalg.inv(Xc.T @ Xc + 10 * np.eye(2)) @ Xc.T @ Xc @ np.linalg.inv(Xc.T @ Xc + 10 * np.eye(2))
+dirs = np.column_stack([np.cos(ang), np.sin(ang)])
+axs[1].plot(np.degrees(ang), np.sqrt(np.einsum("ij,jk,ik->i", dirs, G, dirs)), color=ps.BLUE, label="OLS")
+axs[1].plot(np.degrees(ang), np.sqrt(np.einsum("ij,jk,ik->i", dirs, Gr, dirs)), color=ps.ORANGE, label="岭回归 λ = 10（只看方差）")
+axs[1].set_xlabel("新数据点的方向（度）"); axs[1].set_ylabel("预测的标准差"); axs[1].set_xticks([0, 45, 90, 135, 180]); axs[1].legend(fontsize=8)
+plt.show()
+```
+
+#### 3.6 第 7 问：一百万个特征
+
+先算量级（n = 17,640 行，float64）：
+
+```{python}
+#| echo: false
+#| output: asis
+rows = [["XᵀX 本身", f"{MC['XtX_GB']:,.0f} GB", "—"],
+        ["X 本身", f"{MC['X_GB']:,.0f} GB", "—"],
+        ["形成 XᵀX", "—", f"{MC['form_XtX_flops']:.1e}"],
+        ["求逆 / 分解 XᵀX", "—", f"{MC['invert_flops']:.0e}"],
+        ["对偶形式：XXᵀ（n × n）", f"{MC['dual_GB']:.1f} GB", f"{MC['dual_flops']:.1e}"],
+        ["一次矩阵乘向量 Xᵀ(Xv)", "—", f"{MC['matvec_flops']:.1e}"]]
+nb.table(["做法", "内存", "运算次数"], rows)
+```
+
+两个问题：
+
+- **算不动：**XᵀX 要 8 TB 内存，分解要约 10¹⁸ 次运算。
+- **不唯一：**n = 17,640 < d = 10⁶，XᵀX 的秩最多是 n，不可逆，OLS 有无穷多个解（都完美拟合训练数据）。所以必须加正则化（或者取最小范数解），这本身就是统计上的要求，不只是计算上的。
+
+可行的做法：
+
+1. **岭回归的对偶形式：**
+
+$$
+\hat\beta = X^{\top}(XX^{\top} + \lambda I_n)^{-1}y
+$$
+
+只解 n × n 的方程组（2.5 GB、约 3 × 10¹⁴ 次运算）。证明：(XᵀX + λI)Xᵀ = Xᵀ(XXᵀ + λI)，两边左乘、右乘逆矩阵即可。
+2. **共轭梯度、LSQR：**只做矩阵乘向量，每步 3.5 × 10¹⁰ 次运算，几十到几百步收敛。下面的 C++ 在 d = 10,000、n = 1,000 上 20 步左右收敛。
+3. **随机梯度下降：**一次只看一批行，X 不必全部放进内存，适合数据流。
+4. **先筛选：**单变量相关（O(nd) = 1.8 × 10¹⁰，几秒）选出几百到几千个，再做多元回归（本站第 96、100 题）。
+5. **降维：**随机投影或随机 SVD 把 d 降到几千。
+
+模拟核对（n = 1,500、d = 15,000）：对偶形式和共轭梯度给出同一个解。
+
+```{python}
+rng = np.random.default_rng(3); n_, d_ = 1500, 15000
+Xb = rng.standard_normal((n_, d_)) / np.sqrt(d_); yb = Xb[:, :20] @ np.ones(20) + 0.5 * rng.standard_normal(n_)
+b1 = F.ridge_dual(Xb, yb, 0.1); b2, it = F.ridge_cg(Xb, yb, 0.1)
+print(f"对偶形式和共轭梯度（{it} 步）的最大差：{np.abs(b1 - b2).max():.1e}")
+```
+
+### 4 考场上怎么想：用简单的数学现场想清楚
+
+这一节把现场的思路按顺序写出来。
+
+**第 1 问：先定目标和检验方式。**开放题，面试官想听结构：预测什么、用什么、怎么验证。三句话：目标是下一小时收益；特征只用当时可得的信息；按时间滚动检验。然后说为什么从线性回归开始（信噪比低、样本少）。
+
+**第 2、3 问：写出 t 和 r 的关系。**被问“t 值、斜率、相关有什么不同”时，最好的回答是写出 t = r√(n − 2)/√(1 − r²)，指出它是 |r| 的单调函数；再说标准化后斜率 = r。然后主动补两个“不等价”的情形：没标准化、样本数不同。最后提多重检验，这是加分点。
+
+**第 4 问：先给下界，再给上界。**下界：加特征 R² 不降，所以 ≥ 0.2，什么时候等号？x2 的信息全被 x1 包含，即 r₂ = r₁₂ r₁，r₁₂ = 0.5。上界：可以趋于 1，举例 r₁₂ 很负（抑制效应）。如果面试官要几何：y 和 x1 夹 78.5°，平面过 x1，所以 y 到平面的夹角 ≤ 78.5°，R ≥ cos 78.5° = 0.2；平面可以转到几乎包含 y，R → 1。
+
+**第 6 问：把“病态”翻译成奇异值。**说：(XᵀX)⁻¹ = V S⁻² Vᵀ，最小奇异值方向上放大 1/s_min²。然后分清两种扰动：训练数据沿 v_min 的扰动改变系数、不改变样本内预测；新数据沿 v_min 的偏离让预测方差放大 κ 倍。心算一个数：相关 0.999 时，差的方差是 2 × 0.001 = 0.002，标准差 0.045，放大约 22 倍（相对于“和”的方向则是 √(2 × 1.999)/0.045 ≈ 44）。
+
+**第 7 问：先算数，再说两个问题。**10⁶ × 10⁶ × 8 字节 = 8 TB；求逆 10¹⁸。然后说 n < d 时不唯一，所以本来就要正则化。最后列三个解法：对偶（n × n）、共轭梯度（只做矩阵乘向量）、先筛选。
+
+**一个常见的错误。**第 7 问只说“用梯度下降”，忘了 n < d 时最小二乘没有唯一解，梯度下降从 0 出发会收敛到最小范数解——这也是一种隐式正则化，值得点出来。
+
+### 5 严格推导和证明
+
+**t 与 r 单调。**f(r) = r/√(1 − r²) 在 (−1, 1) 上导数为 (1 − r²)^(−3/2) > 0，所以 |t| 随 |r| 严格递增。
+
+**R² 的下界。**两个特征的最小二乘残差平方和不超过只用 x1 时的残差平方和（多出的系数取 0 就回到单特征），所以 R² ≥ r₁²。等号当且仅当 x2 的最优系数为 0，即 r₂ − r₁₂r₁ = 0。
+
+**R² 的上界。**1 − R² = det(C₃)/det(C₂)，其中 C₃ 是 (y, x1, x2) 的相关矩阵，C₂ 是 (x1, x2) 的；r₁₂ 趋于可行区间端点时 det(C₃) → 0 而 det(C₂) = 1 − r₁₂² > 0，所以 R² → 1。
+
+**扰动只改最小奇异值时 ŷ 不变。**X' = X + c u_min v_minᵀ = U S' Vᵀ（只有 s_min 变），列空间仍是 U 的列张成的空间，投影矩阵 UUᵀ 不变，所以 ŷ = UUᵀy 不变；而 β̂ = V S'⁻¹ Uᵀ y 在 v_min 方向的分量乘以 s_min/s'_min。
+
+**对偶恒等式。**(XᵀX + λI)Xᵀ = XᵀXXᵀ + λXᵀ = Xᵀ(XXᵀ + λI)，所以 Xᵀ(XXᵀ + λI)⁻¹ = (XᵀX + λI)⁻¹Xᵀ。
+
+### 6 文献和博客里的说法
+
+- 多元相关系数的公式和抑制效应（suppressor variable）是心理测量和计量经济学教材里的标准内容。
+- Hoerl 和 Kennard (1970)：岭回归；Golub 和 Van Loan 的 *Matrix Computations*：条件数和共轭梯度。
+- 高维筛选：Fan 和 Lv (2008) 的确定性独立筛选（SIS），见本站第 96 题。
+- 本站相关：第 216 题（闭式解、VIF）、第 300 题（条件数、κ(XᵀX) = κ(X)²）、第 217 题（R² 和加自变量）、第 340 题（三个相关系数的范围）。
+
+### 7 在高频交易和量化研究里的应用
+
+- **特征筛选的第一步**就是单变量的相关或 t 值，但必须配合样本外检验和多重检验的修正。
+- **抑制效应**在因子研究里很常见：一个和收益几乎不相关的因子（比如市值），放进回归后能让另一个因子（比如动量）显著变强，因为它去掉了公共的噪声。
+- **共线的因子**（价值的几种度量、几种动量）单个系数没有意义，看组合的预测；新环境里因子关系一旦改变（共线结构被打破），模型的预测会突然变得不稳定。
+- **大规模特征**（文本、订单簿的大量衍生特征）用随机梯度、在线学习，从不形成 XᵀX。
+
+### 8 Python 代码（逐行注释）
+
+这一节和下一节只是核对推导。
+
+```{python}
+#| output: asis
+nb.show_code("code/cs_featchoice.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `single_stats` | 每个特征的斜率、相关、t 值 |
+| `multiple_r2`、`r12_range` | 第 4 问的公式和可行范围 |
+| `collinear_demo` | 共线时的系数、预测标准差和沿最小奇异方向的扰动 |
+| `ridge_dual`、`ridge_cg` | 对偶形式和共轭梯度 |
+| `memory_cost` | 一百万个特征时的内存和运算量 |
+
+### 9 C++ 代码（逐行注释）
+
+只用矩阵乘向量的共轭梯度，从不形成 XᵀX。
+
+```{python}
+#| output: asis
+nb.show_code("code/cs_featchoice.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `Xv`、`Xtv` | X 乘向量、Xᵀ 乘向量，各 O(nd) |
+| `a = rs / pAp` | 共轭梯度的步长 |
+| `g` | 收敛后核对梯度是否为 0 |
+
+运行（n = 1,000，d = 10,000）：
+
+```{python}
+print(subprocess.run([str(EXE), "1000", "10000", "0.1"], capture_output=True, text=True).stdout.strip())
+```
+
+### 10 考场上最简洁的写法
+
+```{python}
+#| output: asis
+nb.show_code("code/exam.py")
+```
+
+```{python}
+#| echo: false
+print(subprocess.run([sys.executable, "code/exam.py"], capture_output=True, text=True).stdout.strip())
+```
+
+| 代码 | 意思 |
+|---|---|
+| `r = X.T @ y / n` | 标准化后，每个特征的相关系数（也是斜率） |
+| `r * np.sqrt((n - 2) / (1 - r ** 2))` | t 值 |
+| `Xb.T @ np.linalg.solve(Xb @ Xb.T + λI, yb)` | 岭回归的对偶形式 |
+
+### 11 追问
+
+**如果 x1 和 x2 的相关是 0.5，加 x2 有没有用？**没用：R 还是 0.2，x2 的系数恰好是 0。
+
+**选单个特征时为什么不用 R²？**一元回归的 R² 就是 r²，和 |r| 排序一样。
+
+**d = 一百万但特征很稀疏（比如文本的词袋）？**矩阵乘向量的代价只和非零元个数成正比，共轭梯度和随机梯度都很快；XᵀX 也可能足够稀疏。
+
+### 12 面试时一分钟
+
+::: {.oneliner}
+标准化、样本数相同时，一元回归的斜率就是相关 r，t = r√(n − 2)/√(1 − r²) 对 |r| 单调，三种方法选出同一个特征；没标准化时斜率不可比，100 选 1 还要考虑多重检验（全没用时最大 |t| 也约 2.75）。两个特征的 R² = (r₁² + r₂² − 2r₁r₂r₁₂)/(1 − r₁₂²)：r₁ = 0.2、r₂ = 0.1 时 corr(y, ŷ) 在 0.2 到 1 之间，最小值在 r₁₂ = 0.5、x2 的信息全被 x1 包含时。共线时 (XᵀX)⁻¹ = VS⁻²Vᵀ，沿最小奇异方向放大：训练数据沿这个方向扰动，系数剧变但样本内 ŷ 不变；新数据偏离共线方向，预测方差放大 κ 倍；用岭回归或主成分回归。一百万个特征时 XᵀX 要 8 TB、而且 n < d 不唯一，要正则化，用对偶形式、共轭梯度或先筛选。
+:::
+
+**English version:** “With standardised data and equal sample sizes, a univariate slope equals r, and t = r√(n − 2)/√(1 − r²) is monotone in |r|, so all three criteria pick the same feature. Unstandardised slopes aren't comparable, and picking 1 of 100 needs a multiple-testing correction, since the largest |t| among 100 useless features averages about 2.75. With two features R² = (r₁² + r₂² − 2r₁r₂r₁₂)/(1 − r₁₂²); for 0.2 and 0.1, corr(y, ŷ) lies between 0.2 and 1. The minimum occurs at r₁₂ = 0.5, when x2's information is entirely contained in x1. Under collinearity (XᵀX)⁻¹ = VS⁻²Vᵀ amplifies the smallest singular direction. Perturbing the training data along it swings the coefficients but leaves in-sample ŷ unchanged, and new points off the collinear direction get prediction variance inflated by κ; ridge or principal-components regression fixes it. With a million features XᵀX needs 8 TB and, with n < d, OLS isn't unique, so regularise and use the dual form, conjugate gradients or screening.”
+
+## 参考资料
+
+- A. E. Hoerl, R. W. Kennard (1970). Ridge regression: Biased estimation for nonorthogonal problems. *Technometrics* 12(1), 55–67.
+- G. H. Golub, C. F. Van Loan. *Matrix Computations*, 4th ed., Johns Hopkins, 2013. 第 2 章（条件数）、第 11 章（共轭梯度）。
+- J. Fan, J. Lv (2008). Sure independence screening for ultrahigh dimensional feature space. *Journal of the Royal Statistical Society B* 70(5), 849–911.
