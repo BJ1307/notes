@@ -87,3 +87,33 @@ def edge_cycles():
                     stack.append(y)
         comps.append(sorted(comp))
     return comps, adj
+
+
+# ---------- 拓展 ----------
+
+def longest_path(R=4, C=4):
+    """拓展 2：不重复地最多能走几格，并给出一条这样的路线。"""
+    G = graph(R, C)
+    best = []
+
+    def dfs(path, seen):
+        nonlocal best
+        if len(path) > len(best):
+            best = list(path)
+        for w in G[path[-1]]:
+            if w not in seen:
+                seen.add(w)
+                path.append(w)
+                dfs(path, seen)
+                path.pop()
+                seen.discard(w)
+
+    for s in G:
+        dfs([s], {s})
+    return best
+
+
+def outer_inner_check(n):
+    """拓展 1：4×n 棋盘，第 0、3 行（外）只能跳到第 1、2 行（内）。返回是否成立。"""
+    G = graph(4, n)
+    return all(w[0] in (1, 2) for (r, c), nb in G.items() if r in (0, 3) for w in nb)

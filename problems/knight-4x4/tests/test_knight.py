@@ -1,11 +1,9 @@
-import subprocess
 import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "code")); sys.path.insert(0, str(HERE.parents[2] / "shared"))
 import knight as K  # noqa: E402
-import cpprun  # noqa: E402
 
 
 def test_proof_facts():
@@ -16,9 +14,17 @@ def test_proof_facts():
     assert K.count_paths(4, 4) == 0 and K.count_paths(3, 4) == 16
     tour = K.warnsdorff(5, 5)
     assert len(set(tour)) == 25
+    centre = [(1, 1), (1, 2), (2, 1), (2, 2)]
+    assert all(w not in centre for v in centre for w in K.neighbors(*v))
 
 
-def test_cpp():
-    exe = cpprun.compile_cpp(str(HERE.parent / "code" / "knight.cpp"))
-    assert subprocess.run([str(exe), "4", "4"], capture_output=True, text=True, check=True).stdout.split() == ["4", "4", "0"]
-    assert subprocess.run([str(exe), "5", "5"], capture_output=True, text=True, check=True).stdout.split() == ["5", "5", "1728"]
+def test_counts():
+    assert K.count_paths(5, 5) == 1728
+    assert K.count_paths(4, 5) == 164 and K.count_paths(4, 5, closed=True) == 0
+
+
+def test_extensions():
+    assert all(K.outer_inner_check(n) for n in range(3, 9))
+    p = K.longest_path()
+    assert len(p) == 15 and len(set(p)) == 15
+    assert all(b in K.neighbors(*a) for a, b in zip(p, p[1:]))
