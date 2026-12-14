@@ -60,3 +60,33 @@ def simulate_count_version(N=100, trials=100000, seed=0):
             else:
                 b -= n
     return succ / trials, flips / trials
+
+
+def p_exact_biased(N, p):
+    """原序列和重现用的硬币正面概率都是 p。转移矩阵：状态是上一个结果，换段时乘上新段“抛对”的概率。"""
+    p = F(p)
+    q = 1 - p
+    v = [p * p, q * q]                      # 第一个结果是正（概率 p）且第一段抛对（p）；反同理
+    M = [[p, q * q], [p * p, q]]            # 正→正：p；正→反：q 且新段抛对 q；反→正：p 且抛对 p；反→反：q
+    for _ in range(N - 1):
+        v = [v[0] * M[0][0] + v[1] * M[1][0], v[0] * M[0][1] + v[1] * M[1][1]]
+    return v[0] + v[1]
+
+
+def p_exact_brute(N, p):
+    """穷举所有原序列（小 N）：序列的概率 × 每段抛对的概率之积。"""
+    from itertools import product
+    p = F(p)
+    q = 1 - p
+    tot = F(0)
+    for seq in product((1, 0), repeat=N):
+        pr = F(1)
+        for x in seq:
+            pr *= p if x else q
+        prev = None
+        for x in seq:
+            if x != prev:
+                pr *= p if x else q
+            prev = x
+        tot += pr
+    return tot
