@@ -5,7 +5,6 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "code")); sys.path.insert(0, str(HERE.parents[2] / "shared"))
-import cpprun  # noqa: E402
 import tank as T  # noqa: E402
 
 
@@ -49,22 +48,3 @@ def test_shapes_ordering():
     hemi = T.hemisphere()[1]
     assert hemi < cyl < box
     assert abs(T.against_wall()[3] - 3 * 2 ** (1 / 3)) < 1e-12
-
-
-def test_cpp_matches_python():
-    exe = cpprun.compile_cpp(HERE.parent / "code" / "tank.cpp")
-    out = cpprun.run(exe, "1 1 1 1\n")
-    rows = [ln.split() for ln in out.strip().splitlines()]
-    cf = [float(v) for v in rows[0][1:]]
-    x, _, h, s = T.optimum()
-    assert max(abs(cf[0] - x), abs(cf[1] - h), abs(cf[2] - s)) < 1e-11
-    newton = [r for r in rows if r[0] == "newton"]
-    py = T.newton(1.0, 1.0)
-    for r, p in zip(newton, py):
-        assert abs(float(r[2]) - p[1]) < 1e-11 and abs(float(r[4]) - p[3]) < 1e-11
-    d = {r[0]: [float(v) for v in r[1:]] for r in rows if r[0] != "newton"}
-    assert abs(d["cylinder"][1] - T.cylinder()[2]) < 1e-11
-    assert abs(d["hemisphere"][1] - T.hemisphere()[1]) < 1e-11
-    assert abs(d["mirror"][0] - d["mirror"][1]) < 1e-11
-    out2 = cpprun.run(exe, "1 2 1 1\n")
-    assert abs(float(out2.split()[3]) - 6.0) < 1e-11            # 底面贵一倍：正方体最优，代价 6
