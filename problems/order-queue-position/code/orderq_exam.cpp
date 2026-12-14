@@ -38,7 +38,7 @@ public:
     }
     void Delete(const string& id, long long q = -1) {   // q < 0 或 q ≥ 剩余：整笔删；否则部分撤单
         size_t i = at(id);
-        if (q < 0 || q >= qty[i]) { cnt.add(i, -1); vol.add(i, -qty[i]); qty[i] = 0; pos.erase(id); }
+        if (q < 0 or q >= qty[i]) { cnt.add(i, -1); vol.add(i, -qty[i]); qty[i] = 0; pos.erase(id); }
         else { vol.add(i, -q); qty[i] -= q; }
     }
     void Modify(const string& id, long long q) {
