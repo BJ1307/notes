@@ -21,3 +21,30 @@ def ring_sum(c, rings=1000):
 def simulate(c, n=200000, seed=0):
     rng = random.Random(seed)
     return sum(rng.gauss(0, 1) ** 2 + rng.gauss(0, 1) ** 2 < c for _ in range(n)) / n
+
+
+def exact3(c):
+    """三个独立标准正态：P(X² + Y² + Z² < c) = 2Φ(√c) − 1 − √(2c/π) e^{−c/2}。"""
+    from math import erf
+    return erf(sqrt(c / 2)) - sqrt(2 * c / pi) * exp(-c / 2)
+
+
+def simulate3(c, n=200000, seed=0):
+    rng = random.Random(seed)
+    return sum(rng.gauss(0, 1) ** 2 + rng.gauss(0, 1) ** 2 + rng.gauss(0, 1) ** 2 < c for _ in range(n)) / n
+
+
+def box_muller(n=100000, seed=0):
+    """用两个均匀数生成两个标准正态，返回 (样本均值, 样本方差, P(X² + Y² < 1) 的频率)。"""
+    from math import cos, log, sin
+    rng = random.Random(seed)
+    xs, inside = [], 0
+    for _ in range(n):
+        u1, u2 = 1 - rng.random(), rng.random()
+        R, th = sqrt(-2 * log(u1)), 2 * pi * u2
+        x, y = R * cos(th), R * sin(th)
+        xs.append(x)
+        inside += x * x + y * y < 1
+    m = sum(xs) / n
+    v = sum((x - m) ** 2 for x in xs) / (n - 1)
+    return m, v, inside / n
