@@ -5,7 +5,7 @@
   stale_quotes     按 d 格以前的中间价挂买卖单，被拿到实时数据的人挑走时亏多少
   estimate_delay   用一个实时参照（自己的成交回报、或更快的行情）和慢行情做收益率的互相关，找峰值所在的滞后
   nowcast          看不到实时的 A，但能看到实时的、和 A 相关的 B：用 B 这段时间的变动去补 A
-随机数用 splitmix64 + Box–Muller，和 C++ 版本逐位相同。
+随机数用 splitmix64 + Box–Muller，固定种子，结果可复现。
 """
 from math import erf, exp, pi, sqrt
 
