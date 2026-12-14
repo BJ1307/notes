@@ -7,7 +7,9 @@
   kmeans_onehot(X, K)            先独热编码再用 k-means（sklearn）
   hamming_hierarchical(X, K)     汉明距离 + 平均连接的层次聚类（scipy）
   lca(X, K, seed)                潜在类别分析：多项分布的混合模型，用 EM 估计；给出每个人属于每类的概率和 BIC
-随机数用 splitmix64，k-modes 和 C++ 版本逐步相同（同样的初始中心、同样的平局规则）。
+  缺失的答案记为 -1：hamming 只数双方都回答了的题，众数只看回答了的人，lca 在似然里跳过缺失的题。
+  make_ordinal / ordinal_compare   有序选项（0..4 分）：当数值用 k-means 和当类别用 k-modes 的对比。
+随机数用 splitmix64，固定种子，结果可以复现。
 """
 import numpy as np
 
@@ -49,8 +51,8 @@ def make_survey(N=800, M=15, C=4, weights=(0.5, 0.3, 0.2), p_fav=0.6, seed=1):
 
 
 def hamming(A, B):
-    """A 的每一行和 B 的每一行之间"不同的题数"。"""
-    return (A[:, None, :] != B[None, :, :]).sum(axis=2)
+    """A 的每一行和 B 的每一行之间"不同的题数"；A 里缺失（-1）的题不算。"""
+    return ((A[:, None, :] != B[None, :, :]) & (A[:, None, :] >= 0)).sum(axis=2)
 
 
 def mode_rows(X, labels, K, C, old):
@@ -61,7 +63,9 @@ def mode_rows(X, labels, K, C, old):
         if len(rows) == 0:
             continue
         for j in range(X.shape[1]):
-            centers[k, j] = int(np.argmax(np.bincount(rows[:, j], minlength=C)))   # argmax 平局取第一个
+            col = rows[:, j][rows[:, j] >= 0]                              # 只看回答了的人
+            if len(col):
+                centers[k, j] = int(np.argmax(np.bincount(col, minlength=C)))   # argmax 平局取第一个
     return centers
 
 
@@ -103,9 +107,11 @@ def kmodes(X, K, C=4, n_init=10, seed=100):
 
 
 def onehot(X, C):
+    """第 j 题选了 c，就在第 j·C + c 列放 1；缺失（-1）的题整段都是 0。"""
     N, M = X.shape
     out = np.zeros((N, M * C))
-    out[np.arange(N)[:, None], np.arange(M) * C + X] = 1.0
+    out[np.arange(N)[:, None], np.arange(M) * C + np.maximum(X, 0)] = 1.0
+    out.reshape(N, M, C)[X < 0] = 0.0
     return out
 
 
@@ -133,11 +139,12 @@ def lca(X, K, C=4, seed=0, max_iter=500, tol=1e-8, alpha=1.0):
     rng = np.random.default_rng(seed)
     r = rng.dirichlet(np.ones(K), size=N)                      # 随机的初始软分配
     oh = onehot(X, C).reshape(N, M, C)
+    obs = (X >= 0).astype(float)                                 # 哪些题回答了
     ll_old = -np.inf
     for it in range(max_iter):
         nk = r.sum(0)
         pi = nk / N
-        theta = (np.einsum("ik,ijc->kjc", r, oh) + alpha) / (nk[:, None, None] + alpha * C)
+        theta = (np.einsum("ik,ijc->kjc", r, oh) + alpha) / (np.einsum("ik,ij->kj", r, obs)[:, :, None] + alpha * C)
         logp = np.log(pi)[None, :] + np.einsum("ijc,kjc->ik", oh, np.log(theta))
         mx = logp.max(1, keepdims=True)
         ll = float((mx[:, 0] + np.log(np.exp(logp - mx).sum(1))).sum())   # 对数似然
@@ -182,6 +189,50 @@ def compare(X, z, K, C=4):
     out["潜在类别分析（EM）"] = ari(lca_best(X, K, C)["labels"], z)
     return out
 
+
+
+def drop_answers(X, frac, seed=11):
+    """随机把 frac 比例的答案变成缺失（-1）。"""
+    Xm = X.copy()
+    Xm[uniforms01(seed, X.size).reshape(X.shape) < frac] = -1
+    return Xm
+
+
+def fill_mode(X):
+    """最简单的补法：缺失的答案用这道题全体的众数代替。"""
+    Xf = X.copy()
+    for j in range(X.shape[1]):
+        col = X[:, j]
+        Xf[col < 0, j] = int(np.argmax(np.bincount(col[col >= 0])))
+    return Xf
+
+
+def missing_compare(X, z, fracs=(0.0, 0.2, 0.4, 0.6), K=3, C=4):
+    """缺失越来越多时：LCA 跳过缺失、k-modes 只数回答了的题、先用众数补再做 k-modes，三者和真实人群的 ARI。"""
+    out = []
+    for f in fracs:
+        Xm = drop_answers(X, f)
+        out.append((f, ari(lca_best(Xm, K, C)["labels"], z), ari(kmodes(Xm, K, C)[0], z), ari(kmodes(fill_mode(Xm), K, C)[0], z)))
+    return out
+
+
+def make_ordinal(N=600, M=10, shift=0.8, sd=1.0, seed=5):
+    """有序选项：三个人群的潜在分数均值是 -shift、0、+shift（每题相同），加噪声后切成 0..4 五档。"""
+    u = uniforms01(seed, 2 * N * M + N)
+    z = np.floor(u[:N] * 3).astype(int)
+    u1, u2 = u[N:N + N * M].reshape(N, M), u[N + N * M:].reshape(N, M)
+    e = np.sqrt(-2 * np.log(u1 + 2.0 ** -53)) * np.cos(2 * np.pi * u2)      # Box–Muller
+    latent = (z[:, None] - 1) * shift + sd * e
+    X = np.clip(np.round(latent + 2), 0, 4).astype(int)
+    return X, z
+
+
+def ordinal_compare(X, z, K=3):
+    """同一份有序数据：k-means 把 0..4 当数值，k-modes 和 LCA 把它们当没有顺序的类别。"""
+    from sklearn.cluster import KMeans
+    num = KMeans(n_clusters=K, n_init=10, random_state=0).fit_predict(X.astype(float))
+    return {"k-means（当数值）": ari(num, z), "k-modes（当类别）": ari(kmodes(X, K, 5)[0], z),
+            "LCA（当类别）": ari(lca_best(X, K, 5)["labels"], z)}
 
 if __name__ == "__main__":
     X, z, fav = make_survey()

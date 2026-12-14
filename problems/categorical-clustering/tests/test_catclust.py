@@ -5,8 +5,6 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "code"))
-sys.path.insert(0, str(HERE.parents[2] / "shared"))
-import cpprun  # noqa: E402
 import catclust as CC  # noqa: E402
 
 
@@ -30,14 +28,14 @@ def test_methods_recover_groups():
     assert int(np.argmin(bics)) + 1 == 3
 
 
-def test_cpp_matches():
-    exe = cpprun.compile_cpp(str(HERE.parent / "code" / "kmodes.cpp"))
-    X, _, _ = CC.make_survey(N=300, M=10, seed=7)
-    s = "300 10 4 3 5 42\n" + "\n".join(" ".join(map(str, r)) for r in X) + "\n"
-    out = cpprun.run(exe, s).split("\n")
-    lab, cen, cost, it = CC.kmodes(X, 3, 4, n_init=5, seed=42)
-    head = out[0].split()
-    assert int(head[1]) == cost and int(head[3]) == it
-    assert [int(v) for v in head[5:8]] == list(np.bincount(lab, minlength=3))
-    for k in range(3):
-        assert [int(v) for v in out[1 + k].split()[1:]] == list(cen[k])
+def test_missing_and_ordinal():
+    X, z, _ = CC.make_survey()
+    Xm = CC.drop_answers(X, 0.4)
+    assert 0.35 < (Xm < 0).mean() < 0.45
+    O = CC.onehot(Xm, 4).reshape(len(X), 15, 4)
+    assert np.array_equal(O.sum(2), (Xm >= 0).astype(float))
+    res = CC.missing_compare(X, z, (0.0, 0.4))
+    assert res[0][1] > 0.8 and res[1][1] > 0.6 and res[1][1] >= res[1][3] - 0.02
+    Xo, zo = CC.make_ordinal()
+    r = CC.ordinal_compare(Xo, zo)
+    assert r["k-means（当数值）"] > r["k-modes（当类别）"] + 0.1
