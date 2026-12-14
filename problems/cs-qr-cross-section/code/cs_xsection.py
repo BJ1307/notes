@@ -140,3 +140,30 @@ def robust_efficiency(n=500, b=0.05, df=3, trials=3000, seed=1, raw=False):
     if raw:
         return {k: np.array(v) for k, v in est.items()}
     return {k: (np.mean(v), np.std(v)) for k, v in est.items()}
+
+
+def shuffled_max_eig(R, seed=0):
+    """平行分析：把每只股票的时间顺序各自打乱（破坏股票之间的相关，保留各自的分布），再算相关矩阵的最大特征值。"""
+    rng = np.random.default_rng(seed)
+    Rs = np.column_stack([rng.permutation(R[:, i]) for i in range(R.shape[1])])
+    return float(np.linalg.eigvalsh(np.corrcoef(Rs.T))[-1])
+
+
+def two_stock_example(n=200_000, c=0.2, seed=2):
+    """最小的例子：A = 0.6 m + 0.8 e_A，信号 s 和 e_A 的相关是 c。返回 corr(s, A) 和 corr(s, A − 0.6 m)。"""
+    rng = np.random.default_rng(seed)
+    m, eA, z = rng.standard_normal((3, n))
+    s = c * eA + np.sqrt(1 - c * c) * z
+    A = 0.6 * m + 0.8 * eA
+    return np.corrcoef(s, A)[0, 1], np.corrcoef(s, A - 0.6 * m)[0, 1]
+
+
+def normal_check(n=500, b=0.05, trials=2000, seed=5):
+    """对照：噪声换成正态时，最小二乘和 Huber 的“平均 ÷ 标准差”。"""
+    rng = np.random.default_rng(seed)
+    ols, hub = [], []
+    for _ in range(trials):
+        x = rng.standard_normal(n); y = b * x + rng.standard_normal(n)
+        ols.append((x @ y) / (x @ x)); hub.append(huber_fit(x, y))
+    ols, hub = np.array(ols), np.array(hub)
+    return ols.mean() / ols.std(), hub.mean() / hub.std()

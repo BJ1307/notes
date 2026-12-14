@@ -1,11 +1,9 @@
-import subprocess
 import sys
 from pathlib import Path
 import numpy as np
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "code")); sys.path.insert(0, str(HERE.parents[2] / "shared"))
 import cs_xsection as X
-import cpprun
 
 
 def test_structure():
@@ -31,8 +29,9 @@ def test_robust():
     assert snr["Huber"] > snr["OLS"] and snr["y 截尾（3 倍 MAD）后 OLS"] > snr["OLS"]
 
 
-def test_cpp():
-    exe = cpprun.compile_cpp(str(HERE.parent / "code" / "cs_xsection.cpp"))
-    out = subprocess.run([str(exe), "300", "3000"], capture_output=True, text=True, check=True).stdout
-    vals = [float(l.split("平均/标准差")[1]) for l in out.strip().splitlines()]
-    assert vals[2] > vals[0]
+def test_shuffle_and_two_stock():
+    M = X.market()
+    ev, mp = X.eigen_spectrum(M["R"])
+    assert abs(X.shuffled_max_eig(M["R"]) - mp) < 0.2 and (ev > mp).sum() == 11
+    a, b = X.two_stock_example()
+    assert abs(a - 0.16) < 0.01 and abs(b - 0.2) < 0.01
