@@ -187,6 +187,50 @@ def permutation_vs_loco(seed=3, rho_new=0.8, gamma=0.08, n=4000):
             "B 里新特征的系数": mB.coef_[-1], "B 里第 0 个旧特征的系数": mB.coef_[0], "A 里第 0 个旧特征的系数": mA.coef_[0]}
 
 
+def importance_shortcuts(seeds=(3, 4, 5, 6, 7), rho_new=0.8, gamma=0.08, n=4000, n_val=20000):
+    """拓展：只训练一次的几种捷径和 LOCO 的比较。验证集取大一些（20000）、对几个数据种子取平均，压低抽样噪声。
+    条件置换：在模拟里知道 z | x0 的条件分布，就从里面重新抽 z（z' = ρ·x0 + sqrt(1 − ρ²)·ε'）。"""
+    out = {"LOCO": [], "置换": [], "条件置换": [], "换成均值": []}
+    for seed in seeds:
+        X, z, y = make_data(seed, n + n_val, gamma, rho_new)
+        XB = np.c_[X, z]
+        tr, va = slice(0, n), slice(n, None)
+        mB = Ridge(alpha=10.0).fit(XB[tr], y[tr])
+        mA = Ridge(alpha=10.0).fit(X[tr], y[tr])
+        yv = y[va]
+        eB = np.mean((yv - mB.predict(XB[va])) ** 2)
+        rng = np.random.default_rng(seed + 100)
+        out["LOCO"].append(np.mean((yv - mA.predict(X[va])) ** 2) - eB)
+        for name, newz in [("置换", rng.permutation(z[va])),
+                           ("条件置换", rho_new * X[va, 0] + np.sqrt(1 - rho_new ** 2) * rng.standard_normal(n_val)),
+                           ("换成均值", np.full(n_val, z[tr].mean()))]:
+            Xp = XB[va].copy()
+            Xp[:, -1] = newz
+            out[name].append(np.mean((yv - mB.predict(Xp)) ** 2) - eB)
+    return {k: float(np.mean(v)) for k, v in out.items()}
+
+
+def multi_candidates(reps=100, m=20, n_tr=4000, n_val=4000, alpha=0.05, seed0=500):
+    """拓展：有 m 个都没用的候选特征，各自和基准 A 做配对检验。
+    返回：“挑 p 最小的那个，p < α 就加”的误加率、Bonferroni（p < α/m）的误加率、单个候选 p < α 的比例。"""
+    naive_add = bonf_add = single = 0
+    for r in range(reps):
+        rng = np.random.default_rng(seed0 + r)
+        X, _, y = make_data(seed0 + r, n_tr + n_val, 0.0)
+        Z = rng.standard_normal((n_tr + n_val, m))
+        tr, va = slice(0, n_tr), slice(n_tr, None)
+        eA = (y[va] - Ridge(alpha=10.0).fit(X[tr], y[tr]).predict(X[va])) ** 2
+        ps_ = []
+        for j in range(m):
+            XB = np.c_[X, Z[:, j]]
+            eB = (y[va] - Ridge(alpha=10.0).fit(XB[tr], y[tr]).predict(XB[va])) ** 2
+            ps_.append(paired(eA, eB)["p_one"])
+        naive_add += min(ps_) < alpha
+        bonf_add += min(ps_) < alpha / m
+        single += sum(p_ < alpha for p_ in ps_)
+    return naive_add / reps, bonf_add / reps, single / (reps * m)
+
+
 if __name__ == "__main__":
     import time
     t = time.time()

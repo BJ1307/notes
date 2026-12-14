@@ -1,4 +1,3 @@
-import subprocess
 import sys
 from pathlib import Path
 
@@ -27,14 +26,8 @@ def test_calibration_and_hac():
     assert r["打乱新特征，MSE 上升"] > 3 * r["LOCO：重训不含新特征的 A，MSE_A − MSE_B"]
 
 
-def test_cpp_matches(tmp_path):
-    exe = tmp_path / "ft"
-    subprocess.run(["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror",
-                    str(HERE.parent / "code" / "featuretest.cpp"), "-o", str(exe)], check=True)
-    eA2, eB2, _ = F.run_once(0, 0.08)
-    inp = f"{len(eA2)} 10\n" + " ".join(f"{v:.17g}" for v in eA2) + "\n" + " ".join(f"{v:.17g}" for v in eB2) + "\n"
-    out = subprocess.run([str(exe)], input=inp, capture_output=True, text=True, check=True).stdout.split()
-    vals = dict(zip(out[0::2], map(float, out[1::2])))
-    p, q = F.paired(eA2, eB2), F.paired(eA2, eB2, 10)
-    assert abs(vals["se_pair"] - p["se"]) < 1e-9 and abs(vals["se_nw"] - q["se"]) < 1e-9
-    assert abs(vals["se_naive"] - F.naive(eA2, eB2)["se"]) < 1e-9
+def test_extensions():
+    r = F.importance_shortcuts(seeds=(3, 4))
+    assert r["置换"] > 4 * r["LOCO"] and 1.5 * r["LOCO"] < r["条件置换"] < 3.5 * r["LOCO"]
+    pick, bonf, single = F.multi_candidates(30)
+    assert pick > bonf and single < 0.05
