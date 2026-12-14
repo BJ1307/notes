@@ -183,3 +183,33 @@ def cost_experiment(seed=4, T=40000, phi=0.9, beta=0.01, costs=(0.0, 0.002, 0.00
         rows.append((c, *(backtest(p, r, c, 252 * 390)["sharpe"] for p in (pos_raw, pos_smooth, pos_ema))))
     turn = [backtest(p, r)["turnover"] for p in (pos_raw, pos_smooth, pos_ema)]
     return rows, turn, dict(s=s, r=r)
+
+
+# ---------- 拓展 ----------
+
+def bonferroni_thresholds(Ns=(1, 10, 100, 1000), reps=20000, seed=11):
+    """拓展 1：N 个独立的纯噪声 t 值。“最大的 |t| 超过 1.96”的概率（理论 1 − 0.95^N 和模拟），
+    以及 Bonferroni 门槛 Φ⁻¹(1 − 0.025/N) 和超过它的模拟概率。"""
+    rng = np.random.default_rng(seed)
+    out = []
+    for N in Ns:
+        m = np.abs(rng.standard_normal((reps, N))).max(1)
+        thr = stats.norm.ppf(1 - 0.025 / N)
+        out.append((N, 1 - 0.95 ** N, float(np.mean(m > 1.96)), thr, float(np.mean(m > thr))))
+    return out
+
+
+def sharpe_length(srs=(0.5, 1.0, 2.0), years=(1, 3, 10), reps=4000, seed=12, ppy=252):
+    """拓展 2：真实年化夏普 sr、回测 years 年（日收益正态）。年化夏普估计的标准差（模拟和公式 sqrt((1 + SR_d²/2)·ppy/T)），
+    以及单侧 5% 检验“夏普 > 0”的通过率（检验力）。"""
+    rng = np.random.default_rng(seed)
+    out = []
+    for sr in srs:
+        mu = sr / sqrt(ppy)
+        for y in years:
+            T = int(y * ppy)
+            R = mu + rng.standard_normal((reps, T))
+            est = R.mean(1) / R.std(1) * sqrt(ppy)
+            se_formula = sqrt((1 + mu ** 2 / 2) * ppy / T)
+            out.append((sr, y, float(est.std()), se_formula, float(np.mean(est / se_formula > 1.645))))
+    return out

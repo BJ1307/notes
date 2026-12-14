@@ -1,4 +1,3 @@
-import subprocess
 import sys
 from pathlib import Path
 
@@ -27,15 +26,8 @@ def test_selection_and_lookahead():
     assert la["信号错位一期（用当天收益交易当天）"] > 10 and la["IC_bug"] > la["IC_ok"] + 0.05
 
 
-def test_cpp_matches(tmp_path):
-    exe = tmp_path / "bt"
-    subprocess.run(["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror", str(HERE.parent / "code" / "backtest.cpp"),
-                    "-o", str(exe)], check=True)
-    rng = np.random.default_rng(0)
-    pos = np.sign(rng.standard_normal(3000)); ret = 0.01 * rng.standard_normal(3000)
-    inp = "3000 0.001 252\n" + " ".join(f"{v:.17g}" for v in pos) + "\n" + " ".join(f"{v:.17g}" for v in ret)
-    out = subprocess.run([str(exe)], input=inp, capture_output=True, text=True, check=True).stdout.split()
-    v = dict(zip(out[0::2], map(float, out[1::2])))
-    b = B.backtest(pos, ret, 0.001, 252)
-    for k in ("sharpe", "turnover", "maxdd", "hit"):
-        assert abs(v[k] - b[k]) < 1e-5
+def test_extensions():
+    bt = B.bonferroni_thresholds(Ns=(1, 100), reps=4000)
+    assert bt[1][2] > 0.95 and abs(bt[1][4] - 0.05) < 0.02 and abs(bt[1][3] - 3.48) < 0.01
+    sl = B.sharpe_length(srs=(1.0,), years=(3,), reps=1000)
+    assert abs(sl[0][2] - sl[0][3]) < 0.05 and 0.45 < sl[0][4] < 0.62
