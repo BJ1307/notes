@@ -50,3 +50,13 @@ def test_cpp_matches():
     out = cpprun.run(exe, "interp 6 " + " ".join(map(str, d)) + " 1000 9\n").split()
     x = S.inverse_interp(d, 1000, 9)
     assert np.allclose([float(v) for v in out[1:6]], x[:5], atol=1e-9) and abs(float(out[7]) - x.mean()) < 1e-9
+
+
+def test_tails_and_bandwidth():
+    from scipy.stats import t as T
+    d = np.random.default_rng(11).standard_t(4, 500)
+    o, a_hi, a_lo = S.pareto_tails(d, 400000, 3)
+    assert 2.5 < a_hi < 4.5 and abs(np.mean(np.abs(o) > 6) / (2 * T.sf(6, 4)) - 1) < 0.5
+    assert np.mean(np.abs(S.inverse_interp(d, 100000, 3)) > 6) == 0
+    D = np.random.default_rng(0).standard_t(4, 40)
+    assert 0.3 < S.cv_bandwidth(D, np.linspace(0.1, 1.5, 29)) < 1.0

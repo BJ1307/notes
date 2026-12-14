@@ -2,6 +2,7 @@
 title: "按一组数的分布生成新值"
 subtitle: "有放回地抽，或者把排好序的数据当分位数表插值。"
 categories: [Headlands, 第一轮]
+code-line-numbers: true
 ---
 
 ```{python}
@@ -11,66 +12,227 @@ sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
 import numpy as np
 import matplotlib.pyplot as plt
 import plotstyle as ps
+plt.rcParams["axes.axisbelow"] = True
 import nb
 import cpprun
 import sampler as S
+import sample_exam as E
 
 EXE = cpprun.compile_cpp("code/sampler.cpp")
+EXAM = cpprun.compile_cpp("code/sample_exam.cpp")
 RNG = np.random.default_rng(0)
 DATA = RNG.standard_t(4, 40)            # 40 个来自厚尾分布的数，当作"给你的一组数"
 ```
 
-## 0 题目
+## 题目
 
 > Given a set of numbers, how would you design an algorithm to randomly generate values based on this set?
 
-中文：假如给你一组数，你怎样设计一个算法，基于这组数随机生成新的值？
+**中文翻译**
 
-注意它和第 1 题（均匀重采样）不同：第 1 题是把一个未知分布的数据流“变均匀”，这一题是“按这组数自己的分布”生成新值。
+> 给你一组数，你会怎样设计一个算法，基于这组数随机生成新的值？
 
-**答案：先问清楚要什么样的“新值”，再选方法。**
+### 先把题干拆清楚
 
-| 要求 | 方法 | 每次抽样 |
-|:---|:---|:---|
-| 只要复现这些数（可以重复） | 有放回地等概率抽一个（bootstrap） | $O(1)$ |
-| 要连续的值，不超出数据范围 | 排序，逆经验分布函数 + 相邻两点线性插值 | $O(1)$（排序 $O(n\log n)$ 一次） |
-| 要平滑的分布，允许略超出范围 | 核密度估计：抽一个再加 $N(0, h^2)$ 的噪声 | $O(1)$ |
-| 数据是“值 + 权重” | 别名法（$O(n)$ 建表）或累计概率 + 二分（$O(\log n)$） | $O(1)$ |
-| 极端值要合理外推 | 中间用经验分布，两端拟合广义帕累托分布（极值理论） | $O(1)$ |
-| 认为服从某个分布族 | 拟合参数（正态、t、混合分布……）再抽 | $O(1)$ |
-| 是时间序列，要保留自相关 | 分块自助（一次抄一整段） | $O(1)$ 每个值 |
-| 多个变量，要保留相关性 | 整行一起抽；或者用 copula | $O(1)$ |
-| 数据是一条放不下的流 | 蓄水池抽样，只存 $k$ 个 | 每个元素 $O(1)$ |
+- **a set of numbers**：一组观测值，比如过去 500 天的收益、一个月每天的通勤时间。它们来自某个我们不知道的分布。
+- **randomly generate values based on this set**：生成的新值要“像”这组数，也就是服从和它相同（或接近）的分布。
+- **design an algorithm**：要说清楚怎么用均匀随机数造出这样的值、每次抽样多快，以及几种情况下怎么变通。
+- 面试官想听的：先问清楚要什么样的新值（只复现、要连续、要平滑、要外推），核心原理是“均匀随机数代入分布函数的反函数”；带权重时的别名法；时间序列、多变量、数据流这些变化；代码。
+- 它和第 1 题（均匀重采样）不同：那一题是把数据流变均匀，这一题是按这组数自己的分布生成新值。
 
-核心都是同一件事：用“均匀随机数 + 逆分布函数”把 $U(0,1)$ 变成想要的分布。
+### 编号的问题
 
-## 1 先看直觉
+1. 怎么按这组数生成新值？只复现、要连续的值、要平滑的分布，分别怎么做？为什么对？
+2. 数据是“值加权重”时，怎么又快又准地抽？
+3. 数据是时间序列、有多个变量、或者是一条放不下的数据流时，怎么办？
+4. 写出代码（C++ 和 Python）。
 
-::: {.callout-tip}
-## 一句话：把每个数写在一张纸条上放进帽子里抽；想要“没见过但合理”的数，就在相邻纸条之间插一个，或者抽到以后轻轻抖一下
+## 答案一览
 
-**先想一个生活里的场景。** 你记下了一个月里每天的通勤时间：30 个数。现在想模拟“明年某一天的通勤时间”。
+| 问 | 答案 |
+|---|---|
+| 第 1 问 | 核心是逆变换：均匀随机数代入分布函数的反函数。只复现就有放回地等概率抽一个（bootstrap）；要连续的值就排序后在相邻两个数之间线性插值；要平滑、允许略超出范围就抽一个再加正态噪声（核密度） |
+| 第 2 问 | 别名法：线性时间建表，每个格子最多两个类别，抽样只要两个随机数、常数时间；或者累计概率加二分查找，对数时间 |
+| 第 3 问 | 时间序列一次抽一整段（分块自助）保留自相关；多变量整行一起抽保留相关性；数据流用蓄水池抽样只存 k 个 |
+| 第 4 问 | 排序一次 O(n log n)，之后每个新值 O(1)；C++ 和 Python 各十几行 |
 
-- **最直接**：把 30 个数各写在一张纸条上放进帽子，每次抽一张、记下来、放回去。抽出来的分布和你记的一模一样——但你永远抽不到 31.5 分钟这种没出现过的值，也抽不到比最慢那天还慢的日子。
-- **插值**：把 30 个数从小到大排好，第 1 个对应“最快的 0%”，最后一个对应“最慢的 100%”，中间均匀排开。扔一个 0 到 1 之间的随机数，比如 0.37，就在第 37% 的位置附近、两个相邻的数之间按比例插一个值。这样能得到任何中间的值。
-- **抖动（核密度）**：抽到一张纸条后，在它上面加一个小小的随机抖动。抖动的大小（带宽）要合适：太小等于没抖，太大就把形状抹平了。
+## 需要的背景
 
-**用 $[1, 2, 2, 5]$ 手算一遍。**
+### 背景 1：经验分布函数
 
-- bootstrap：抽到 1 的概率 1/4，抽到 2 的概率 1/2，抽到 5 的概率 1/4。
-- 插值：排好序 $1, 2, 2, 5$ 放在位置 0、1、2、3。随机数 $u = 0.6$，位置 $= 0.6\times3 = 1.8$，落在第 1 个（值 2）和第 2 个（值 2）之间，插值得 2；$u = 0.9$，位置 2.7，在 2 和 5 之间的 70% 处：$2 + 0.7\times(5 - 2) = 4.1$。
-- 核密度：抽到 5，再加一个均值 0、标准差 $h$ 的正态数，可能得到 5.3 或 4.6。
+**它是什么。**
 
-**数据是“值 + 权重”时怎么抽得又快又准？手算别名法。** 四个类别的概率 0.5、0.3、0.15、0.05。乘以 4 变成高度 2、1.2、0.6、0.2——平均高度正好是 1。想象 4 个高度为 1 的空格子：把矮的柱子（0.6、0.2）放进各自的格子，空着的部分用高柱子切一块补满。格子 3 只有 0.2，用类别 1 补 0.8，类别 1 剩 0.4，变成了矮柱；格子 1 有 0.4，用类别 0 补 0.6，类别 0 剩 1.4；格子 2 有 0.6，再用类别 0 补 0.4，类别 0 剩 1.0，正好满格。核对一下：类别 0 一共占 $1 + 0.6 + 0.4 = 2$ 个格子的面积，除以 4 正好是 0.5。这样每个格子里最多只有**两个**类别。抽样时：先均匀地挑一个格子（扔一个 4 面骰子），再扔一枚偏的硬币决定取格子的主人还是补它的那个——两次随机数，不管有多少类别，都是常数时间。
+$n$ 个数的经验分布函数是“不超过 $x$ 的数占的比例”：
 
-**为什么“逆分布函数”这招总是对的？** 如果 $F$ 是分布函数、$u$ 在 0 到 1 上均匀，那么 $F^{-1}(u)$ 就服从 $F$：$P(F^{-1}(u)\le x) = P(u\le F(x)) = F(x)$。把 $F$ 换成数据的经验分布，就得到上面几种方法。
+$$
+\hat F(x) = \frac{1}{n}\#\{i : x_i \le x\}
+$$
 
-**这和题目有什么关系？** 量化里时时在做这件事：用历史收益模拟未来（历史模拟法 VaR）、对回测的每日盈亏做自助法得到夏普的置信区间、为交易模拟器生成订单大小……关键的追问是：要不要超出历史范围（尾部风险）、数据有没有时间上的相关（不能一个个地抽）。
+它是一个台阶函数，每个数据点处往上跳 $1/n$。
 
-**要小心的地方。** bootstrap 和插值都**不会生成比历史更极端的值**——用它们估计尾部风险会低估；时间序列逐个抽会破坏自相关和波动率聚集。
+**最小的手算例子。**
 
-**记住这一句：** 均匀随机数 + 逆分布函数；按“要不要新值、要不要外推、有没有相关”挑具体做法。
-:::
+数据 1、2、2、5：$x < 1$ 时 $\hat F = 0$；
+
+$$
+1 \le x < 2
+$$
+
+时 $1/4$；
+
+$$
+2 \le x < 5
+$$
+
+时 $3/4$（2 出现了两次，跳 $2/4$）；$x \ge 5$ 时 1。
+
+**一般公式和推导。**对每个固定的 $x$，$n\hat F(x)$ 是二项分布，所以 $\hat F(x)$ 是 $F(x)$ 的无偏估计；$n$ 变大时，整条台阶一致地收敛到真实的分布函数（Glivenko–Cantelli 定理）。
+
+**这一题里用在哪。**第 1 问：bootstrap 就是从这个台阶函数抽样。
+
+### 背景 2：逆变换抽样
+
+**它是什么。**
+
+$U$ 在 0 到 1 之间均匀，$F$ 是一个分布函数，那么 $X = F^{-1}(U)$ 的分布函数就是 $F$。
+
+**最小的手算例子。**
+
+指数分布 $F(x) = 1 - e^{-x}$，反函数是
+
+$$
+F^{-1}(u) = -\log(1-u).
+$$
+
+$u = 0.5$ 时得到 $\log 2 \approx 0.69$，正好是指数分布的中位数；$u = 0.9$ 时得到 $\log 10 \approx 2.30$，是 90% 分位数。
+
+**一般公式和推导。**
+
+$$
+P(F^{-1}(U) \le x) = P(U \le F(x)) = F(x)
+$$
+
+第一个等号是因为 $F$ 单调不减，第二个是因为 $U$ 均匀。把 $F$ 换成经验分布 $\hat F$：$\hat F^{-1}(u)$ 就是“第 $\lceil nu \rceil$ 小的数”，也就是 bootstrap；把台阶连成折线，就是插值法。
+
+**这一题里用在哪。**第 1 问的三种方法都是它的变形。
+
+### 背景 3：核密度估计
+
+**它是什么。**
+
+在每个数据点上放一个小钟形（核，常用正态），宽度是带宽 $h$，加起来除以 $n$：
+
+$$
+\hat f(x) = \frac{1}{nh}\sum_i K\!\left(\frac{x - x_i}{h}\right)
+$$
+
+从它抽样的方法：先等概率挑一个 $x_i$，再加 $h Z$，$Z$ 是标准正态。
+
+**最小的手算例子。**
+
+数据 1、2、2、5，带宽 $h = 0.5$。抽到 5 的概率是 1/4，抽到以后再加一个标准差 0.5 的正态数，可能得到 5.3 或 4.6；所以生成的值可以略微超出 5，也可以落在 2 和 5 之间的空档里。
+
+**一般公式和推导。**带宽太小，分布是一根根针；太大，形状被抹平。Silverman 的经验公式是
+
+$$
+h = 0.9\,\min\!\left(\hat\sigma,\ \frac{\text{IQR}}{1.34}\right) n^{-1/5}
+$$
+
+拓展 2 比较了它和交叉验证。
+
+**这一题里用在哪。**第 1 问的第三种方法。
+
+### 背景 4：别名法
+
+**它是什么。**
+
+$n$ 个类别、概率 $p_1, \dots, p_n$。把每个概率乘以 $n$，平均高度为 1；把高度小于 1 的格子用某个高度大于 1 的格子多出来的部分补满，每个格子最多由两个类别组成。抽样时先均匀挑一个格子，再按格子里的比例决定取它自己还是“别名”。
+
+**最小的手算例子。**
+
+四个类别的概率 0.5、0.3、0.15、0.05，乘以 4 变成高度 2、1.2、0.6、0.2。格子 3 只有 0.2，用类别 1 补 0.8，类别 1 剩 0.4，变成了矮柱；格子 1 有 0.4，用类别 0 补 0.6，类别 0 剩 1.4；格子 2 有 0.6，再用类别 0 补 0.4，类别 0 剩 1.0，正好满格。核对：类别 0 一共占 $1 + 0.6 + 0.4 = 2$ 个格子的面积，除以 4 正好是 0.5。
+
+**一般公式和推导。**设格子 $j$ 分给类别 $i$ 的面积是 $a_{ji}$，建表保证 $\sum_j a_{ji} = n p_i$。抽样时类别 $i$ 的概率是
+
+$$
+\sum_j \frac{1}{n} a_{ji} = p_i
+$$
+
+建表 $O(n)$，每次抽样 $O(1)$。
+
+**这一题里用在哪。**第 2 问。
+
+### 背景 5：分块自助和蓄水池抽样
+
+**它是什么。**
+
+- 分块自助：时间序列有自相关时，一次抽一段长度为 $L$ 的连续数据，块内的相关被保留下来。
+- 蓄水池抽样：从长度未知的数据流里等概率地留 $k$ 个。前 $k$ 个直接留；第 $t$ 个（从 0 数，$t \ge k$）以 $k/(t+1)$ 的概率留下，替换池子里随机的一个。
+
+**最小的手算例子。**
+
+蓄水池大小 1，流是 a、b、c：a 先留下；b 以 1/2 的概率替换 a；c 以 1/3 的概率替换。a 最后留下的概率是 $\frac12 \times \frac23 = \frac13$，b 是 $\frac12 \times \frac23 = \frac13$，c 是 $\frac13$，一样。
+
+**一般公式和推导。**蓄水池对 $t$ 归纳：处理完前 $t$ 个后每个在池中的概率是 $k/t$。第 $t + 1$ 个以 $k/(t+1)$ 进池；原来在池中的某个元素被替换的概率是 $\frac{k}{t+1} \cdot \frac{1}{k} = \frac{1}{t+1}$，所以它留下的概率是
+
+$$
+\frac{k}{t} \cdot \frac{t}{t+1} = \frac{k}{t+1}
+$$
+
+**这一题里用在哪。**第 3 问。
+
+## 第 1 问：怎么生成，为什么对
+
+### 直觉
+
+**先想一个生活里的场景。**你记下了一个月里每天的通勤时间：30 个数。现在想模拟“明年某一天的通勤时间”。
+
+- **最直接**：把 30 个数各写在一张纸条上放进帽子，每次抽一张、记下来、放回去。抽出来的分布和你记的一模一样，但你永远抽不到 31.5 分钟这种没出现过的值，也抽不到比最慢那天还慢的日子。
+- **插值**：把 30 个数从小到大排好，第 1 个对应“最快的 0%”，最后一个对应“最慢的 100%”，中间均匀排开。扔一个 0 到 1 之间的随机数，比如 0.37，就在第 37% 的位置附近、两个相邻的数之间按比例插一个值。
+- **抖动（核密度）**：抽到一张纸条后，在它上面加一个小小的随机抖动。
+
+### 推导
+
+**步骤 1：先问清楚要什么样的新值。**只复现这些数（可以重复）？要没见过但合理的中间值？要比历史更极端的值？数据有没有时间顺序？答案决定方法。
+
+**步骤 2：bootstrap。**均匀数 $u$ 乘以 $n$ 取整，得到下标，取那个数。这就是从经验分布函数（背景 1）做逆变换（背景 2）。用 1、2、2、5 手算：抽到 1 的概率 1/4，抽到 2 的概率 1/2，抽到 5 的概率 1/4。
+
+```{python}
+#| echo: false
+#| output: asis
+data0 = [1.0, 2.0, 2.0, 5.0]
+u = S.uniforms01(1, 8)
+nb.table(["均匀数 u", "下标 floor(4u)", "抽到的值"], [[f"{a:.4f}", int(np.floor(a * 4)), f"{b:g}"] for a, b in zip(u, S.bootstrap(data0, 8, 1))])
+```
+
+**步骤 3：插值。**排好序的数据放在位置 0 到 $n - 1$，分别对应分位数 $0, \frac{1}{n-1}, \dots, 1$。均匀数 $u$ 映射到位置 $u(n-1)$，整数部分是左边的下标 $i$，小数部分是比例：
+
+$$
+x_{(i)} + (\text{位置} - i)\,(x_{(i+1)} - x_{(i)})
+$$
+
+用 1、2、2、5 手算：$u = 0.6$，位置 1.8，在第 1 个（值 2）和第 2 个（值 2）之间，结果 2；$u = 0.9$，位置 2.7，在 2 和 5 之间的 70% 处，$2 + 0.7 \times 3 = 4.1$。
+
+```{python}
+#| echo: false
+#| output: asis
+xs = np.sort(data0)
+u = S.uniforms01(2, 5)
+rows = []
+for uk, v in zip(u, S.inverse_interp(data0, 5, 2)):
+    pos = uk * 3
+    i = int(np.floor(pos))
+    rows.append([f"{uk:.4f}", f"{pos:.4f}", i, f"{pos - i:.4f}", f"{xs[i]:g}", f"{xs[i + 1]:g}", f"{v:.4f}"])
+nb.table(["均匀数 u", "位置 3u", "左边下标 i", "比例", "x[i]", "x[i+1]", "插值结果"], rows)
+```
+
+**步骤 4：核密度。**先 bootstrap 抽一个，再加带宽倍的标准正态数（背景 3）。
+
+**步骤 5：为什么对。**bootstrap 是经验分布的逆变换，分布就是经验分布；插值法的位置在 $[0, n-1)$ 上均匀，落在每一段 $[i, i+1)$ 的概率是 $1/(n-1)$，在其中线性映射到 $[x_{(i)}, x_{(i+1)}]$，所以生成值的分布函数是“在 $x_{(i)}$ 处取值 $i/(n-1)$ 的折线”，和经验分布函数的差距不超过 $1/(n-1)$；核密度是 bootstrap 和正态噪声之和，分布是两者的卷积，也就是 $\hat f$。$n$ 变大时三者都收敛到真实分布。
+
+### 检查
+
+同一组 40 个数（来自自由度 4 的 t 分布）：
 
 ```{python}
 #| fig-cap: "同一组 40 个数（来自厚尾的 t 分布，灰色竖线）。左：经验分布函数是一级级的台阶（bootstrap 就是在台阶上抽），线性插值把台阶连成折线，虚线是真实的分布。右：各抽 5 万次的直方图。bootstrap（灰）只有 40 个尖峰；插值（蓝）连续但被限制在数据的最小值和最大值之间；核密度（橙）平滑，并且两端略微超出了数据范围。"
@@ -92,65 +254,46 @@ for f, c, lab, al in [(S.bootstrap, ps.MUTED, "bootstrap", 0.9), (S.inverse_inte
     smp = f(DATA, 50000, 3)
     ax.hist(smp, bins=bins, density=True, histtype="step", lw=1.6, color=c, label=lab, alpha=al)
 ax.plot(g, tdist.pdf(g, 4), color=ps.TEXT2, lw=1.2, ls="--", label="真实密度")
-ax.set_xlim(-6, 6); ax.set_ylim(0, 1.6); ax.set_xlabel("x"); ax.set_ylabel("密度")
+ax.set_xlim(-6, 6); ax.set_ylim(0, 1.0); ax.set_xlabel("x"); ax.set_ylabel("密度")
 ax.legend(loc="upper right", frameon=False, fontsize=8)
 plt.show()
 ```
 
-## 2 工具箱：从零讲起
-
-### 2.1 经验分布函数
-
-$n$ 个数 $x_1..x_n$ 的经验分布函数 $\hat F(x) = \frac1n\#\{i: x_i\le x\}$，是一个台阶函数，每个数据点处跳 $1/n$。它是真实分布函数的无偏估计，$n$ 大时一致地收敛（Glivenko–Cantelli 定理）。
-
-### 2.2 逆变换抽样
-
-$U\sim U(0,1)$，$X = F^{-1}(U)$ 的分布函数就是 $F$（证明见第 1 节）。对台阶函数，$\hat F^{-1}(u)$ 就是“第 $\lceil nu\rceil$ 小的数”，也就是 bootstrap；把台阶换成折线，就是插值法。
-
-### 2.3 核密度估计
-
-$\hat f(x) = \frac1{nh}\sum_i K\big(\frac{x - x_i}{h}\big)$：在每个数据点上放一个小钟形（核 $K$，常用正态），宽度 $h$。从它抽样的方法：先等概率挑一个 $x_i$，再加 $h\cdot Z$（$Z$ 标准正态）。带宽 $h$ 太小，分布是一根根针；太大，形状被抹平。Silverman 的经验公式 $h = 0.9\min(\hat\sigma, \text{IQR}/1.34)\,n^{-1/5}$。
-
-### 2.4 别名法
-
-$n$ 个类别，概率 $p_1..p_n$。把每个概率乘以 $n$，平均高度为 1。把高度 < 1 的格子用某个高度 > 1 的格子的“多余部分”补满，每个格子最多由两个类别组成。抽样：均匀挑一个格子（一个随机数），再按格子里的比例决定是它自己还是“别名”（第二个随机数）。建表 $O(n)$，每次抽样 $O(1)$。
-
-### 2.5 分块自助
-
-时间序列有自相关时，逐个独立地抽会把它破坏掉。分块自助一次抽一段长度为 $L$ 的连续数据，块内的相关被保留下来。$L$ 要比相关的长度长。
-
-### 2.6 蓄水池抽样
-
-从长度未知的数据流里等概率地留 $k$ 个：前 $k$ 个直接留；第 $t$ 个（$t\ge k$，从 0 数）以 $k/(t+1)$ 的概率留下，替换池子里随机一个。归纳可证：任何时刻，前 $t+1$ 个元素里每一个在池子里的概率都是 $k/(t+1)$。
-
-## 3 一步一步
-
-**第一步：插值法，每个随机数怎么变成一个值。**数据 $[1, 2, 2, 5]$ 排好序放在位置 0、1、2、3：
+每种方法抽 5 万个，和真实分布的大样本比较 KS 距离（两个分布函数的最大差距），并看能不能生成比历史更极端的值：
 
 ```{python}
+#| echo: false
 #| output: asis
-data0 = [1.0, 2.0, 2.0, 5.0]
-xs = np.sort(data0)
-u = S.uniforms01(2, 5)
+truth = RNG.standard_t(4, 200000)
 rows = []
-for uk, v in zip(u, S.inverse_interp(data0, 5, 2)):
-    pos = uk * 3
-    i = int(np.floor(pos))
-    rows.append([f"{uk:.4f}", f"{pos:.4f}", i, f"{pos - i:.4f}", f"{xs[i]:g}", f"{xs[i + 1]:g}", f"{v:.4f}"])
-nb.table(["均匀数 u", "位置 = 3u", "左边下标 i", "比例 frac", "x[i]", "x[i+1]", "x[i] + frac·(x[i+1] − x[i])"], rows)
+for f, name in [(S.bootstrap, "bootstrap"), (S.inverse_interp, "线性插值"), (S.kde, "核密度")]:
+    smp = f(DATA, 50000, 5)
+    rows.append([name, f"{S.ks_distance(smp, truth):.3f}", f"{len(np.unique(smp)):,}", f"{smp.min():.2f} ～ {smp.max():.2f}", f"{np.mean(np.abs(smp) > 4):.2%}"])
+rows.append(["真实分布", "0", "连续", "无界", f"{np.mean(np.abs(truth) > 4):.2%}"])
+nb.table(["方法", "和真实分布的 KS 距离", "不同取值的个数", "取值范围", "绝对值大于 4 的比例"], rows)
+print(f"\n（这 40 个数本身的范围是 {DATA.min():.2f} ～ {DATA.max():.2f}。）\n")
 ```
 
-**第二步：bootstrap，每个随机数挑中哪个下标。**
+40 个数时三者都和真实分布有差距（样本本身就不完美），核密度最平滑、最接近；三种方法都低估了真正的尾部（绝对值大于 4 的比例），因为 40 个数里本来就没见过那么极端的情况。拓展 1 讲怎么外推尾部。
+
+### 结论
+
+核心是逆变换。只复现用 bootstrap；要连续的值用排序加线性插值，结果不会超出数据范围；要平滑、允许略超出范围用核密度。
+
+## 第 2 问：带权重时怎么抽
+
+### 直觉
+
+最直接的办法是算累计概率，扔一个均匀数，看它落在哪一段，二分查找，每次 $O(\log n)$。别名法更聪明：把 $n$ 个概率重新切成 $n$ 个一样大的格子，每个格子里最多装两个类别，于是抽样变成“扔一个 $n$ 面骰子，再扔一枚偏的硬币”，不管有多少类别都是常数时间。
+
+### 推导
+
+**步骤 1：建表。**归一化后乘以 $n$；高度小于 1 的放进矮柱列表，其余放进高柱列表。每一轮取一根矮柱 $s$ 和一根高柱 $l$：格子 $s$ 留给自己 `scaled[s]`，剩下的 $1 - \text{scaled}[s]$ 记给 $l$（`alias[s] = l`），$l$ 的高度减去这一块，再按新高度放回对应的列表。
+
+**步骤 2：一步一步看建表。**目标概率 0.5、0.3、0.15、0.05：
 
 ```{python}
-#| output: asis
-u = S.uniforms01(1, 8)
-nb.table(["均匀数 u", "下标 ⌊4u⌋", "抽到的值"], [[f"{a:.4f}", int(np.floor(a * 4)), f"{b:g}"] for a, b in zip(u, S.bootstrap(data0, 8, 1))])
-```
-
-**第三步：别名法建表，每一轮挑哪根矮柱、用哪根高柱补。**目标概率 $[0.5, 0.3, 0.15, 0.05]$，乘以 4 得到高度 $[2, 1.2, 0.6, 0.2]$：
-
-```{python}
+#| echo: false
 #| output: asis
 w = np.array([0.5, 0.3, 0.15, 0.05])
 scaled = w / w.sum() * 4
@@ -172,11 +315,34 @@ f = np.bincount(S.alias_sample(p, a, 100000, 3), minlength=4) / 100000
 print(f"\n抽 10 万次的频率：{f}（目标 0.5, 0.3, 0.15, 0.05）。\n")
 ```
 
-别名法的表怎么读：4 个格子，每个格子被挑中的概率是 1/4；格子 $i$ 以 `prob[i]` 的概率给出 $i$ 自己，否则给出 `alias[i]`。类别 0 的总概率 = 它自己的格子（满格）+ 别的格子补给它的部分，加起来正好是 0.5。
+**步骤 3：抽样。**第一个均匀数乘以 $n$ 取整挑格子 $i$；第二个均匀数小于 `prob[i]` 就取 $i$，否则取 `alias[i]`。
 
-**第四步：蓄水池抽样，池子里的东西怎么变。**一条 0–9 的流，池子大小 3：
+**步骤 4：为什么对。**见背景 4 的公式：每个类别分到的总面积是 $n p_i$，每个格子被挑中的概率是 $1/n$。
+
+### 检查
+
+上面抽 10 万次的频率和目标一致；测试里还逐个类别核对了“自己格子留下的加上别人格子补过来的，除以 $n$，等于目标概率”，误差在 $10^{-12}$ 以内。C++ 版本（第 4 问的 `sampler.cpp`）用同样的随机数，计数和 Python 完全相同。
+
+### 结论
+
+别名法：线性时间建表，每个格子最多两个类别，抽样两个随机数、常数时间。只抽几次、或者权重经常变化时，累计概率加二分查找（权重会变就用树状数组维护累计和，第 66 题）更简单。
+
+## 第 3 问：时间序列、多变量、数据流
+
+### 直觉
+
+逐个独立地抽，会把数据之间的“关系”打散：时间序列里昨天和今天的联系、同一天里几个资产一起涨跌的联系。要保留关系，就要成块地抽。数据流太长放不进内存时，又要换一种思路：边走边决定留谁。
+
+### 推导
+
+**步骤 1：时间序列，分块自助。**一次抽一段长度为 $L$ 的连续数据，块内的自相关和波动率聚集都保留下来。$L$ 要比相关持续的长度长。
+
+**步骤 2：多个变量，整行一起抽。**同一天所有资产的收益作为一行，抽行而不是抽单个数，资产之间的相关性就保留下来；代价是只会出现见过的组合。另一种做法是每个变量单独用经验分布，相关性用 copula 描述。
+
+**步骤 3：数据流，蓄水池抽样。**只存 $k$ 个，每来一个以 $k/(t+1)$ 的概率留下（背景 5）。一条 0 到 9 的流，池子大小 3：
 
 ```{python}
+#| echo: false
 #| output: asis
 import random
 r = random.Random(5)
@@ -194,35 +360,12 @@ nb.table(["t", "来了", "怎么处理", "池子"], rows)
 print(f"\n和 `reservoir` 的结果一致：{S.reservoir(range(10), 3, 5) == pool}。\n")
 ```
 
-## 4 证明
+### 检查
 
-**插值法的分布。**位置 $P = U(n-1)$ 在 $[0, n-1)$ 上均匀；落在 $[i, i+1)$ 的概率是 $1/(n-1)$，在其中线性映射到 $[x_{(i)}, x_{(i+1)}]$。所以生成值的分布函数是“在 $x_{(i)}$ 处取值 $i/(n-1)$ 的折线”，即经验分布函数的一个连续版本，和它的差距不超过 $1/(n-1)$，$n$ 大时同样收敛到真实分布。
-
-**别名法。**设格子 $j$ 给类别 $i$ 的份额是 $a_{ji}$（只有自己和别名两个类别非零），每个格子的份额加起来是 1。建表的过程保证每个类别得到的份额总和 $\sum_j a_{ji} = np_i$（每次把矮柱补满时，高柱减去的恰好是补出去的量）。抽样时类别 $i$ 的概率 $= \sum_j\frac1n a_{ji} = p_i$。$\blacksquare$
-
-**蓄水池抽样。**对 $t$ 归纳：处理完前 $t$ 个后，每个在池中的概率是 $k/t$。第 $t+1$ 个以 $k/(t+1)$ 进池；原来在池中的某个元素被替换的概率 $= \frac{k}{t+1}\cdot\frac1k = \frac1{t+1}$，所以它留下的概率 $\frac kt\cdot\frac t{t+1} = \frac k{t+1}$。$\blacksquare$
-
-## 5 实测：谁更像真实的分布
-
-用同一组 40 个数（真实分布是自由度 4 的 t 分布），每种方法抽 5 万个，和真实分布的大样本比较 KS 距离（两个分布函数的最大差距），以及能否生成比历史更极端的值：
+一个自相关 0.6 的序列，逐个抽和分块抽以后的一阶自相关：
 
 ```{python}
-#| output: asis
-truth = RNG.standard_t(4, 200000)
-rows = []
-for f, name in [(S.bootstrap, "bootstrap"), (S.inverse_interp, "线性插值"), (S.kde, "核密度")]:
-    smp = f(DATA, 50000, 5)
-    rows.append([name, f"{S.ks_distance(smp, truth):.3f}", f"{len(np.unique(smp)):,}", f"{smp.min():.2f} ～ {smp.max():.2f}", f"{np.mean(np.abs(smp) > 4):.2%}"])
-rows.append(["真实分布", "0", "连续", "无界", f"{np.mean(np.abs(truth) > 4):.2%}"])
-nb.table(["方法", "和真实分布的 KS 距离", "不同取值的个数", "取值范围", "绝对值大于 4 的比例"], rows)
-print(f"\n（这 40 个数本身的范围是 {DATA.min():.2f} ～ {DATA.max():.2f}。）\n")
-```
-
-样本只有 40 个时，三者都和真实分布有差距（样本本身就不完美），核密度最平滑、最接近；但三种方法都低估了真正的尾部（$|x| > 4$ 的比例），因为 40 个数里本来就没见过那么极端的情况。估计尾部风险需要更多数据，或者用极值理论对尾部单独建模。
-
-**时间序列：要整段地抽。**一个自相关 0.6 的序列：
-
-```{python}
+#| echo: false
 #| output: asis
 e = RNG.normal(size=5000)
 ar = np.zeros(5000)
@@ -232,18 +375,74 @@ nb.table(["序列", "一阶自相关"], [["原序列", f"{S.acf1(ar):.3f}"], ["�
                                ["分块 bootstrap（块长 50）", f"{S.acf1(S.block_bootstrap(ar, 5000, 50, 8)):.3f}"]])
 ```
 
-## 6 在高频交易和量化研究里的应用
+逐个抽以后自相关变成 0，分块抽几乎保留了 0.6（块的接缝处会损失一点）。测试里还重复 3000 次蓄水池抽样，0 到 9 每个数被留下的频率都约等于 $3/10$。
 
-- **历史模拟法的风险价值（VaR）**：把过去 500 天的组合收益当成“一组数”，bootstrap 或插值抽样估计明天的损失分布。尾部要用极值理论补充，否则会低估极端损失。
-- **回测结果的置信区间**：对每日盈亏做分块自助，得到夏普、最大回撤的分布（第 56、61 题）。逐日独立地抽会低估波动率聚集带来的风险。
-- **交易模拟器的输入**：订单大小、到达间隔、撤单时间都是离散或偏斜的经验分布，用别名法按历史频率快速生成（订单大小常常集中在 100、200、500 股这些整数上）。
-- **压力测试的情景**：多资产要整行（同一天的所有资产一起）抽样，保留资产之间的相关性；危机时期可以加大权重抽样。
-- **数据流里的抽检**：行情量太大时，用蓄水池抽样实时保留一个等概率的样本做监控和统计。
-- **合成数据**：训练模型或测试系统时，按历史分布生成“看起来真实”的价格路径；要保留自相关、波动率聚集和厚尾，往往要用模型（GARCH）或分块重采样。
+### 结论
 
-## 7 Python 代码（逐行注释）
+时间序列分块抽，多变量整行抽，数据流用蓄水池。
+
+## 第 4 问：代码
+
+### 直觉
+
+考场上写插值法：排序一次，之后每个新值是一次乘法、一次取整、一次插值。
+
+### 推导
+
+**步骤 1：C++ 考场版。**
 
 ```{python}
+#| echo: false
+#| output: asis
+nb.show_code("code/sample_exam.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `#include <random>` | C++11 起的随机数库：生成器和分布分开 |
+| `#include <stdexcept>` | 为了用 `std::invalid_argument` 报错 |
+| `using namespace std;` | 省掉 `std::` 前缀；考场上常见，正式代码里一般不在头文件这样写 |
+| `vector<double> sampleLike(vector<double> x, size_t m, uint64_t seed)` | 按值传入 `x`（拷贝一份），函数里可以排序而不改调用者的数据 |
+| `if (x.empty()) throw invalid_argument("empty data");` | 空数据没法抽，直接报错 |
+| `sort(x.begin(), x.end());` | 排序，排好的数组就是经验分位数表 |
+| `if (x.size() == 1) return vector<double>(m, x[0]);` | 只有一个数时只能一直返回它；也避免下面 `x[i + 1]` 越界 |
+| `mt19937_64 gen(seed);` | 64 位梅森旋转生成器，给定种子就能复现 |
+| `uniform_real_distribution<double> U(0.0, 1.0);` | [0, 1) 上的均匀分布，`U(gen)` 取一个数 |
+| `for (auto& v : out)` | 引用，直接写进输出数组 |
+| `const double pos = U(gen) * (x.size() - 1);` | [0, n - 1) 上均匀的位置 |
+| `const size_t i = static_cast<size_t>(pos);` | 截断取整，得到左边的下标；`pos` 小于 n - 1，所以 `i + 1` 不会越界 |
+| `v = x[i] + (pos - i) * (x[i + 1] - x[i]);` | 相邻两个之间线性插值 |
+| `printf("%.12g\n", v);` | 输出 12 位有效数字 |
+
+```{python}
+#| echo: false
+print("$ printf '4 6 1\\n1 2 2 5\\n' | ./sample_exam")
+print(cpprun.run(EXAM, "4 6 1\n1 2 2 5\n").strip())
+```
+
+**步骤 2：Python 考场版。**
+
+```{python}
+#| echo: false
+#| output: asis
+nb.show_code("code/sample_exam.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `x = np.sort(np.asarray(x, dtype=float))` | 转成浮点数组再排序 |
+| `return np.full(m, x[0])` | 只有一个数时返回 m 个它 |
+| `rng = np.random.default_rng(seed)` | NumPy 推荐的随机数生成器，给定种子可复现 |
+| `pos = rng.random(m) * (len(x) - 1)` | 一次生成 m 个位置（向量化，不用循环） |
+| `i = pos.astype(int)` | 截断取整，得到左边的下标 |
+| `x[i] + (pos - i) * (x[i + 1] - x[i])` | 用下标数组一次取出 m 对相邻的数，向量化插值 |
+
+两个版本用的随机数生成器不同，抽到的具体数值不一样；测试里检查两者都满足：结果不超出数据范围、19 个分位数和原数据一致、只有一个数时只返回它。
+
+**步骤 3：完整的工具箱（Python）。**bootstrap、插值、核密度、别名法、分块自助、蓄水池、尾部外推、带宽选择，随机数用 splitmix64，可以和 C++ 逐位对上：
+
+```{python}
+#| echo: false
 #| output: asis
 nb.show_code("code/sampler.py")
 ```
@@ -271,10 +470,14 @@ nb.show_code("code/sampler.py")
 | `fa = np.searchsorted(a, grid, side="right") / len(a)` | 经验分布函数：在每个格点上，有多少比例的数据不超过它 |
 | `return float(np.max(np.abs(fa - fb)))` | KS 距离：两个经验分布函数之间的最大差 |
 | `return float(x[:-1] @ x[1:] / (x @ x))` | 一阶自相关：去均值后，相邻两项乘积之和除以平方和 |
+| `a_hi = 1.0 / np.mean(np.log(xs[n - k:] / hi))` | 拓展 1：Hill 估计，门槛以上的数和门槛之比取对数，平均后取倒数，就是尾部指数 |
+| `out[up] = hi * ((1 - u[up]) / p) ** (-1.0 / a_hi)` | 帕累托尾巴的逆变换：超过门槛的概率是 p 乘以 (x/hi) 的负 α 次方 |
+| `np.fill_diagonal(K, 0.0)` | 拓展 2：留一法，算每个点的密度时去掉它自己 |
 
-## 8 C++ 代码（逐行注释）
+**步骤 4：完整的工具箱（C++）。**别名法、插值、bootstrap，和 Python 用同样的随机数：
 
 ```{python}
+#| echo: false
 #| output: asis
 nb.show_code("code/sampler.cpp")
 ```
@@ -292,58 +495,125 @@ nb.show_code("code/sampler.cpp")
 | `const double v = x[i] + (pos - i) * (x[i + 1] - x[i]);` | 相邻两个数之间线性插值 |
 
 ```{python}
+#| echo: false
 for cmd in ["alias 4 0.5 0.3 0.15 0.05 100000 3", "interp 4 1 2 2 5 5 2", "boot 4 1 2 2 5 8 1"]:
     print(f"$ echo '{cmd}' | ./sampler")
     print(cpprun.run(EXE, cmd + "\n"))
 ```
 
-和第 3 节 Python 的结果逐个相同（同样的随机数、同样的算法）。
+### 检查
 
-## 9 考场上最简洁的写法
+- C++ 和 Python 的完整工具箱抽到的样本逐个相同（测试里对比别名法的计数、插值和 bootstrap 的前几个样本）。
+- 考场版：边界（空数据报错、一个数只返回它）和分布（分位数一致）都在测试里。
+- 复杂度：排序 $O(n \log n)$ 一次，之后每个新值 $O(1)$；别名法建表 $O(n)$、抽样 $O(1)$。
 
-```python
-import numpy as np
-rng = np.random.default_rng()
-x = np.sort(data)
-boot   = rng.choice(x, size=m, replace=True)                                   # 只生成见过的值
-pos    = rng.random(m) * (len(x) - 1); i = pos.astype(int)
-interp = x[i] + (pos - i) * (x[np.minimum(i + 1, len(x) - 1)] - x[i])        # 连续、不出范围
-h      = 0.9 * min(x.std(ddof=1), (np.percentile(x, 75) - np.percentile(x, 25)) / 1.34) * len(x) ** -0.2
-kde    = rng.choice(x, size=m) + h * rng.standard_normal(m)                  # 平滑、可略超出范围
-```
+### 结论
 
-C++（插值法，完整函数）：
+考场上写排序加插值，十几行；要整数（比如订单股数）就用 bootstrap 或别名法，不要插值。
+
+## 考官的多种问法
+
+- **“带权重的数据，不用别名法怎么做？”**
+
+  算累计概率，抽 $u$ 后二分查找，$O(\log n)$；只抽几次时更简单。权重会变化时，用树状数组维护累计和（第 66 题），更新和查找都是 $O(\log n)$。
+
+- **“多维数据怎么抽？”**
+
+  整行一起抽（保留所有相关性，但只有见过的组合）；多维核密度（维度一高就不灵）；或者每个变量单独用经验分布，相关性用 copula 描述。
+
+- **“怎么检验生成的数据像原数据？”**
+
+  比较分布（KS 检验、分位数图）、矩（均值、方差、偏度、峰度）、自相关、尾部指数；时间序列还要看波动率聚集。
+
+- **“bootstrap 为什么能估计统计量的不确定性？”**
+
+  把样本当作总体，重复“从总体抽样，再算统计量”，统计量的波动就近似它真实的抽样分布（Efron）。
+
+- **“想要的值是整数（比如订单股数）？”**
+
+  直接用 bootstrap 或别名法，不要插值，否则会生成 137.4 股这样的数。
+
+- **“风险模型要估计比历史更坏的损失？”**
+
+  bootstrap 和插值都不会超出历史范围，会低估尾部；要对尾部单独建模，见拓展 1。
+
+- **“在量化研究里用在哪？”**
+
+  - 历史模拟法的风险价值：把过去 500 天的组合收益当成这组数，抽样估计明天的损失分布，尾部用极值理论补充。
+  - 回测结果的置信区间：对每日盈亏做分块自助，得到夏普、最大回撤的分布（第 56 题、第 61 题）。逐日独立地抽会低估波动率聚集带来的风险。
+  - 交易模拟器：订单大小、到达间隔、撤单时间都是离散或偏斜的经验分布，用别名法按历史频率快速生成。
+  - 压力测试：多资产整行抽样保留相关性；危机时期可以加大权重抽样。
+
+- **“两分钟讲一下。”**
+
+  ::: {.oneliner}
+  我会先问清楚需要什么样的新值：只要复现这些数，还是要连续的值，要不要超出历史范围，数据有没有时间上的相关。核心思想都是逆变换：均匀随机数代入分布函数的反函数，就得到这个分布的样本。最简单的是 bootstrap，等概率有放回地抽一个已有的数，O(1)，但只会生成见过的值；如果要连续的值，就把数据排序当成分位数表，随机数落在哪两个相邻的数之间就线性插值，比如 1、2、2、5，随机数 0.9 落在位置 2.7，结果是 2 加 0.7 乘 3 等于 4.1，不会超出数据范围；如果想要平滑的分布、允许略微超出范围，就用核密度，抽一个数再加一个均值为零的正态噪声，带宽用 Silverman 规则或交叉验证。如果数据是值加权重，就用别名法，线性时间建表，每次抽样两个随机数、常数时间。时间序列不能逐个抽，要分块抽来保留自相关；多资产要整行一起抽来保留相关性；数据流放不进内存就用蓄水池抽样。最后要提醒，这些方法都会低估尾部，因为历史里没见过更极端的情况，做风险的时候要对尾部单独建模，比如两端换成帕累托尾巴。
+  :::
+
+## 拓展
+
+### 拓展 1：外推尾部，两端换成帕累托尾巴
+
+**推导。**插值法生成的值永远在历史最小值和最大值之间，用来估计“比历史更坏”的概率时答案是 0。极值理论说，很多厚尾分布超过一个高门槛以后，尾巴近似帕累托分布：
+
+$$
+P(X > x \mid X > u) \approx \left(\frac{x}{u}\right)^{-\alpha}
+$$
+
+$\alpha$ 是尾部指数，用最大的 $k$ 个数估计（Hill 估计）：
+
+$$
+\hat\alpha = \left(\frac{1}{k}\sum_{j=1}^{k} \log\frac{x_{(n-j+1)}}{u}\right)^{-1}
+$$
+
+做法：中间部分仍然用插值，两端各 $k/n$ 的概率换成帕累托尾巴的逆变换。$k$ 取多大是偏差和方差的权衡：$k$ 太小估计不稳，$k$ 太大会把不属于尾部的数也算进来，$\alpha$ 偏小、尾巴偏厚。
+
+**检查。**500 个来自自由度 4 的 t 分布的数（它真实的尾部指数就是 4），历史上最大的绝对值约 5.6。比较绝对值超过 4、6、8、10 的概率：
 
 ```{python}
+#| echo: false
 #| output: asis
-nb.show_code("code/exam.cpp")
+from scipy.stats import t as tdist
+d500 = np.random.default_rng(11).standard_t(4, 500)
+qs = (4, 6, 8, 10)
+rows = [["真实的 t 分布"] + [f"{2 * tdist.sf(q, 4):.5f}" for q in qs] + [""]]
+rows.append(["插值"] + [f"{np.mean(np.abs(E.sample_like(d500, 400000, 3)) > q):.5f}" for q in qs] + [""])
+for fr in (0.02, 0.05, 0.1):
+    o, ah, al = S.pareto_tails(d500, 400000, 3, frac=fr)
+    rows.append([f"帕累托尾巴，两端各 {fr:.0%}"] + [f"{np.mean(np.abs(o) > q):.5f}" for q in qs] + [f"{ah:.2f}、{al:.2f}"])
+nb.table(["方法", "超过 4", "超过 6", "超过 8", "超过 10", "估计的尾部指数（上、下）"], rows)
+print(f"\n这 500 个数的最大绝对值是 {np.abs(d500).max():.2f}。\n")
 ```
 
-- **边界**：空数据报错；只有一个数时只能返回它；结果永远落在 $[\min, \max]$ 内（插值不会外推，尾部被截断——需要尾部时用核密度或参数分布）；随机数生成器要能设种子。
+插值法在历史最大值以外的概率全是 0。两端各 5% 时，Hill 估计的指数在 3 左右，超过 6 和 8 的概率和真实值几乎一样；用 10% 时把太多不在尾巴里的数算进来，指数只有 2.4，尾巴偏厚了两三倍；用 2% 时只有 10 个数，估计不稳。
 
-## 10 追问
+### 拓展 2：核密度的带宽怎么选
 
-- **带权重的数据，不用别名法怎么做？**算累计概率，抽 $u$ 后二分查找，$O(\log n)$；只抽几次时更简单。权重会变化时用树状数组（第 66 题）维护累计和，也是 $O(\log n)$。
-- **多维数据怎么抽？**整行一起抽（保留所有相关性，但只有见过的组合）；多维核密度（维度一高就不灵）；或者每个变量单独用经验分布、相关性用 copula 描述。
-- **怎么检验生成的数据“像”原数据？**比较分布（KS 检验、分位数图）、矩（均值、方差、偏度、峰度）、自相关、尾部指数；对时间序列还要看波动率聚集。
-- **核密度的带宽怎么选更好？**交叉验证（最大化留一法的对数似然）；厚尾或多峰的数据，Silverman 公式会选得太宽。
-- **bootstrap 为什么能估计统计量的不确定性？**把样本当作总体，重复“从总体抽样 → 算统计量”，统计量的波动就近似它真实的抽样分布（Efron）。
-- **想要的值是整数（例如订单股数）？**直接用 bootstrap 或别名法，不要插值。
+**推导。**Silverman 公式假设数据大致是正态的，厚尾或多峰时常常选得太宽。留一交叉验证换一种思路：对每个候选的 $h$，算“去掉第 $i$ 个点以后，其他点在 $x_i$ 处给出的密度”，所有点取对数加起来，选让它最大的 $h$。它直接问“这个带宽对没见过的点预测得好不好”。
 
-## 11 面试时一分钟
+**检查。**第 1 问那 40 个数，两种带宽，以及用它们生成的样本和真实分布的 KS 距离：
 
-::: {.oneliner}
-我会先问清楚需要什么样的新值：只要复现这些数，还是要连续的值，要不要超出历史范围，数据有没有时间上的相关。核心思想都是逆变换：均匀随机数代入分布函数的反函数，就得到这个分布的样本。最简单的是 bootstrap，等概率有放回地抽一个已有的数，O(1)，但只会生成见过的值；如果要连续的值，就把数据排序当成分位数表，随机数落在哪两个相邻的数之间就线性插值，结果不会超出数据范围；如果想要平滑的分布、允许略微超出范围，就用核密度，抽一个数再加一个均值为零的正态噪声，带宽用 Silverman 规则或交叉验证。如果数据是值加权重，就用别名法，线性时间建表，每次抽样两个随机数、常数时间。时间序列不能逐个抽，要分块抽来保留自相关；多资产要整行一起抽来保留相关性；数据流放不进内存就用蓄水池抽样。最后要提醒，这些方法都会低估尾部，因为历史里没见过更极端的情况，做风险的时候要对尾部用极值理论单独建模。在量化里，历史模拟法 VaR、回测夏普的置信区间、交易模拟器里订单大小的生成，都是这个问题。
-:::
+```{python}
+#| echo: false
+#| output: asis
+truth2 = np.random.default_rng(5).standard_t(4, 200000)
+h_s = S.silverman_bandwidth(DATA)
+h_c = S.cv_bandwidth(DATA, np.linspace(0.1, 1.5, 29))
+rows = []
+for name, h in (("Silverman 公式", h_s), ("留一交叉验证", h_c), ("很小的带宽", 0.1), ("很大的带宽", 1.5)):
+    rows.append([name, f"{h:.2f}", f"{S.ks_distance(S.kde(DATA, 50000, 9, h=h), truth2):.3f}"])
+nb.table(["带宽", "h", "和真实分布的 KS 距离"], rows)
+```
 
-**English version:** “I'd first ask what kind of new values are needed: just reproducing these numbers or continuous values, whether going beyond the historical range is allowed, and whether the data has time dependence. The core idea is inverse-transform sampling: plug a uniform random number into the inverse distribution function. The simplest is the bootstrap — draw an existing value with replacement, O(1), but it only produces values already seen. For continuous values, sort the data as a quantile table and linearly interpolate between the two neighbors the uniform lands between, which never leaves the data range. For a smooth distribution that can extend slightly beyond, use a kernel density: draw a value and add zero-mean normal noise, with bandwidth from Silverman's rule or cross-validation. With values plus weights, the alias method builds a table in linear time and then samples in constant time with two uniforms. Time series must be resampled in blocks to keep autocorrelation, multiple assets row by row to keep correlations, and a stream too big for memory with reservoir sampling. One caveat: all of these understate the tails, because history hasn't shown anything more extreme, so for risk I'd model the tail separately with extreme value theory. In quant work this is historical-simulation VaR, confidence intervals for a backtest's Sharpe, and generating order sizes in a trading simulator.”
+这组数据上两种方法选出的带宽很接近；带宽太小时分布像一根根针，太大时形状被抹平，KS 距离都变大。
 
 ## 参考资料
 
 - B. Efron (1979), *Bootstrap Methods: Another Look at the Jackknife*, Annals of Statistics 7(1). <https://doi.org/10.1214/aos/1176344552>
-- M. Vose (1991), *A Linear Algorithm for Generating Random Numbers with a Given Distribution*, IEEE Transactions on Software Engineering 17(9)（别名法的线性时间建表）. <https://doi.org/10.1109/32.92917>
-- K. Schwarz, *Darts, Dice, and Coins: Sampling from a Discrete Distribution*（别名法的直观讲解）. <https://www.keithschwarz.com/darts-dice-coins/>
-- D. Politis and J. Romano (1994), *The Stationary Bootstrap*, JASA 89(428)（时间序列的分块自助）. <https://doi.org/10.1080/01621459.1994.10476870>
+- L. Devroye, *Non-Uniform Random Variate Generation*（逆变换、别名法等）. <https://luc.devroye.org/rnbookindex.html>
+- M. Vose (1991), *A Linear Algorithm for Generating Random Numbers with a Given Distribution*, IEEE Transactions on Software Engineering 17(9)（别名法的线性建表）. <https://doi.org/10.1109/32.92917>
+- B. Silverman (1986), *Density Estimation for Statistics and Data Analysis*（核密度和带宽）.
+- H. Künsch (1989), *The Jackknife and the Bootstrap for General Stationary Observations*, Annals of Statistics 17(3)（分块自助）. <https://doi.org/10.1214/aos/1176347265>
+- B. Hill (1975), *A Simple General Approach to Inference About the Tail of a Distribution*, Annals of Statistics 3(5)（Hill 估计）. <https://doi.org/10.1214/aos/1176343247>
 - J. Vitter (1985), *Random Sampling with a Reservoir*, ACM Transactions on Mathematical Software 11(1). <https://doi.org/10.1145/3147.3165>
-- Wikipedia, *Kernel density estimation*（核密度估计和 Silverman 带宽）. <https://en.wikipedia.org/wiki/Kernel_density_estimation>
-- 相关的题：第 1 题（均匀重采样）、第 56 题（胜率置信区间）、第 61 题（分块自助法）、第 66 题（树状数组）。
+- 相关的题：第 1 题（均匀重采样）、第 56 题、第 61 题、第 66 题。

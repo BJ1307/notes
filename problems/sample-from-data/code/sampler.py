@@ -118,6 +118,41 @@ def reservoir(stream, k, seed):
     return pool
 
 
+def pareto_tails(data, m, seed, frac=0.05):
+    """中间用插值的经验分布，两端各 frac 比例换成帕累托尾巴（Hill 估计尾部指数），可以生成比历史更极端的值。"""
+    xs = np.sort(np.asarray(data, float))
+    n = len(xs)
+    k = max(int(frac * n), 5)
+    hi, lo = xs[n - k - 1], xs[k]                 # 两端的门槛（要求 hi > 0 > lo）
+    a_hi = 1.0 / np.mean(np.log(xs[n - k:] / hi))  # Hill 估计：门槛以上的数取对数比的平均，再取倒数
+    a_lo = 1.0 / np.mean(np.log(xs[:k] / lo))
+    u = uniforms01(seed, m)
+    p = k / n
+    out = np.empty(m)
+    up, dn = u > 1 - p, u < p
+    mid = ~(up | dn)
+    out[up] = hi * ((1 - u[up]) / p) ** (-1.0 / a_hi)      # 帕累托：P(X > x) = p·(x/hi)^(-α)
+    out[dn] = lo * (u[dn] / p) ** (-1.0 / a_lo)
+    pos = (u[mid] - p) / (1 - 2 * p) * (n - 2 * k - 2) + k   # 中间部分在 lo 和 hi 之间插值
+    i = np.floor(pos).astype(int)
+    out[mid] = xs[i] + (pos - i) * (xs[i + 1] - xs[i])
+    return out, a_hi, a_lo
+
+
+def cv_bandwidth(data, grid):
+    """留一交叉验证选核密度带宽：对每个 h，算“去掉自己以后，别的点给自己的密度”的对数之和，取最大的 h。"""
+    x = np.asarray(data, float)
+    d = x[:, None] - x[None, :]
+    best = None
+    for h in grid:
+        K = np.exp(-0.5 * (d / h) ** 2) / (h * np.sqrt(2 * np.pi))
+        np.fill_diagonal(K, 0.0)
+        ll = np.sum(np.log(K.sum(1) / (len(x) - 1) + 1e-300))
+        if best is None or ll > best[1]:
+            best = (h, ll)
+    return best[0]
+
+
 def ks_distance(a, b):
     """两组数的经验分布函数之间的最大距离（Kolmogorov–Smirnov 统计量）。"""
     a, b = np.sort(a), np.sort(b)
