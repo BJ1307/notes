@@ -181,3 +181,20 @@ if __name__ == "__main__":
         for pol, kw in (("A", {}), ("AB", {}), ("ABskip", {}), ("ABskip", dict(near=18))):
             r = simulate(name, pol, 4000, **kw)
             print(f"{name:<14} {pol:<7}{str(kw):<12} 期望 {r['mean']:6.2f}  标准差 {r['sd']:6.2f}  A {r['na']:5.1f} 次  B {r['nb']:4.2f} 次  最大仓位 {r['maxinv']:.1f}")
+
+
+# ---------- 拓展 ----------
+
+def rolls_variant(N, dice=1, exact=False):
+    """拓展：没有蛇和梯子、从第 1 格走到第 N 格的期望投掷次数。
+    dice：一次掷几个六面骰（点数相加）；exact=True：必须正好落在终点，多出来就原地不动。"""
+    from itertools import product
+    pmf = {}
+    for r in product(range(1, 7), repeat=dice):
+        pmf[sum(r)] = pmf.get(sum(r), 0) + 1 / 6 ** dice
+    E = {N: 0.0}
+    for s in range(N - 1, 0, -1):                       # 只往前走，可以从终点往回倒推
+        stay = sum(p for k, p in pmf.items() if exact and s + k > N)
+        move = sum(p * E[min(s + k, N)] for k, p in pmf.items() if not (exact and s + k > N))
+        E[s] = (1 + move) / (1 - stay)
+    return E

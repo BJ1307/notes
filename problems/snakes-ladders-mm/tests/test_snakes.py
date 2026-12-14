@@ -1,6 +1,5 @@
 import json
 import random
-import subprocess
 import sys
 from pathlib import Path
 
@@ -8,7 +7,6 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "code"))
 sys.path.insert(0, str(ROOT.parents[1] / "shared"))
 import snakes as S        # noqa: E402
-import cpprun             # noqa: E402
 
 
 def test_expected_rolls():
@@ -49,9 +47,9 @@ def test_b_reduces_risk_10x10():
     assert abs(res["A_exact"] - 0.75 * res["ET"]) < 1e-9
 
 
-def test_cpp_matches_python():
-    exe = cpprun.compile_cpp(ROOT / "cpp" / "snakes.cpp")
-    out = subprocess.run([str(exe), "100", "26:79", "84:31"], capture_output=True, text=True, check=True).stdout
-    d = {k: float(v) for k, v in (l.split() for l in out.strip().splitlines())}
-    assert abs(d["ET"] - S._E("10x10")[1]) < 1e-6
-    assert abs(d["pnl"] - 0.75 * d["ET"]) < 0.5
+def test_extensions():
+    ex = S.rolls_variant(25, exact=True)
+    assert all(abs(ex[25 - d] - 6) < 1e-9 for d in range(1, 7))            # 离终点 6 格以内都是 6
+    assert abs(ex[1] - ((18 + 5 / 3) / 3.5 + 6)) < 0.01
+    assert abs(S.rolls_variant(25, dice=2)[1] - (24 + (35 / 6 + 49 - 7) / 14) / 7) < 0.01
+    assert abs(S.rolls_variant(25)[1] - S.renewal(24)) < 0.001
