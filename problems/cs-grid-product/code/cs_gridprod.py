@@ -166,3 +166,58 @@ def posterior_lines(obs, nsamp=4_000_000, seed=11, chunk=500_000):
         acc.append(G[ok])
     A = np.concatenate(acc)
     return A, {L: A[:, list(L)].prod(1).mean() for L in LINES}
+
+
+def observe(rec):
+    """把 play(..., log=True) 的记录整理成 posterior_lines 需要的观察。"""
+    return [(r[1], r[2], r[3], s[1]) for r, s in zip(rec[0::2], rec[1::2])]
+
+
+def posterior_gain(ngames=300, nsamp=2_000_000, seed=21):
+    """抽查：同样的信息下，最后一步用"后验期望最高的线"代替简单估计，平均多得多少。
+    返回两种选法的得分数组。"""
+    rng = np.random.default_rng(seed)
+    heur, post = [], []
+    for k in range(ngames):
+        g = list(rng.permutation(13)[:9] + 1)
+        best, prod, rec, gf = play(g, log=True)
+        _, ev = posterior_lines({"middle": g[4], "rounds": observe(rec)}, nsamp=nsamp, seed=1000 + k)
+        lb = max(ev, key=ev.get)
+        heur.append(prod)
+        post.append(int(np.prod([gf[i] for i in lb])))
+    return np.array(heur), np.array(post)
+
+
+def play_simple(g):
+    """简化策略：不利用翻开的牌，只用中间牌和"换出去的大牌 10.5、换进来的小牌 2"，其余按 7 估计。"""
+    g, est = list(g), [7.0] * 9
+    est[4] = g[4]
+    line = (0, 1, 2)
+    for _ in range(2):
+        sw = swap(g, line)
+        if sw is None:
+            break
+        i, j = sw
+        est[i], est[j] = 2.0, 10.5
+        line = next((c for c in LINES if i in c and j not in c and c != line), (6, 7, 8))
+    best = max(LINES, key=lambda c: est[c[0]] * est[c[1]] * est[c[2]])
+    return int(np.prod([g[p] for p in best]))
+
+
+def simulate_simple(trials=40_000, seed=7):
+    rng = np.random.default_rng(seed)
+    return np.array([play_simple(list(rng.permutation(13)[:9] + 1)) for _ in range(trials)])
+
+
+def swap_stats(trials=200_000, seed=3):
+    """第 1 轮（选上面一行）交换以后，被换出去的大牌、换进来的小牌、以及没被换的线外牌的平均值。"""
+    rng = np.random.default_rng(seed)
+    big, small, rest = [], [], []
+    for _ in range(trials):
+        g = list(rng.permutation(13)[:9] + 1)
+        sw = swap(g, (0, 1, 2))
+        if sw:
+            i, j = sw
+            big.append(g[j]); small.append(g[i])
+            rest += [g[p] for p in range(3, 9) if p != j and p != 4]
+    return np.mean(big), np.mean(small), np.mean(rest)
