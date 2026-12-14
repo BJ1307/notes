@@ -111,3 +111,22 @@ def simulate(T=100, seed=3):
                 x, y = (x - 1, y) if box == 0 else (x, y - 1)
             rows.append((t + 1, "取", box + 1, x, y, "成功" if ok else "空盒"))
     return rows
+
+
+# ---------- 拓展 ----------
+
+def _binom_pmf(n, p):
+    from math import comb
+    return [comb(n, k) * p ** k * (1 - p) ** (n - k) for k in range(n + 1)]
+
+
+def controlled_place(a, T=100):
+    """拓展 1：放球时可以自己挑盒子（两个盒子各放 a/2 个），取球仍随机。先放 a 次再取 T − a 次的期望成功数。"""
+    h, r = a // 2, T - a
+    return sum(pr * (min(h, y) + min(a - h, r - y)) for y, pr in enumerate(_binom_pmf(r, 0.5)))
+
+
+def pq_split(a, r, p, q):
+    """拓展 2：放 a 次（每次挑盒子 1 的概率 p）、再取 r 次（挑盒子 1 的概率 q），期望成功数。"""
+    px, py = _binom_pmf(a, p), _binom_pmf(r, q)
+    return sum(px[x] * py[y] * (min(x, y) + min(a - x, r - y)) for x in range(a + 1) for y in range(r + 1))
