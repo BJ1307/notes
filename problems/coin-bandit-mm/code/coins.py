@@ -205,3 +205,19 @@ def oracle(sigma, games=40000, seed=3, coins=K, n_total=N):
     rng = np.random.default_rng(seed)
     P = np.array([draw_truth(rng, sigma, coins) for _ in range(games)])
     return float(n_total * np.maximum(P.max(1), 0.5).mean())
+
+
+# ---------- 拓展 ----------
+
+def adverse_normal(sd, half):
+    """拓展 2：真实值近似正态（标准差 sd，中心就是你的报价中心），对方看过真实值、可以不交易，
+    报价半宽 half 时你每份平均亏 E[(|p − c| − half)^+] = 2·sd·[φ(k) − k(1 − Φ(k))]，k = half / sd。"""
+    from scipy.stats import norm
+    k = half / sd
+    return 2 * sd * (norm.pdf(k) - k * norm.sf(k))
+
+
+def blom_max(n):
+    """拓展 1：n 个独立标准正态里最大值的期望，Blom 近似 Φ⁻¹((n − 0.375)/(n + 0.25))。"""
+    from scipy.stats import norm
+    return float(norm.ppf((n - 0.375) / (n + 0.25)))

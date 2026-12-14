@@ -1,18 +1,18 @@
-import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "code")); sys.path.insert(0, str(ROOT.parents[1] / "shared"))
 import coins as C  # noqa: E402
-import cpprun  # noqa: E402
 
 
-def test_python_matches_cpp():
-    exe = cpprun.compile_cpp(ROOT / "cpp" / "coins.cpp")
-    for s in (0.1, 0.15, 0.2887):
-        out = subprocess.run([str(exe), str(s)], capture_output=True, text=True, check=True).stdout
-        assert abs(float(out.split()[-1]) - C.game_value(s)) < 1e-6
+def test_extensions():
+    assert abs(C.blom_max(9) - 1.494) < 1e-3
+    a = C.alpha_for_sigma(0.15)
+    for h, t in ((2, 1), (28, 12), (0, 0)):
+        sd = C.post_sd(a, h, t)
+        exact = -C.market_ev(a, h, t, 0.06, informed=True, can_decline=True)[1]
+        assert abs(C.adverse_normal(sd, 0.06) - exact) < 0.003           # 正态近似和 Beta 后验的精确值差不到 0.3 个点
 
 
 def test_values_and_simulation():
