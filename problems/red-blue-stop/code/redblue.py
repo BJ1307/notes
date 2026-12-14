@@ -86,3 +86,33 @@ def flip_continue(B):
         return max(Fr(k), go)
     stop_at = min(k for k in range(B + 1) if W(k) == k)   # 第一次“停”不比“翻”差的分数
     return W(0), stop_at
+
+
+# ---------- 拓展 ----------
+
+def replacement(p, rule="flip", kmax=200):
+    """有放回：每张是蓝的概率 p。一步比较给出阈值，返回 (停点 k*, 期望)。
+    flip：红牌把 k 变成 −k；zero：红牌清零。一直翻到蓝、到 k* 停。"""
+    gain = (lambda k: p - 2 * (1 - p) * k) if rule == "flip" else (lambda k: p - (1 - p) * k)
+    ks = next(k for k in range(kmax) if gain(k) <= 1e-12)
+    ev = ks * p ** ks + sum(p ** j * (1 - p) * red_payoff(j, rule) for j in range(ks))
+    return ks, ev
+
+
+def pig_turn(hold):
+    """骰子游戏 Pig 的一个回合：掷到 1 本回合清零，否则加点数；本回合到 hold 分就停。返回本回合的期望得分。"""
+    from functools import lru_cache
+
+    @lru_cache(maxsize=None)
+    def E(k):
+        if k >= hold:
+            return float(k)
+        return sum(E(k + d) for d in range(2, 7)) / 6        # 掷到 1 得 0
+    return E(0)
+
+
+def bridge_max(n):
+    """拓展：n 张红、n 张蓝随机排，累计分数（蓝 +1、红 −1）的最大值的期望。
+    反射原理：P(最大值 ≥ m) = C(2n, n+m) / C(2n, n)。这是“先知”（看得见所有牌）能拿到的上界。"""
+    from math import comb
+    return sum(comb(2 * n, n + m) for m in range(1, n + 1)) / comb(2 * n, n)

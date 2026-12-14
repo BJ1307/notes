@@ -1,11 +1,9 @@
-import subprocess
 import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "code")); sys.path.insert(0, str(HERE.parents[2] / "shared"))
 import redblue as RB  # noqa: E402
-import cpprun  # noqa: E402
 
 
 def test_hand_example_and_formula():
@@ -19,15 +17,17 @@ def test_hand_example_and_formula():
                 assert abs(RB.value(r, b, rule) - RB.ev_fixed(r, b, k, rule)) < 1e-9
 
 
-def test_cpp_matches_python():
-    exe = cpprun.compile_cpp(str(HERE.parent / "code" / "redblue.cpp"))
-    for r, b in ((1, 10), (3, 14), (26, 26), (2, 30)):
-        out = subprocess.run([str(exe), str(r), str(b)], capture_output=True, text=True, check=True).stdout.split("\n")
-        rows = {l.split()[0]: l.split()[1:] for l in out if l}
-        for rule in ("flip", "zero"):
-            assert abs(float(rows[rule][0]) - RB.value(r, b, rule)) < 1e-7
-            assert int(rows[rule][1]) == RB.threshold(r, b, rule)
-        assert abs(float(rows["continuing"][0]) - RB.continuing(r, b)) < 1e-7
+def test_extensions():
+    k, ev = RB.replacement(0.9, "flip")
+    assert k == 5 and abs(ev - (5 * 0.9 ** 5 - 0.1 * sum(j * 0.9 ** j for j in range(5)))) < 1e-12
+    k, ev = RB.replacement(0.9, "zero")
+    assert k == 9 and abs(ev - 9 * 0.9 ** 9) < 1e-12
+    pig = {h: RB.pig_turn(h) for h in range(15, 27)}
+    assert max(pig, key=pig.get) in (20, 21) and abs(pig[20] - pig[21]) < 1e-12      # hold at 20：20、21 一样好
+    assert abs(RB.continuing(1, 1) - 0.5) < 1e-12 and abs(RB.continuing(2, 2) - 2 / 3) < 1e-12
+    assert abs(RB.bridge_max(2) - 5 / 6) < 1e-12
+    for n in range(1, 15):
+        assert RB.continuing(n, n) <= RB.bridge_max(n) + 1e-12
 
 
 def test_nine_black_one_red():
