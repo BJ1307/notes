@@ -1,0 +1,263 @@
+---
+title: "二元正态（方差 1、协方差 0.5）：X2 | X1 = 1 是均值 0.5、方差 0.75 的正态；E[X2 | X1 + X2 = 1] = 0.5"
+subtitle: '把 $X_2$ 拆成“$X_1$ 能解释的部分”加“和 $X_1$ 独立的部分”：$X_2=0.5X_1+\sqrt{0.75}\,Z$。已知 $X_1=1$，第一部分固定为 0.5，第二部分不受影响，所以 $X_2\mid X_1=1\sim N(0.5,\,0.75)$。第二问把 $X_1$ 换成和 $S=X_1+X_2$ 做同样的拆分：$\operatorname{Cov}(X_2,S)=1.5$，$\operatorname{Var}(S)=3$，系数是 $\tfrac12$，所以 $E[X_2\mid S=1]=0.5$（条件方差 0.25）。更快的看法是对称：$X_1$ 和 $X_2$ 地位相同，两者的条件期望相等，加起来是 1，各占一半。'
+categories: [Jump Trading, onsite]
+code-line-numbers: true
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+plt.rcParams["axes.axisbelow"] = True
+import nb
+import bvnormal as B
+
+MC = B.mc_conditionals()
+```
+
+## 题目
+
+面经原文（2026 年 9 月 Jump Trading 芝加哥 onsite 第三轮的第 3 题，去掉了面试官的名字）：
+
+> 3. If X1, X2 jointly normal with mean (0,0) and cov ((1, 0.5), (0.5, 1)), what is 1) distribution of X2 | X1 = 1 (mean and var) and 2) what is the expectation of X2 | X1 + X2 = 1
+
+### 题干逐句拆解
+
+| 原文 | 意思 | 引出的记号或约束 | 歧义和这一页的读法 |
+|---|---|---|---|
+| “X1, X2 jointly normal” | 两个变量的任何线性组合都服从正态分布（比“各自是正态”强） | $(X_1,X_2)$ 是二元正态 | 没有 |
+| “mean (0,0)” | 两个均值都是 0 | $E[X_1]=E[X_2]=0$ | 没有 |
+| “cov ((1, 0.5), (0.5, 1))” | 协方差矩阵：两个方差都是 1，协方差 0.5 | 相关系数 $\rho=0.5$ | 没有 |
+| “1) distribution of X2 ∣ X1 = 1 (mean and var)” | 已知 $X_1$ 恰好等于 1 时 $X_2$ 的分布，要说出均值和方差 | 第 1 问 | 没有 |
+| “2) what is the expectation of X2 ∣ X1 + X2 = 1” | 已知两者之和等于 1 时 $X_2$ 的期望 | $S=X_1+X_2$；第 2 问 | 只问期望，这一页顺便给出条件方差 |
+
+（表里和问题列表里的“∣”就是原文的竖线，意思是“在……已知的条件下”。）
+
+协方差矩阵写成矩阵是
+
+$$
+\Sigma=\begin{pmatrix}1&0.5\\0.5&1\end{pmatrix}
+$$
+
+**先用两个极端的最小例子感受一下。**如果协方差是 0（两者独立），知道 $X_1=1$ 对 $X_2$ 没有任何信息，$X_2$ 还是标准正态。如果协方差是 1（$X_2$ 就等于 $X_1$），知道 $X_1=1$ 就知道 $X_2=1$。协方差 0.5 应该介于两者之间：均值在 0 和 1 之间，方差小于 1。
+
+### 要回答的问题
+
+1. 已知 $X_1$ 等于 1 时 $X_2$ 的分布、均值和方差。（原文第 1) 小问。）
+2. 已知 $X_1+X_2$ 等于 1 时 $X_2$ 的期望。（原文第 2) 小问。）
+
+## 答案一览
+
+| 问 | 答案 |
+|---|---|
+| 第 1 问 | 正态，均值 $0.5$，方差 $0.75$ |
+| 第 2 问 | $0.5$（条件分布是均值 0.5、方差 0.25 的正态） |
+
+## 需要的背景
+
+### 背景 1：联合正态
+
+**是什么。**$(X_1,X_2)$ 联合正态，是指对任何常数 $a,b$，$aX_1+bX_2$ 都服从正态分布。它可以由两个独立的标准正态 $Z_1,Z_2$ 线性组合出来。
+
+**最小例子。**$Z_1,Z_2$ 独立标准正态，令 $X_1=Z_1$，$X_2=Z_1+Z_2$。$X_2$ 的方差是 2，和 $X_1$ 的协方差是 1。
+
+**一个关键性质。**联合正态的两个变量如果协方差为 0，就是独立的（一般的随机变量没有这个性质）。
+
+**这一题里用在哪。**第 1 问步骤 2、第 2 问。
+
+### 背景 2：协方差的运算
+
+**是什么。**协方差对两个参数都是线性的：
+
+$$
+\operatorname{Cov}(aX+bY,\ Z)=a\operatorname{Cov}(X,Z)+b\operatorname{Cov}(Y,Z)
+$$
+
+**最小例子。**$\operatorname{Var}(X_1+X_2)$ 是 $\operatorname{Cov}(X_1+X_2,\,X_1+X_2)$，展开成四项：
+
+$$
+\operatorname{Var}(X_1+X_2)=1+0.5+0.5+1=3
+$$
+
+**这一题里用在哪。**第 2 问步骤 1。
+
+### 背景 3：回归分解
+
+**是什么。**对两个均值为 0 的变量 $X,Y$，把 $Y$ 写成“$X$ 的倍数”加“和 $X$ 不相关的余项”：
+
+$$
+Y=\beta X+R,\qquad\beta=\frac{\operatorname{Cov}(X,Y)}{\operatorname{Var}(X)}
+$$
+
+余项和 $X$ 的协方差是
+
+$$
+\operatorname{Cov}(X,R)=\operatorname{Cov}(X,Y)-\beta\operatorname{Var}(X)=0
+$$
+
+**最小例子。**背景 1 的 $X_1=Z_1$、$X_2=Z_1+Z_2$：$\beta=1$，余项 $R=Z_2$，确实和 $Z_1$ 独立。
+
+**这一题里用在哪。**两问都用：联合正态下余项和 $X$ 不相关就等于独立，所以已知 $X$ 时余项的分布不变。
+
+## 第 1 问：$X_2\mid X_1=1$
+
+### 直觉
+
+$X_2$ 里有一半“跟着 $X_1$ 走”（系数 0.5），剩下的部分和 $X_1$ 无关。知道 $X_1=1$，跟着走的那部分就确定是 0.5，无关的那部分不受影响，方差只剩 $1-0.5^2$。
+
+### 推导
+
+**步骤 1：回归分解。**由背景 3，
+
+$$
+\beta=\frac{\operatorname{Cov}(X_1,X_2)}{\operatorname{Var}(X_1)}=\frac{0.5}{1}=0.5
+$$
+
+$$
+X_2=0.5X_1+R
+$$
+
+**步骤 2：余项和 $X_1$ 独立。**$R=X_2-0.5X_1$ 是 $(X_1,X_2)$ 的线性组合，和 $X_1$ 联合正态，协方差为 0（背景 3），所以独立（背景 1）。
+
+**步骤 3：余项的方差。**
+
+$$
+\operatorname{Var}(R)=\operatorname{Var}(X_2)-2\cdot0.5\operatorname{Cov}(X_1,X_2)+0.25\operatorname{Var}(X_1)=1-0.5+0.25=0.75
+$$
+
+**步骤 4：代入 $X_1=1$。**$R$ 与 $X_1$ 独立，已知 $X_1=1$ 时它的分布还是 $N(0,\,0.75)$：
+
+$$
+X_2\mid X_1=1\ \sim\ N(0.5,\ 0.75)
+$$
+
+**步骤 5：一般公式。**同样的步骤给出，对任意 $x$ 和相关系数 $\rho$（方差都为 1）：
+
+$$
+X_2\mid X_1=x\ \sim\ N(\rho x,\ 1-\rho^2)
+$$
+
+### 检查
+
+模拟 400 万对 $(X_1,X_2)$，留下 $X_1$ 落在 1 附近（差不到 0.01）的样本，看它们的 $X_2$ 的均值和方差。如果推导对，应接近 0.5 和 0.75（误差约在 2 个标准误内）。
+
+```{python}
+#| echo: false
+se1 = np.sqrt(MC["v1"] / MC["n1"])
+print(f"留下 {MC['n1']} 个样本：X2 的均值 {MC['m1']:.4f}（标准误 {se1:.4f}），方差 {MC['v1']:.4f}")
+```
+
+### 结论
+
+$X_2\mid X_1=1$ 服从正态分布，均值 0.5，方差 0.75。
+
+## 第 2 问：$E[X_2\mid X_1+X_2=1]$
+
+### 直觉
+
+$X_1$ 和 $X_2$ 的地位完全对称（方差相同，协方差对称）。已知它们的和是 1，没有理由认为其中一个分到更多，所以期望各占一半。
+
+### 推导
+
+**步骤 1：对 $S=X_1+X_2$ 做回归分解。**由背景 2，
+
+$$
+\operatorname{Cov}(X_2,S)=\operatorname{Cov}(X_2,X_1)+\operatorname{Var}(X_2)=0.5+1=1.5
+$$
+
+$$
+\operatorname{Var}(S)=3
+$$
+
+系数是
+
+$$
+\beta=\frac{1.5}{3}=\frac12
+$$
+
+$$
+X_2=\tfrac12S+R
+$$
+
+**步骤 2：余项和 $S$ 独立。**理由同第 1 问步骤 2：$R$ 和 $S$ 联合正态、协方差为 0。
+
+**步骤 3：取条件期望。**$R$ 的均值为 0，和 $S$ 独立：
+
+$$
+E[X_2\mid S=1]=\tfrac12\cdot1+E[R]=0.5
+$$
+
+**步骤 4：条件方差（顺便）。**
+
+$$
+\operatorname{Var}(R)=\operatorname{Var}(X_2)-\frac{\operatorname{Cov}(X_2,S)^2}{\operatorname{Var}(S)}=1-\frac{2.25}{3}=0.25
+$$
+
+**步骤 5：对称性的看法。**交换 $X_1$ 和 $X_2$，联合分布不变（均值都是 0、方差都是 1），所以
+
+$$
+E[X_1\mid S=1]=E[X_2\mid S=1]
+$$
+
+两者之和是
+
+$$
+E[X_1\mid S=1]+E[X_2\mid S=1]=E[S\mid S=1]=1
+$$
+
+所以各是 0.5。这个论证只用到对称，和协方差是多少无关。
+
+```{python}
+#| fig-cap: "4000 个样本（灰点）。蓝色竖带是 X1 在 1 附近的样本，它们的 X2 平均是 0.5（蓝色横线段）；橙色斜带是 X1 + X2 在 1 附近的样本，它们的 X2 也平均 0.5（橙点），但散得更窄。"
+x1, x2 = B.sample(4000, seed=3)
+fig, ax = plt.subplots(figsize=(5.2, 4.6), layout="constrained")
+ax.scatter(x1, x2, s=3, color=ps.MUTED)
+w1 = np.abs(x1 - 1) < 0.08
+w2 = np.abs(x1 + x2 - 1) < 0.08
+ax.scatter(x1[w1], x2[w1], s=6, color=ps.BLUE)
+ax.scatter(x1[w2], x2[w2], s=6, color=ps.ORANGE)
+ax.plot([0.75, 1.25], [0.5, 0.5], color=ps.BLUE, lw=2.5)
+ax.scatter([0.5], [0.5], color=ps.ORANGE, s=60, zorder=3, edgecolors=ps.TEXT)
+ax.set_xlim(-3.5, 3.5); ax.set_ylim(-3.5, 3.5); ax.set_aspect("equal")
+ax.set_xlabel("X1"); ax.set_ylabel("X2")
+plt.show()
+```
+
+### 检查
+
+两个独立核对。第一，同样的 400 万个样本，留下 $X_1+X_2$ 落在 1 附近（差不到 0.01）的，看 $X_2$ 的均值和方差。第二，用一般的条件正态公式直接算两问：已知线性组合 $b^\top X$ 等于 $c$ 时，$a^\top X$ 的条件均值和条件方差是
+
+$$
+\frac{a^\top\Sigma b}{b^\top\Sigma b}\,c
+$$
+
+$$
+a^\top\Sigma a-\frac{(a^\top\Sigma b)^2}{b^\top\Sigma b}
+$$
+
+第 1 问取 $a=(0,1)$、$b=(1,0)$，第 2 问取 $a=(0,1)$、$b=(1,1)$。
+
+::: {.callout-note collapse="true"}
+## 核对：模拟和一般公式
+
+```{python}
+se2 = np.sqrt(MC["v2"] / MC["n2"])
+print(f"X1 + X2 在 1 附近的 {MC['n2']} 个样本：X2 的均值 {MC['m2']:.4f}（标准误 {se2:.4f}），方差 {MC['v2']:.4f}")
+m, v = B.schur(B.SIGMA, [0, 1], [1, 0], 1.0); print(f"一般公式，第 1 问：均值 {m:.4f}，方差 {v:.4f}")
+m, v = B.schur(B.SIGMA, [0, 1], [1, 1], 1.0); print(f"一般公式，第 2 问：均值 {m:.4f}，方差 {v:.4f}")
+```
+:::
+
+### 结论
+
+已知 $X_1+X_2$ 等于 1 时，$X_2$ 的条件期望是 0.5，条件方差 0.25。最快的理由是对称：两者地位相同，和是 1，各占一半。
+
+## 参考资料
+
+- G. Casella, R. L. Berger (2002). *Statistical Inference*, 2nd ed. 第 4.5 节（二元正态与条件分布）。
+- Y. L. Tong (1990). *The Multivariate Normal Distribution*. 第 3 章（条件分布）。
+- 本站第 353、354、356、357 题（同一轮的其他题）。
