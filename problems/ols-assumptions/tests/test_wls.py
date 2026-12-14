@@ -1,4 +1,3 @@
-import subprocess
 import sys
 from pathlib import Path
 
@@ -23,13 +22,3 @@ def test_wls_efficiency():
     H = W.wls_homo(reps=600)
     assert H["WLS：误以为 σ ∝ x，权重 1/x²"][1] < 0.5 and H["可行 WLS：先估计方差"][1] > 0.85
 
-
-def test_cpp_matches(tmp_path):
-    exe = tmp_path / "wls"
-    subprocess.run(["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror", str(HERE.parent / "code" / "wls.cpp"), "-o", str(exe)], check=True)
-    x, y, sd = W.hetero_data(np.random.default_rng(5), 250)
-    for w in (np.ones(250), 1 / sd ** 2):
-        inp = "250\n" + "\n".join(f"{a:.17g} {b:.17g} {c:.17g}" for a, b, c in zip(x, y, w))
-        v = subprocess.run([str(exe)], input=inp, capture_output=True, text=True, check=True).stdout.split()
-        b, s = W.ols(x[:, None], y, w)
-        assert abs(float(v[5]) - b[1]) < 1e-8 and abs(float(v[7]) - s[1]) < 1e-8

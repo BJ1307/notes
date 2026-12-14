@@ -1,4 +1,4 @@
-"""第 54 题：各场景的结果符合理论；Python 和 C++ 的蒙特卡洛逐项一致。"""
+"""第 54 题：各场景的结果符合理论。"""
 import sys
 from math import sqrt
 from pathlib import Path
@@ -7,7 +7,6 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "code")); sys.path.insert(0, str(HERE.parents[2] / "shared"))
-import cpprun  # noqa: E402
 import olsassume as O  # noqa: E402
 
 
@@ -41,13 +40,3 @@ def test_diagnostics():
     assert d["autocorr"]["dw"] < 0.8 and abs(d["omitted"]["dw"] - 2) < 0.1
     assert d["omitted"]["white_rej"] < 0.1                              # 遗漏变量在残差里看不出来
 
-
-def test_cpp_matches_python():
-    exe = cpprun.compile_cpp(HERE.parent / "code" / "olsassume.cpp")
-    reps = 600
-    for ln in cpprun.run(exe, f"sim {reps}\n").splitlines():
-        v = ln.split()
-        p = O.run(v[0], reps=reps)
-        for key, val in zip(["mean", "bias", "sd", "se_cls", "se_rob"], v[1:6]):
-            assert abs(p[key] - float(val)) < 1e-8, (v[0], key)
-        assert abs(p["cov_cls"] - float(v[6])) <= 1.5 / reps and abs(p["cov_rob"] - float(v[7])) <= 1.5 / reps
