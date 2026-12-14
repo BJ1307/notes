@@ -1,0 +1,208 @@
+---
+title: "取值在 [−1, 1] 的随机变量，方差最大是 1，只有“各以一半概率取 ±1”能达到"
+subtitle: '方差等于 $E[X^2]$ 减去均值的平方，而 $X^2\le1$，所以方差不超过 1。等号要求两件事同时成立：均值为 0，且 $X^2=1$（几乎处处），也就是 $X$ 只取 $\pm1$、各占一半。各以一半概率取 $\pm1$ 的方差正好是 1，所以上界能达到，而且只有它能达到。更细的结论：均值为 $m$ 时方差不超过 $(1-m)(1+m)$，由 $(1-X)(X+1)\ge0$ 取期望得到。'
+categories: [Jump Trading, onsite]
+code-line-numbers: true
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+plt.rcParams["axes.axisbelow"] = True
+import nb
+import maxvar as M
+
+RD = M.random_distributions()
+OPT_V, OPT_P = M.maximize_on_grid()
+```
+
+## 题目
+
+面经原文（2026 年 9 月 Jump Trading 芝加哥 onsite 第五轮的第 1 题，去掉了面试官的名字；这一轮的其他题在本站第 360 到 363 题）：
+
+> Round 5 Quant 3:15-4:15pm
+>
+> 5-10min intro. He asked a lot of my GPU project, and a simulation/semi-analytical modeling on my resume.
+> 1. If X is a RV in [-1,1], what is the maximum of its variance, and prove that this is an attainable maximum
+
+### 题干逐句拆解
+
+| 原文 | 意思 | 引出的记号或约束 | 歧义和这一页的读法 |
+|---|---|---|---|
+| “Round 5 Quant 3:15-4:15pm” | 第五轮，一小时 | 无 | 没有 |
+| “5-10min intro … GPU project, and a simulation/semi-analytical modeling on my resume” | 开头 5 到 10 分钟聊简历上的项目 | 无 | 和面试者本人的经历有关，不是题目，这一页不展开 |
+| “If X is a RV in [-1,1]” | $X$ 是随机变量，取值总在 $-1$ 和 $1$ 之间 | $P(-1\le X\le1)=1$ | 分布任意（离散、连续都可以） |
+| “what is the maximum of its variance” | 在所有这样的 $X$ 里，方差最大能到多少 | 第 1 问 | 没有 |
+| “prove that this is an attainable maximum” | 证明这个最大值能被某个 $X$ 取到 | 第 2 问 | 这一页还说明“只有哪个分布能取到” |
+
+**先用最小例子感受一下。**$X$ 恒等于 0：方差 0。$X$ 在 $[-1,1]$ 上均匀：方差 $\tfrac13$。$X$ 各以一半概率取 $-1$ 和 $1$：每次都离均值 0 正好 1 远，方差 1。直觉上，要方差大，就要把概率都推到两个端点，而且两边一样多。
+
+### 要回答的问题
+
+1. 方差的最大值是多少？证明它是上界。（原文：what is the maximum of its variance。）
+2. 这个上界能达到吗？由什么分布达到？（原文：prove that this is an attainable maximum。）
+
+## 答案一览
+
+| 问 | 答案 |
+|---|---|
+| 第 1 问 | 1。因为方差等于 $E[X^2]$ 减均值平方，而 $X^2\le1$ |
+| 第 2 问 | 能。$X$ 各以一半概率取 $\pm1$ 时方差正好是 1，而且这是唯一能达到 1 的分布 |
+
+## 需要的背景
+
+### 背景 1：方差的两种写法
+
+**是什么。**方差是离均值的平方距离的平均。记 $m=E[X]$：
+
+$$
+\operatorname{Var}(X)=E[(X-m)^2]
+$$
+
+把平方展开、用 $E[X]=m$：
+
+$$
+E[(X-m)^2]=E[X^2]-2mE[X]+m^2=E[X^2]-m^2
+$$
+
+**最小例子。**$X$ 各以一半概率取 0 和 2：$m=1$，$E[X^2]=2$，方差 $2-1=1$；直接算 $E[(X-1)^2]$ 也是 1。
+
+**这一题里用在哪。**第 1 问步骤 1。
+
+### 背景 2：非负的随机变量期望也非负
+
+**是什么。**如果 $Y\ge0$ 总成立，那么 $E[Y]\ge0$；而且 $E[Y]=0$ 当且仅当 $Y=0$ 的概率是 1。
+
+**最小例子。**$Y$ 各以一半概率取 0 和 4，期望是 2，不是负数。要让期望是 0，只能 $Y$ 几乎总是 0。
+
+**这一题里用在哪。**第 1 问的不等式和第 2 问的等号条件。
+
+## 第 1 问：方差的最大值
+
+### 直觉
+
+方差衡量离均值有多远。$X$ 离原点最远也只有 1，离均值的平均平方距离不会超过离原点的平均平方距离（均值是让平均平方距离最小的点），所以不超过 1。
+
+### 推导
+
+**步骤 1：方差不超过二阶矩。**由背景 1，
+
+$$
+\operatorname{Var}(X)=E[X^2]-m^2\le E[X^2]
+$$
+
+**步骤 2：二阶矩不超过 1。**$X$ 在 $[-1,1]$ 里，所以 $1-X^2\ge0$，由背景 2：
+
+$$
+E[X^2]\le1
+$$
+
+**步骤 3：合起来。**
+
+$$
+\operatorname{Var}(X)\le1
+$$
+
+**步骤 4：更细的上界（均值给定时）。**$X$ 在 $[-1,1]$ 里，所以 $(1-X)(X+1)\ge0$。展开取期望：
+
+$$
+E[(1-X)(1+X)]=1-E[X^2]\ge0
+$$
+
+于是
+
+$$
+\operatorname{Var}(X)=E[X^2]-m^2\le1-m^2
+$$
+
+均值为 $m$ 时方差最多 $1-m^2$，$m=0$ 时最大。对一般区间 $[a,b]$ 同样得到 $(b-m)(m-a)$（Bhatia–Davis 不等式），再对 $m$ 取最大是 $\tfrac{(b-a)^2}{4}$（Popoviciu 不等式）。
+
+### 检查
+
+随机生成 4000 个支撑在 $[-1,1]$ 里若干点的离散分布，算它们的均值和方差：如果推导对，所有点都应在抛物线 $1-m^2$ 下面，最大方差不超过 1。
+
+```{python}
+#| fig-cap: "4000 个随机分布的（均值，方差）。每个蓝点是一个分布，橙色抛物线是上界 1 − m²。所有点都在抛物线下面，抛物线的顶点（均值 0、方差 1）就是全局最大值。"
+fig, ax = plt.subplots(figsize=(6, 3.4), layout="constrained")
+ax.scatter(RD[:, 0], RD[:, 1], s=3, color=ps.BLUE, alpha=0.6)
+mm = np.linspace(-1, 1, 200)
+ax.plot(mm, M.bhatia_davis(mm), color=ps.ORANGE)
+ax.scatter([0], [1], color=ps.ORANGE, s=40, zorder=3)
+ax.set_xlabel("均值 m"); ax.set_ylabel("方差"); ax.set_ylim(0, 1.08)
+plt.show()
+```
+
+```{python}
+#| echo: false
+print(f"4000 个随机分布里最大的方差：{RD[:, 1].max():.4f}；全部在 1 - m^2 以下：{bool((RD[:, 1] <= M.bhatia_davis(RD[:, 0]) + 1e-12).all())}")
+```
+
+### 结论
+
+方差的最大值是 1：方差等于 $E[X^2]$ 减均值平方，而 $X^2\le1$。更细地说，均值为 $m$ 时方差不超过 $1-m^2$。
+
+## 第 2 问：能达到吗，由谁达到
+
+### 直觉
+
+第 1 问的两个不等号要同时取等：均值必须是 0，而且 $X$ 必须总在端点上。只在端点上又要均值为 0，就只能两边各一半。
+
+### 推导
+
+**步骤 1：构造。**令 $X$ 各以一半概率取 $-1$ 和 $1$：
+
+$$
+E[X]=\tfrac12(-1)+\tfrac12(1)=0
+$$
+
+$$
+\operatorname{Var}(X)=E[X^2]=1
+$$
+
+所以上界 1 能达到。
+
+**步骤 2：唯一性。**设某个 $X$ 的方差等于 1。第 1 问步骤 1 取等要求均值的平方为 0；步骤 2 取等要求
+
+$$
+E[1-X^2]=0
+$$
+
+由背景 2，$1-X^2$ 几乎总是 0，即 $X$ 只取 $\pm1$。记 $X$ 取 1 的概率为 $q$，则
+
+$$
+m=q-(1-q)=2q-1=0
+$$
+
+所以 $q=\tfrac12$。达到最大值的分布只有这一个。
+
+**步骤 3：常见分布对照。**
+
+```{python}
+#| echo: false
+#| output: asis
+nb.table(["分布", "方差"], [[a, f"{v:.4f}"] for a, v in M.examples()], ["l", "r"])
+```
+
+### 检查
+
+不靠推导，直接在 $[-1,1]$ 上 41 个等距点上用数值优化找方差最大的概率分布（方差对概率向量是凹函数，局部最优就是全局最优）。如果步骤 2 对，优化结果应把概率全放在 $\pm1$、各一半。
+
+```{python}
+#| echo: false
+print(f"数值优化得到的最大方差：{OPT_V:.6f}")
+print("概率大于 0.0001 的点：", {k: round(v, 4) for k, v in OPT_P.items()})
+```
+
+### 结论
+
+最大值 1 能达到：$X$ 各以一半概率取 $\pm1$。而且只有这个分布能达到，因为取等要求均值为 0 且 $X$ 总在端点上。
+
+## 参考资料
+
+- R. Bhatia, C. Davis (2000). A better bound on the variance. *The American Mathematical Monthly* 107(4), 353–357.
+- T. Popoviciu (1935). Sur les équations algébriques ayant toutes leurs racines réelles. *Mathematica (Cluj)* 9, 129–145（区间上方差的上界）。
+- 本站第 360 到 363 题（同一轮的其他题）。

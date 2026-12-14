@@ -1,0 +1,192 @@
+---
+title: "一排硬币每次翻连续 k 枚（最左一枚须是正面）：n = 2025、k = 50 时后手必胜，怎么走都一样"
+subtitle: '把正面记 1、最左边当最高位，每次翻面都把最左那枚从 1 变 0，这个二进制数严格变小，所以游戏一定结束。关键是一组特殊位置：和第 $n-k+1$ 枚同余（模 $k$）的位置，共 $\lfloor n/k\rfloor$ 个，全都在“可以被选中”的范围里。任意连续 $k$ 枚恰好包含其中一枚，所以每一步都让这组里的正面数改变 1。开始时它们全是正面（$\lfloor n/k\rfloor$ 个），结束时必须全是反面（否则还能走），所以总步数的奇偶性等于 $\lfloor n/k\rfloor$ 的奇偶性，和怎么走无关。$\lfloor 2025/50\rfloor=40$ 是偶数，最后一步总是后手走，后手赢。'
+categories: [Jump Trading, onsite]
+code-line-numbers: true
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+plt.rcParams["axes.axisbelow"] = True
+import nb
+import coinflip as C
+
+BF = [(n, k, C.first_player_wins(n, k), C.parity_prediction(n, k)) for n in range(1, 19) for k in range(1, n + 1)]
+BF_BAD = sum(a != b for _, _, a, b in BF)
+RP = [C.random_play(2025, 50, seed=s) for s in range(2)]
+```
+
+## 题目
+
+另一份 Jump Trading onsite 面经（不是第 350 到 363 题那一份）的原文：
+
+> 我jump也是一样的线代和chessboard放bishop 然后是这道题
+>
+> So the game is u have n coins in a row intially all heads. So now in a move u can choose a coin that is heads right now and has least k coins to its right (including itself) and then you flip these k coins Two players move alternately , say my n and k were 2025 and 50 , so who has the winning strategy
+
+（“chessboard放bishop”就是本站第 360 题。“一样的线代”没有给出题面，可能指第 354 题的 Hermitian 矩阵方程，也可能指第 362 题的岭回归推导，这里不做猜测。）
+
+### 题干逐句拆解
+
+| 原文 | 意思 | 引出的记号或约束 | 歧义和这一页的读法 |
+|---|---|---|---|
+| “n coins in a row intially all heads” | $n$ 枚硬币排成一行，开始全是正面 | 位置从左到右编号 1 到 $n$；正面记 1，反面记 0 | 没有 |
+| “choose a coin that is heads right now” | 选中的那一枚当前必须是正面 | 选中位置 $p$，要求它是正面 | 只要求选中的这一枚是正面，被一起翻的其他硬币可正可反 |
+| “has least k coins to its right (including itself)” | 从它开始往右（含它自己）至少还有 $k$ 枚 | $p\le n-k+1$ | 没有 |
+| “flip these k coins” | 把从 $p$ 开始的连续 $k$ 枚全部翻面 | 翻 $p,p+1,\dots,p+k-1$ | 没有 |
+| “Two players move alternately” | 两人轮流走 | 先手、后手 | 不能走的人输还是赢？原文没说。按组合博弈的惯例（正常规则）：不能走的人输，也就是走最后一步的人赢。如果是反过来的规则，结论对调 |
+| “say my n and k were 2025 and 50” | 具体数值 | $n=2025$，$k=50$ | 没有 |
+| “who has the winning strategy” | 哪一方有必胜策略 | 第 2 问 | 没有 |
+
+**先用最小例子走一遍规则。**$n=3$、$k=2$，开始是 1 1 1。能选的位置是 1 和 2（位置 3 右边不够 2 枚）。
+
+- 选位置 1：翻位置 1、2，变成 0 0 1。此时位置 1、2 都是反面，没法走，游戏结束，一共 1 步，先手赢。
+- 选位置 2：翻位置 2、3，变成 1 0 0。后手只能选位置 1，变成 0 1 0；先手再选位置 2，变成 0 0 1，结束，一共 3 步，还是先手赢。
+
+两种走法步数都是奇数。$\lfloor3/2\rfloor=1$ 是奇数，和下面的结论一致。
+
+### 要回答的问题
+
+1. 游戏一定会结束吗？（这是判断胜负的前提。）
+2. $n=2025$、$k=50$ 时谁有必胜策略？一般的 $n$、$k$ 呢？（原文：who has the winning strategy。）
+
+## 答案一览
+
+| 问 | 答案 |
+|---|---|
+| 第 1 问 | 会。正面记 1、左边当高位，每一步都让这个二进制数严格变小 |
+| 第 2 问 | 后手。一般地，总步数的奇偶性等于 $\lfloor n/k\rfloor$ 的奇偶性，和怎么走无关；$\lfloor n/k\rfloor$ 奇数先手赢、偶数后手赢。$\lfloor2025/50\rfloor=40$ |
+
+## 需要的背景
+
+### 背景 1：同余类
+
+**是什么。**两个整数除以 $k$ 余数相同，叫模 $k$ 同余。1 到 $n$ 按余数分成 $k$ 类。
+
+**最小例子。**$k=5$：位置 3、8、13 余数都是 3，在同一类。
+
+**一个性质。**任意连续 $k$ 个整数，余数恰好把 0 到 $k-1$ 各取一次，所以每一类恰好出现一次。
+
+**这一题里用在哪。**第 2 问步骤 2。
+
+### 背景 2：不变量（奇偶性）
+
+**是什么。**如果每一步都让某个量改变 1，那么步数的奇偶性就由这个量的起点和终点决定。
+
+**最小例子。**棋子在数轴上每步走 1 格，从 0 走到 6，不管怎么来回，步数一定是偶数。
+
+**这一题里用在哪。**第 2 问步骤 3、4。
+
+## 第 1 问：游戏一定会结束吗
+
+### 直觉
+
+每一步最左边被翻的那一枚一定是正面变反面，而它右边的变化不管多大，都比不过左边这一位的变化。
+
+### 推导
+
+**步骤 1：读成二进制数。**把硬币从左到右读成二进制数，正面是 1，最左边是最高位。
+
+**步骤 2：每一步都变小。**选位置 $p$：这一位从 1 变 0，减少 $2^{n-p}$；它右边被翻的 $k-1$ 位最多增加
+
+$$
+2^{n-p-1}+2^{n-p-2}+\cdots+1=2^{n-p}-1
+$$
+
+所以总的变化至少是减少 1。
+
+**步骤 3：结论。**这个数是非负整数，每一步至少减少 1，所以游戏一定在有限步内结束（最多 $2^n-1$ 步）。
+
+### 检查
+
+第 2 问检查里的随机对局都在有限步内结束（$n=2025$ 时几十万步）。
+
+### 结论
+
+游戏一定会结束：正面读成二进制数，每一步都严格变小。
+
+## 第 2 问：谁有必胜策略
+
+### 直觉
+
+找一组位置，使得每一步都恰好翻到其中一枚。开始时它们都是正面，结束时都必须是反面，所以一共翻了它们“个数”那么多次的奇偶性。总步数的奇偶性被锁死了，谁走最后一步也就锁死了。
+
+### 推导
+
+**步骤 1：结束时的样子。**游戏结束意味着没有可选的位置：位置 1 到 $n-k+1$ 全是反面。最后 $k-1$ 枚（位置 $n-k+2$ 到 $n$）可以是任何样子。
+
+**步骤 2：一组特殊位置。**最后 $k-1$ 个位置的余数（模 $k$）各不相同，占掉 $k-1$ 个余数，只剩一个余数没出现：就是 $n-k+1$ 的余数。记和 $n-k+1$ 同余的位置为特殊位置：
+
+$$
+n-k+1,\ \ n-2k+1,\ \ n-3k+1,\ \dots
+$$
+
+它们全都不超过 $n-k+1$，都在可选范围里。个数是
+
+$$
+\Big\lfloor\frac nk\Big\rfloor
+$$
+
+**步骤 3：每一步恰好翻一枚特殊硬币。**每一步翻连续 $k$ 枚，由背景 1，恰好包含一枚特殊位置。所以特殊位置上的正面数每一步改变 1，奇偶性每一步翻转。
+
+**步骤 4：奇偶性锁死。**开始时特殊位置全是正面，正面数是 $\lfloor n/k\rfloor$；结束时它们都在可选范围里，必须全是反面，正面数是 0。由背景 2，
+
+$$
+\text{总步数}\equiv\Big\lfloor\frac nk\Big\rfloor\pmod 2
+$$
+
+和双方怎么走无关。
+
+**步骤 5：谁赢。**按正常规则，走最后一步的人赢。总步数是奇数时最后一步是先手走的，偶数时是后手：
+
+$$
+\text{先手赢}\iff\Big\lfloor\frac nk\Big\rfloor\text{ 是奇数}
+$$
+
+**步骤 6：代入。**
+
+$$
+\Big\lfloor\frac{2025}{50}\Big\rfloor=40
+$$
+
+是偶数，后手赢，而且不需要任何策略，随便走都赢。
+
+```{python}
+#| fig-cap: "n = 12、k = 5 的例子：12 枚硬币，橙色是特殊位置（和第 n − k + 1 = 8 枚同余，即第 3、8 枚，共 ⌊12/5⌋ = 2 枚），蓝色是其他位置。下面三条横杠是三种可能的翻面窗口（从第 1、4、8 枚开始的连续 5 枚），每一条都恰好盖住一枚橙色硬币。"
+n, k = 12, 5
+special = {q + 1 for q in C.special_class(n, k)}
+fig, ax = plt.subplots(figsize=(8, 2.4), layout="constrained")
+for p in range(1, n + 1):
+    ax.add_patch(plt.Circle((p, 2.2), 0.38, color=ps.ORANGE if p in special else ps.BLUE))
+    ax.text(p, 2.2, str(p), ha="center", va="center", fontsize=8, color="#0b0b0b" if p in special else "#ffffff")
+for row, start in enumerate((1, 4, 8)):
+    y = 1.3 - 0.45 * row
+    ax.plot([start - 0.4, start + k - 1 + 0.4], [y, y], color=ps.TEXT2, lw=6, solid_capstyle="butt")
+    ax.text(start - 0.7, y, f"从第 {start} 枚", ha="right", va="center", fontsize=8, color=ps.TEXT2)
+ax.set_xlim(-1.5, n + 0.8); ax.set_ylim(0.1, 2.8); ax.set_aspect("equal"); ax.axis("off")
+plt.show()
+```
+
+### 检查
+
+两个独立核对。第一，穷举：对 $n$ 从 1 到 18、$k$ 从 1 到 $n$ 的每一对，用记忆化搜索精确判断先手是否有必胜策略（一个局面是必胜的，当且仅当存在一步走到必败局面），和“$\lfloor n/k\rfloor$ 是奇数”比较。第二，$n=2025$、$k=50$ 时随机走两局，看总步数是否都是偶数，并在每一步检查“恰好翻到一枚特殊硬币”。
+
+```{python}
+#| echo: false
+print(f"穷举了 {len(BF)} 对 (n, k)，和奇偶性预测不一致的有 {BF_BAD} 对")
+print(f"n = 2025、k = 50 随机走两局的总步数：{RP}（除以 2 的余数 {[m % 2 for m in RP]}），每一步都恰好翻到一枚特殊硬币")
+```
+
+### 结论
+
+后手必胜。总步数的奇偶性等于 $\lfloor n/k\rfloor$ 的奇偶性，与走法无关；$\lfloor2025/50\rfloor=40$ 是偶数，所以最后一步总是后手走。一般地，$\lfloor n/k\rfloor$ 为奇数时先手赢，为偶数时后手赢。
+
+## 参考资料
+
+- E. R. Berlekamp, J. H. Conway, R. K. Guy (2001). *Winning Ways for Your Mathematical Plays*, 2nd ed., Vol. 1. 第 2 章（正常规则）。
+- 本站第 360 题（同一份面经提到的象的摆放）、第 365 题（同一份面经的多数元素）。

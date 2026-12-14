@@ -1,0 +1,453 @@
+---
+title: "岭回归连环问：目标函数和闭式解、有什么用、特征放大 2 倍、特征复制一份、惩罚改成 ‖β − β₀‖²"
+subtitle: '目标是残差平方和加 $\lambda\lVert\beta\rVert^2$，求导得 $\hat\beta=(X^\top X+\lambda I)^{-1}X^\top y$。它让矩阵总可逆，在共线、特征多、信号弱时用一点偏差换大量方差（例子里共线系数的标准差从 0.86 降到 0.08）。把某个特征乘 2，等价于在原单位下把这个系数的惩罚降到 $\tfrac\lambda4$：新系数不是原来的一半，而是比一半大（一个特征时是 $\tfrac{2S_{xy}}{4S_{xx}+\lambda}$）。把特征复制成两份，两份系数相等（对称加严格凸），各等于“惩罚为 $\tfrac\lambda2$ 时的系数”的一半，介于原系数的一半和原系数之间。惩罚改成 $\lVert\beta-\beta_0\rVert^2$：梯度为 0 给出 $(X^\top X+\lambda I)\beta=X^\top y+\lambda\beta_0$，即 $\hat\beta=\beta_0+(X^\top X+\lambda I)^{-1}X^\top(y-X\beta_0)$，向 $\beta_0$ 而不是向 0 收缩。'
+categories: [Jump Trading, onsite]
+code-line-numbers: true
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+plt.rcParams["axes.axisbelow"] = True
+import nb
+import ridgechain as R
+
+X, Y = R.data()
+LAM = 5.0
+XT, YT = R.toy()
+SC = R.scaled_check(X, Y, LAM)
+DU2 = R.duplicate_check(X, Y, LAM, copies=2)
+DU3 = R.duplicate_check(X, Y, LAM, copies=3)
+B0 = np.array([2.0, 2.0, 2.0])
+BC = R.beta0_check(X, Y, LAM, B0)
+CS = R.collinear_sd()
+```
+
+## 题目
+
+面经原文（2026 年 9 月 Jump Trading 芝加哥 onsite 第五轮的第 4 题，去掉了面试官的名字）：
+
+> 4. Write down the Ridge regression residual and calculate the formula for beta_ridge. What is Ridge good for? Now if I scale up one feature to 2 times greater, how is its Ridge coefficient gonna change? Now if I duplicate this feature twice, how are the two new features’ ridge coefficient related to the non-duplicated case? How would the Ridge estimator change if the residual’s L2 penalty is ||beta - beta_0||^2 with beta_0 being some constant? He asked me to derive the last part from scratch on paper
+
+### 题干逐句拆解
+
+| 原文 | 意思 | 引出的记号或约束 | 歧义和这一页的读法 |
+|---|---|---|---|
+| “Write down the Ridge regression residual” | 写出岭回归要最小化的量 | 目标函数 $L(\beta)$ | “residual”在这里指残差平方和加惩罚的整个目标函数 |
+| “calculate the formula for beta_ridge” | 推导闭式解 | 第 1 问 | 这一页假设数据已中心化（截距不罚，单独处理），$X$ 是 $n$ 行 $p$ 列 |
+| “What is Ridge good for?” | 岭回归的用途 | 第 2 问 | 没有 |
+| “scale up one feature to 2 times greater, how is its Ridge coefficient gonna change” | 把第 $j$ 个特征的所有取值乘 2，它的系数怎么变 | 第 3 问；放大倍数记为 $c$ | 放大的是特征的数值，不是系数；其他特征不变、$\lambda$ 不变 |
+| “duplicate this feature twice, how are the two new features’ ridge coefficient related to the non-duplicated case” | 把这个特征复制一份，现在有两列一模一样，这两列的系数和不复制时的系数是什么关系 | 第 4 问 | “twice”可以读成“一共两份”或“再加两份（一共三份）”。原文说“the two new features”，按一共两份；这一页也给出一共 $k$ 份的一般结论 |
+| “if the residual’s L2 penalty is ∣∣beta - beta_0∣∣^2 with beta_0 being some constant” | 惩罚从 $\lVert\beta\rVert^2$ 换成 $\lVert\beta-\beta_0\rVert^2$，$\beta_0$ 是给定的常数向量 | 第 5 问 | 没有 |
+| “derive the last part from scratch on paper” | 第 5 问要从头手推 | 第 5 问每一步都写出来 | 没有 |
+
+（表里的“∣∣”是原文的范数记号 ||，为了不破坏表格换成了相近的符号。）
+
+**先用一个最小例子把记号走一遍。**一个特征 $x=(-1,0,1)$，目标 $y=(-2,0,2)$，都已中心化。两个汇总量：
+
+$$
+S_{xx}=\sum_ix_i^2=2,\qquad S_{xy}=\sum_ix_iy_i=4
+$$
+
+普通最小二乘的斜率是 $S_{xy}/S_{xx}=2$。下面每一问都会回到这个例子手算。
+
+### 要回答的问题
+
+1. 写出岭回归的目标函数，推导 $\hat\beta_{\text{ridge}}$。（原文：Write down the Ridge regression residual and calculate the formula for beta_ridge。）
+2. 岭回归有什么用？（原文：What is Ridge good for?）
+3. 某个特征放大 2 倍，它的系数怎么变？（原文：scale up one feature to 2 times greater。）
+4. 把这个特征复制成两份，两份的系数和不复制时有什么关系？（原文：duplicate this feature twice。）
+5. 惩罚换成 $\lVert\beta-\beta_0\rVert^2$，估计量怎么变？从头推导。（原文：How would the Ridge estimator change if the residual’s L2 penalty is …）
+
+## 答案一览
+
+| 问 | 答案 |
+|---|---|
+| 第 1 问 | 目标 $\lVert y-X\beta\rVert^2+\lambda\lVert\beta\rVert^2$；闭式解 $(X^\top X+\lambda I)^{-1}X^\top y$。例子里 $\lambda=1$ 时是 $\tfrac43$ |
+| 第 2 问 | 矩阵总可逆（特征比样本多、完全共线也行）；共线时大幅降低系数的方差；很多弱信号时预测更好；等价于系数的正态先验。代价：有偏、要先标准化、不做特征选择 |
+| 第 3 问 | 不是简单的一半。放大 $c$ 倍等价于在原单位下把这个系数的惩罚降到 $\lambda/c^2$，新系数等于那个解除以 $c$。一个特征时是 $\tfrac{cS_{xy}}{c^2S_{xx}+\lambda}$，比原系数的一半大（例子里 0.89 对 0.67） |
+| 第 4 问 | 两份系数相等，各等于“这个坐标惩罚为 $\lambda/2$ 时的系数”的一半。一个特征时各是 $\tfrac{S_{xy}}{2S_{xx}+\lambda}$，介于原系数的一半和原系数之间，两份之和比原系数大（例子里 0.8 加 0.8 对 1.33）。一共 $k$ 份时各是“惩罚 $\lambda/k$ 时的系数”的 $\tfrac1k$ |
+| 第 5 问 | $\hat\beta=(X^\top X+\lambda I)^{-1}(X^\top y+\lambda\beta_0)=\beta_0+(X^\top X+\lambda I)^{-1}X^\top(y-X\beta_0)$；向 $\beta_0$ 收缩，$\lambda$ 趋于 0 时是 OLS，趋于无穷时是 $\beta_0$ |
+
+## 需要的背景
+
+### 背景 1：向量函数的梯度
+
+**是什么。**函数对向量 $\beta$ 的梯度是各个偏导数排成的向量，最小值点处梯度为 0。两条常用规则：
+
+$$
+\nabla_\beta\lVert y-X\beta\rVert^2=-2X^\top(y-X\beta)
+$$
+
+$$
+\nabla_\beta\lVert\beta-a\rVert^2=2(\beta-a)
+$$
+
+**最小例子。**一维时残差平方和是
+
+$$
+\sum_i(y_i-x_i\beta)^2
+$$
+
+对 $\beta$ 求导得到
+
+$$
+-2\sum_ix_i(y_i-x_i\beta)
+$$
+
+这就是第一条规则的一维情形。
+
+**这一题里用在哪。**第 1、5 问。
+
+### 背景 2：严格凸函数的最小值点唯一
+
+**是什么。**如果一个函数是严格凸的（任意两点连线的中点处函数值严格小于两端的平均），它最多有一个最小值点。岭回归的目标在 $\lambda>0$ 时严格凸，因为 $\lambda\lVert\beta\rVert^2$ 严格凸，而残差平方和是凸的。
+
+**最小例子。**$b^2$ 只在 0 处最小。两个变量的函数 $(b_1+b_2-1)^2$ 不是严格凸：所有两数之和为 1 的点都是最小值点。加上 $b_1^2+b_2^2$ 以后，最小值点只剩一个。
+
+**这一题里用在哪。**第 4 问：复制特征后两份系数为什么相等。
+
+### 背景 3：和固定时平方和的最小值
+
+**是什么。**两个数之和固定为 $\gamma$，平方和在两者相等时最小：
+
+$$
+b_1^2+b_2^2=\frac{(b_1+b_2)^2+(b_1-b_2)^2}{2}\ge\frac{\gamma^2}{2}
+$$
+
+**最小例子。**和为 2 时：1 和 1 的平方和是 2，2 和 0 是 4，3 和 −1 是 10。平分时最小。
+
+**这一题里用在哪。**第 4 问。
+
+## 第 1 问：目标函数和闭式解
+
+### 直觉
+
+普通最小二乘只要残差小。岭回归在后面加一项“系数别太大”的惩罚，$\lambda$ 越大越看重这一项。两项都是二次的，求导等于 0 就是一个线性方程组。
+
+### 推导
+
+**步骤 1：目标函数。**
+
+$$
+L(\beta)=\lVert y-X\beta\rVert^2+\lambda\lVert\beta\rVert^2
+$$
+
+**步骤 2：求梯度。**由背景 1，
+
+$$
+\nabla L(\beta)=-2X^\top(y-X\beta)+2\lambda\beta
+$$
+
+**步骤 3：令梯度为 0。**
+
+$$
+X^\top X\beta+\lambda\beta=X^\top y
+$$
+
+$$
+(X^\top X+\lambda I)\,\beta=X^\top y
+$$
+
+**步骤 4：解出来。**$X^\top X$ 半正定，加 $\lambda I$（$\lambda>0$）后正定，一定可逆：
+
+$$
+\hat\beta_{\text{ridge}}=(X^\top X+\lambda I)^{-1}X^\top y
+$$
+
+**步骤 5：最小例子。**一个特征时矩阵都是数：
+
+$$
+\hat\beta=\frac{S_{xy}}{S_{xx}+\lambda}=\frac{4}{2+1}=\frac43
+$$
+
+比 OLS 的 2 小，被往 0 拉了。
+
+### 检查
+
+在一份 100 行、3 个特征（前两个相关）的模拟数据上，用数值优化（BFGS）直接最小化步骤 1 的目标，和闭式解比较。
+
+```{python}
+#| echo: false
+print("闭式解：   ", np.round(R.ridge(X, Y, LAM), 6))
+print("数值最小化：", np.round(R.numeric_min(X, Y, LAM), 6))
+```
+
+### 结论
+
+目标是残差平方和加 $\lambda$ 乘系数的平方和，闭式解是
+
+$$
+\hat\beta_{\text{ridge}}=(X^\top X+\lambda I)^{-1}X^\top y
+$$
+
+## 第 2 问：岭回归有什么用
+
+### 直觉
+
+普通最小二乘在“数据给的信息不够”的方向上会给出很大、很不稳定的系数。岭回归在这些方向上把系数往 0 拉，系数稍微偏了一点，但换一份数据不会面目全非。
+
+### 推导
+
+**步骤 1：矩阵总可逆。**特征比样本多、或者有完全相同的两列时，$X^\top X$ 不可逆，OLS 没有唯一解；$X^\top X+\lambda I$ 总可逆。
+
+**步骤 2：降低方差。**把 $X$ 做奇异值分解，第 $k$ 个主方向上的 OLS 系数被乘以
+
+$$
+\frac{d_k^2}{d_k^2+\lambda}
+$$
+
+$d_k$ 小（共线造成的窄方向）的方向被压得最多，而这些方向正是 OLS 方差最大的地方。
+
+**步骤 3：预测更好。**测试误差等于偏差的平方加方差加噪声。$\lambda$ 从 0 往上加时，方差先降得比偏差升得快，所以适当的 $\lambda$（用交叉验证选）预测更准，尤其在特征很多、每个都很弱时。
+
+**步骤 4：先验的解释。**系数的先验是均值 0、方差 $\tau^2$ 的独立正态，噪声方差 $\sigma^2$，后验均值就是 $\lambda=\sigma^2/\tau^2$ 的岭回归解（本站第 324 题）。
+
+**步骤 5：代价。**估计有偏；结果依赖特征的单位，所以要先标准化（第 3 问正是这件事）；不会把系数压到恰好 0，不做特征选择（要选用 Lasso）。
+
+### 检查
+
+两个高度相关的特征（相关系数约 0.99），真实系数都是 1，样本 60，重复 300 次，比较 OLS 和 $\lambda=10$ 的岭回归系数的标准差。
+
+```{python}
+#| echo: false
+print(f"OLS 系数的标准差：{np.round(CS[0], 3)}；岭回归（λ = 10）：{np.round(CS[1], 3)}，岭回归系数的平均 {np.round(CS[2], 3)}")
+```
+
+### 结论
+
+岭回归让矩阵总可逆，在共线、特征多、信号弱时用一点偏差换大量方差，预测更稳更准；它等价于系数的正态先验。代价是有偏、依赖特征的单位、不做特征选择。
+
+## 第 3 问：某个特征放大 2 倍
+
+### 直觉
+
+OLS 不在乎单位：特征乘 2，系数正好除以 2，预测不变。岭回归惩罚的是系数本身的大小，而特征放大后，同样的效果只需要一半的系数，惩罚只剩四分之一。所以放大后的特征“更便宜”，被收缩得更少：新系数比原来的一半大。
+
+### 推导
+
+**步骤 1：换元。**设第 $j$ 个特征乘 $c$，新的设计矩阵是 $XD$，$D$ 是对角矩阵，第 $j$ 个对角元是 $c$、其余是 1。新问题是
+
+$$
+\min_b\ \lVert y-XDb\rVert^2+\lambda\lVert b\rVert^2
+$$
+
+**步骤 2：回到原单位。**令 $\beta=Db$（原单位下的系数），则 $b_j=\beta_j/c$，惩罚变成
+
+$$
+\lambda\lVert D^{-1}\beta\rVert^2=\lambda\sum_{i\neq j}\beta_i^2+\frac{\lambda}{c^2}\beta_j^2
+$$
+
+所以：放大后的问题，等价于在原单位下做岭回归、但第 $j$ 个系数的惩罚只有 $\lambda/c^2$；放大后的系数是那个解的第 $j$ 个分量除以 $c$。
+
+**步骤 3：一个特征时的公式。**
+
+$$
+b=\frac{cS_{xy}}{c^2S_{xx}+\lambda}=\frac1c\cdot\frac{S_{xy}}{S_{xx}+\lambda/c^2}
+$$
+
+和“原系数除以 $c$”比较：
+
+$$
+\frac{b}{\hat\beta/c}=\frac{c^2(S_{xx}+\lambda)}{c^2S_{xx}+\lambda}
+$$
+
+$c=2$ 时这个比值大于 1：新系数比原系数的一半大。
+
+**步骤 4：最小例子。**$\lambda=1$、$c=2$：
+
+$$
+b=\frac{2\times4}{4\times2+1}=\frac89\approx0.89
+$$
+
+原系数的一半是 $\tfrac23\approx0.67$。
+
+**步骤 5：$\lambda=0$ 时。**比值是 1，回到 OLS 的“正好一半”。这也是为什么岭回归之前要标准化：否则结果取决于单位的选择。
+
+### 检查
+
+在 3 个特征的数据上把第 1 个特征乘 2，直接算岭回归，和步骤 2 的“原单位、该系数惩罚 $\lambda/4$，再除以 2”比较；同时列出原系数的一半。
+
+```{python}
+#| echo: false
+print(f"原系数 {SC[0]:.6f}；放大后直接算 {SC[1]:.6f}；原系数的一半 {SC[2]:.6f}；按步骤 2 算 {SC[3]:.6f}")
+```
+
+### 结论
+
+特征乘 2 后，它的岭回归系数不是原来的一半，而是“原单位下惩罚降到 $\lambda/4$ 时的系数”除以 2；一个特征时是 $\tfrac{2S_{xy}}{4S_{xx}+\lambda}$，比原系数的一半大（被收缩得更少）。
+
+## 第 4 问：把特征复制成两份
+
+### 直觉
+
+两列一模一样，模型只关心两份系数之和（预测只取决于和）。惩罚却是平方和，把和平分给两份时平方和最小，所以两份系数相等。平分以后，对“和”的惩罚只剩一半，相当于这个特征的惩罚减半，所以两份加起来比原来的系数大。
+
+### 推导
+
+**步骤 1：两份系数相等。**新设计矩阵是 $[X,\ x_j]$，第 $j$ 列和最后一列相同。把这两个系数对调，预测和惩罚都不变，所以对调后仍是最小值点；而目标严格凸（背景 2），最小值点唯一，于是两者相等：
+
+$$
+b_j=b_{\text{新}}
+$$
+
+**步骤 2：只和“和”有关。**记 $\gamma=b_j+b_{\text{新}}$，预测是 $X_{-j}b_{-j}+x_j\gamma$。和固定时，由背景 3，惩罚的最小值是
+
+$$
+\lambda(b_j^2+b_{\text{新}}^2)=\frac\lambda2\gamma^2
+$$
+
+**步骤 3：化成原问题。**所以复制后的问题等价于：在原来的 $X$ 上做岭回归，但第 $j$ 个系数（就是 $\gamma$）的惩罚是 $\lambda/2$。两份各是 $\gamma/2$。
+
+**步骤 4：一个特征时的公式。**
+
+$$
+\gamma=\frac{S_{xy}}{S_{xx}+\lambda/2},\qquad b_j=b_{\text{新}}=\frac{S_{xy}}{2S_{xx}+\lambda}
+$$
+
+和不复制时的 $\hat\beta=\tfrac{S_{xy}}{S_{xx}+\lambda}$ 比：
+
+$$
+\frac{b_j}{\hat\beta}=\frac{S_{xx}+\lambda}{2S_{xx}+\lambda}
+$$
+
+在 $\tfrac12$ 和 1 之间：$\lambda$ 小时接近一半，$\lambda$ 大时接近原系数。两份之和 $\gamma$ 比 $\hat\beta$ 大。
+
+**步骤 5：最小例子。**$\lambda=1$：
+
+$$
+b_j=b_{\text{新}}=\frac{4}{2\times2+1}=0.8
+$$
+
+两份之和 1.6，原系数 $\tfrac43\approx1.33$，OLS 是 2。
+
+**步骤 6：一共 $k$ 份。**同样的论证：$k$ 份系数相等，各是“惩罚 $\lambda/k$ 时的系数”的 $\tfrac1k$。如果“duplicate twice”指一共三份，就取 $k=3$。
+
+```{python}
+#| fig-cap: "最小例子（S_xx = 2，S_xy = 4）在原单位下的系数随 λ 的变化。灰虚线：OLS 的 2。蓝：原样做岭回归。橙：特征放大 2 倍后的系数再乘回 2，等于惩罚 λ/4 的解。绿：复制成两份后两份之和，等于惩罚 λ/2 的解。放大和复制都让这个特征被收缩得更少。"
+lams = np.logspace(-2, 2, 200)
+o, s, d = R.one_feature_curves(lams)
+fig, ax = plt.subplots(figsize=(6.4, 3.4), layout="constrained")
+ax.axhline(2, color=ps.EDGE, ls="--", lw=1)
+ax.plot(lams, o, color=ps.BLUE, label="原样")
+ax.plot(lams, s, color=ps.ORANGE, label="放大 2 倍（乘回 2）")
+ax.plot(lams, d, color=ps.AQUA, label="复制两份（两份之和）")
+ax.set_xscale("log"); ax.set_xlabel("λ"); ax.set_ylabel("原单位下的系数"); ax.legend(fontsize=8)
+plt.show()
+```
+
+### 检查
+
+在 3 个特征的数据上把第 1 个特征复制成两份和三份，直接算岭回归，看各份系数是否相等、它们的和是否等于“该坐标惩罚 $\lambda/k$”的解。
+
+```{python}
+#| echo: false
+print(f"一共两份：各份系数 {np.round(DU2[0], 6)}，和 {DU2[1]:.6f}，惩罚 λ/2 的解 {DU2[2]:.6f}；不复制时 {R.ridge(X, Y, LAM)[0]:.6f}")
+print(f"一共三份：各份系数 {np.round(DU3[0], 6)}，和 {DU3[1]:.6f}，惩罚 λ/3 的解 {DU3[2]:.6f}")
+```
+
+### 结论
+
+复制成两份后，两份系数相等，各等于“该特征惩罚为 $\lambda/2$ 时的系数”的一半；一个特征时各是 $\tfrac{S_{xy}}{2S_{xx}+\lambda}$，在原系数的一半和原系数之间，两份之和比原系数大。
+
+## 第 5 问：惩罚改成 $\lVert\beta-\beta_0\rVert^2$
+
+### 直觉
+
+原来的惩罚把系数往 0 拉；现在惩罚的是离 $\beta_0$ 的距离，就往 $\beta_0$ 拉。把 $\beta_0$ 当成新的“原点”，问题就变回普通的岭回归。
+
+### 推导
+
+**步骤 1：目标函数。**
+
+$$
+L(\beta)=\lVert y-X\beta\rVert^2+\lambda\lVert\beta-\beta_0\rVert^2
+$$
+
+**步骤 2：展开第二项（手推时最容易出错的地方）。**
+
+$$
+\lVert\beta-\beta_0\rVert^2=\beta^\top\beta-2\beta_0^\top\beta+\beta_0^\top\beta_0
+$$
+
+最后一项和 $\beta$ 无关，求导时消失。
+
+**步骤 3：求梯度。**由背景 1，
+
+$$
+\nabla L(\beta)=-2X^\top(y-X\beta)+2\lambda(\beta-\beta_0)
+$$
+
+**步骤 4：令梯度为 0，整理。**
+
+$$
+X^\top X\beta+\lambda\beta=X^\top y+\lambda\beta_0
+$$
+
+$$
+\hat\beta=(X^\top X+\lambda I)^{-1}(X^\top y+\lambda\beta_0)
+$$
+
+**步骤 5：换元的写法。**记 $\delta$ 为 $\beta$ 减 $\beta_0$，残差和惩罚分别变成
+
+$$
+y-X\beta=(y-X\beta_0)-X\delta
+$$
+
+$$
+\lambda\lVert\beta-\beta_0\rVert^2=\lambda\lVert\delta\rVert^2
+$$
+
+这是以 $y-X\beta_0$ 为目标、对 $\delta$ 的普通岭回归。所以
+
+$$
+\hat\beta=\beta_0+(X^\top X+\lambda I)^{-1}X^\top(y-X\beta_0)
+$$
+
+把括号乘开即与步骤 4 相同。
+
+**步骤 6：两个极端和一个加权平均。**$\lambda$ 趋于 0 时回到 OLS；$\lambda$ 趋于无穷时 $\hat\beta$ 趋于 $\beta_0$。$X^\top X$ 可逆时，记
+
+$$
+W=(X^\top X+\lambda I)^{-1}X^\top X
+$$
+
+则
+
+$$
+\hat\beta=W\hat\beta_{\text{OLS}}+(I-W)\,\beta_0
+$$
+
+是 OLS 和 $\beta_0$ 的矩阵加权平均。先验的看法：系数的先验均值从 0 换成了 $\beta_0$。
+
+### 检查
+
+取 $\beta_0=(2,2,2)$，用三种方法算：步骤 4 的直接公式、步骤 5 的换元公式、数值最小化步骤 1 的目标。再看 $\lambda$ 极大时是否趋于 $\beta_0$。
+
+```{python}
+#| echo: false
+print("直接公式：  ", np.round(BC[0], 6))
+print("换元公式：  ", np.round(BC[1], 6))
+print("数值最小化：", np.round(BC[2], 6))
+print("λ = 1e9 时：", np.round(R.ridge(X, Y, 1e9, beta0=B0), 6), "；λ = 1e-9 时（应接近 OLS）：", np.round(R.ridge(X, Y, 1e-9), 6))
+```
+
+### 结论
+
+惩罚换成 $\lVert\beta-\beta_0\rVert^2$ 时，估计量是
+
+$$
+\hat\beta=(X^\top X+\lambda I)^{-1}(X^\top y+\lambda\beta_0)
+$$
+
+等价于对 $y-X\beta_0$ 做普通岭回归再加回 $\beta_0$；它向 $\beta_0$ 收缩，是 OLS 和 $\beta_0$ 的加权平均。
+
+## 参考资料
+
+- T. Hastie, R. Tibshirani, J. Friedman (2009). *The Elements of Statistical Learning*, 2nd ed. 第 3.4.1 节（岭回归、奇异值收缩）。
+- A. E. Hoerl, R. W. Kennard (1970). Ridge regression: Biased estimation for nonorthogonal problems. *Technometrics* 12(1), 55–67.
+- 本站第 216 题（OLS 与岭回归）、第 324 题（岭回归的 λ 和特征复制、目标缩放）、第 352 题（岭回归的高层次理解）、第 359 到 363 题（同一轮的其他题）。

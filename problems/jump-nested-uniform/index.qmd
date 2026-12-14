@@ -1,0 +1,189 @@
+---
+title: "x1 在 [0, N] 上均匀，x2 在 [0, x1] 上均匀……第一次小于 1 平均在第 1 + ln N 步"
+subtitle: '每一步都是“上一步乘一个 $[0,1]$ 上的均匀数”，所以 $x_k=N\,U_1U_2\cdots U_k$。取对数，$-\ln U$ 服从均值为 1 的指数分布，$\ln N-\ln x_k$ 就是 $k$ 个独立指数变量之和，也就是速率为 1 的泊松过程的第 $k$ 个到达时刻。$x_k$ 还不小于 1，等价于第 $k$ 个到达时刻不超过 $\ln N$；在 $[0,\ln N]$ 里到达的个数服从均值 $\ln N$ 的泊松分布，再加上最后跌破 1 的那一步，期望步数是 $1+\ln N$（$N\ge1$；$N<1$ 时第一步就小于 1）。另一条路：设 $m(y)$ 为从上界 $y$ 出发的期望步数，$m(y)=1+\tfrac1y\int_1^ym(x)\,dx$，求导得 $m^\prime(y)=\tfrac1y$，同样是 $1+\ln y$。'
+categories: [Jump Trading, onsite]
+code-line-numbers: true
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+from math import log
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+plt.rcParams["axes.axisbelow"] = True
+import nb
+import nestunif as U
+
+NS = (0.5, 1, 2, float(np.e), 10, 100, 1000)
+SIM = {N: U.simulate_T(N) for N in NS}
+IE = {N: U.integral_equation(N) for N in (2, 10, 100)}
+T100 = SIM[100]
+```
+
+## 题目
+
+面经原文（2026 年 9 月 Jump Trading 芝加哥 onsite 第五轮的第 3 题，去掉了面试官的名字）：
+
+> 3. If x1 is in [0, N], x2 is in [0, x1], x3 is in [0, x2] … what is the expected number of steps where the xi is smaller than 1?
+
+### 题干逐句拆解
+
+| 原文 | 意思 | 引出的记号或约束 | 歧义和这一页的读法 |
+|---|---|---|---|
+| “x1 is in [0, N]” | 第一个数在 0 到 $N$ 之间随机取 | $x_1$ 在 $[0,N]$ 上**均匀** | 原文没说分布；“随机取一个数”最自然的是均匀，这一页按均匀 |
+| “x2 is in [0, x1], x3 is in [0, x2] …” | 每一个数在 0 到上一个数之间均匀取 | $x_{k+1}$ 在 $[0,x_k]$ 上均匀，一直取下去 | 没有 |
+| “expected number of steps where the xi is smaller than 1” | 求一个步数的期望 | $T$ = 第一次出现 $x_i<1$ 的那一步，求 $E[T]$ | 三种读法：(a) 第一次小于 1 是第几步；(b) 跌破 1 之前有几步（$T-1$）；(c) 有多少个 $x_i$ 小于 1。(c) 是无穷大（一旦小于 1 就一直小于 1），没有意义。这一页按 (a)，(b) 的答案相应减 1 |
+
+**先用最小例子走一遍。**$N=2$：第一步 $x_1$ 在 $[0,2]$ 上均匀，有一半的可能直接小于 1，这时 $T=1$。否则 $x_1$ 在 $[1,2]$ 之间，比如 1.6，第二步在 $[0,1.6]$ 上取，小于 1 的概率是 $\tfrac1{1.6}$……所以 $T$ 至少是 1，平均比 1 多一点。
+
+### 要回答的问题
+
+1. 第一次小于 1 平均在第几步？（原文：what is the expected number of steps where the xi is smaller than 1?）
+
+## 答案一览
+
+| 问 | 答案 |
+|---|---|
+| 第 1 问 | $N\ge1$ 时是 $1+\ln N$（$N=100$ 约 5.61 步）；$N<1$ 时是 1。按读法 (b)（跌破 1 之前的步数）是 $\ln N$。更进一步，$T-1$ 服从均值 $\ln N$ 的泊松分布 |
+
+## 需要的背景
+
+### 背景 1：一串嵌套的均匀数就是连乘
+
+**是什么。**在 $[0,a]$ 上均匀取数，等于在 $[0,1]$ 上均匀取 $U$ 再乘 $a$。所以
+
+$$
+x_k=N\,U_1U_2\cdots U_k
+$$
+
+$U_1,U_2,\dots$ 独立，都在 $[0,1]$ 上均匀。
+
+**最小例子。**$N=2$，$U_1=0.8$、$U_2=0.5$：$x_1=1.6$，$x_2=0.8$。
+
+**这一题里用在哪。**第 1 问路线二。
+
+### 背景 2：均匀数取负对数是指数分布
+
+**是什么。**$U$ 在 $[0,1]$ 上均匀，令 $E=-\ln U$。对 $t\ge0$：
+
+$$
+P(E>t)=P(U<e^{-t})=e^{-t}
+$$
+
+这正是均值为 1 的指数分布。
+
+**最小例子。**$U$ 取 0.5 时 $E$ 是 $\ln2$，约 0.69；$U$ 取 0.01 时 $E$ 约 4.6。$U$ 越小，$E$ 越大。
+
+**这一题里用在哪。**第 1 问路线二。
+
+### 背景 3：泊松过程
+
+**是什么。**把独立的、均值为 1 的指数变量依次相加，得到一串递增的到达时刻 $S_1,S_2,\dots$。在时间段 $[0,t]$ 里到达的个数服从均值为 $t$ 的泊松分布：
+
+$$
+P(\text{到达 }j\text{ 个})=e^{-t}\frac{t^j}{j!}
+$$
+
+**最小例子。**$t=1$ 时，一个都没到达的概率是 $e^{-1}\approx0.37$，就是第一个指数变量大于 1 的概率。
+
+**这一题里用在哪。**第 1 问路线二。
+
+## 第 1 问：第一次小于 1 平均在第几步
+
+### 直觉
+
+每一步平均把数“砍掉一半”，但用对数看更准：每一步让 $\ln x$ 平均减少 1。从 $\ln N$ 降到 0 以下，大约要 $\ln N$ 步，再加上最后跨过去的那一步。
+
+### 推导
+
+**路线一，步骤 1：设未知函数。**记 $m(y)$ 为“当前上界是 $y$ 时，还要几步才第一次小于 1”的期望。$y\le1$ 时下一个数一定小于 1：
+
+$$
+m(y)=1,\qquad y\le1
+$$
+
+**路线一，步骤 2：看下一步。**$y>1$ 时，下一个数 $x$ 在 $[0,y]$ 上均匀：小于 1 就结束（用了 1 步）；否则用了 1 步，之后从上界 $x$ 重新开始：
+
+$$
+m(y)=1+\frac1y\int_1^ym(x)\,dx
+$$
+
+**路线一，步骤 3：求导。**两边乘 $y$：
+
+$$
+y\,m(y)=y+\int_1^ym(x)\,dx
+$$
+
+对 $y$ 求导：
+
+$$
+m(y)+y\,m^\prime(y)=1+m(y)
+$$
+
+$$
+m^\prime(y)=\frac1y
+$$
+
+**路线一，步骤 4：积分。**由 $m(1)=1$：
+
+$$
+m(y)=1+\ln y
+$$
+
+**路线二，步骤 1：取对数。**由背景 1 和背景 2，
+
+$$
+\ln N-\ln x_k=\sum_{j=1}^kE_j=S_k
+$$
+
+$E_j=-\ln U_j$ 独立、均值为 1，$S_k$ 是泊松过程的第 $k$ 个到达时刻。
+
+**路线二，步骤 2：换成计数。**$x_k\ge1$ 等价于 $S_k\le\ln N$。所以“跌破 1 之前的步数”$T-1$ 就是在 $[0,\ln N]$ 里到达的个数，由背景 3：
+
+$$
+T-1\sim\text{泊松}(\ln N)
+$$
+
+**路线二，步骤 3：取期望。**
+
+$$
+E[T]=1+\ln N
+$$
+
+两条路线一致。路线二还给出了完整的分布。
+
+**步骤 5：几个数。**$N=e$ 时恰好 2 步；$N=100$ 时约 `{python} f"{U.expected_exact(100):.2f}"` 步；$N=1000$ 时约 `{python} f"{U.expected_exact(1000):.2f}"` 步，增长得很慢。
+
+### 检查
+
+三个独立核对。第一，直接模拟 40 万次，对几个 $N$ 算平均步数。第二，不求导，直接用梯形法数值解步骤 2 的积分方程。第三，$N=100$ 时比较 $T-1$ 的模拟分布和均值 $\ln100$ 的泊松分布。
+
+```{python}
+#| echo: false
+#| output: asis
+nb.table(["$N$", "$1+\\ln N$（$N\\ge1$）", "模拟平均", "标准误", "数值解积分方程"],
+         [[f"{N:.4g}", f"{U.expected_exact(N):.4f}", f"{SIM[N].mean():.4f}", f"{SIM[N].std() / np.sqrt(len(SIM[N])):.4f}", f"{IE[N]:.4f}" if N in IE else "—"] for N in NS], ["r", "r", "r", "r", "r"])
+```
+
+```{python}
+#| fig-cap: "N = 100 时，跌破 1 之前的步数（T − 1）的分布：蓝柱是 40 万次模拟，橙点是均值 ln 100 ≈ 4.61 的泊松分布。两者重合。"
+mu = log(100)
+js = np.arange(0, 14)
+fig, ax = plt.subplots(figsize=(6.4, 3.2), layout="constrained")
+ax.bar(js, [(T100 - 1 == j).mean() for j in js], color=ps.BLUE, width=0.7)
+ax.scatter(js, [U.poisson_pmf(int(j), mu) for j in js], color=ps.ORANGE, zorder=3)
+ax.set_xlabel("跌破 1 之前的步数"); ax.set_ylabel("概率")
+plt.show()
+```
+
+### 结论
+
+$N\ge1$ 时，第一次小于 1 平均在第 $1+\ln N$ 步（$N<1$ 时是第 1 步）；跌破 1 之前的步数平均是 $\ln N$，而且服从均值 $\ln N$ 的泊松分布。
+
+## 参考资料
+
+- S. Ross (2014). *Introduction to Probability Models*, 11th ed. 第 5 章（指数分布与泊松过程）。
+- 本站第 359、360、362、363 题（同一轮的其他题）。
