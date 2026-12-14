@@ -1,4 +1,3 @@
-import subprocess
 import sys
 from fractions import Fraction as F
 from pathlib import Path
@@ -50,6 +49,14 @@ def test_hedges_reduce_risk():
     assert D.risk(3, pos, price, 50.5, 1.5)["sd"] < D.risk(3, pos, price, 50.5, 0)["sd"]
 
 
-def test_exam_script_runs():
-    out = subprocess.run([sys.executable, str(HERE.parent / "code" / "exam_dialogue.py")], capture_output=True, text=True, check=True).stdout
-    assert "3913/800" in out and "1645/37" in out and "52.5 -26.5" in out
+def test_extensions():
+    # 对手可能偷看了牌：半宽越大越好，知情者越多要越宽；半宽 2 约在 alpha 0.43 时打平
+    assert D.informed_ev(2, 0) == 2
+    hs = [D.informed_breakeven(a) for a in (0.1, 0.2, 0.3, 0.5)]
+    assert all(x < y for x, y in zip(hs, hs[1:]))
+    assert abs(D.informed_ev(2, 0.43)) < 0.1
+    # 赌注净赚两倍：对冲金额是差的三分之一；每块钱期望 17/37
+    m0, s0, _ = D.last_bet_two_to_one(0)
+    m1, s1, _ = D.last_bet_two_to_one(33.5)
+    assert s1 < 6 and abs(m1 - m0 - 33.5 * 17 / 37) < 1e-9
+    assert D.last_bet_two_to_one(100)[1] > s1

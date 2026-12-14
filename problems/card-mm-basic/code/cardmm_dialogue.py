@@ -148,3 +148,33 @@ def diamonds_by_hand(first_is_diamond=True):
         D = base + d
         rows.append((d, D, p, F(24, D) if D else F(0)))
     return rows, sum(p * pay for _, _, p, pay in rows)
+
+
+# ---------- 拓展 ----------
+def informed_ev(half, alpha, contract="X1 总点数", centre=None):
+    """开局报 centre ± half、1 份。对手以概率 alpha 偷看了四张牌（只在对他有利时成交），
+    否则不知情、各一半概率买或卖。返回你每次报价的期望盈亏。"""
+    hands, pay = C.payoff_matrix([])
+    x = pay[contract]
+    c = x.mean() if centre is None else centre
+    uninformed = half - abs(x.mean() - c)                      # 中心正好在期望上时就是半宽
+    informed = -np.maximum(np.abs(x - c) - half, 0).mean()     # 只在报价外面成交，亏到近边的距离
+    return (1 - alpha) * uninformed + alpha * informed
+
+
+def informed_breakeven(alpha, contract="X1 总点数"):
+    """期望为 0 的最小半宽（二分）。"""
+    lo, hi = 0.0, 40.0
+    for _ in range(60):
+        mid = (lo + hi) / 2
+        lo, hi = (lo, mid) if informed_ev(mid, alpha, contract) >= 0 else (mid, hi)
+    return hi
+
+
+def last_bet_two_to_one(red_bet, pos=None, price=None):
+    """最后一张前赌红 red_bet，赢了净赚两倍（收回 3 倍）。返回 (期望, 标准差, 最坏)。"""
+    if pos is None:
+        pos, price = position_after(3)
+    last = last_card_formula(pos, price)
+    x = np.array([v + (2 * red_bet if c[1] in C.RED else -red_bet) for c, v in last.items()])
+    return x.mean(), x.std(), x.min()
