@@ -129,13 +129,17 @@ def test_python_heap_and_theorem_small_brute_force():
         assert count == M.max_overlap(jobs) == M.brute_force_min(jobs)
 
 
-def test_core_cpp_matches_python():
-    exe = cpprun.compile_cpp(CODE / "core.cpp")
+def test_exam_cpp_and_python_match():
+    import machine_alloc_exam as E
+    exe = cpprun.compile_cpp(CODE / "machine_alloc_exam.cpp")
     for seed in range(80):
         jobs = M.random_jobs(random.Random(seed).randint(1, 25), seed, horizon=20, max_dur=6)
         out = list(map(int, cpprun.run(exe, f"{len(jobs)}\n" + "".join(f"{j.start} {j.duration}\n" for j in jobs)).split()))
         assert out[-1] == M.max_overlap(jobs)
         assert M.validate(jobs, {j.id: m for j, m in zip(jobs, out[:-1])})
+        py_machines, py_count = E.allocate([(j.start, j.duration) for j in jobs])
+        assert py_count == out[-1]
+        assert M.validate(jobs, {j.id: m for j, m in zip(jobs, py_machines)})
 
 
 def test_lab_and_key_mutants():
