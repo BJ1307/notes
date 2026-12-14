@@ -1,11 +1,11 @@
-import subprocess
 import sys
 from pathlib import Path
 import numpy as np
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / "code")); sys.path.insert(0, str(HERE.parents[2] / "shared"))
+sys.path.insert(0, str(HERE.parent / "code"))
 import cs_olscase as O
-import cpprun
+import olscase_exam as E
+import olscase_reg_exam as RG
 
 
 def test_ols_matches_lstsq_and_r2():
@@ -38,8 +38,20 @@ def test_lasso_ridge():
     assert b[3] == 0.0 and b[5] == 0.0                            # x3 和 x1·x2 被压成 0
 
 
-def test_cpp():
-    exe = cpprun.compile_cpp(str(HERE.parent / "code" / "cs_olscase.cpp"))
-    out = subprocess.run([str(exe), "20000"], capture_output=True, text=True, check=True).stdout
-    r2 = float(out.split("R2 =")[1].split()[0])
-    assert 0.2 < r2 < 0.3
+def test_exam_code_and_diagnostics():
+    df = O.make_data()
+    X1 = E.design(df, {"x1^2": df.x1 ** 2})
+    fit, res = E.ols(X1, df.y)
+    Xo = O.design(df, square=("x1",))
+    b, se, tv = O.ols(Xo, df.y)
+    assert abs(fit.beta["x1^2"] - b[list(Xo.columns).index("x1^2")]) < 1e-12 and abs(E.r2(df.y, df.y - res) - 0.24299) < 1e-4
+    d2 = O.with_outlier(df)
+    X2 = E.design(d2, {"x1^2": d2.x1 ** 2})
+    h, std, cook = O.influence(X2, d2.y)
+    assert abs(h.sum() - X2.shape[1]) < 1e-9 and cook[-1] > 100 * cook[:-1].max()
+    F, p = O.f_test(X1, E.design(df, {"x1^2": df.x1 ** 2, "a": df.x1 * (df.x5 == "mid"), "b": df.x1 * (df.x5 == "high")}), df.y)
+    assert p > 0.3
+    A = X1.to_numpy(); mu, sd = A.mean(0), A.std(0); mu[0], sd[0] = 0, 1
+    As = (A - mu) / sd
+    assert np.allclose(RG.ridge(As, df.y.to_numpy(), 0.0), np.linalg.lstsq(As, df.y.to_numpy(), rcond=None)[0])
+    assert np.allclose(RG.lasso(As, df.y.to_numpy(), 0.03), O.lasso(As, df.y.to_numpy(), 0.03, 200), atol=1e-8)

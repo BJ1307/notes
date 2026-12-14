@@ -134,3 +134,68 @@ def ladder(df):
         cv = kfold_r2(X, df.y, lambda A, z: np.linalg.solve(A.T @ A, A.T @ z))
         rows.append((name, k, R2, adj, cv))
     return rows
+
+
+def vif(X):
+    """每一列（除截距）对其余列回归的 R²_j，VIF_j = 1 / (1 − R²_j)。"""
+    A = np.asarray(X, float)
+    out = {}
+    for j, name in enumerate(X.columns):
+        if name == "const":
+            continue
+        others = np.delete(A, j, axis=1)
+        b = np.linalg.lstsq(others, A[:, j], rcond=None)[0]
+        out[name] = 1 / (1 - r2(A[:, j], others @ b))
+    return pd.Series(out)
+
+
+def influence(X, y):
+    """杠杆值 h_ii、标准化残差、Cook 距离。"""
+    A, y = np.asarray(X, float), np.asarray(y, float)
+    n, k = A.shape
+    inv = np.linalg.inv(A.T @ A)
+    beta = inv @ A.T @ y
+    e = y - A @ beta
+    s2 = e @ e / (n - k)
+    h = np.einsum("ij,jk,ik->i", A, inv, A)
+    std = e / np.sqrt(s2 * (1 - h))
+    cook = std ** 2 * h / (k * (1 - h))
+    return h, std, cook
+
+
+def with_outlier(df, x1=4.0, y=-20.0):
+    """在数据最后加一行录入错误：x1 很大（杠杆高），y 很离谱。其余列取第一行的值。"""
+    row = df.iloc[[0]].copy()
+    row["x1"], row["x3"], row["y"] = x1, 0.5 * x1, y
+    return pd.concat([df, row], ignore_index=True)
+
+
+def f_test(Xr, Xu, y):
+    """嵌套模型的 F 检验：受约束模型 Xr ⊂ 无约束模型 Xu，检验多出来的 q 列系数是否全为 0。"""
+    from scipy.stats import f as fdist
+    y = np.asarray(y, float)
+    def ssr(X):
+        A = np.asarray(X, float)
+        b = np.linalg.lstsq(A, y, rcond=None)[0]
+        e = y - A @ b
+        return e @ e
+    n, ku = Xu.shape
+    q = ku - Xr.shape[1]
+    F = ((ssr(Xr) - ssr(Xu)) / q) / (ssr(Xu) / (n - ku))
+    return F, 1 - fdist.cdf(F, q, n - ku)
+
+
+def slopes_by_category(df, col="x5"):
+    """在每个类别里单独回归（x1、x1²、x2、x3、x4 哑变量），返回 x1 的斜率和标准误。"""
+    out = {}
+    for c in df[col].cat.categories:
+        sub = df[df[col] == c]
+        X = design(sub, square=("x1",), cat=("x4",))
+        b, se, _ = ols(X, sub.y)
+        out[c] = (b[1], se[1])
+    return out
+
+
+def true_mean(df):
+    """模拟时设定的真实条件均值 f(x)。"""
+    return 0.5 * df.x1 + 0.3 * df.x2 + 0.3 * df.x1 ** 2 + df.x4.map(CAT4).astype(float) + df.x5.map(CAT5).astype(float)
