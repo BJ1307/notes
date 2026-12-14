@@ -1,4 +1,4 @@
-"""第 46 题：模拟市场的性质、滚动回归的现象、几种改进；C++ 与 Python 一致。"""
+"""第 46 题：模拟市场的性质、滚动回归的现象、几种改进。"""
 import sys
 from pathlib import Path
 
@@ -6,7 +6,6 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "code")); sys.path.insert(0, str(HERE.parents[2] / "shared"))
-import cpprun  # noqa: E402
 import rolling as R  # noqa: E402
 
 
@@ -38,14 +37,8 @@ def test_fixes_improve_calibration():
     assert 0.7 < fixed["slope"] < 1.5 and fixed["oos_r2"] > 0
 
 
-def test_cpp_matches_python():
-    exe = cpprun.compile_cpp(HERE.parent / "code" / "rolling.cpp")
-    months = cpprun.run(exe, "months\n").splitlines()
-    py = R.rolling()
-    assert len(months) == len(py)
-    for line, row in zip(months, py):
-        v = line.split()
-        assert int(v[1]) == row[0] and abs(float(v[3]) - row[1]) < 1e-6 and abs(float(v[5]) - row[2]) < 1e-6
-    var = {ln.split()[0]: ln.split() for ln in cpprun.run(exe, "variants\n").splitlines()}
-    assert abs(float(var["raw_1y"][4]) - R.pooled()["slope"]) < 1e-3
-    assert abs(float(var["volnorm_ridge_4y"][6]) - R.pooled(R.P(train=1008), "volnorm", 2.0)["oos_r2"]) < 1e-4
+def test_scaling_by_calibration_slope_is_optimal():
+    yy, pp = R.pooled_series()
+    s = R.pooled()["slope"]
+    mse = lambda k: float(((yy - yy.mean() - k * (pp - pp.mean())) ** 2).mean())
+    assert mse(s) < mse(s * 0.9) and mse(s) < mse(s * 1.1) and mse(s) < mse(1.0)

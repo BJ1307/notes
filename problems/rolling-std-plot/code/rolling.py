@@ -1,7 +1,7 @@
 """第 46 题：10 年日频数据，每次用 1 年训练、预测之后 1 个月，滚动向前。
 画每个测试月里"目标的标准差"和"预测的标准差"：两者都随时间变化很大，而且量级差很多。为什么？怎么办？
 
-模拟的市场（随机数和 C++ 版本逐位相同）：
+模拟的市场：
   波动率 σ_t：对数是 AR(1)（慢慢变），中间插入一段危机（波动放大 3 倍，再慢慢回落）
   信号 f_t：AR(1)，方差为 1，和波动无关
   目标 y_t = σ_t·(β·f_{t−1} + ε_t)：昨天的信号预测今天的收益，可预测部分很小（标准化后的 R² ≈ 1.4%）
@@ -132,8 +132,8 @@ def summary(rows):
                 ic_mean=float(a[:, 4].mean()), corr_sy_sp=float(np.corrcoef(a[:, 1], a[:, 2])[0, 1]))
 
 
-def pooled(p: P = P(), mode="raw", ridge=0.0):
-    """把所有测试月的预测拼成一条序列，算整体的 IC、校准斜率、样本外 R²。"""
+def pooled_series(p: P = P(), mode="raw", ridge=0.0):
+    """把所有测试月的目标和预测各拼成一条序列，返回 (yy, pp)。"""
     sigma, f, y, X = market(p)
     v = ewma_vol(y)
     ys, ps_ = [], []
@@ -145,7 +145,12 @@ def pooled(p: P = P(), mode="raw", ridge=0.0):
         else:
             pr = fit_predict(X[tr], y[tr], X[te], ridge)[0]
         ys.append(y[te]); ps_.append(pr)
-    yy, pp = np.concatenate(ys), np.concatenate(ps_)
+    return np.concatenate(ys), np.concatenate(ps_)
+
+
+def pooled(p: P = P(), mode="raw", ridge=0.0):
+    """把所有测试月的预测拼成一条序列，算整体的 IC、校准斜率、样本外 R²。"""
+    yy, pp = pooled_series(p, mode, ridge)
     ic = float(np.corrcoef(yy, pp)[0, 1])
     slope = float(np.cov(yy, pp)[0, 1] / pp.var(ddof=1))
     r2 = 1 - float(((yy - pp) ** 2).sum()) / float(((yy - yy.mean()) ** 2).sum())
