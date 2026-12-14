@@ -73,3 +73,9 @@ print("done:", sorted(x.name for x in OUT.iterdir()))
 # 6. 前 30,000 个时钟的 LIBAI、GPUNV 完整 theo（画"穿越"例子用）
 pd.DataFrame({"LIBAI": TH[:30000, 1].round(4), "GPUNV": TH[:30000, 0].round(4)}).to_csv(
     OUT / "theo_first30000.csv.gz", index=False)
+
+# 7. 第 3 页练习 3（看到 bid 就决定卖）：第一张订单附近的轨迹和整天的结果
+EX3 = Path(__file__).resolve().parent / "exercises" / "ex3_sell_at_bid.tpu"
+(OUT / "trace_ex3.txt").write_text(trace(EX3, 1))
+p = subprocess.run(["node", "--no-warnings", str(SRC / "tools" / "tpu.mjs"), "run", str(EX3)], capture_output=True, text=True, timeout=600)
+(OUT / "ex3_summary.txt").write_text("\n".join(p.stdout.strip().splitlines()[-2:]) + "\n")
