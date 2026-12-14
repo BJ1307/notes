@@ -86,3 +86,44 @@ def basket_arbitrage(single_quotes, members, basket_bid, basket_ask):
     s_bid = sum(single_quotes[t][0] for t in members)
     s_ask = sum(single_quotes[t][1] for t in members)
     return dict(sum_bid=s_bid, sum_ask=s_ask, buy_ours_sell_basket=basket_bid - s_ask, buy_basket_sell_ours=s_bid - basket_ask)
+
+
+# ---------------- 拓展 ----------------
+
+def bayes_after_buys(lo, hi, alpha, n):
+    """真实价值只有 lo、hi 两种，各一半。客户里知情者占 alpha：知情者只在 hi 时买；
+    不知情者不管价值，一半概率买。连续 n 次买入以后的条件期望（Glosten–Milgrom 的两点版本）。"""
+    L = (1 + alpha) / (1 - alpha)                 # 每次买入的似然比 P(买 | hi) / P(买 | lo)
+    p = L ** n / (1 + L ** n)
+    return lo + (hi - lo) * p
+
+
+NA, ASIA = ("Mexico", "Canada"), ("South Korea", "Qatar")
+NA_Q, ASIA_Q = (174, 175), (55, 56)
+
+
+def _hedge_arrays(position, prices, r):
+    sc = W.scenarios(r)
+    prob = np.array([s[0] for s in sc])
+    base = np.array([sum(n * (s[1][t] - prices[t]) for t, n in position.items()) for s in sc])
+    na = np.array([sum(s[1][t] for t in NA) for s in sc])
+    asia = np.array([sum(s[1][t] for t in ASIA) for s in sc])
+    return prob, base, na, asia
+
+
+def hedge_stats(position, prices, r, n_na, n_asia):
+    """在友好做市商那里买 n_na 份北美（负数是卖）、n_asia 份亚洲以后，持仓的 (期望, 标准差, 最坏)。"""
+    prob, base, na, asia = _hedge_arrays(position, prices, r)
+    x = base + n_na * (na - (NA_Q[1] if n_na > 0 else NA_Q[0])) + n_asia * (asia - (ASIA_Q[1] if n_asia > 0 else ASIA_Q[0]))
+    m = (prob * x).sum()
+    return m, np.sqrt((prob * (x - m) ** 2).sum()), x.min()
+
+
+def min_var_hedge(position, prices, r):
+    """不限数量时，让持仓方差最小的北美、亚洲份数（两个回归系数取负号）。"""
+    prob, base, na, asia = _hedge_arrays(position, prices, r)
+    mean = lambda a: (prob * a).sum()
+    cov = lambda a, b: mean((a - mean(a)) * (b - mean(b)))
+    S = np.array([[cov(na, na), cov(na, asia)], [cov(asia, na), cov(asia, asia)]])
+    c = np.array([cov(base, na), cov(base, asia)])
+    return -np.linalg.solve(S, c)
