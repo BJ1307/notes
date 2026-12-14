@@ -42,3 +42,20 @@ def test_bars_against_loop():
 def test_bench_consistent():
     r = T.bench(50_000)
     assert r["same"] and r["numpy_ns"] < r["python_ns"]
+
+
+def test_checks_added():
+    import pandas as pd
+    ab = T.ab_feed(n=200_000)
+    assert ab["gaps_found"] == ab["gap_runs"] and ab["loss_ab"] < 0.0005
+    ex = pd.DataFrame({"sym": "X", "bid": [10.00, 10.00, 10.00, 10.00, 9.99], "bsz": [500, 700, 700, 700, 600],
+                       "ask": [10.02, 10.02, 10.02, 10.01, 10.01], "asz": [300, 300, 100, 400, 400]})
+    assert T.ofi_per_update(ex)["ofi"].tolist() == [0, 200, 200, -400, -700]
+    tr0, q0 = T.simulate()
+    tr, q, log = T.clean(tr0, q0)
+    for k in ("盘前盘后的成交", "价格不为正的成交", "交叉或锁定的报价"):
+        assert log[k] == T.DIRTY[k]
+    import tick_exam as E
+    b = E.bars(tr, q)
+    s, bar = b.index[0]
+    assert abs(b.loc[(s, bar), "tw_spread"] - T.tw_spread_grid(q, s, bar)) < 1e-5

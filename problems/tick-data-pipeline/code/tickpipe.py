@@ -16,6 +16,9 @@ def intensity_shape(frac):
     return 0.55 + 1.8 * (frac - 0.5) ** 2 * 4 / 2
 
 
+DIRTY = {"盘前盘后的成交": 20, "价格不为正的成交": 5, "重复的成交记录": 30, "交叉或锁定的报价": 40}   # 故意加进去的脏数据条数
+
+
 def simulate(syms=("AAA", "BBB", "CCC"), quotes_per_day=(30000, 12000, 6000), trade_ratio=0.12,
              px0=(50.0, 120.0, 20.0), tick=0.01, seed=0, dirty=True):
     """每只股票：报价按日内 U 形强度到达；中间价是随机游走（以 tick 为单位）；价差 1 到 3 个 tick。
@@ -54,10 +57,11 @@ def simulate(syms=("AAA", "BBB", "CCC"), quotes_per_day=(30000, 12000, 6000), tr
     quotes = pd.concat(qs, ignore_index=True)
     trades = pd.concat(ts_, ignore_index=True)
     if dirty:
-        crossed = quotes.sample(40, random_state=seed).copy(); crossed["bid"] = crossed["ask"] + 0.02
-        zero = trades.sample(5, random_state=seed).copy(); zero["px"] = 0.0
-        pre = trades.sample(20, random_state=seed + 1).copy(); pre["ts"] = DAY + pd.Timedelta("08:00:00") + pd.to_timedelta(rng.uniform(0, 5000, 20), unit="s")
-        dup = trades.sample(30, random_state=seed + 2).copy()
+        crossed = quotes.sample(DIRTY["交叉或锁定的报价"], random_state=seed).copy(); crossed["bid"] = crossed["ask"] + 0.02
+        zero = trades.sample(DIRTY["价格不为正的成交"], random_state=seed).copy(); zero["px"] = 0.0
+        npre = DIRTY["盘前盘后的成交"]
+        pre = trades.sample(npre, random_state=seed + 1).copy(); pre["ts"] = DAY + pd.Timedelta("08:00:00") + pd.to_timedelta(rng.uniform(0, 5000, npre), unit="s")
+        dup = trades.sample(DIRTY["重复的成交记录"], random_state=seed + 2).copy()
         quotes = pd.concat([quotes, crossed], ignore_index=True)
         trades = pd.concat([trades, zero, pre, dup], ignore_index=True)
     return trades.sort_values("ts", ignore_index=True), quotes.sort_values("ts", ignore_index=True)
@@ -75,6 +79,15 @@ def clean(trades, quotes):
     return trades.reset_index(drop=True), quotes.reset_index(drop=True), log
 
 
+def ofi_per_update(q):
+    """每次报价更新的 e_b、e_a 和 OFI = e_b − e_a（Cont、Kukanov、Stoikov 2014，只用最优档）。q 按 (sym, ts) 排好序。"""
+    g = q.groupby("sym")
+    pb, pa, sb, sa = g["bid"].shift(), g["ask"].shift(), g["bsz"].shift(), g["asz"].shift()
+    e_b = np.where(q["bid"] > pb, q["bsz"], np.where(q["bid"] == pb, q["bsz"] - sb, -sb))
+    e_a = np.where(q["ask"] < pa, q["asz"], np.where(q["ask"] == pa, q["asz"] - sa, -sa))
+    return pd.DataFrame({"e_b": e_b, "e_a": e_a, "ofi": np.nan_to_num(e_b - e_a)}, index=q.index)
+
+
 def features(m, bars_, quotes):
     """每根 1 分钟 bar 的微观结构特征：成交方向不平衡、有效价差、中间价收益、订单流不平衡（OFI，只用最优档）、盘口量不平衡、已实现波动。"""
     m = m.copy()
@@ -86,11 +99,7 @@ def features(m, bars_, quotes):
     f = f.drop(columns="signed_vol")
     q = quotes.sort_values(["sym", "ts"]).copy()
     q["bar"] = q["ts"].dt.floor("1min")
-    g = q.groupby("sym")
-    pb, pa, sb, sa = g["bid"].shift(), g["ask"].shift(), g["bsz"].shift(), g["asz"].shift()
-    e_b = np.where(q["bid"] > pb, q["bsz"], np.where(q["bid"] == pb, q["bsz"] - sb, -sb))
-    e_a = np.where(q["ask"] < pa, q["asz"], np.where(q["ask"] == pa, q["asz"] - sa, -sa))
-    q["ofi"] = np.nan_to_num(e_b - e_a)
+    q["ofi"] = ofi_per_update(q)["ofi"].to_numpy()
     q["mid"] = (q["bid"] + q["ask"]) / 2
     q["imb"] = (q["bsz"] - q["asz"]) / (q["bsz"] + q["asz"])
     q["lr"] = np.log(q["mid"]).groupby(q["sym"]).diff()
@@ -154,3 +163,81 @@ def estimate(share=0.8, ns_per_event=None, passes=20):
     for name, ns in ns_per_event.items():
         out[name] = (ev_q + ev_t) * ns * 1e-9 * (passes if name == "numpy 向量化（每个特征一遍）" else 1)
     return ev_q, ev_t, out
+
+
+# ---------- 检查用 ----------
+
+def ab_feed(n=1_000_000, p=0.01, seed=0):
+    """序列号 1..n 的消息经两路（A、B）各自独立地以概率 p 丢失。返回各路和合并后的丢失率，以及从 A 路序列号的跳号里发现的缺口数。"""
+    rng = np.random.default_rng(seed)
+    a = rng.random(n) >= p; b = rng.random(n) >= p
+    seq_a = np.flatnonzero(a) + 1
+    gaps = int((np.diff(seq_a) > 1).sum()) + int(seq_a[0] > 1)
+    runs = int(np.sum(np.diff(np.r_[1, a.astype(int)]) == -1))
+    return {"loss_a": 1 - a.mean(), "loss_b": 1 - b.mean(), "loss_ab": 1 - (a | b).mean(), "gaps_found": gaps, "gap_runs": runs}
+
+
+def tw_spread_grid(quotes, sym, bar, step_us=100, freq="1min"):
+    """暴力核对：在区间里每 step_us 微秒取一个点（取格子中点），看当时有效的报价（时间不晚于它的最后一条），对价差求平均。"""
+    q = quotes[quotes["sym"] == sym].sort_values("ts")
+    n = int(pd.Timedelta(freq) / pd.Timedelta(microseconds=step_us))
+    grid = bar + pd.to_timedelta((np.arange(n) + 0.5) * step_us, unit="us")
+    i = np.searchsorted(q["ts"].to_numpy(), grid.to_numpy(), side="right") - 1
+    i = i[i >= 0]                                   # 当天第一条报价之前的点没有有效报价，不算
+    sp = (q["ask"] - q["bid"]).to_numpy()[i]
+    return float(sp.mean())
+
+
+def seasonal_strength(x):
+    """开盘后 30 分钟的平均 ÷ 中午（第 150 到 240 分钟）的平均。x 是按分钟排好的 390 个数。"""
+    x = np.asarray(x, dtype=float)
+    return x[:30].mean() / x[150:240].mean()
+
+
+def pipeline_ns(scale=10, seed=0):
+    """实测本页 pandas 流程（清洗、对齐、bar、特征）每条记录花多少纳秒。scale 把每只股票的报价数放大若干倍。"""
+    import tick_exam as E
+    tr0, q0 = simulate(quotes_per_day=(30000 * scale, 12000 * scale, 6000 * scale), seed=seed)
+    t0 = time.perf_counter()
+    tr, q, _ = clean(tr0, q0)
+    m = E.align(tr, q); b = E.bars(tr, q); features(m, b, q)
+    return (time.perf_counter() - t0) / (len(tr0) + len(q0)) * 1e9, len(tr0) + len(q0)
+
+
+def io_bench(n=1_000_000, seed=0, folder="/tmp/tickio"):
+    """同一张报价表（时间、买价、卖价、买量、卖量）存成 CSV 和按列的 .npy 文件，读回来各要多少纳秒一行、文件多大。"""
+    import os
+    os.makedirs(folder, exist_ok=True)
+    rng = np.random.default_rng(seed)
+    cols = {"ts": np.cumsum(rng.integers(1, 1000, n)), "bid": np.round(100 + np.cumsum(rng.choice([-0.01, 0, 0.01], n)), 2),
+            "bsz": rng.integers(1, 20, n) * 100, "asz": rng.integers(1, 20, n) * 100}
+    cols["ask"] = np.round(cols["bid"] + 0.01, 2)
+    df = pd.DataFrame(cols)
+    csv = os.path.join(folder, "q.csv"); df.to_csv(csv, index=False)
+    for c in df.columns:
+        np.save(os.path.join(folder, f"{c}.npy"), df[c].to_numpy())
+    t0 = time.perf_counter(); pd.read_csv(csv); t1 = time.perf_counter()
+    arr = {c: np.load(os.path.join(folder, f"{c}.npy"), mmap_mode="r") for c in df.columns}
+    s = float(arr["ask"].sum() - arr["bid"].sum()); t2 = time.perf_counter()
+    t3 = time.perf_counter(); np.asarray(arr["bid"]).sum(); t4 = time.perf_counter()
+    size_csv = os.path.getsize(csv); size_npy = sum(os.path.getsize(os.path.join(folder, f"{c}.npy")) for c in df.columns)
+    return {"csv_ns": (t1 - t0) / n * 1e9, "npy_ns": (t2 - t1) / n * 1e9, "one_col_ns": (t4 - t3) / n * 1e9,
+            "csv_MB": size_csv / 1e6, "npy_MB": size_npy / 1e6, "check": s}
+
+
+def _busy(n):
+    """一只"股票"的纯 Python 逐条处理（CPU 密集）。"""
+    acc = 0.0
+    for i in range(n):
+        acc += (i % 7) * 0.5
+    return acc
+
+
+def parallel_bench(tasks=4, n=1_500_000, workers=2):
+    """tasks 只"股票"，串行做和用 workers 个进程并行做各要多少秒。"""
+    from concurrent.futures import ProcessPoolExecutor
+    t0 = time.perf_counter(); [_busy(n) for _ in range(tasks)]; t1 = time.perf_counter()
+    with ProcessPoolExecutor(workers) as ex:
+        list(ex.map(_busy, [n] * tasks))
+    t2 = time.perf_counter()
+    return {"serial_s": t1 - t0, "parallel_s": t2 - t1, "workers": workers}
