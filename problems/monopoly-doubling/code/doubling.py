@@ -173,3 +173,52 @@ def score_game_value(n):
         cont = (V[:-1] + V[1:]) / 2
         V = np.maximum(cont, np.minimum(1.0, 2 * (2 * pw - 1)))
     return V[0]
+
+
+# ---------- 拓展 ----------
+
+def _iterate(step, V, tol=1e-13, max_iter=400_000):
+    for _ in range(max_iter):
+        W = step(V)
+        if np.max(np.abs(W - V)) < tol:
+            return W
+        V = W
+    return V
+
+
+def solve_vs_take(t, N=40):
+    """拓展 2：只有我们能加倍，对方在自己胜率不低于 t 时跟（t 不一定是 1/4）。
+    值迭代给出所有策略里的最优价值（不假设门槛策略）。返回 (网格, 价值)。"""
+    p = np.arange(N + 1) / N
+    pay = np.where(1 - p >= t - 1e-12, 2 * (2 * p - 1), 1.0)       # 他跟：底注 2；他弃：+1
+    V = _iterate(lambda V: np.maximum(_cont(V), pay), 2 * p - 1)
+    return p, V
+
+
+def solve_one_double(N=40):
+    """拓展 3：双方都能加倍，但整局只能加倍一次。返回 (网格, 居中时的价值)。"""
+    p = np.arange(N + 1) / N
+    after = 2 * (2 * p - 1)                                          # 加倍、对方跟以后没人能再加倍
+    us = np.minimum(1.0, after)                                      # 我们加倍：他在跟和弃里挑对我们差的
+    them = np.maximum(-1.0, after)                                   # 他加倍：我们挑对自己好的
+    V = _iterate(lambda V: np.maximum(us, np.minimum(_cont(V), them)), 2 * p - 1)
+    return p, V
+
+
+def simulate_both(games=200_000, N=40, lo=8, hi=32, seed=0):
+    """拓展 4：双方都按 80/20 玩（网格 40 格，0.2 和 0.8 是格点）。返回每局的加倍次数 K 和收益 ±2^K。"""
+    rng = np.random.default_rng(seed)
+    pos = np.full(games, N // 2)
+    owner = np.zeros(games, int)          # 0 居中，1 我们有权，2 对方有权
+    k = np.zeros(games, int)
+    alive = np.ones(games, bool)
+    while alive.any():
+        idx = np.flatnonzero(alive)
+        pos[idx] += rng.choice((-1, 1), len(idx))
+        up = alive & (pos == hi) & (owner != 2)       # 我们加倍（居中或我们有权），对方跟、拿权
+        owner[up] = 2; k[up] += 1
+        dn = alive & (pos == lo) & (owner != 1)       # 对方加倍，我们跟、拿权
+        owner[dn] = 1; k[dn] += 1
+        alive &= (pos > 0) & (pos < N)
+    pay = np.where(pos == N, 1.0, -1.0) * 2.0 ** k
+    return k, pay

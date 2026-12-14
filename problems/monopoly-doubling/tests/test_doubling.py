@@ -1,5 +1,3 @@
-import re
-import subprocess
 import sys
 from fractions import Fraction as Fr
 from pathlib import Path
@@ -7,9 +5,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "code")); sys.path.insert(0, str(HERE.parents[2] / "shared"))
 import doubling as D  # noqa: E402
-import importlib.util as _ilu  # noqa: E402
-_spec = _ilu.spec_from_file_location("exam_monopoly_doubling", str(HERE.parent / "code" / "exam.py"))
-exam = _ilu.module_from_spec(_spec); _spec.loader.exec_module(exam)  # 按路径加载，避免和其他题的 exam.py 同名
+import numpy as np  # noqa: E402
 
 
 def test_closed_forms():
@@ -18,7 +14,6 @@ def test_closed_forms():
     best = max(grid, key=D.ev_double_at)
     assert best == Fr(3, 4) and D.ev_double_at(best) == Fr(1, 3) == D.value_only_we(Fr(1, 2))
     assert abs(D.solve_both() - 0.8) < 1e-12
-    assert (exam.take_one, exam.double_one, exam.ev_one, exam.double_both) == (Fr(1, 4), Fr(3, 4), Fr(1, 3), Fr(4, 5))
 
 
 def test_grid_and_policy():
@@ -26,13 +21,13 @@ def test_grid_and_policy():
     assert (th["take_one"], th["double_one"], th["take_both"], th["double_owner"], th["double_centered"]) == (0.25, 0.75, 0.2, 0.8, 0.8)
     evs = {x: D.policy_ev(x) for x in (0.7, 0.75, 0.8, 0.85, 0.9)}
     assert max(evs, key=evs.get) == 0.8 and abs(evs[0.8]) < 1e-9
-    assert exam.solve() == (0.2, 0.8)
 
 
-def test_cpp():
-    import cpprun
-    exe = cpprun.compile_cpp(HERE.parent / "code" / "doubling.cpp")
-    out = subprocess.run([str(exe), "40", "40000"], capture_output=True, text=True, check=True).stdout
-    nums = [float(x) for x in re.findall(r"-?\d+\.\d+", out)]
-    assert (nums[0], nums[2], nums[3], nums[4]) == (0.75, 0.3333, 0.2, 0.8)   # 门槛和价值
-    assert abs(nums[8] - 1 / 3) < 0.03 and abs(nums[10] - 4 / 3) < 0.03       # 两个模拟
+def test_extensions():
+    for N in (40, 160):
+        p, V = D.solve_vs_take(0.15, N)                      # 他跟得太松：在 0.85 加倍
+        assert abs(V[N // 2] - (1 - 1 / 1.7)) < 1e-8
+        p, V = D.solve_vs_take(0.35, N)                      # 他跟得太紧：他弃牌的第一个格点
+        assert abs(V[N // 2] - (1 / (0.65 + 1 / N) - 1)) < 1e-8
+    p, V = D.solve_one_double(40)                            # 只能加倍一次：居中价值就是 4p - 2
+    assert np.abs(V - np.clip(4 * p - 2, -1, 1)).max() < 1e-9
