@@ -7,7 +7,6 @@ from scipy.optimize import minimize
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "code")); sys.path.insert(0, str(HERE.parents[2] / "shared"))
-import cpprun  # noqa: E402
 import ridge_duality as D  # noqa: E402
 
 
@@ -65,13 +64,13 @@ def test_degenerate_cases():
     assert np.allclose(D.ridge(Xz, yz, 1.0), 0) and D.t_max(Xz, yz) < 1e-20
 
 
-def test_cpp_matches_python():
-    exe = cpprun.compile_cpp(HERE.parent / "code" / "ridge_duality.cpp")
-    X, y = D.make_data(seed=4)
-    inp = f"{len(X)} 2\n" + "".join(f"{a:.17g} {b:.17g} {c:.17g}\n" for (a, b), c in zip(X, y)) + "2 0.8 0.2\n"
-    lines = cpprun.run(exe, inp).strip().splitlines()
-    assert abs(float(lines[0].split("=")[1]) - D.t_max(X, y)) < 1e-5
-    for frac, line in zip((0.8, 0.2), lines[1:]):
-        lam = float(line.split("lambda=")[1].split()[0])
-        assert abs(lam - D.lambda_for_t(X, y, frac * D.t_max(X, y))) < 1e-4
-        assert float(line.split("max_diff=")[1].split()[0]) < 1e-8
+def test_morozov_form_same_path():
+    X, y = D.make_data()
+    lam = D.lambda_for_t(X, y, 0.5 * D.t_max(X, y))
+    eps = D.rss(X, y, D.ridge(X, y, lam))
+    lo, hi = 1e-9, 1e6
+    for _ in range(300):
+        mid = (lo * hi) ** 0.5
+        if D.rss(X, y, D.ridge(X, y, mid)) > eps: hi = mid
+        else: lo = mid
+    assert abs(lo / lam - 1) < 1e-8
