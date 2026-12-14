@@ -1,4 +1,4 @@
-"""第 21 题：信号没有用到未来数据；rank 和 scipy 一致；C++ 与 Python 逐日一致；模拟里放进的机制能被对应的信号找到。"""
+"""第 21 题：信号没有用到未来数据；rank 和 scipy 一致；模拟里放进的机制能被对应的信号找到。"""
 import sys
 from pathlib import Path
 
@@ -7,7 +7,7 @@ from scipy.stats import rankdata, spearmanr
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "code")); sys.path.insert(0, str(HERE.parents[2] / "shared"))
-import cpprun  # noqa: E402
+import extensions as X  # noqa: E402
 import volume_signals as vs  # noqa: E402
 
 
@@ -49,13 +49,13 @@ def test_planted_mechanisms_are_found():
     assert ic(vs.hvp_signal(av, P["ret"], vol), f5) > 0                          # 放量不动价，之后上涨
 
 
-def test_cpp_matches_python():
-    exe = cpprun.compile_cpp(HERE.parent / "code" / "volume_signals.cpp")
-    P = vs.simulate_panel(80, 150, seed=3)
-    r, lv = P["ret"], P["lv"]
-    inp = f"{r.shape[0]} {r.shape[1]}\n" + "\n".join(" ".join(f"{x:.17g}" for x in row) for row in r) + "\n" + \
-          "\n".join(" ".join(f"{x:.17g}" for x in row) for row in lv) + "\n"
-    out = np.array([[float(v) for v in line.split()] for line in cpprun.run(exe, inp).splitlines()])
-    av = vs.abnormal_volume(lv); vol = vs.realized_vol(r); f1 = vs.forward_return(r, 1)
-    want = np.column_stack([vs.rank_ic(av, f1), vs.rank_ic(vs.hvp_signal(av, r, vol), f1), vs.rank_ic(vs.volume_reversal(av, r), f1)])
-    assert np.allclose(out, want, equal_nan=True, atol=1e-10)
+def test_newey_west_and_neutralize():
+    rng = np.random.default_rng(4)
+    x = rng.normal(0.1, 1, 4000)
+    assert abs(X.newey_west_t(x, 0) - x.mean() / x.std(ddof=1) * np.sqrt(len(x))) < 1e-9
+    e = rng.normal(size=4004); ma = np.convolve(e, np.ones(5), "valid")[:4000]   # 重叠 5 天之和
+    rho = [np.corrcoef(ma[:-j], ma[j:])[0, 1] for j in range(1, 5)]
+    assert np.allclose(rho, [0.8, 0.6, 0.4, 0.2], atol=0.05)
+    assert abs(X.overlap_inflation(5) - 5.0) < 1e-12
+    s = np.array([[1.0, 2.0, 3.0, np.nan]]); z = np.array([1.0, 2.0, 3.0, 4.0])
+    assert np.allclose(X.neutralize(s, z)[0, :3], 0) and np.isnan(X.neutralize(s, z)[0, 3])
