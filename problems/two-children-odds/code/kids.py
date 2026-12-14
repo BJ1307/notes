@@ -23,3 +23,10 @@ def correlation(mixed=F(53, 100)):
     e1 = t["BB"] + t["BG"]
     e12 = t["BB"]
     return (e12 - e1 * e1) / (e1 * (1 - e1))
+
+
+def range_without_order_assumption(mixed=F(53, 100), steps=53):
+    """不假设两种出生顺序一样多：男女占 x（0 到 mixed），老大男时老二男的概率 = BB/(BB + x)。返回 (最小, 最大)。"""
+    bb = (1 - mixed) / 2
+    vals = [bb / (bb + mixed * F(i, steps)) for i in range(steps + 1)]
+    return min(vals), max(vals)

@@ -14,3 +14,8 @@ def test_kids():
     assert p == F(47, 100)
     assert K.fair_odds(p) == (F(53, 47), F(100, 47))
     assert K.correlation() == F(-3, 50)
+
+
+def test_range():
+    lo, hi = K.range_without_order_assumption()
+    assert lo == F(47, 153) and hi == 1
