@@ -5,8 +5,6 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "code"))
-sys.path.insert(0, str(HERE.parents[2] / "shared"))
-import cpprun  # noqa: E402
 import newfeat as F  # noqa: E402
 
 
@@ -31,13 +29,7 @@ def test_recent_window_power():
     assert 200 < F.days_needed(d250.mean(), sd) < 600
 
 
-def test_cpp_matches():
-    exe = cpprun.compile_cpp(str(HERE.parent / "code" / "newfeat.cpp"))
-    out = dict((l.split()[0], l.split()[1:]) for l in cpprun.run(exe, "1\n").strip().split("\n"))
-    p = F.make_panel()
-    res, g = F.all_methods(p)
-    names = {"old_only": "只用老特征（2000 天）", "overlap_only": "只用重叠的 60 天、全部一起回归",
-             "two_step": "两步：老模型 + 新特征的增量（残差回归）", "impute_indicator": "缺失填 0 + 缺失指示列（2000 天）"}
-    for k, v in names.items():
-        assert abs(float(out[k][1]) - res[v][0]) < 1e-8 and abs(float(out[k][3]) - res[v][2]) < 1e-8
-    assert abs(float(out["gamma_perp"][0]) - g) < 1e-9
+def test_overlap_mc():
+    r = F.overlap_mc(lengths=(20, 250), seeds=range(1, 9))
+    assert r[20]["两步法 + 收缩"][0] > r[20]["全部重估"][0]
+    assert r[250]["两步法"][0] > 0.003

@@ -166,6 +166,22 @@ def recent_improvement(n_rep=400, W=60, seed=11):
     return diffs, float(np.concatenate(daily).std(ddof=1))
 
 
+
+def overlap_mc(lengths=(20, 60, 250), seeds=range(1, 21), tau=0.03):
+    """拓展：重叠期长短不同时，几种做法在检验期比"只用老特征"多出的平均 IC（对 seeds 个独立的面板取平均）。
+    收缩版：给 γ 一个均值 0、标准差 tau 的正态先验，后验均值等价于岭回归，λ = 噪声方差 / tau²（噪声方差是 1）。"""
+    lam = 1.0 / tau ** 2
+    out = {L: {"全部重估": [], "两步法": [], "两步法 + 收缩": []} for L in lengths}
+    for sd in seeds:
+        p = make_panel(seed=sd)
+        base = evaluate(p, fit_old(p))[0]
+        for L in lengths:
+            tn = T_TRAIN - L
+            out[L]["全部重估"].append(evaluate(p, fit_overlap_only(p, t_new=tn))[0] - base)
+            out[L]["两步法"].append(evaluate(p, fit_residual(p, t_new=tn)[0])[0] - base)
+            out[L]["两步法 + 收缩"].append(evaluate(p, fit_residual(p, t_new=tn, shrink=lam)[0])[0] - base)
+    return {L: {k: (float(np.mean(v)), float(np.std(v, ddof=1) / np.sqrt(len(v)))) for k, v in d.items()} for L, d in out.items()}
+
 def days_needed(mean_diff, sd_daily_diff, z_alpha=1.96, z_beta=0.84):
     """配对比较：每天的 IC 之差均值 μ、标准差 σ，要以 80% 的把握在 5% 水平上看出改善，需要 ((z_α + z_β)·σ/μ)² 天。"""
     return ((z_alpha + z_beta) * sd_daily_diff / mean_diff) ** 2
