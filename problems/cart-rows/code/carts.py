@@ -60,3 +60,31 @@ def simulate(A, B, lazy=False, games=20000, seed=0):
             b = A + B - a
         tot += t
     return tot / games
+
+
+def momentary_time(A, B):
+    """随机放回，但"推走的那一刻某排没车"就算空（不等放回）。精确解线性方程。"""
+    N = A + B
+    n = N - 1
+    M = [[F(0)] * n for _ in range(n)]
+    rhs = [F(1)] * n
+    for i in range(n):
+        k = i + 1
+        M[i][i] += 1
+        if k > 1:                       # 从第一排推（1/2）：放回原排不变（1/4），放到第二排少一辆（1/4）
+            M[i][i] -= F(1, 4)
+            M[i][i - 1] -= F(1, 4)
+        if N - k > 1:                   # 从第二排推（1/2）
+            M[i][i] -= F(1, 4)
+            if k + 1 <= N - 1:
+                M[i][i + 1] -= F(1, 4)
+    for c in range(n):                  # 高斯消元
+        piv = next(r for r in range(c, n) if M[r][c] != 0)
+        M[c], M[piv] = M[piv], M[c]
+        rhs[c], rhs[piv] = rhs[piv], rhs[c]
+        for r in range(n):
+            if r != c and M[r][c] != 0:
+                f = M[r][c] / M[c][c]
+                M[r] = [x - f * y for x, y in zip(M[r], M[c])]
+                rhs[r] -= f * rhs[c]
+    return rhs[A - 1] / M[A - 1][A - 1]
