@@ -107,3 +107,26 @@ def capacity_game(caps=(1, 2, 3, 4, 5)):
     start = (0,) * k
     v, ph, dist = stats(start)
     return opt(start), v, ph, dist
+
+
+# ---------- 拓展 ----------
+
+def optimal_penalty(n, c):
+    """拓展 1：落进有球的盒子罚 −c。动态规划：W_j = max(0, (n − j − c j)/(n − j) + W_{j+1})（停留的部分已解出）。"""
+    c = F(c)
+    W = [F(0)] * (n + 1)
+    for j in range(n - 1, -1, -1):
+        W[j] = max(F(0), F(n - j) / (n - j) - c * F(j, n - j) + W[j + 1])
+    return W[0]
+
+
+def penalty_formula(n, c):
+    """手算：只在 j < n/(1 + c) 时继续，每段净赚 (n − (1 + c) j)/(n − j)。"""
+    c = F(c)
+    return sum(((n - (1 + c) * j) / (n - j) for j in range(n) if (1 + c) * j < n), F(0))
+
+
+def blind_best(n):
+    """拓展 2：看不到球落在哪（也看不到每个球的得分），只能事先定扔几个：找最好的 k。"""
+    best = max(range(0, 4 * n + 2), key=lambda k: fixed(n, k))
+    return best, fixed(n, best)
