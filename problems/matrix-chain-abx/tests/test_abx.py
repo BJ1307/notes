@@ -1,4 +1,4 @@
-"""第 48 题：两种顺序结果一致、乘法次数公式、连乘动态规划；C++ 与公式一致。"""
+"""第 48 题：两种顺序结果一致、乘法次数公式、连乘动态规划；考场版 Python 与 C++ 一致。"""
 import sys
 from pathlib import Path
 
@@ -46,3 +46,17 @@ def test_cpp():
     low = cpprun.run(exe, "lowmem 60\n").split()
     assert float(low[-1]) < 1e-12
     assert out[1] == "50"
+
+
+def test_exam_python_and_cpp():
+    import abx_exam as E
+    exe = cpprun.compile_cpp(HERE.parent / "code" / "abx_exam.cpp")
+    rng = np.random.default_rng(3)
+    for n in (1, 2, 3, 7, 20):
+        A, B = rng.integers(-5, 6, (n, n)).astype(float), rng.integers(-5, 6, (n, n)).astype(float)
+        X = rng.integers(-5, 6, (n, 1)).astype(float)
+        truth = (A @ B) @ X                                       # 整数，没有舍入，两种顺序逐位相同
+        y = E.matrix_matrix_vector(A, B, X)
+        assert y.shape == (n, 1) and np.array_equal(y, truth)
+        inp = f"{n}\n" + " ".join(map(str, A.ravel())) + "\n" + " ".join(map(str, B.ravel())) + "\n" + " ".join(map(str, X.ravel())) + "\n"
+        assert [float(t) for t in cpprun.run(exe, inp).split()] == list(truth.ravel())

@@ -1,7 +1,8 @@
 ---
 title: "优化 A @ B @ X：矩阵连乘的顺序"
-subtitle: '`@` 从左往右算，`A @ B @ X` 先做 $n\times n$ 乘 $n\times n$：$n^3 + n^2$ 次乘法、$O(n^2)$ 临时矩阵。矩阵乘法满足结合律，改成 `A @ (B @ X)` 是两次矩阵乘向量：$2n^2$ 次乘法、$O(n)$ 额外空间，结果只差浮点舍入、形状不变，已是最优量级（每个元素都要读）。讨论多列或多次调用时的取舍，以及矩阵连乘动态规划（`multi_dot`）。'
-categories: [Headlands, 第一轮]
+subtitle: '`@` 从左往右算，`A @ B @ X` 先做 n×n 乘 n×n：n³ + n² 次乘法、n² 个数的临时矩阵。矩阵乘法满足结合律，改成 `A @ (B @ X)` 是两次矩阵乘向量：2n² 次乘法、O(n) 额外空间，结果只差浮点舍入、形状不变，已是最优量级（每个元素都要读）。讨论多列或多次调用时的取舍、矩阵连乘动态规划（`multi_dot`），以及因子模型下组合方差的计算顺序。'
+categories: [Headlands, 第一轮, 编程, C++, 线性代数]
+code-line-numbers: true
 ---
 
 ```{python}
@@ -11,6 +12,7 @@ sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
 import numpy as np
 import matplotlib.pyplot as plt
 import plotstyle as ps
+plt.rcParams["axes.axisbelow"] = True
 import nb
 import cpprun
 import abx
@@ -18,7 +20,7 @@ import abx
 EXE = cpprun.compile_cpp("code/abx.cpp")
 ```
 
-## 0 题目
+## 题目
 
 ```python
 # 2. Optimize A @ B @ X.
@@ -32,49 +34,192 @@ def matrix_matrix_vector(A, B, X):
 
 中文：$A$、$B$ 是 $n\times n$ 矩阵，$X$ 是 $n\times 1$ 的列向量。优化这个函数，结果和输出形状都不能变；分析优化前后的时间复杂度和额外空间复杂度。
 
-**答案**：
+### 先把题干拆清楚
 
-```python
-def matrix_matrix_vector(A, B, X):
-    return A @ (B @ X)
-```
+- **“Optimize A @ B @ X”**：`@` 是 Python 的矩阵乘法运算符，`A @ B` 就是矩阵乘积 $AB$。要优化的是这一行的计算量。
+- **“A, B: shape (n, n)；X: shape (n, 1)”**：$A$、$B$ 是方阵，$X$ 是一列（列向量）。
+- **“Preserve the result and output shape”**：结果的数值和形状（$n\times 1$）都不能变。
+- **“Analyze time and auxiliary space complexity before and after optimization”**：分别给出优化前后的时间复杂度和额外空间（除输入输出以外临时用到的内存）。
 
-| | 原来 `A @ B @ X` = `(A @ B) @ X` | 优化后 `A @ (B @ X)` |
-|:---|:---|:---|
-| 做了什么 | 先算 $n\times n$ 的 $AB$，再乘 $X$ | 先算 $n\times1$ 的 $BX$，再被 $A$ 乘 |
-| 标量乘法次数 | $n^3 + n^2$ | $2n^2$ |
-| 时间 | $O(n^3)$ | $O(n^2)$ |
-| 额外空间（中间结果） | $n^2$ 个数，$O(n^2)$ | $n$ 个数，$O(n)$ |
-| 输出 | $n\times1$ | $n\times1$ |
+### 编号的问题
 
-- 为什么结果不变：矩阵乘法满足结合律 $(AB)X = A(BX)$（第 2.2 节）。浮点数下两者只差舍入误差，相对误差 $10^{-15}$ 量级（第 6 节）。
-- $O(n^2)$ 已经是最优的：任何算法至少要把 $A$ 和 $B$ 的 $2n^2$ 个数都读一遍。
-- `np.linalg.multi_dot([A, B, X])` 会自动选这个顺序。
+1. 原来的写法实际按什么顺序算？时间和额外空间是多少？
+2. 怎么优化？优化后的复杂度是多少？为什么结果不变、为什么已经是最优量级？
+3. 浮点数下两种顺序的结果真的一样吗？
+4. 写成代码（Python 和 C++）并实测。
 
-## 1 先看直觉
+### 读法和假设
 
-::: {.callout-tip}
-## 一句话：矩阵连乘时，先乘让中间结果最小的那一对；右边是一个向量，就从右往左乘，永远不产生 $n\times n$ 的大矩阵
+$A$、$B$ 是一般的稠密矩阵，没有稀疏、对角、低秩之类的结构（有结构时见“考官的多种问法”）。复杂度按标量乘法次数算，加法次数和它同量级。
 
-**先想一个生活里的场景。** 你有 100 美元，要先按一张汇率表换成欧元，再按另一张表换成日元。你会怎么做？当然是拿着这 100 美元一步一步换：先换成欧元，再换成日元。你不会先把“美元 → 欧元”和“欧元 → 日元”两张完整的汇率表乘在一起，做出一张“美元 → 日元”的新表，再查表——那张新表要算很多你根本用不上的格子。
+## 答案一览
+
+| 问 | 答案 |
+|---|---|
+| 第 1 问 | `@` 左结合，`A @ B @ X` 就是 `(A @ B) @ X`：先算 n×n 的 AB（n³ 次乘法），再乘 X（n² 次）。时间 O(n³)，额外空间是 AB 的 n² 个数，O(n²) |
+| 第 2 问 | 改成 `A @ (B @ X)`：两次矩阵乘向量，2n² 次乘法，时间 O(n²)，额外空间是 BX 的 n 个数，O(n)；输出仍是 n×1。结合律保证数学上相等；至少要读 A、B 的 2n² 个数，所以 O(n²) 已是最优量级 |
+| 第 3 问 | 浮点下只差舍入误差，相对差 1e−15 量级；要求逐位复现时要用容差比较 |
+| 第 4 问 | Python 一行 `return A @ (B @ X)`；C++ 两个双重循环。实测加速随 n 增大：手写 C++ 在 n = 1600 时快几百倍；numpy 的 gemm 高度优化，加速倍数小一些 |
+
+## 需要的背景
+
+### 背景 1：矩阵乘法要做多少次乘法
+
+**它是什么。**$(p\times q)$ 的矩阵乘 $(q\times r)$ 的矩阵，结果是 $p\times r$，每个元素是一个长度为 $q$ 的点积：
+
+$$
+C_{ij} = \sum_{t=1}^{q} P_{it}Q_{tj}.
+$$
+
+**最小的手算例子。**$2\times3$ 乘 $3\times1$：结果有 2 个元素，每个是 3 次乘法的点积，共 6 次；$p\,q\,r$ 正好是 $2\times3\times1$。
+
+**一般公式和推导。**结果有 $p\,r$ 个元素、每个 $q$ 次乘法，一共 $p\,q\,r$ 次（加法次数差不多）。所以 $n\times n$ 乘 $n\times n$ 是 $n^3$ 次，$n\times n$ 乘 $n\times 1$（矩阵乘向量）是 $n^2$ 次。numpy 文档里给 `multi_dot` 用的成本函数就是 `A.shape[0] * A.shape[1] * B.shape[1]`。
+
+**这一题里用在哪。**第 1 问、第 2 问的计数。
+
+### 背景 2：结合律
+
+**它是什么。**矩阵乘法满足结合律：三个矩阵相乘，先乘哪一对，数学结果都一样。
+
+**最小的手算例子。**
+
+$$
+A = \begin{pmatrix}1&2\\3&4\end{pmatrix}, \quad B = \begin{pmatrix}5&6\\7&8\end{pmatrix}, \quad X = \begin{pmatrix}1\\1\end{pmatrix}.
+$$
+
+先算 $AB$，得到的矩阵第一行是 $(19, 22)$、第二行 $(43, 50)$，再乘 $X$ 得 $(41, 93)$；先算 $BX$ 得 $(11, 15)$，再被 $A$ 乘：$1 \times 11 + 2 \times 15$ 是 41，$3 \times 11 + 4 \times 15$ 是 93。结果一样。
+
+**一般公式和推导。**$(AB)X$ 和 $A(BX)$ 的第 $i$ 个元素：
+
+$$
+\big((AB)X\big)_i = \sum_k\Big(\sum_j A_{ij}B_{jk}\Big)X_k,\qquad \big(A(BX)\big)_i = \sum_j A_{ij}\Big(\sum_k B_{jk}X_k\Big).
+$$
+
+两者都等于 $\sum_j\sum_k A_{ij}B_{jk}X_k$，只是求和的先后不同（有限和可以交换次序）。
+
+**这一题里用在哪。**第 2 问。
+
+### 背景 3：`@` 的结合方向
+
+**它是什么。**Python 3.5 引入 `@` 时（PEP 465），规定它和 `*` 同一优先级、**从左往右结合**。
+
+**最小的手算例子。**`A @ B @ X` 被解释成 `(A @ B) @ X`：解释器先求出 `A @ B`，这时它还不知道后面要乘的是一个向量。同理 `8 / 4 / 2` 是 `(8 / 4) / 2`，即 1，而不是 4。
+
+**一般公式和推导。**二元运算符逐个求值，不会看整条链；只有拿到整条链的函数（`np.linalg.multi_dot`）才能选顺序。
+
+**这一题里用在哪。**第 1 问。
+
+### 背景 4：时间复杂度和额外空间
+
+**它是什么。**
+
+- **时间复杂度**：运算次数随 $n$ 增长的量级。$n$ 翻倍，$O(n^3)$ 的算法慢 8 倍，$O(n^2)$ 的慢 4 倍。
+- **额外空间（auxiliary space）**：除了输入和输出以外，算法临时用到的内存。
+
+**最小的手算例子。**$n$ 为 10000：$n\times n$ 的 `float64` 矩阵有 $10^8$ 个数，每个 8 字节，800 MB；长度 $n$ 的向量只有 80 KB。
+
+**一般公式和推导。**$O(f(n))$ 只看最高次项，$n^3 + n^2$ 记作 $O(n^3)$。
+
+**这一题里用在哪。**第 1 问、第 2 问。
+
+### 背景 5：浮点数的加法不满足结合律
+
+**它是什么。**`float64` 只有约 16 位有效数字，每次运算都要舍入，所以 $(a+b)+c$ 和 $a+(b+c)$ 可能差最后一位。
+
+**最小的手算例子。**Python 里 `(0.1 + 0.2) + 0.3` 是 `0.6000000000000001`，`0.1 + (0.2 + 0.3)` 是 `0.6`。
+
+**一般公式和推导。**每次运算的相对误差不超过机器精度 $\varepsilon$（约 $1.1\times10^{-16}$，相邻两个浮点数间距约 $2.2\times10^{-16}$）。长度 $n$ 的点积的误差上界约为 $n\varepsilon$ 乘上各项绝对值之和；随机舍入互相抵消时，典型值更接近 $\sqrt{n}\,\varepsilon$。
+
+**这一题里用在哪。**第 3 问。
+
+### 背景 6：BLAS、gemm 和 gemv，行优先存储
+
+**它是什么。**numpy 的 `@` 调用底层的 BLAS 库：矩阵乘矩阵用 `gemm`，矩阵乘向量用 `gemv`。C++ 里自己写时，用一维 `std::vector<double>` 按行存矩阵，第 $i$ 行第 $j$ 列在下标 `i*n + j`。
+
+**最小的手算例子。**$3\times3$ 矩阵按行存成 9 个数：第 1 行第 2 列（从 0 数）在下标 $1 \times 3 + 2$，即 5。
+
+**一般公式和推导。**`gemm` 每读一个数可以做 $O(n)$ 次运算，能把 CPU 用满；`gemv` 每个矩阵元素只用一次，速度受内存带宽限制。所以实测的加速倍数通常比 $n/2$ 小，但量级的差距仍是 $n$ 倍。C++ 的矩阵乘法写成 i-k-j 的循环顺序，最内层沿着 $B$ 的一行和 $C$ 的一行连续访问内存，比 i-j-k 顺序对缓存友好。
+
+**这一题里用在哪。**第 4 问。
+
+### 背景 7：矩阵连乘的动态规划
+
+**它是什么。**$k$ 个矩阵连乘，形状依次是 $d_0\times d_1, d_1\times d_2, \dots$，不同的加括号方式乘法次数不同，可以用动态规划找最少的。
+
+**最小的手算例子。**$10\times30$、$30\times5$、$5\times60$ 三个矩阵：
+
+$$
+\begin{aligned}
+\text{先乘前两个：}&\ 10 \times 30 \times 5 + 10 \times 5 \times 60 = 1500 + 3000 = 4500,\\
+\text{先乘后两个：}&\ 30 \times 5 \times 60 + 10 \times 30 \times 60 = 9000 + 18000 = 27000.
+\end{aligned}
+$$
+
+**一般公式和推导。**设 $m[i][j]$ 为把第 $i$ 到第 $j$ 个乘起来的最少乘法次数。最后一次乘法把链切成两段，两段各自最优（最优子结构）：
+
+$$
+m[i][j] = \min_{i\le s<j}\ m[i][s] + m[s+1][j] + d_i\,d_{s+1}\,d_{j+1}.
+$$
+
+$O(k^3)$ 时间。`np.linalg.multi_dot` 就是这么做的。
+
+**这一题里用在哪。**拓展 3。
+
+## 第 1 问：原来的写法做了什么
+
+### 直觉
+
+**先想一个生活里的场景。** 你有 100 美元，要先按一张汇率表换成欧元，再按另一张表换成日元。你会怎么做？当然是拿着这 100 美元一步一步换：先换成欧元，再换成日元。你不会先把“美元到欧元”和“欧元到日元”两张完整的汇率表乘在一起，做出一张“美元到日元”的新表，再查表——那张新表要算很多你根本用不上的格子。
 
 `A @ B @ X` 就是这个情况：$X$ 是一个向量（“100 美元”），$A$、$B$ 是两张大表。Python 的 `@` 从左往右算，先算 $AB$（把两张大表乘在一起），再乘 $X$，做了很多无用功。
 
-**用 2×2 的例子手算一遍。** $A = \begin{pmatrix}1&2\\3&4\end{pmatrix}$，$B = \begin{pmatrix}5&6\\7&8\end{pmatrix}$，$X = \begin{pmatrix}1\\1\end{pmatrix}$。
+### 推导
 
-- **原来的顺序** $(AB)X$：先算 $AB = \begin{pmatrix}19&22\\43&50\end{pmatrix}$，4 个元素、每个 2 次乘法，共 8 次；再乘 $X$ 得 $\begin{pmatrix}41\\93\end{pmatrix}$，又 4 次。一共 **12** 次乘法。
-- **换个顺序** $A(BX)$：先算 $BX = \begin{pmatrix}11\\15\end{pmatrix}$，4 次；再算 $A\begin{pmatrix}11\\15\end{pmatrix} = \begin{pmatrix}41\\93\end{pmatrix}$，4 次。一共 **8** 次。结果一样。
+**步骤 1：顺序。**由背景 3，`A @ B @ X` 就是 `(A @ B) @ X`。
 
-一般的 $n$：原来是 $n^3 + n^2$ 次乘法，还要一个 $n\times n$ 的临时矩阵；换顺序后是 $2n^2$ 次，临时的只是一个长度为 $n$ 的向量。$n = 10000$ 时，$10^{12}$ 次对 $2\times10^8$ 次，800 MB 对 80 KB。
+**步骤 2：计数。**由背景 1，先算 $AB$ 是 $n^3$ 次乘法，结果是 $n\times n$ 的临时矩阵；再乘 $X$ 是 $n^2$ 次。
 
-**为什么可以换顺序？** 矩阵乘法满足结合律：$(AB)X = A(BX)$，数学上完全相等。计算机里因为浮点舍入，两者在最后几位可能略有不同，但都在舍入误差范围内。
+$$
+\text{乘法次数} = n^3 + n^2 = O(n^3), \qquad \text{额外空间} = n^2 = O(n^2).
+$$
 
-**为什么已经是最优？** $A$ 和 $B$ 的每个元素一般都会影响结果，至少要读一遍，这就要 $O(n^2)$ 时间。优化后的写法已经达到这个量级。
+**步骤 3：$n$ 为 3 的例子，一步一步算。**
 
-**要小心的地方。** 如果 $X$ 不是一个向量，而是很多列（比如 $n$ 列），换不换顺序就不那么明显了；如果同一对 $A$、$B$ 要乘很多不同的 $X$，先算一次 $AB$ 存起来反而划算。多个矩阵连乘时，最优顺序可以用动态规划求（numpy 的 `multi_dot` 会自动做）。
+```{python}
+#| echo: false
+#| output: asis
+A = np.array([[1., 2, 0], [0, 1, 3], [2, 0, 1]])
+B = np.array([[1., 0, 1], [2, 1, 0], [0, 1, 1]])
+X = np.array([[1.], [2], [3]])
+fmt = lambda M: "$\\begin{pmatrix}" + " \\\\ ".join(" & ".join(f"{v:g}" for v in row) for row in M) + "\\end{pmatrix}$"
+AB = A @ B; BX = B @ X
+nb.table(["", "A", "B", "X"], [["值", fmt(A), fmt(B), fmt(X)]], ["l", "c", "c", "c"])
+print("**原来的顺序**：")
+print(f"1. 先算 $AB$ = {fmt(AB)}，9 个元素，每个是 3 次乘法的点积，共 27 次。比如 $(AB)_{{11}} = 1\\cdot1 + 2\\cdot2 + 0\\cdot0 = 5$。")
+print(f"2. 再算 $(AB)X$ = {fmt(AB @ X)}，3 个点积，共 9 次。**合计 36 次**，中间存了 9 个数。\n")
+print("**优化后的顺序**：")
+print(f"1. 先算 $BX$ = {fmt(BX)}，3 个点积，共 9 次。比如 $(BX)_1 = 1\\cdot1 + 0\\cdot2 + 1\\cdot3 = 4$。")
+print(f"2. 再算 $A(BX)$ = {fmt(A @ BX)}，3 个点积，共 9 次。**合计 18 次**，中间只存了 3 个数。\n")
+print(f"两个结果相同（这里都是整数，没有舍入）。用纯 Python 循环数一遍乘法次数：")
+Al, Bl, Xl = A.tolist(), B.tolist(), X.tolist()
+ABl, k1 = abx.matmul_loops(Al, Bl); _, k2 = abx.matmul_loops(ABl, Xl)
+BXl, k3 = abx.matmul_loops(Bl, Xl); _, k4 = abx.matmul_loops(Al, BXl)
+print(f"原来 {k1} + {k2} = {k1 + k2} 次，优化后 {k3} + {k4} = {k3 + k4} 次。\n")
+```
 
-**记住这一句：** `A @ (B @ X)`：从向量那一侧开始乘，$O(n^2)$ 时间、$O(n)$ 空间；结合律保证结果相同。
-:::
+### 检查
+
+背景 2 的 $2\times2$ 例子：先算 $AB$ 是 4 个元素、每个 2 次乘法，共 8 次，再乘 $X$ 又 4 次，合计 12 次，正是 $2^3 + 2^2$。$n$ 为 3 时是 $27 + 9$，即 36，和上面循环数出来的一致。
+
+### 结论
+
+原写法时间 $O(n^3)$（$n^3 + n^2$ 次乘法），额外空间 $O(n^2)$（临时矩阵 $AB$）。
+
+## 第 2 问：怎么优化
+
+### 直觉
+
+$X$ 只是一个向量，就从向量那一侧开始乘：先算 $BX$（还是一个向量），再被 $A$ 乘。永远不产生 $n\times n$ 的大矩阵。
 
 ```{python}
 #| fig-cap: "两种计算顺序的乘法次数（左）和临时内存（右），对数坐标。(AB)X 是 n³ + n² 次乘法和一个 n×n 的临时矩阵；A(BX) 是 2n² 次乘法和一个长度 n 的向量。n = 10000 时，乘法次数差 5000 倍，内存差 10000 倍。"
@@ -102,80 +247,25 @@ def _intuition_fig():
 _intuition_fig()
 ```
 
-## 2 工具箱：从零讲起
+### 推导
 
-### 2.1 矩阵乘法要做多少次乘法
+**步骤 1：换顺序。**由背景 2 的结合律，$(AB)X$ 等于 $A(BX)$：
 
-$(p\times q)$ 的矩阵乘 $(q\times r)$ 的矩阵，结果是 $p\times r$，每个元素是一个长度为 $q$ 的点积：
-
-$$C_{ij} = \sum_{t=1}^{q} P_{it}Q_{tj}.$$
-
-一共 $p\cdot q\cdot r$ 次乘法（加法次数差不多）。所以：
-
-- $n\times n$ 乘 $n\times n$：$n^3$ 次；
-- $n\times n$ 乘 $n\times 1$（矩阵乘向量）：$n^2$ 次。
-
-numpy 文档里给 `multi_dot` 用的成本函数就是 `A.shape[0] * A.shape[1] * B.shape[1]`。
-
-### 2.2 结合律
-
-$(AB)X$ 和 $A(BX)$ 的第 $i$ 个元素：
-
-$$\big((AB)X\big)_i = \sum_k\Big(\sum_j A_{ij}B_{jk}\Big)X_k,\qquad \big(A(BX)\big)_i = \sum_j A_{ij}\Big(\sum_k B_{jk}X_k\Big).$$
-
-两者都等于 $\sum_j\sum_k A_{ij}B_{jk}X_k$，只是求和的先后不同（有限和可以交换次序）。所以数学上完全相等。
-
-### 2.3 `@` 的结合方向
-
-Python 3.5 引入 `@` 时（PEP 465），规定它和 `*` 同一优先级、**从左往右结合**。所以 `A @ B @ X` 就是 `(A @ B) @ X`，不会自动帮你选顺序。
-
-### 2.4 时间复杂度和额外空间
-
-- **时间复杂度**：运算次数随 $n$ 增长的量级。$n$ 翻倍，$O(n^3)$ 的算法慢 8 倍，$O(n^2)$ 的慢 4 倍。
-- **额外空间（auxiliary space）**：除了输入和输出以外，算法临时用到的内存。原写法的临时矩阵 $AB$ 有 $n^2$ 个 `float64`，每个 8 字节。
-
-### 2.5 浮点数的加法不满足结合律
-
-计算机里的 `float64` 只有约 16 位有效数字，每次运算都要舍入。$(a+b)+c$ 和 $a+(b+c)$ 可能差最后一位。两种计算顺序做的加法顺序不同，结果会差舍入误差的量级，但不会差更多（对良态的问题）。
-
-### 2.6 BLAS、gemm 和 gemv
-
-numpy 的 `@` 调用底层的 BLAS 库：矩阵乘矩阵用 `gemm`，矩阵乘向量用 `gemv`。`gemm` 每读一个数可以做很多次运算，能把 CPU 用得很满；`gemv` 每个矩阵元素只用一次，速度受内存带宽限制。所以实测时两者的时间比通常比 $n/2$ 小一些，但量级的差距仍然是 $n$ 倍。
-
-### 2.7 Python 和 C++ 里用到的东西
-
-- `np.random.default_rng(seed).standard_normal((n, n))`：可复现的随机矩阵。
-- `time.perf_counter()`：高精度计时；重复几次取最短，减少系统噪声。
-- C++ 用 `std::vector<double>` 按行存矩阵，第 $i$ 行第 $j$ 列在下标 `i*n + j`。
-- C++ 的矩阵乘法写成 i-k-j 的循环顺序：最内层沿着 $B$ 的一行和 $C$ 的一行连续访问内存，比 i-j-k 顺序对缓存友好得多。
-- `std::chrono::steady_clock`：C++ 计时。
-
-## 3 一步一步：$n = 3$ 的小例子
-
-```{python}
-#| output: asis
-A = np.array([[1., 2, 0], [0, 1, 3], [2, 0, 1]])
-B = np.array([[1., 0, 1], [2, 1, 0], [0, 1, 1]])
-X = np.array([[1.], [2], [3]])
-fmt = lambda M: "$\\begin{pmatrix}" + " \\\\ ".join(" & ".join(f"{v:g}" for v in row) for row in M) + "\\end{pmatrix}$"
-AB = A @ B; BX = B @ X
-nb.table(["", "A", "B", "X"], [["值", fmt(A), fmt(B), fmt(X)]], ["l", "c", "c", "c"])
-print("**原来的顺序**：")
-print(f"1. 先算 $AB$ = {fmt(AB)}，9 个元素，每个是 3 次乘法的点积，共 27 次。比如 $(AB)_{{11}} = 1\\cdot1 + 2\\cdot2 + 0\\cdot0 = 5$。")
-print(f"2. 再算 $(AB)X$ = {fmt(AB @ X)}，3 个点积，共 9 次。**合计 36 次**，中间存了 9 个数。\n")
-print("**优化后的顺序**：")
-print(f"1. 先算 $BX$ = {fmt(BX)}，3 个点积，共 9 次。比如 $(BX)_1 = 1\\cdot1 + 0\\cdot2 + 1\\cdot3 = 4$。")
-print(f"2. 再算 $A(BX)$ = {fmt(A @ BX)}，3 个点积，共 9 次。**合计 18 次**，中间只存了 3 个数。\n")
-print(f"两个结果相同（这里都是整数，没有舍入）。用纯 Python 循环数一遍乘法次数：")
-Al, Bl, Xl = A.tolist(), B.tolist(), X.tolist()
-ABl, k1 = abx.matmul_loops(Al, Bl); _, k2 = abx.matmul_loops(ABl, Xl)
-BXl, k3 = abx.matmul_loops(Bl, Xl); _, k4 = abx.matmul_loops(Al, BXl)
-print(f"原来 {k1} + {k2} = {k1 + k2} 次，优化后 {k3} + {k4} = {k3 + k4} 次。\n")
+```python
+def matrix_matrix_vector(A, B, X):
+    return A @ (B @ X)
 ```
 
-## 4 复杂度：优化前后
+**步骤 2：计数。**$BX$ 是 $n^2$ 次乘法，得到 $n\times 1$ 的临时向量；$A(BX)$ 又是 $n^2$ 次：
+
+$$
+\text{乘法次数} = 2n^2 = O(n^2), \qquad \text{额外空间} = n = O(n).
+$$
+
+输出仍是 $n\times 1$，形状不变。
 
 ```{python}
+#| echo: false
 #| output: asis
 rows = []
 for n in [10, 100, 1000, 10000]:
@@ -185,15 +275,119 @@ for n in [10, 100, 1000, 10000]:
 nb.table(["n", "原来的乘法次数 n³+n²", "优化后 2n²", "比值 ≈ n/2", "原来的临时矩阵", "优化后的临时向量"], rows)
 ```
 
-- **时间**：原来 $n^3 + n^2 = O(n^3)$，优化后 $2n^2 = O(n^2)$。比值约 $n/2$。
-- **额外空间**：原来要存 $AB$，$n^2$ 个数，$O(n^2)$；优化后存 $BX$，$n$ 个数，$O(n)$。输出本身都是 $n$ 个数，不算额外空间。
+**步骤 3：已经是最优量级。**
+
 - **下界**：$A$、$B$ 的每个元素都可能影响结果（改动任何一个 $A_{ij}$ 或 $B_{jk}$，一般结果都会变），所以至少要读 $2n^2$ 个数，时间 $\Omega(n^2)$。优化后的写法已经是最优量级。
 
-## 5 实测
+### 检查
+
+背景 2 的 $2\times2$ 例子：先算 $BX$ 是 4 次，再被 $A$ 乘又 4 次，合计 8 次，正是 $2 \times 2^2$，结果同样是 $(41, 93)$。比值表里 $n$ 为 10 时是 1100 比 200，即 5.5 倍，约等于 $n/2$ 再加一点（$n^3 + n^2$ 除以 $2n^2$ 是 $(n+1)/2$）。
+
+### 结论
+
+`A @ (B @ X)`：时间 $O(n^2)$（$2n^2$ 次乘法），额外空间 $O(n)$；结合律保证数学上相等；$O(n^2)$ 已是最优量级。
+
+## 第 3 问：结果真的一样吗
+
+### 直觉
+
+数学上相等，但两种顺序做加法的先后不同，浮点数每一步都要舍入（背景 5），所以最后几位可能不同。
+
+### 推导
+
+数学上相等，浮点数下差舍入误差：
+
+```{python}
+#| echo: false
+#| output: asis
+rows = []
+for n in [10, 100, 1000, 3000]:
+    d, rel, scale = abx.compare(n, seed=1)
+    rows.append([n, f"{scale:.3g}", f"{d:.2e}", f"{rel:.2e}", "是" if np.array_equal(abx.matrix_matrix_vector(*abx.make(n, 1)), abx.matrix_matrix_vector_fast(*abx.make(n, 1))) else "否"])
+nb.table(["n", "结果的最大绝对值", "两种顺序的最大差", "相对差", "逐位相同？"], rows)
+```
+
+相对差在 $10^{-15}$ 量级，也就是 `float64` 的精度（约 $2.2\times10^{-16}$）乘上一个随 $n$ 缓慢增长的因子。面试时要说清楚：“保持结果”指数学上相同；如果下游要求**逐位**复现（比如和一个参考结果做精确比较），换顺序会改变最后几位，要用容差比较（`np.allclose`）。
+
+### 检查
+
+背景 5 的例子说明“加法顺序不同，最后一位可能不同”。用整数矩阵时没有舍入，两种顺序逐位相同（测试里就是这样对拍的）：
+
+```{python}
+#| echo: false
+_rng = np.random.default_rng(3); _A, _B = _rng.integers(-5, 6, (50, 50)).astype(float), _rng.integers(-5, 6, (50, 50)).astype(float)
+_X = _rng.integers(-5, 6, (50, 1)).astype(float)
+print("整数矩阵 n = 50：逐位相同？", np.array_equal((_A @ _B) @ _X, _A @ (_B @ _X)))
+print("(0.1 + 0.2) + 0.3 =", (0.1 + 0.2) + 0.3, "   0.1 + (0.2 + 0.3) =", 0.1 + (0.2 + 0.3))
+```
+
+### 结论
+
+“保持结果”指数学上相同；浮点下只差舍入误差，相对 $10^{-15}$ 量级。下游要求逐位复现时，换顺序会改变最后几位，要用 `np.allclose` 之类的容差比较。
+
+## 第 4 问：写成代码并实测
+
+### 直觉
+
+Python 里只改一对括号；C++ 里写两个双重循环，中间用一个长度 $n$ 的向量。
+
+### 推导
+
+**步骤 1：Python 考场写法。**
+
+```{python}
+#| output: asis
+#| echo: false
+nb.show_code("code/abx_exam.py")
+```
+
+| 行 | 代码 | 意思 |
+|---|---|---|
+| 1 | `import numpy as np` | numpy 的数组和 `@` |
+| 4–5 | `def matrix_matrix_vector(A, B, X): return A @ (B @ X)` | 括号让 `B @ X` 先算：$n\times 1$ 的向量；再 `A @` 它，结果还是 $n\times 1$ |
+| 8–10 | `if __name__ == "__main__": ... data = sys.stdin.read().split()` | 测试用的入口：读入所有数 |
+| 11–12 | `n = int(data[0])`，`v = np.array(..., dtype=float)` | 第一个数是 $n$，后面依次是 $A$、$B$ 的 $n^2$ 个数和 $X$ 的 $n$ 个数 |
+| 13–15 | `A = v[:n * n].reshape(n, n)` 等三行 | 切片按行优先还原成矩阵；`reshape(n, 1)` 让 $X$ 是一列 |
+| 16–17 | `y = matrix_matrix_vector(A, B, X)`，`print(y.shape, ...)` | 打印形状和结果，确认形状是 `(n, 1)` |
+
+**步骤 2：C++ 考场写法。**
+
+```{python}
+#| output: asis
+#| echo: false
+nb.show_code("code/abx_exam.cpp")
+```
+
+| 行 | 代码 | 意思 |
+|---|---|---|
+| 1–3 | `#include <iostream>`，`#include <vector>`，`using namespace std;` | 输入输出和动态数组 |
+| 5–6 | `vector<double> amv(const vector<double>& A, ..., int n)` | 三个输入按 `const` 引用传入：不拷贝、不修改；矩阵按行存（背景 6） |
+| 7 | `vector<double> t(n, 0.0), y(n, 0.0);` | `t` 放 $BX$：这是唯一的额外空间，$n$ 个数；`y` 是输出 |
+| 8–9 | `for (i) for (j) t[i] += B[i * n + j] * x[j];` | $t_i = \sum_j B_{ij}x_j$：$n^2$ 次乘法；内层沿 $B$ 的一行连续读内存 |
+| 10–11 | `for (i) for (j) y[i] += A[i * n + j] * t[j];` | $y_i = \sum_j A_{ij}t_j$：又 $n^2$ 次 |
+| 12 | `return y;` | 返回时编译器会直接把 `y` 交给调用者，不再拷贝一遍 |
+| 15–21 | `int main() { ... }` | 读 $n$、$A$、$B$、$x$ |
+| 22–24 | `cout.precision(10); for (double v : amv(...)) cout << v << " ";` | 打印结果，10 位有效数字 |
+
+**步骤 3：在背景 2 的例子上运行。**
+
+```{python}
+#| echo: false
+import subprocess as _sp
+_EXAM = cpprun.compile_cpp("code/abx_exam.cpp")
+_inp = "2\n1 2 3 4\n5 6 7 8\n1 1\n"
+print("$ python3 abx_exam.py < 2x2.txt")
+print(_sp.run([sys.executable, "code/abx_exam.py"], input=_inp, capture_output=True, text=True, check=True).stdout.strip())
+print("$ ./abx_exam < 2x2.txt")
+print(cpprun.run(_EXAM, _inp).strip())
+```
+
+**步骤 4：实测。**
 
 numpy（调用 BLAS，可能多线程）：
 
 ```{python}
+#| echo: false
 #| output: asis
 rows = []
 py_times = []
@@ -209,6 +403,7 @@ nb.table(["n", "(A @ B) @ X", "A @ (B @ X)", "快了"], rows)
 C++（手写循环，单线程，不用任何库）：
 
 ```{python}
+#| echo: false
 #| output: asis
 out = cpprun.run(EXE, "bench 100 200 400 800 1600\n").strip().splitlines()
 rows = []
@@ -234,6 +429,7 @@ plt.show()
 ```
 
 ```{python}
+#| echo: false
 #| output: asis
 def slope(data, k):
     ns = np.log([d[0] for d in data[-3:]]); ts = np.log([d[k] for d in data[-3:]])
@@ -242,30 +438,75 @@ print(f"用最大的三个 n 拟合斜率：C++ 原来 {slope(cpp_times, 1):.2f}
       f"numpy 原来 {slope(py_times, 1):.2f}、优化后 {slope(py_times, 2):.2f}。\n")
 ```
 
-原来顺序的斜率接近理论的 3。优化后的斜率比 2 略大，原因是 $n$ 大了以后矩阵放不进 CPU 缓存（$n = 1600$ 时每个矩阵 20 MB），矩阵乘向量每读一个元素只做一次乘法，速度受内存带宽限制，平均每次乘法变慢；运算次数本身（C++ 表的最后两列）严格是 $n^3+n^2$ 和 $2n^2$。numpy 原写法的 `gemm` 被高度优化（分块、向量化、多线程），绝对时间比手写循环快一个量级，所以实测的加速倍数比理论的 $n/2$ 小，但增长的量级不变。
+原来顺序的斜率接近理论的 3。优化后的用时只有毫秒量级，受计时噪声和缓存的影响很大，斜率在 2 附近上下浮动：$n$ 大了以后矩阵放不进 CPU 缓存（$n$ 为 1600 时每个矩阵 20 MB），矩阵乘向量每读一个元素只做一次乘法，速度受内存带宽限制；但运算次数本身（C++ 表的最后两列）严格是 $n^3+n^2$ 和 $2n^2$。numpy 原写法的 `gemm` 被高度优化（分块、向量化、多线程），绝对时间比手写循环快一个量级，所以实测的加速倍数比理论的 $(n+1)/2$ 小，但随 $n$ 增长的趋势不变。
 
-## 6 结果真的一样吗
+### 检查
 
-数学上相等，浮点数下差舍入误差：
+测试里在 $n$ 为 1、2、3、7、20 的整数矩阵上，Python 版和 C++ 版都和 `(A @ B) @ X` 逐位相同，Python 版的形状是 `(n, 1)`。实测的斜率：原顺序接近 3，优化后在 2 附近浮动（原因见上面的说明）。
+
+### 结论
+
+Python 改一对括号；C++ 两个双重循环、一个长度 $n$ 的临时向量。实测加速随 $n$ 增大，量级和 $(n+1)/2$ 一致，具体倍数受缓存、多线程和计时噪声影响。
+
+::: {.callout-note collapse="true"}
+## 完整代码：计数、计时、连乘动态规划（Python 和 C++）
 
 ```{python}
+#| echo: false
 #| output: asis
-rows = []
-for n in [10, 100, 1000, 3000]:
-    d, rel, scale = abx.compare(n, seed=1)
-    rows.append([n, f"{scale:.3g}", f"{d:.2e}", f"{rel:.2e}", "是" if np.array_equal(abx.matrix_matrix_vector(*abx.make(n, 1)), abx.matrix_matrix_vector_fast(*abx.make(n, 1))) else "否"])
-nb.table(["n", "结果的最大绝对值", "两种顺序的最大差", "相对差", "逐位相同？"], rows)
+nb.show_code("code/abx.py")
 ```
 
-相对差在 $10^{-15}$ 量级，也就是 `float64` 的精度（约 $2.2\times10^{-16}$）乘上一个随 $n$ 缓慢增长的因子。面试时要说清楚：“保持结果”指数学上相同；如果下游要求**逐位**复现（比如和一个参考结果做精确比较），换顺序会改变最后几位，要用容差比较（`np.allclose`）。
+```{python}
+#| echo: false
+A_, B_, X_ = abx.make(500)
+y1, y2 = abx.matrix_matrix_vector(A_, B_, X_), abx.matrix_matrix_vector_fast(A_, B_, X_)
+print("形状:", y1.shape, y2.shape, " allclose:", np.allclose(y1, y2), " multi_dot 一致:", np.allclose(np.linalg.multi_dot([A_, B_, X_]), y2))
+print("乘法次数 (n=500):", abx.costs(500))
+```
 
-## 7 推广
+```{python}
+#| echo: false
+#| output: asis
+nb.show_code("code/abx.cpp")
+```
 
-### 7.1 X 有 k 列
+```{python}
+#| echo: false
+print(cpprun.run(EXE, "bench 100 200 400 800\n"))
+```
+:::
+
+## 考官的多种问法
+
+- **“为什么 Python 不自动优化？”**`@` 是普通的二元运算符，`A @ B` 先被求值，解释器不知道后面还要乘一个向量。`np.linalg.multi_dot` 拿到整条链，才能选顺序。
+- **“如果 $X$ 是一维数组 `(n,)`？”**`A @ (B @ X)` 返回 `(n,)`，原写法也是 `(n,)`，形状一致。
+- **“$AB$ 会被很多个 $X$ 复用呢？”**拓展 2：调用次数超过 $n$ 时，预先算一次 $AB$ 更省。
+- **“再快一点？”**已经是 $O(n^2)$ 的最优量级；常数上可以让 BLAS 用 `gemv`、保证数组是连续内存（`np.ascontiguousarray`）、用 `float32`（精度换速度）、或者把多个 $X$ 合成矩阵用 `gemm`。
+- **“用 Strassen 算法加速 $AB$？”**那是 $O(n^{2.81})$，仍远慢于 $O(n^2)$。换顺序是量级上的改进。
+- **“数值稳定性会变差吗？”**对一般的稠密矩阵，两种顺序的误差都在舍入误差量级（第 3 问）。如果 $A$、$B$ 本身病态，两种顺序都可能误差大，要单独分析。
+- **“A 或 B 有结构呢？”**
+
+  如果 $A$ 或 $B$ 是稀疏的、对角的、三角的、低秩的（$B = UV^\top$），矩阵乘向量可以更快：稀疏矩阵乘向量是 $O(\text{非零元个数})$，低秩 $r$ 时 $BX = U(V^\top X)$ 是 $O(nr)$。本题没有给结构，就是一般的 $O(n^2)$。
+
+- **“两分钟讲一下。”**
+
+  Python 的 @ 是左结合的，所以 A @ B @ X 先算 A 乘 B：两个 n 阶方阵相乘，要 n 的三次方次乘法，还要存一个 n 乘 n 的临时矩阵，然后再乘向量，又是 n 的平方次。时间是 n 的三次方量级，额外空间是 n 的平方量级。矩阵乘法满足结合律，所以改成先算 B @ X，得到一个长度为 n 的列向量，再用 A 乘它：两次矩阵乘向量，一共 2 倍 n 的平方次乘法，时间降到 n 的平方量级；额外空间只有 BX 这 n 个数，输出形状不变。这已经是最优量级，因为至少要把 A 和 B 读一遍。浮点数下两种顺序只差舍入误差，相对误差在 1e-15 左右。如果同一对 A、B 要乘超过 n 个向量，预先算一次 AB 反而更省；一般的矩阵连乘可以用动态规划选顺序，numpy 的 multi_dot 就是这么做的。
+
+## 拓展
+
+### 拓展 1：X 有 k 列
+
+**推导。**
 
 $X$ 是 $n\times k$ 时，原来 $n^3 + n^2k$，优化后 $2n^2k$。$k < n$ 时优化后的更快，$k = n$ 时一样，$k > n$ 时反而先算 $AB$ 更快。
 
+两者之差是 $n^3 - n^2k$，所以分界点正好在 $k$ 等于 $n$。
+
+**检查。**
+
 ```{python}
+#| echo: false
 #| output: asis
 n = 1000
 rows = [[k, f"{abx.costs(n, k)['left_mults']:.3g}", f"{abx.costs(n, k)['right_mults']:.3g}",
@@ -274,19 +515,30 @@ rows = [[k, f"{abx.costs(n, k)['left_mults']:.3g}", f"{abx.costs(n, k)['right_mu
 nb.table(["k（n = 1000）", "(A @ B) @ X", "A @ (B @ X)", "更快的"], rows)
 ```
 
-### 7.2 同一对 A、B，要乘很多个不同的 X
+### 拓展 2：同一对 A、B，要乘很多个不同的 X
 
-调用 $T$ 次，每次一个向量：每次都用 $A(BX)$ 共 $2Tn^2$；先算一次 $M = AB$ 再每次 $MX$ 共 $n^3 + Tn^2$。$T > n$ 时预先算 $AB$ 更划算。能把这些 $X$ 拼成一个矩阵一起算就更好（第 7.1 节，而且 `gemm` 比多次 `gemv` 效率高）。
+**推导。**
 
-### 7.3 一般的矩阵连乘：动态规划
+调用 $T$ 次，每次一个向量：每次都用 $A(BX)$ 共 $2Tn^2$；先算一次 $M = AB$ 再每次 $MX$ 共 $n^3 + Tn^2$。$T > n$ 时预先算 $AB$ 更划算。能把这些 $X$ 拼成一个矩阵一起算就更好（拓展 1，而且 `gemm` 比多次 `gemv` 效率高）。
 
-$k$ 个矩阵连乘，形状依次是 $d_0\times d_1, d_1\times d_2, \dots$。设 $m[i][j]$ = 把第 $i$ 到第 $j$ 个乘起来的最少乘法次数：
-
-$$m[i][j] = \min_{i\le s<j}\ m[i][s] + m[s+1][j] + d_i\,d_{s+1}\,d_{j+1}.$$
-
-最后一次乘法把链切成两段，两段各自最优（最优子结构）。$O(k^3)$ 时间。`np.linalg.multi_dot` 就是这么做的（文档引用了《算法导论》15.2 节）。
+**检查。**$n$ 为 1000 时，分界点是 $T$ 等于 1000：
 
 ```{python}
+#| echo: false
+_n = 1000
+for _T in (100, 1000, 10000):
+    _each, _pre = 2 * _T * _n ** 2, _n ** 3 + _T * _n ** 2
+    print(f"T = {_T}：每次 A(BX) 共 {_each:.3g} 次，先算 AB 共 {_pre:.3g} 次 → 更省的是 {'每次 A(BX)' if _each < _pre else ('一样' if _each == _pre else '先算 AB')}")
+```
+
+### 拓展 3：一般的矩阵连乘
+
+**推导。**由背景 7，最后一次乘法把链切成两段，枚举切点取最小。本题的链是 $n\times n$、$n\times n$、$n\times 1$：先乘后两个是 $n^2 + n^2$，先乘前两个是 $n^3 + n^2$，动态规划会选前者。
+
+**检查。**
+
+```{python}
+#| echo: false
 #| output: asis
 rows = []
 for dims, note in [([8, 8, 8, 1], "本题（n = 8）"), ([10, 30, 5, 60], "Wikipedia 的例子"), ([30, 35, 15, 5, 10, 20, 25], "《算法导论》15.2 节的例子")]:
@@ -298,98 +550,56 @@ for dims, note in [([8, 8, 8, 1], "本题（n = 8）"), ([10, 30, 5, 60], "Wikip
 nb.table(["例子", "各矩阵形状", "最优括号", "最少乘法次数", "从左往右"], rows, ["l", "l", "l", "r", "r"])
 ```
 
-### 7.4 利用结构
+### 拓展 4：额外空间能不能更少
 
-如果 $A$ 或 $B$ 是稀疏的、对角的、三角的、低秩的（$B = UV^\top$），矩阵乘向量可以更快：稀疏矩阵乘向量是 $O(\text{非零元个数})$，低秩 $r$ 时 $BX = U(V^\top X)$ 是 $O(nr)$。本题没有给结构，就是一般的 $O(n^2)$。
-
-## 8 时间和空间的取舍
+**推导。**
 
 优化后用了 $O(n)$ 额外空间存 $BX$。能不能更少？
 
-- **只用 $O(1)$ 额外空间**：$y_i = \sum_j A_{ij}\big(\sum_k B_{jk}X_k\big)$，每次需要 $(BX)_j$ 时现算，不存下来。时间回到 $O(n^3)$。
+- **只用 $O(1)$ 额外空间**：每次需要 $(BX)_j$ 时现算，不存下来。时间回到 $O(n^3)$：
+
+  $$
+  y_i = \sum_j A_{ij}\Big(\sum_k B_{jk}X_k\Big).
+  $$
+
 - **允许改写输入 $X$ 时，$O(n^2)$ 时间、$O(1)$ 额外空间**：先把 $BX$ 算进输出数组 $y$（读 $X$、写 $y$，两块不同的内存）；再把 $A y$ 算进 $X$ 原来的内存（读 $y$、写 $X$）；最后把结果拷回 $y$。代价是调用者的 $X$ 被破坏，一般不推荐。
 - 不改输入、又要 $O(n^2)$ 时间，常规做法就需要一块能放下 $n$ 个数的临时内存：$A(BX)$ 的每一个输出都要用到 $BX$ 的全部 $n$ 个分量，而每个分量要 $O(n)$ 时间才能算出来，不存下来就只能反复算。
 
+**检查。**
+
 ```{python}
+#| echo: false
 #| output: asis
 v = cpprun.run(EXE, "lowmem 400\n").split()
 print(f"C++，n = 400：$O(1)$ 额外空间的写法 {float(v[3]):.1f} ms，$O(n)$ 额外空间的写法 {float(v[5]):.3f} ms，两者结果的最大差 {v[7]}。\n")
 ```
 
-## 9 Python 代码（逐行注释）
+### 拓展 5：因子模型下的组合方差
+
+**推导。**因子模型下协方差是 $\Sigma = BFB^\top + D$，$B$ 是 $n\times k$ 的因子暴露，$F$ 是 $k\times k$ 的因子协方差，$D$ 是对角的特异方差。算组合方差时，从向量那一侧开始乘：
+
+$$
+w^\top\Sigma w = (B^\top w)^\top F (B^\top w) + \sum_i D_{ii} w_i^2.
+$$
+
+先算 $B^\top w$（$nk$ 次乘法，得到 $k$ 维），再做 $k\times k$ 的二次型（约 $k^2$ 次），再加 $n$ 项：一共约 $nk + k^2 + n$。先把 $\Sigma$ 拼成 $n\times n$ 再乘，光拼 $BFB^\top$ 就要约 $n^2k$ 次。$n$ 为 2000、$k$ 为 20 时约 4 万次对 8000 万次。
+
+**检查。**
 
 ```{python}
-#| output: asis
-nb.show_code("code/abx.py")
+#| echo: false
+_rng = np.random.default_rng(7); _n, _k = 2000, 20
+_Bf = _rng.standard_normal((_n, _k)); _G = _rng.standard_normal((_k, _k)); _Ff = _G @ _G.T / _k
+_Dd = _rng.uniform(0.5, 1.5, _n); _w = _rng.standard_normal(_n) / _n
+_slow = _w @ (_Bf @ _Ff @ _Bf.T + np.diag(_Dd)) @ _w
+_u = _Bf.T @ _w; _fast = _u @ _Ff @ _u + (_Dd * _w ** 2).sum()
+print(f"两种算法的组合方差：{_slow:.12e} 和 {_fast:.12e}，相对差 {abs(_slow - _fast) / abs(_fast):.1e}")
+print(f"乘法次数：拼 Σ 约 n²k + nk² = {_n ** 2 * _k + _n * _k ** 2:.3g}，从右往左约 nk + k² + n = {_n * _k + _k ** 2 + _n:.3g}")
 ```
-
-```{python}
-A_, B_, X_ = abx.make(500)
-y1, y2 = abx.matrix_matrix_vector(A_, B_, X_), abx.matrix_matrix_vector_fast(A_, B_, X_)
-print("形状:", y1.shape, y2.shape, " allclose:", np.allclose(y1, y2), " multi_dot 一致:", np.allclose(np.linalg.multi_dot([A_, B_, X_]), y2))
-print("乘法次数 (n=500):", abx.costs(500))
-```
-
-## 10 C++ 代码（逐行注释）
-
-```{python}
-#| output: asis
-nb.show_code("code/abx.cpp")
-```
-
-```{python}
-print(cpprun.run(EXE, "bench 100 200 400 800\n"))
-```
-
-## 11 考场上最简洁的写法
-
-```python
-def matrix_matrix_vector(A, B, X):
-    # @ 左结合：A @ B @ X == (A @ B) @ X，O(n^3) 时间、O(n^2) 额外空间（临时矩阵 A@B）
-    # 结合律：(AB)X = A(BX)。先算 B @ X（n×1），再 A @ 它：两次矩阵乘向量
-    # O(n^2) 时间、O(n) 额外空间；输出仍是 (n, 1)；浮点结果只差舍入
-    return A @ (B @ X)
-```
-
-C++（行优先存储）：
-
-```cpp
-std::vector<double> amv(const std::vector<double>& A, const std::vector<double>& B,
-                        const std::vector<double>& x, int n) {
-    std::vector<double> t(n, 0.0), y(n, 0.0);                 // t = B x：O(n) 额外空间
-    for (int i = 0; i < n; ++i) for (int j = 0; j < n; ++j) t[i] += B[i * n + j] * x[j];
-    for (int i = 0; i < n; ++i) for (int j = 0; j < n; ++j) y[i] += A[i * n + j] * t[j];
-    return y;                                                 // 2n² 次乘法
-}
-```
-
-## 12 追问
-
-- **为什么 Python 不自动优化？**`@` 是普通的二元运算符，`A @ B` 先被求值，解释器不知道后面还要乘一个向量。`np.linalg.multi_dot` 拿到整条链，才能选顺序。
-- **如果 $X$ 是一维数组 `(n,)`？**`A @ (B @ X)` 返回 `(n,)`，原写法也是 `(n,)`，形状一致。
-- **$AB$ 会被很多个 $X$ 复用呢？**第 7.2 节：调用次数超过 $n$ 时，预先算一次 $AB$ 更省。
-- **再快一点？**已经是 $O(n^2)$ 的最优量级；常数上可以让 BLAS 用 `gemv`、保证数组是连续内存（`np.ascontiguousarray`）、用 `float32`（精度换速度）、或者把多个 $X$ 合成矩阵用 `gemm`。
-- **用 Strassen 算法加速 $AB$？**那是 $O(n^{2.81})$，仍远慢于 $O(n^2)$。换顺序是量级上的改进。
-- **数值稳定性会变差吗？**对一般的稠密矩阵，两种顺序的误差都在舍入误差量级（第 6 节）。如果 $A$、$B$ 本身病态，两种顺序都可能误差大，要单独分析。
-
-## 13 在高频交易和量化研究里的应用
-
-- **组合风险的计算顺序**：因子模型下协方差 $\Sigma = BFB^\top + D$（$B$ 是 $n\times k$ 的因子暴露）。算组合方差 $w^\top\Sigma w$ 时先算 $B^\top w$（$k$ 维），再算 $(B^\top w)^\top F (B^\top w) + \sum_i D_{ii}w_i^2$，是 $O(nk + k^2)$；先把 $\Sigma$ 拼成 $n\times n$ 再乘是 $O(n^2 k)$。几千只股票时差几百倍。
-- **风险的边际贡献**：$\Sigma w = B(F(B^\top w)) + Dw$，同样从右往左乘，避免形成 $n\times n$ 的矩阵。
-- **批量信号计算**：信号 = 权重矩阵 × 特征矩阵 × 某个向量，先乘向量能省掉中间的大矩阵。
-- **内存就是速度**：在线系统里，避免创建 $n\times n$ 的临时矩阵不只是省时间，还避免了内存分配带来的延迟尖峰。
-
-## 14 面试时一分钟
-
-::: {.oneliner}
-Python 的 @ 是左结合的，所以 A @ B @ X 先算 A 乘 B，是 n×n 乘 n×n，要 $n^3$ 次乘法，还要存一个 $n^2$ 的临时矩阵，然后再乘向量，又是 $n^2$ 次。时间 $O(n^3)$，额外空间 $O(n^2)$。矩阵乘法满足结合律，$(AB)X = A(BX)$，所以改成先算 B @ X，得到一个 n×1 的向量，再用 A 乘它，两次矩阵乘向量一共 $2n^2$ 次乘法，时间 $O(n^2)$，额外空间只有 $BX$ 这 $n$ 个数，$O(n)$，输出还是 n×1。这已经是最优量级，因为至少要把 A 和 B 读一遍。浮点数下两种顺序的结果只差舍入误差，相对 $10^{-15}$ 左右。如果同一对 A、B 要乘超过 $n$ 个向量，预先算一次 AB 反而更省；一般的矩阵连乘可以用动态规划选顺序，numpy 的 multi_dot 就是这么做的。
-:::
-
-**English version:** “Python's @ is left-associative, so A @ B @ X first computes A times B. That's an n-by-n times n-by-n product, n³ multiplications plus an n² temporary, and then a matrix–vector product with n² more, so O(n³) time and O(n²) auxiliary space. Matrix multiplication is associative, (AB)X = A(BX), so I'd compute B @ X first, which gives an n-by-1 vector, and then multiply it by A. Two matrix–vector products cost 2n² multiplications, so O(n²) time, and the only temporary is BX, so O(n) auxiliary space. The output is still n-by-1. That's optimal in order, since we have to read every entry of A and B anyway. In floating point the two orders differ only by rounding, around 1e-15 relative. If the same A and B are reused for more than n vectors, precomputing AB once is actually cheaper. For a general chain of matrices, dynamic programming picks the order — that's what numpy's multi_dot does.”
 
 ## 参考资料
 
 - NumPy 文档 *numpy.linalg.multi_dot*（一次调用自动选最快的计算顺序；给出成本函数 `A.shape[0] * A.shape[1] * B.shape[1]`；引用《算法导论》15.2 节）. <https://numpy.org/doc/2.1/reference/generated/numpy.linalg.multi_dot.html>
 - PEP 465, *A dedicated infix operator for matrix multiplication*（`@` 与 `*` 同优先级、左结合）. <https://peps.python.org/pep-0465/>
-- Wikipedia, *Matrix chain multiplication*（矩阵连乘的顺序问题和动态规划解法，含 10×30、30×5、5×60 的例子）. <https://en.wikipedia.org/wiki/Matrix_chain_multiplication>
+- Wikipedia, *Matrix chain multiplication*（矩阵连乘的顺序问题和动态规划解法，含 $10\times30$、$30\times5$、$5\times60$ 的例子）. <https://en.wikipedia.org/wiki/Matrix_chain_multiplication>
 - Goldberg, D., *What Every Computer Scientist Should Know About Floating-Point Arithmetic*（浮点运算为什么不满足结合律）. <https://docs.oracle.com/cd/E19957-01/806-3568/ncg_goldberg.html>
