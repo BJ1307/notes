@@ -57,3 +57,22 @@ def latent_book_impact(Q, L, tick=1.0):
     # 最后一档只吃了一部分：线性插值
     over = filled - Q
     return (k - over / (L * k)) * tick
+
+
+def x_optimal_closed(mu, c, sigma, lam, sigma_d, V, eta):
+    """令 u = √X，一阶条件变成 u 的二次方程 lam·sigma²·u² + 1.5·eta·sigma_d/√V·u − (mu − c) = 0，取正根。"""
+    e = mu - c
+    if e <= 0:
+        return 0.0
+    a, b = lam * sigma ** 2, 1.5 * eta * sigma_d / sqrt(V)
+    u = e / b if a == 0 else (-b + sqrt(b * b + 4 * a * e)) / (2 * a)
+    return u * u
+
+
+def impact_share(beta, edge=1.0, k=1.0):
+    """每 1 美元的冲击是 k·X^beta（平方根定律 beta = 1/2）。不计风险时数值求最优 X，返回“最优点上每美元冲击 ÷ 优势”。
+    理论值 1/(1 + beta)：平方根是 2/3，线性冲击是 1/2。"""
+    from scipy.optimize import minimize_scalar
+    res = minimize_scalar(lambda X: -(edge * X - k * X ** (1 + beta)), bounds=(0, 1e6), method="bounded",
+                          options={"xatol": 1e-12})
+    return k * res.x ** beta / edge

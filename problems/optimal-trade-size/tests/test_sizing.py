@@ -51,3 +51,13 @@ def test_lambda_for_target_vol():
     lam = S.lambda_for_target_vol(sr, 0.1)
     w = np.linalg.solve(Sig, mu) / lam
     assert abs(sqrt(w @ Sig @ w) - 0.1) < 1e-12
+
+
+def test_closed_form_and_impact_share():
+    from sizing import x_optimal, x_optimal_closed, impact_share, BP
+    from math import sqrt
+    A = dict(mu=15 * BP, c=1 * BP, sigma=50 * BP, sigma_d=100 * BP * sqrt(6.5), V=2e8, eta=0.5)
+    for lam in (0.0, 1e-7, 1e-6, 1e-5):
+        assert abs(x_optimal(lam=lam, **A) / x_optimal_closed(lam=lam, **A) - 1) < 1e-9
+    for beta in (0.25, 0.5, 1.0, 2.0):
+        assert abs(impact_share(beta) - 1 / (1 + beta)) < 1e-4
