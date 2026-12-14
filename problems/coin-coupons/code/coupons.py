@@ -64,3 +64,37 @@ def how_many_to_buy(price=1):
     while flexible_gain(k + 1) - flexible_gain(k) >= price:
         k += 1
     return k
+
+
+# ---------- 拓展 ----------
+
+def batch_gain(k):
+    """拓展 1：看过开局，但要一次性把 k 张券分给低面的硬币（看不到重抛结果）。
+    低面硬币上第 c 张券的边际是 g/2^c（第 1 张 g/2），每枚递减，贪心最优；对 32 种开局取平均。"""
+    tot = F(0)
+    for pat in product([0, 1], repeat=len(GAPS)):
+        low = [g for g, p in zip(GAPS, pat) if p == 0]
+        marg = sorted((F(g, 2 ** c) for g in low for c in range(1, k + 1)), reverse=True)
+        tot += sum(marg[:k])
+    return tot / 2 ** len(GAPS)
+
+
+def needed_dist(nmax=40):
+    """拓展 2：无限张时一共要用几张。每枚硬币要的张数 X 满足 P(X = k) = 2^{−(k+1)}，五枚独立相加。
+    负二项：P(N = n) = C(n + 4, 4) / 2^{n+5}。"""
+    from math import comb
+    return {n: F(comb(n + 4, 4), 2 ** (n + 5)) for n in range(nmax + 1)}
+
+
+def needed_dist_brute(nmax=12):
+    """逐枚卷积核对。"""
+    one = {k: F(1, 2 ** (k + 1)) for k in range(nmax + 1)}
+    d = {0: F(1)}
+    for _ in range(5):
+        nd = {}
+        for a, pa in d.items():
+            for b, pb in one.items():
+                if a + b <= nmax:
+                    nd[a + b] = nd.get(a + b, 0) + pa * pb
+        d = nd
+    return d
