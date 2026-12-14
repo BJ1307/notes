@@ -27,3 +27,24 @@ def test_market_is_martingale_and_hedge_locks():
         assert c[-1] == W.count_words(s)
         tot.add(W.play_hedged(s)[2])
     assert tot == {F(39, 16)}
+
+
+def test_guarantee_odds():
+    from fractions import Fraction as F
+    assert W.guarantee_odds(10, 3) == F(39, 16)
+    for n in (1, 2, 5, 10):
+        assert W.guarantee_odds(n, 2) == 1 - F(1, 3 ** n)
+        assert W.guarantee_odds(n, 1) == 1 - F(1, 2 ** n)
+    assert 1 < W.guarantee_odds(10, F(5, 2)) < F(39, 16)
+
+
+def test_variance_and_distribution():
+    from fractions import Fraction as F
+    p = F(3, 4)
+    for n in (2, 3, 5, 10):
+        m, v = W.brute_moments(n, p)
+        assert v == W.variance_formula(n, p)
+        d = W.distribution(n, p)
+        assert sum(d.values()) == 1 and sum(k * x for k, x in d.items()) == m
+    assert W.variance_formula(10, p) == F(183, 256)
+    assert W.distribution(10, p)[0] == F(1, 4 ** 10)

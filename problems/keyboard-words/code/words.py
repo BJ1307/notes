@@ -120,3 +120,73 @@ def path_table(s, p=F(3, 4)):
                          pnl=pnl, total=pnl + c[k + 1]))
         last = ch
     return rows
+
+
+# ---------- 拓展：赔率 r:1 时交易员挑字符，最多能保底多少 ----------
+
+def guarantee_odds(n=10, r=3):
+    """每一步在三个字母上各押 b_L、在空格上押 b_S（押中赢 r 倍，押错输掉本金）。
+    出字母时赌注盈亏 v_L = (r − 2)b_L − b_S，出空格时 v_S = r·b_S − 3b_L。
+    交易员挑字符，你最大化最坏情况：V(状态) = max_b min(v_L + V(字母), v_S + V(空格))。
+    最优在三个顶点之一：不押；只押空格并让两边相等；只押字母并让两边相等。"""
+    from functools import lru_cache
+    r = F(r)
+
+    @lru_cache(maxsize=None)
+    def V(k, last_letter, words):
+        if k == n:
+            return F(words)
+        VL = V(k + 1, True, words + (0 if last_letter else 1))
+        VS = V(k + 1, False, words)
+        best = min(VL, VS)
+        bS = (VL - VS) / (r + 1)                       # 只押空格
+        if bS > 0:
+            best = max(best, VL - bS)
+        bL = (VS - VL) / (r + 1)                       # 只押字母
+        if bL > 0:
+            best = max(best, VL + (r - 2) * bL)
+        return best
+
+    return V(0, False, 0)
+
+
+# ---------- 拓展：方差和分布 ----------
+
+def variance_formula(n, p):
+    """拓展 1：单词数 = Σ I_i（I_1 = 第 1 位是字母，I_i = 第 i − 1 位空格且第 i 位字母）。
+    相邻的 I_i、I_{i+1} 不能同时为 1（第 i 位不能既是字母又是空格），协方差 −E[I_i]E[I_{i+1}]；隔开的独立。"""
+    p = F(p); q = 1 - p
+    e = [p] + [q * p] * (n - 1)
+    var = sum(x * (1 - x) for x in e)
+    var -= 2 * sum(e[i] * e[i + 1] for i in range(n - 1))
+    return var
+
+
+def distribution(n, p):
+    """拓展 2：单词数的精确分布。从左往右，状态是（上一位是不是字母，已经有几个单词）。"""
+    p = F(p); q = 1 - p
+    st = {(False, 0): F(1)}                            # 开头之前当作“空格”
+    for _ in range(n):
+        new = {}
+        for (last, k), w in st.items():
+            kL = k + (0 if last else 1)                  # 这一位是字母：前面是空格就多一个开头
+            new[(True, kL)] = new.get((True, kL), 0) + w * p
+            new[(False, k)] = new.get((False, k), 0) + w * q
+        st = new
+    out = {}
+    for (last, k), w in st.items():
+        out[k] = out.get(k, 0) + w
+    return dict(sorted(out.items()))
+
+
+def brute_moments(n, p):
+    """枚举 2^n 种样子，算单词数的均值和方差。"""
+    p = F(p); q = 1 - p
+    m1 = m2 = F(0)
+    for s in product("LS", repeat=n):
+        w = F(1)
+        for c in s:
+            w *= p if c == "L" else q
+        k = count_words(s)
+        m1 += w * k; m2 += w * k * k
+    return m1, m2 - m1 * m1
