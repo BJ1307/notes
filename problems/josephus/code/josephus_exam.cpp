@@ -9,7 +9,7 @@ using u128 = unsigned __int128;
 
 u64 F(u64 N, u64 k) {                   // O(N)：F(1) = 0，F(n) = (F(n−1) + m) mod n
     u64 r = 0, m = k + 1;
-    for (u64 n = 2; n <= N; ++n) r = (r + m % n) % n;   // 先对 m 取模，m 很大时不溢出
+    for (u64 n = 2; n <= N; ++n) r = (r + m % n) % n;   // 先把 m 对 n 取模，m 很大时也不会溢出
     return r;
 }
 u64 F1(u64 N) {                         // k = 1：N = 2^a + L 时答案 2L

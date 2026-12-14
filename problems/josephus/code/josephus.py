@@ -121,6 +121,34 @@ def f_dseq(N, k):
     return m * N - D                          # 从 1 编号的答案是 mN + 1 − D，减 1 变成从 0 编号
 
 
+
+def order_fenwick(N, k):
+    """拓展：完整的删除顺序，O(N log N)。树状数组记每个位置在不在，"排第 t 个还在的"用二进制倍增找。"""
+    bit = [0] * (N + 1)
+    for i in range(1, N + 1):                 # O(N) 建树：每个节点把自己的和加给父节点
+        bit[i] += 1
+        j = i + (i & -i)
+        if j <= N:
+            bit[j] += bit[i]
+    LOG = 1 << (N.bit_length() - 1) if N else 0
+    order, cur, alive = [], 0, N
+    while alive > 1:
+        t = (cur + k) % alive                 # 要删的是排第 t 个（从 0 数）还在的
+        pos, need, step = 0, t + 1, LOG
+        while step:                           # 找前缀和恰好达到 need 的位置
+            if pos + step <= N and bit[pos + step] < need:
+                pos += step
+                need -= bit[pos]
+            step >>= 1
+        order.append(pos)                     # 树状数组下标从 1 开始，pos + 1 对应数 pos
+        i = pos + 1
+        while i <= N:
+            bit[i] -= 1
+            i += i & -i
+        alive -= 1
+        cur = t % alive
+    return order
+
 def op_counts(N, k):
     _, b, _ = f_batch(N, k)
     return {"rec": N - 1, "batch": b, "dseq": len(dseq_table(N, k)) - 1}

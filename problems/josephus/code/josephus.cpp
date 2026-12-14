@@ -26,7 +26,7 @@ u64 f_batch(u64 N, u64 k, u64* steps) {
     const u64 m = k + 1;
     std::vector<u64> sizes;
     u64 n = N;
-    while (n >= m && n > 1) {
+    while (n >= m and n > 1) {
         sizes.push_back(n);
         n -= n / m;                        // 一圈删掉 ⌊n/m⌋ 个
     }
@@ -72,7 +72,7 @@ u64 simulate(u64 N, u64 k) {
     auto kth = [&](size_t t) {             // 第 t 个（从 1 数）还在的位置，返回从 1 编号的下标
         size_t pos = 0;
         for (size_t step = LOG; step; step >>= 1) {
-            if (pos + step <= n && static_cast<size_t>(bit[pos + step]) < t) {
+            if (pos + step <= n and static_cast<size_t>(bit[pos + step]) < t) {
                 pos += step;
                 t -= bit[pos];
             }
@@ -123,7 +123,7 @@ int main() {
             const double td = time_ms([&] { for (int i = 0; i < 1000; ++i) rd = f_dseq(N, k, &sd); }) / 1000;
             std::printf("N %llu k %llu rec_ms %.3f batch_us %.3f dseq_us %.3f answer %llu same %d\n",
                         (unsigned long long)N, (unsigned long long)k, tr, tb * 1000, td * 1000,
-                        (unsigned long long)rb, int(rb == rd && (tr < 0 || sink == rb)));
+                        (unsigned long long)rb, int(rb == rd and (tr < 0 or sink == rb)));
         }
     }
     return 0;

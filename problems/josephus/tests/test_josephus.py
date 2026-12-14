@@ -37,3 +37,10 @@ def test_cpp_matches(tmp_path):
         p = line.split()
         want = J.f_rec(n, k)
         assert int(p[5]) == int(p[7]) == int(p[11]) == int(p[15]) == want
+
+
+def test_order_fenwick():
+    for n in range(1, 40):
+        for k in range(0, 6):
+            surv, order = J.simulate(n, k)
+            assert J.order_fenwick(n, k) == order
