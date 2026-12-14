@@ -92,3 +92,24 @@ def test_cpp_matches_python():
     assert out[1 + len(keys)].split() == [f"{k}={v}" for k, v in sorted(c.snapshot().items())]
     assert int(out[2 + len(keys)]) == c.gc_tombstones()
     assert out[3 + len(keys)] == "same"
+
+
+def test_exam_python_and_cpp():
+    import kvstore_exam as X
+    p = K.random_ops(300, 12, seed=3)
+    arrivals = K.network(p.log, seed=3, max_delay=40, p_dup=0.2)
+    keys = sorted({m.key for m in p.log})
+    ref, ex = K.Consumer(), X.Consumer()
+    flags = []
+    for m in arrivals:
+        a = ref.on_message(m)
+        b = ex.on_message(X.Msg(m.key, m.seq, m.op == K.DEL, m.value))
+        assert a == b
+        flags.append(a)
+    assert all(ref.get(k) == ex.get(k) for k in keys)
+    exe = cpprun.compile_cpp(HERE.parent / "code" / "kvstore_exam.cpp")
+    lines = [f"put {m.key} {m.value}" if m.op == K.PUT else f"del {m.key}" for m in p.log]
+    lines += [f"deliver {m.seq}" for m in arrivals] + [f"get {k}" for k in keys]
+    out = cpprun.run(exe, "\n".join(lines) + "\n").splitlines()
+    assert [l.endswith("applied") for l in out[:len(arrivals)]] == flags
+    assert out[len(arrivals):] == [f"{k} = " + (str(ref.get(k)) if ref.get(k) is not None else "(none)") for k in keys]
