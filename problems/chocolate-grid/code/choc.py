@@ -51,3 +51,39 @@ def count_3xn(n):
     paths = 3 * 3 * (n - 2) + 2 * 2 * 2          # 中间那块在第 2 到 n − 1 列时 9 条，在两端时 4 条
     big = paths - 14
     return corner + edge + domino + big, dict(corner=corner, edge=edge, domino=domino, big=big)
+
+
+# ---------- 拓展：换一种“连在一起”的规则 ----------
+
+def pieces_general(R, C, eaten, diag=False, wrap=False):
+    """diag=True：斜着挨着也算连在一起（八方向）；wrap=True：左右两端接起来（圆柱）。"""
+    steps = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+    if diag:
+        steps += [(1, 1), (1, -1), (-1, 1), (-1, -1)]
+    seen, n = set(), 0
+    for r in range(R):
+        for c in range(C):
+            if (r, c) in eaten or (r, c) in seen:
+                continue
+            n += 1
+            stack = [(r, c)]
+            seen.add((r, c))
+            while stack:
+                x, y = stack.pop()
+                for dx, dy in steps:
+                    nx, ny = x + dx, y + dy
+                    if wrap:
+                        ny %= C
+                    if 0 <= nx < R and 0 <= ny < C and (nx, ny) not in eaten and (nx, ny) not in seen:
+                        seen.add((nx, ny))
+                        stack.append((nx, ny))
+    return n
+
+
+def distribution_general(R, C, k, diag=False, wrap=False):
+    cells = [(r, c) for r in range(R) for c in range(C)]
+    out = {}
+    for e in combinations(cells, k):
+        n = pieces_general(R, C, set(e), diag, wrap)
+        out[n] = out.get(n, 0) + 1
+    return out, comb(R * C, k)
