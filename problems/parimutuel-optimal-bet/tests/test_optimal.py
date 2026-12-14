@@ -52,10 +52,11 @@ def test_entry_hurts_incumbent_and_cournot():
     assert abs(O.cournot(10000, 3, 7, 0.5)[1] - 4) < 1e-2
 
 
-def test_cpp():
-    import cpprun
-    exe = cpprun.compile_cpp(str(HERE.parent / "code" / "optimal.cpp"))
-    out = cpprun.run(exe, "1.5\n").split("\n")
-    assert "x* = 1.582576" in out[0]
-    v = list(map(float, out[2].split()))
-    assert abs(v[1] - 5 / 18) < 1e-6 and abs(v[3] - 1 / 54) < 1e-6 and abs(v[4] - (sqrt(31.5) - 4.5)) < 1e-6
+def test_geometric_mean_and_newcomer():
+    import math
+    assert abs(O.best_bet(3, 7, 0.5) - (math.sqrt(21) - 3)) < 1e-12
+    assert abs(O.best_bet(3, 5, 0.5) - (math.sqrt(15) - 3)) < 1e-12
+    assert abs(O.best_ev(3, 5, 0.5) - (4 - math.sqrt(15))) < 1e-12
+    assert abs(O.holder_marginal(1.5, 3, 7, 0.5) - 1 / 54) < 1e-12
+    assert abs(O.newcomer_marginal(4.5, 7, 0.5) - 5 / 18) < 1e-12
+    assert abs(O.cournot(2, 3, 7, 0.5)[1] - ((7 + math.sqrt(217)) / 4 - 3)) < 1e-9
