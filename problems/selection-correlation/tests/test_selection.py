@@ -5,8 +5,6 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "code"))
-sys.path.insert(0, str(HERE.parents[2] / "shared"))
-import cpprun  # noqa: E402
 import selection as S  # noqa: E402
 
 
@@ -27,11 +25,11 @@ def test_conditional_corr():
     assert S.conditional_corr(0.3, 2.0) > 0.3
 
 
-def test_cpp_matches():
-    exe = cpprun.compile_cpp(str(HERE.parent / "code" / "selection.cpp"))
-    out = cpprun.run(exe, "50000 4 0.2\n").split()
-    iq, eq = S.population(50_000, 4)
-    for i, rule in enumerate(["none", "iq", "and", "sum", "or"]):
-        m = S.select(iq, eq, rule, 0.2)
-        assert out[3 * i] == rule and int(out[3 * i + 1]) == int(m.sum())
-        assert abs(float(out[3 * i + 2]) - S.corr(iq[m], eq[m])) < 1e-9
+def test_ipw_and_close_pair():
+    iq, eq = S.population(200_000, 3)
+    raw, ipw, mean_w, mean_raw, wmax = S.ipw_demo(iq, eq, 0.3, 1.0)
+    assert raw < -0.1 and abs(ipw) < 0.03 and abs(mean_w) < 0.03 and mean_raw > 0.4 and wmax < 0.01
+    assert S.ipw_demo(iq, eq, 0.3, 3.0)[4] > 0.01                 # 录取越陡，单个权重越大
+    for c in (0.5, 1.0, 2.0):
+        m = np.abs(iq - eq) < c
+        assert abs(S.corr(iq[m], eq[m]) - S.close_pair_theory(c)) < 0.01

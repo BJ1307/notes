@@ -9,7 +9,9 @@
       "soft"  不是硬门槛：录取概率 = logistic(3 · (iq + eq) − c)，c 让平均录取率 = q
   theory_sum(q)              "sum" 规则下相关系数的公式 (k − 1)/(k + 1)，k 是截尾正态的方差
   conditional_corr(rho, a)   另一种选择：只看 |x| > a 的样本（"危机时期"），原本相关 rho 的两个变量测出来的相关
-随机数用 splitmix64 + Box–Muller，和 C++ 版本相同。
+  soft_prob / ipw_demo       软录取的概率；按 1/概率 加权能把全体人群的相关找回来
+  close_pair_theory(c)       只留下两项接近（差的绝对值 < c）的人：正相关
+随机数用 splitmix64 + Box–Muller，固定种子，结果可以复现。
 """
 from math import erf, exp, pi, sqrt
 
@@ -82,6 +84,43 @@ def corr(x, y):
     return float(np.corrcoef(x, y)[0, 1])
 
 
+def soft_prob(iq, eq, q, slope=3.0):
+    """软录取的概率：logistic(slope·(iq + eq) − c)，二分找常数 c，让平均录取概率 = q。"""
+    s = slope * (iq + eq)
+    lo, hi = -50.0, 50.0
+    for _ in range(80):
+        c = (lo + hi) / 2
+        if np.mean(1 / (1 + np.exp(-(s - c)))) > q:
+            lo = c
+        else:
+            hi = c
+    return 1 / (1 + np.exp(-(s - c)))
+
+
+def weighted_corr(x, y, w):
+    """带权重的相关系数：均值、协方差、方差都按权重 w 加权。"""
+    w = w / w.sum()
+    mx, my = w @ x, w @ y
+    dx, dy = x - mx, y - my
+    return float((w @ (dx * dy)) / np.sqrt((w @ (dx * dx)) * (w @ (dy * dy))))
+
+
+def ipw_demo(iq, eq, q=0.3, slope=3.0):
+    """软录取以后：录取者里直接算的相关、按 1/录取概率 加权的相关（逆概率加权）、加权后的智商均值。"""
+    p = soft_prob(iq, eq, q, slope)
+    m = uniforms01(777, len(iq)) < p
+    w = 1 / p[m]
+    return corr(iq[m], eq[m]), weighted_corr(iq[m], eq[m], w), float(w @ iq[m] / w.sum()), float(iq[m].mean()), float(w.max() / w.sum())
+
+
+def close_pair_theory(c):
+    """只留下 |iq − eq| < c 的人（两项接近）。D = iq − eq ~ N(0, 2)，S 不受影响；
+    w = Var(D)/2 = 截尾在 |Z| < c/√2 的标准正态的方差 = 1 − 2bφ(b)/(2Φ(b) − 1)，相关 = (1 − w)/(1 + w)。"""
+    b = c / sqrt(2)
+    w = 1 - 2 * b * phi(b) / (2 * Phi(b) - 1)
+    return (1 - w) / (1 + w)
+
+
 def select(iq, eq, rule, q):
     n = len(iq)
     if rule == "none":
@@ -98,16 +137,7 @@ def select(iq, eq, rule, q):
         t = inv_Phi(sqrt(1 - q))                    # 两项都不过线的概率 (1 − p)² = 1 − q
         return (iq > t) | (eq > t)
     if rule == "soft":
-        s = 3 * (iq + eq)
-        lo, hi = -50.0, 50.0                        # 二分找常数 c，让平均录取概率 = q
-        for _ in range(80):
-            c = (lo + hi) / 2
-            if np.mean(1 / (1 + np.exp(-(s - c)))) > q:
-                lo = c
-            else:
-                hi = c
-        p = 1 / (1 + np.exp(-(s - c)))
-        return uniforms01(777, len(iq)) < p         # 按概率抽签
+        return uniforms01(777, len(iq)) < soft_prob(iq, eq, q)   # 按概率抽签
     raise ValueError(rule)
 
 
