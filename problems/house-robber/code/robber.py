@@ -40,6 +40,39 @@ def rob_brute(nums):
     return best
 
 
+def rob_circle(nums):
+    """房子围成一圈（LeetCode 213）：第一家和最后一家也相邻。分两种情况各做一遍直线版。"""
+    if len(nums) == 1:
+        return nums[0]
+    return max(rob(nums[1:]), rob(nums[:-1]))
+
+
+def rob_circle_brute(nums):
+    n, best = len(nums), 0
+    for mask in range(1 << n):
+        if mask & (mask >> 1) or (n > 1 and mask & 1 and mask >> (n - 1) & 1):
+            continue
+        best = max(best, sum(nums[i] for i in range(n) if mask >> i & 1))
+    return best
+
+
+def rob_gap(nums, k):
+    """相邻 k 家之内只能偷一家（k = 2 就是原题）：f[i] = max(f[i-1], f[i-k] + nums[i])。"""
+    f = [0] * (len(nums) + 1)
+    for i in range(1, len(nums) + 1):
+        f[i] = max(f[i - 1], (f[i - k] if i >= k else 0) + nums[i - 1])
+    return f[-1]
+
+
+def rob_gap_brute(nums, k):
+    n, best = len(nums), 0
+    for mask in range(1 << n):
+        idx = [i for i in range(n) if mask >> i & 1]
+        if all(b - a >= k for a, b in zip(idx, idx[1:])):
+            best = max(best, sum(nums[i] for i in idx))
+    return best
+
+
 def weighted_intervals(jobs):
     """jobs：[(开始, 结束, 收益)]，区间是 [开始, 结束)。返回 (最大总收益, 选中的下标列表)。"""
     order = sorted(range(len(jobs)), key=lambda k: jobs[k][1])
