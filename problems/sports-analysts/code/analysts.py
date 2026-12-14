@@ -208,3 +208,32 @@ def calibration(train, test, half_life, bins=10):
     idx = np.clip(np.searchsorted(edges, p, side="right") - 1, 0, bins - 1)
     y = test.home_win.to_numpy()
     return np.array([p[idx == b].mean() for b in range(bins)]), np.array([y[idx == b].mean() for b in range(bins)])
+
+
+# ---------- 拓展 ----------
+def fit_trend(train, half_life, years=TRAIN_YEARS):
+    """拓展 1：每个打分再乘上“离训练期结束几年 / 10”做交互项，让系数随时间线性变化，可以外推。"""
+    t = pseudo_year(len(train), years)
+    w = 0.5 ** ((years - t) / half_life)
+    f = features(train)
+    s = (t - years)[:, None] / 10
+    return LogisticRegression(max_iter=4000).fit(np.c_[f, f[:, :10] * s], train.home_win, sample_weight=w)
+
+
+def predict_trend(model, test, start=TRAIN_YEARS, span=YEARS - TRAIN_YEARS, years=TRAIN_YEARS):
+    """测试期第 i 行大约在第 start + i / n × span 年。"""
+    t = start + np.arange(len(test)) / len(test) * span
+    f = features(test)
+    s = (t - years)[:, None] / 10
+    return model.predict(np.c_[f, f[:, :10] * s])
+
+
+def online_predict(train, test, half_life, chunks=10):
+    """拓展 2：测试期的结果每年公布一次。每到新的一年，把已公布的比赛加进训练数据重新拟合。"""
+    out = np.zeros(len(test), int)
+    edges = np.linspace(0, len(test), chunks + 1).astype(int)
+    for j in range(chunks):
+        seen = pd.concat([train, test.iloc[:edges[j]]], ignore_index=True)
+        m = fit_logit(seen, half_life, TRAIN_YEARS + j)
+        out[edges[j]:edges[j + 1]] = m.predict(features(test.iloc[edges[j]:edges[j + 1]]))
+    return out

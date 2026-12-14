@@ -10,7 +10,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "code")); sys.path.insert(0, str(HERE.parents[2] / "shared"))
 import analysts as S  # noqa: E402
 import importlib.util as _ilu  # noqa: E402
-_spec = _ilu.spec_from_file_location("exam_sports_analysts", str(HERE.parent / "code" / "exam.py"))
+_spec = _ilu.spec_from_file_location("exam_sports_analysts", str(HERE.parent / "code" / "analysts_exam.py"))
 exam = _ilu.module_from_spec(_spec); _spec.loader.exec_module(exam)  # 按路径加载，避免和其他题的 exam.py 同名
 warnings.filterwarnings("ignore")
 TRAIN, TEST, TRUTH = S.simulate(0)
@@ -43,7 +43,7 @@ def test_exam_and_cpp(tmp_path):
     pred, best, _ = exam.solve(TRAIN, TEST)
     assert (pred == TEST.home_win.to_numpy()).mean() > 0.66 and best < 100
     import cpprun
-    exe = cpprun.compile_cpp(HERE.parent / "code" / "analysts.cpp")
+    exe = cpprun.compile_cpp(HERE.parent / "code" / "analysts_exam.cpp")
     TRAIN.to_csv(tmp_path / "train.csv", index=False); TEST.to_csv(tmp_path / "test.csv", index=False)
     out = subprocess.run([str(exe), str(tmp_path / "train.csv"), str(tmp_path / "test.csv"), str(best)],
                          capture_output=True, text=True, check=True).stdout
@@ -65,3 +65,17 @@ def test_logistic_regression_is_the_right_choice():
     assert all(lr[0] >= v[0] and lr[1] <= v[1] for v in cmp.values())   # 命中率最高、对数损失最低
     assert cmp["朴素贝叶斯（假设分析师互相独立）"][1] > lr[1] + 0.05     # 朴素贝叶斯过度自信
     assert all(v[0] > v[2] for v in cmp.values())                    # 时间加权对每个模型都有用
+
+
+def test_extensions():
+    city = S.home_cities(TRAIN)
+    tr, te = S.add_at_home(TRAIN, city), S.add_at_home(TEST, city)
+    y = te.home_win.to_numpy()
+    base = (S.fit_logit(tr, 2).predict(S.features(te)) == y).mean()
+    trend = (S.predict_trend(S.fit_trend(tr, 2), te) == y).mean()
+    online = (S.online_predict(tr, te, 2) == y).mean()
+    assert trend < base                       # 外推趋势反而更差
+    assert abs(online - base) < 0.01          # 在线更新几乎不变
+    for yr, want in ((60, 0.48), (65, 0.456)):  # 拓展 1 的手算
+        k, v = -0.8 + 2.6 * yr / 70, 1.0713
+        assert abs(k * v / (k * k * v + 1) - want) < 0.005

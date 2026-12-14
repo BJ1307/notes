@@ -1,6 +1,6 @@
-// 体育预测：读训练、测试两个 CSV，推断主场城市，
+// 体育预测考场版（C++）：读训练、测试两个 CSV，推断主场城市，
 // 用牛顿法拟合（按时间加权的）逻辑回归，输出各分析师分年代的命中率和测试命中率。
-// 用法：./analysts train.csv test.csv 半衰期（年）
+// 用法：./analysts_exam train.csv test.csv 半衰期（年）
 #include <array>
 #include <cmath>
 #include <cstdio>
@@ -117,7 +117,7 @@ int main(int argc, char** argv) {
     auto mark = [&](std::vector<Row>& rows) {
         for (auto& w : rows) {
             auto h = city.find(w.home), a = city.find(w.away);
-            w.at = (h != city.end() && h->second == w.loc) - (a != city.end() && a->second == w.loc);
+            w.at = (h != city.end() and h->second == w.loc) - (a != city.end() and a->second == w.loc);
         }
     };
     mark(train); mark(test);
