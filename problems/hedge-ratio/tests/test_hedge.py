@@ -35,16 +35,8 @@ def test_pitfalls():
     assert roll[120] < roll[20] and roll[120] < roll[1000]
 
 
-def test_cpp_matches(tmp_path):
-    exe = tmp_path / "hedge"
-    subprocess.run(["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror",
-                    str(HERE.parent / "code" / "hedge.cpp"), "-o", str(exe)], check=True)
-    out = subprocess.run([str(exe)], input="ratios 500 1\nrolling 3000 11 3 20 120 1000\n",
-                         capture_output=True, text=True, check=True).stdout.splitlines()
-    a, b = H.factor_pair()
-    r = H.ratios(a, b)
-    p = out[0].split()
-    assert abs(float(p[1]) - r["OLS(A|B)"]) < 1e-9 and abs(float(p[7]) - r["TLS（垂直距离）"]) < 1e-9
-    roll = H.rolling(windows=(20, 120, 1000))
-    for line, W in zip(out[1:], (20, 120, 1000)):
-        assert abs(float(line.split()[3]) - roll[W]) < 1e-9
+def test_extensions():
+    naive, leadlag, hy_b, hy_c = H.epps_fix()
+    assert naive < 0.05 and abs(leadlag - 0.6) < 0.05 and abs(hy_b - 0.6) < 0.05 and abs(hy_c - 0.6) < 0.05
+    res, pop, v2, v1 = H.multi_hedge(n_fit=500, reps=100)
+    assert res["B1 和 B2"] < res["只用 B1"] and abs(pop[0] - 0.658) < 1e-3

@@ -154,6 +154,72 @@ def rolling(n=3000, seed=11, windows=(20, 60, 120, 250, 500, 1000)):
     return res
 
 
+
+def _async_prices(days=20, secs=23400, rate_a=0.5, rate_b=1 / 30, rho=0.6, vol=1e-4, seed=5):
+    """和 epps() 同样的设定：真实价格、成交时刻、看到的价格。"""
+    rng = np.random.default_rng(seed)
+    T = days * secs
+    z1, z2 = rng.standard_normal(T), rng.standard_normal(T)
+    pa = np.cumsum(vol * z1)
+    pb = np.cumsum(vol * (rho * z1 + np.sqrt(1 - rho * rho) * z2))
+    ta = np.nonzero(rng.random(T) < rate_a)[0]
+    tb = np.nonzero(rng.random(T) < rate_b)[0]
+    return pa, pb, ta, tb
+
+
+def hayashi_yoshida(pa, pb, ta, tb):
+    """Hayashi–Yoshida：A 的每一段“成交到成交”的收益，乘以所有和它时间上重叠的 B 的成交到成交收益，全部加起来。
+    重叠的 B 收益之和 = B 在“A 这一段结束后的第一笔成交”的价格 − “A 这一段开始前的最后一笔成交”的价格。"""
+    s, e = ta[:-1], ta[1:]
+    ra = pa[e] - pa[s]
+    k = np.searchsorted(tb, s, side="right") - 1          # B 在 s 或之前的最后一笔成交
+    m = np.searchsorted(tb, e, side="left")               # B 在 e 或之后的第一笔成交
+    ok = (k >= 0) & (m < len(tb))
+    cov = float(np.sum(ra[ok] * (pb[tb[m[ok]]] - pb[tb[k[ok]]])))
+    va = float(np.sum(ra ** 2))
+    vb = float(np.sum(np.diff(pb[tb]) ** 2))
+    return cov / vb, cov / np.sqrt(va * vb)
+
+
+def epps_fix(max_lead=300, max_lag=60, **kw):
+    """按 1 秒采样时三种 β：直接回归、把 B 的超前和滞后收益的协方差加起来（Dimson 的思路）、Hayashi–Yoshida。"""
+    pa, pb, ta, tb = _async_prices(**kw)
+    T = len(pa)
+    idx = np.arange(T)
+    la = np.maximum.accumulate(np.where(np.isin(idx, ta), idx, 0))
+    lb = np.maximum.accumulate(np.where(np.isin(idx, tb), idx, 0))
+    ra, rb = np.diff(pa[la]), np.diff(pb[lb])
+    vb = rb @ rb
+    naive = (ra @ rb) / vb
+    total = 0.0
+    for k in range(-max_lag, max_lead + 1):                  # k > 0：B 在 A 之后 k 秒的收益
+        if k >= 0:
+            total += ra[: len(ra) - k] @ rb[k:]
+        else:
+            total += ra[-k:] @ rb[: len(rb) + k]
+    hy_beta, hy_corr = hayashi_yoshida(pa, pb, ta, tb)
+    return float(naive), float(total / vb), hy_beta, hy_corr
+
+
+def multi_hedge(n_fit=60, n_test=2000, reps=400, seed=13, rho_b=0.9):
+    """持有 A，用 B1、B2 两个高度相关的工具对冲。总体最优 h = Σ_BB⁻¹ Σ_BA。
+    用 n_fit 天估计、在新的 n_test 天上对冲，比较“只用 B1”和“两个都用”的样本外方差。"""
+    rng = np.random.default_rng(seed)
+    S = np.array([[1.0, rho_b, 0.8], [rho_b, 1.0, 0.75], [0.8, 0.75, 1.0]])   # 顺序：B1, B2, A
+    L = np.linalg.cholesky(S)
+    out = {"只用 B1": [], "B1 和 B2": [], "B1 和 B2（岭回归 λ = 5）": []}
+    for _ in range(reps):
+        Z = rng.standard_normal((n_fit + n_test, 3)) @ L.T
+        Bf, Af, Bt, At = Z[:n_fit, :2], Z[:n_fit, 2], Z[n_fit:, :2], Z[n_fit:, 2]
+        h1 = (Bf[:, 0] @ Af) / (Bf[:, 0] @ Bf[:, 0])
+        out["只用 B1"].append(np.var(At - h1 * Bt[:, 0]))
+        h2 = np.linalg.solve(Bf.T @ Bf, Bf.T @ Af)
+        out["B1 和 B2"].append(np.var(At - Bt @ h2))
+        h3 = np.linalg.solve(Bf.T @ Bf + 5.0 * np.eye(2), Bf.T @ Af)
+        out["B1 和 B2（岭回归 λ = 5）"].append(np.var(At - Bt @ h3))
+    pop = np.linalg.solve(S[:2, :2], S[:2, 2])
+    return {k: float(np.mean(v)) for k, v in out.items()}, pop, float(1 - S[:2, 2] @ pop), float(1 - 0.8 ** 2)
+
 if __name__ == "__main__":
     a, b = factor_pair()
     r = ratios(a, b)
