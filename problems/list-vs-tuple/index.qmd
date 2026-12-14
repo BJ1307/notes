@@ -1,7 +1,7 @@
 ---
 title: "list 和 tuple 的区别；什么时候 tuple 会变得 mutable"
-subtitle: 'list 是可以增删改的动态数组（预留空位，append 摊还 $O(1)$），tuple 是建好就不能换槽位的定长数组（更小、能当 dict 的键、可常量折叠）。tuple 的"不可变"只管到槽位里的引用这一层：槽里放的 list 照样能改，于是 tuple 失去可哈希性，`t[i] += [x]` 会先改成功再报错。'
-categories: [Headlands, 第一轮]
+subtitle: 'list 是可以增删改的动态数组（预留空位，append 摊还 O(1)），tuple 是建好就不能换槽位的定长数组（更小、能当 dict 的键、可常量折叠）。tuple 的“不可变”只管到槽位里的引用这一层：槽里放的 list 照样能改，于是 tuple 失去可哈希性，`t[i] += [x]` 会先改成功再报错。'
+categories: [Headlands, 第一轮, Python]
 ---
 
 ```{python}
@@ -15,11 +15,13 @@ import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.patches import FancyArrowPatch, Rectangle
 import plotstyle as ps
+plt.rcParams["axes.axisbelow"] = True
 import nb
 import cpprun
 import listtuple as L
 
 EXE = cpprun.compile_cpp("code/listtuple.cpp")
+
 
 
 def compile_error(src):
@@ -31,35 +33,121 @@ def compile_error(src):
     return line[line.index("error"):]
 ```
 
-## 0 题目
+## 题目
 
 > 1. What is the difference between a list and a tuple in Python?
 > 2. When can a tuple become mutable?
 
 中文：Python 的 `list` 和 `tuple` 有什么区别？什么情况下 tuple 会“变得可变”？
 
-**答案：**
+### 先把题干拆清楚
 
-| | `list` | `tuple` |
-|:---|:---|:---|
-| 能不能改 | 能：增、删、改元素，`append`、`sort`、`[i] = x` | 不能：建好以后长度和每个槽位指向谁都固定 |
-| 能不能当 dict 的键 / 放进 set | 不能（unhashable） | 能，**前提是里面每个元素都能 hash** |
-| 内存 | 对象头 + 一块单独的指针数组，还预留空位 | 指针直接放在对象里，不留空位，更小 |
-| 速度 | 字面量每次执行都要新建 | 全是常量的字面量在编译时就建好（常量折叠），创建更快 |
-| 方法 | 十几个：`append`、`extend`、`insert`、`pop`、`remove`、`sort`、`reverse`… | 只有 `count`、`index` |
-| `+=` | 原地修改，id 不变，别名也看到变化 | 生成新对象，原来的不变 |
-| 习惯用法 | 同类元素、个数会变的序列 | 一条“记录”：坐标、函数返回多个值、dict 的复合键 |
+- **“the difference between a list and a tuple”**：不只是“一个能改、一个不能改”，面试官想听的是由此带来的一串差别：能不能当 dict 的键、内存、速度、方法、习惯用法，以及每一条背后的原因。
+- **“When can a tuple become mutable?”**：这是个带陷阱的问题。tuple 本身在语言层面永远不可变；问的是“从外面看，tuple 的内容在什么情况下会变”。
 
-**什么时候 tuple 会“变得可变”：**tuple 的每个槽位里存的是“指向某个对象的引用”。tuple 保证的只是这些引用不能换，被指向的对象本身如果是可变的（list、dict、自定义对象），照样能改。所以：
+### 编号的问题
 
-1. `t = (1, [2]); t[1].append(3)` 之后 `t == (1, [2, 3])`。这时 `hash(t)` 会报错，它不能再当 dict 的键。
-2. `t[1] += [3]` 会报 `TypeError`，但 list 已经被改了：`+=` 先原地扩展 list（成功），再把结果写回 `t[1]`（失败）。
-3. 从语言层面看，tuple 本身永远不可变；只有绕过语言、用 `ctypes` 或 C API 直接改内存才能换掉槽位，那是未定义行为。
+1. list 和 tuple 在可变性、方法、语义上有什么区别？
+2. 内存和速度上有什么区别？为什么？
+3. 为什么 list 不能当 dict 的键，tuple 可以？
+4. 什么时候 tuple 会“变得可变”？
 
-## 1 先看直觉
+### 读法和假设
 
-::: {.callout-tip}
-## 一句话：list 是一块能随便擦写的白板，tuple 是一张封了塑的地址清单
+以 64 位的 CPython 3.13 为准：对象的字节数、字节码、扩容公式都是这个实现的细节，别的实现（PyPy）可能不同，但语言层面的行为一样。
+
+## 答案一览
+
+| 问 | 答案 |
+|---|---|
+| 第 1 问 | list 可变（增删改、append、sort），tuple 建好后长度和每个槽位指向谁都固定，只有 count、index 两个方法；list 放个数会变的同类元素，tuple 放一条结构固定的记录 |
+| 第 2 问 | list 多一个指向元素数组的指针和容量字段，还按约 1.125 倍预留空位（append 摊还 O(1)）；tuple 一次分配恰好够用，更小。全常量的 tuple 字面量在编译时就建好（常量折叠），创建和拷贝更快；下标和遍历差不多 |
+| 第 3 问 | dict 按哈希值找键，键的内容一变哈希值就变，条目就找不到了；所以只有内容不变的对象能当键。tuple 只有在每个元素都可哈希时才可哈希 |
+| 第 4 问 | tuple 不可变的只是槽位里的引用：槽位指向的 list 照样能改，tuple 的内容随之改变、也不能再 hash；`t[i] += [x]` 会先原地改成功、再在写回时报错；只有绕开语言（ctypes）才能真正换掉槽位 |
+
+## 需要的背景
+
+### 背景 1：名字、对象、引用
+
+**它是什么。**Python 里 `x = [1, 2]` 做了两件事：在内存里造一个 list **对象**，再让**名字** `x` 指向它。`y = x` 不会复制对象，只是让 `y` 也指向同一个对象。容器（list、tuple、dict）里存的也都是引用。
+
+- `id(obj)`：对象的身份编号（CPython 里就是内存地址）。
+- `a is b`：是不是同一个对象。`a == b`：值是否相等。
+
+**最小的手算例子。**`x = [1, 2]; y = x; y.append(3)` 之后 `x` 也是 `[1, 2, 3]`，`x is y` 为真：只有一个 list，两个名字。
+
+**一般公式和推导。**赋值只是“让名字指向对象”；修改对象会被所有指向它的名字看到。`[x, x]` 里两个槽位指向同一个 list。
+
+**这一题里用在哪。**第 4 问：tuple 的槽位里存的是引用。
+
+### 背景 2：可变和不可变
+
+**它是什么。**
+
+- **可变**（mutable）：对象创建以后，内容还能改，id 不变。`list`、`dict`、`set`、大多数自定义类。
+- **不可变**（immutable）：创建以后不能改。`int`、`float`、`str`、`tuple`、`frozenset`、`bytes`。对不可变对象“做修改”，得到的都是一个新对象。
+
+**最小的手算例子。**`s = "ab"; i = id(s); s += "c"` 之后 `id(s)` 变了：生成了新字符串 `"abc"`，名字 `s` 改指向它。`l = [1]; j = id(l); l += [2]` 之后 `id(l)` 不变：原地扩展。
+
+**一般公式和推导。**`+=` 对可变对象调用 `__iadd__`（原地改并返回自己），对不可变对象退回 `+`（生成新对象），最后都把结果赋给左边。
+
+**这一题里用在哪。**第 1 问、第 4 问。
+
+### 背景 3：哈希和 dict
+
+**它是什么。**`dict` 和 `set` 是**哈希表**：每个键先算出一个整数 `hash(key)`，用它决定放在哪个槽里。查找时同样先算哈希值，直接去对应的槽看，平均 $O(1)$。前提是：键的哈希值在它待在表里的期间不能变，并且相等的键哈希值相同。能满足这一点的对象叫 hashable。
+
+**最小的手算例子。**一张 8 个槽的表，用哈希值的低 3 位选槽：键 `10` 的哈希值是 10，二进制 1010，低 3 位是 010，放 2 号槽；查找 `10` 时同样算出 2 号槽，一步找到。
+
+**一般公式和推导。**槽号是哈希值对表大小取模（表大小是 2 的幂时就是取低几位）。不同键落到同一槽时按规则探查下一个槽，再用 `==` 确认。
+
+**这一题里用在哪。**第 3 问。
+
+### 背景 4：几何扩容和摊还 $O(1)$
+
+**它是什么。**动态数组装满时申请一块更大的数组，把旧元素搬过去。如果每次按固定倍数 $r > 1$ 放大，平均到每次 append 的搬运量是常数。
+
+**最小的手算例子。**$r$ 为 2、从容量 1 开始，append 8 个元素：在长度 1、2、4 时扩容，各搬 1、2、4 个，共 7 次搬运，平均每次 append 不到 1 次。
+
+**一般公式和推导。**append 到第 $n$ 个元素时，历次扩容时的长度约为 $n, n/r, n/r^2, \dots$，搬运总量不超过
+
+$$
+n\Big(1 + \frac1r + \frac1{r^2} + \cdots\Big) = n\cdot\frac{r}{r - 1}.
+$$
+
+**这一题里用在哪。**第 2 问。
+
+### 背景 5：字节码和常量折叠
+
+**它是什么。**Python 先把源代码编译成字节码，解释器再一条一条执行。`dis` 模块能把字节码打印出来。编译器发现一个表达式全是常量、结果又不可变时，会在编译时算好，运行时直接加载，这叫常量折叠。
+
+**最小的手算例子。**`x = 2 * 3` 编译后是 `LOAD_CONST 6`：乘法在编译时就做完了。`x = (1, 2, 3)` 也是一条 `LOAD_CONST`。
+
+**一般公式和推导。**只有不可变的结果才能折叠：可变对象每次执行都必须是新的，否则不同调用会共享同一个对象。
+
+**这一题里用在哪。**第 2 问。
+
+### 背景 6：本页用到的几个工具
+
+**它是什么。**
+
+| 工具 | 做什么 |
+|:---|:---|
+| `sys.getsizeof(obj)` | 对象本身占多少字节（不含它引用的元素对象） |
+| `dis.dis(code)` / `dis.get_instructions` | 看字节码 |
+| `timeit.repeat(stmt, setup, number, repeat)` | 把一句代码跑 `number` 次计时，重复几轮取最快的 |
+| `copy.copy` / `copy.deepcopy` | 浅拷贝（只复制最外层）/ 深拷贝（递归复制里面的可变对象） |
+| `ctypes` | 调用 C 函数、直接读写内存（本页只在子进程里用来演示） |
+
+**最小的手算例子。**`sys.getsizeof(())` 是 40：空 tuple 的对象头。`sys.getsizeof((1, 2, 3))` 是 64：再加 3 个 8 字节的引用。
+
+**一般公式和推导。**`getsizeof` 不递归，元素对象另算；所以比较两个容器时只比“容器本身”的开销。
+
+**这一题里用在哪。**第 2 问、第 4 问。
+
+## 第 1 问：可变性、方法、语义
+
+### 直觉
 
 **先想一个生活里的场景。** 你要记下几个朋友的住址。
 
@@ -80,8 +168,6 @@ def compile_error(src):
 
 **和面试官想听的东西的关系。** 第一问考你是否知道两者在**可变性、可哈希、内存、速度、用途**上的差别，以及背后的原因；第二问考你是否理解 Python 的“变量和容器里存的是引用”，以及 `+=` 的执行过程。
 
-**记住这一句：** tuple 不可变的是“槽位里的引用”，不是“引用指向的对象”；里面装了可变对象，内容就能变，但它也因此不能再当 dict 的键。
-:::
 
 ```{python}
 #| fig-cap: "同样三个元素，在内存里的样子。list 对象只存长度、容量和一个指针，元素的引用放在另一块数组里，还留着空位；tuple 把引用直接放在对象里，没有空位。两者的槽位都指向同一组元素对象——其中第三个是 list，它自己可以变长。"
@@ -129,49 +215,45 @@ for i, (y, _, _) in enumerate(elems):
 plt.show()
 ```
 
-## 2 工具箱：从零讲起
+### 推导
 
-### 2.1 名字、对象、引用
+| | `list` | `tuple` | 原因 |
+|:---|:---|:---|:---|
+| 修改 | `l[0] = 9`、`append`、`del l[0]` | 全部报 `TypeError` | 设计上 tuple 就是“建好不改”的记录 |
+| 哈希 | `hash([1])` 报错 | `hash((1, 2))` 可以 | 可变对象的哈希值会变，放进 dict 会“丢” |
+| 内存 | 更大，还有空位 | 更小 | list 要支持增长：多一个指针、容量字段、预留槽位 |
+| 创建 | 每次执行都 `BUILD_LIST` | 全常量时直接 `LOAD_CONST` | 不可变的对象可以在编译时建好、反复使用 |
+| 拷贝 | `l[:]`、`list(l)` 都复制 | `t[:]`、`tuple(t)` 直接返回自己 | 不可变，复制没有意义 |
+| 线程安全 | 多线程同时改要加锁 | 不会被改，可以放心共享 | 同上 |
+| 语义 | 同一类东西排成一串，个数会变 | 一条记录，每个位置有固定含义 | Python 官方 FAQ 的说法：tuple 像 C 的 struct，list 像数组 |
 
-Python 里 `x = [1, 2]` 做了两件事：在内存里造一个 list **对象**，再让**名字** `x` 指向它。`y = x` 不会复制对象，只是让 `y` 也指向同一个对象。
+### 检查
 
-- `id(obj)`：对象的身份编号（CPython 里就是内存地址）。
-- `a is b`：是不是同一个对象（比较 id）。`a == b`：值是否相等（调用 `__eq__`）。
-- 容器（list、tuple、dict）里存的也都是引用。`[x, x]` 里两个槽位指向同一个 list。
-
-### 2.2 可变和不可变
-
-- **可变**（mutable）：对象创建以后，它的内容还能改，id 不变。`list`、`dict`、`set`、大多数自定义类。
-- **不可变**（immutable）：创建以后不能改。`int`、`float`、`str`、`tuple`、`frozenset`、`bytes`。对不可变对象“做修改”，得到的都是一个新对象。
-
-### 2.3 哈希和 dict
-
-`dict` 和 `set` 是**哈希表**：每个键先算出一个整数 `hash(key)`，用它的低几位决定放在哪个槽里。查找时同样先算哈希值，直接去对应的槽看，平均 $O(1)$。前提是：**一个键的哈希值在它待在表里的期间不能变**，并且 `a == b` 时 `hash(a) == hash(b)`。能满足这一点的对象叫 hashable。
-
-### 2.4 本页用到的几个工具
-
-| 工具 | 做什么 |
-|:---|:---|
-| `sys.getsizeof(obj)` | 对象本身占多少字节（不含它引用的元素对象） |
-| `dis.dis(code)` / `dis.get_instructions` | 看 Python 编译出的字节码：解释器实际一步一步做什么 |
-| `timeit.repeat(stmt, setup, number, repeat)` | 把一句代码跑 `number` 次计时，重复几轮取最快的 |
-| `copy.copy` / `copy.deepcopy` | 浅拷贝（只复制最外层）/ 深拷贝（递归复制里面的可变对象） |
-| `ctypes` | 标准库里调用 C 函数、直接读写内存的工具（本页只在子进程里用来演示） |
-
-### 2.5 C++ 里的对应物
-
-| Python | C++ | 说明 |
-|:---|:---|:---|
-| `list` | `std::vector<T>` | 可变长数组，`size()` 是元素个数，`capacity()` 是已分配的槽位 |
-| 定长的 `tuple` | `std::array<T, N>`、`std::tuple<A, B, ...>` | 长度写在类型里；加 `const` 就不能改 |
-| “tuple 里放 list” | `const` 结构体里放指针或引用 | `const` 只管成员本身，管不到指针指向的对象（“浅 const”） |
-| dict 的键 | `std::map` 的键 | `std::map` 存的是键的**拷贝**，而且树里那份是 `const` |
-
-## 3 一步一步：内存和扩容
-
-### 3.1 同样的元素，各占多少字节
+方法的个数可以直接数：去掉以下划线开头的，list 有 11 个、tuple 只有 2 个。
 
 ```{python}
+#| echo: false
+_pub = lambda T: [m for m in dir(T) if not m.startswith("_")]
+print("list :", _pub(list))
+print("tuple:", _pub(tuple))
+```
+
+### 结论
+
+list 可变、方法多，放个数会变的同类元素；tuple 建好后不能换槽位，只有 count 和 index，放一条结构固定的记录。
+
+## 第 2 问：内存和速度
+
+### 直觉
+
+list 要能变长，就得额外记住“已经分配了多少槽位”，还要把元素放在另一块能重新分配的数组里，并预留空位；tuple 长度固定，引用直接放在对象里，一点不多。速度上，不可变的 tuple 可以在编译时建好（背景 5），list 每次都得新建。
+
+### 推导
+
+**步骤 1：同样的元素，各占多少字节。**
+
+```{python}
+#| echo: false
 #| output: asis
 rows = [[n, f"{st} B", f"{sl} B", f"{sa} B", f"{sa - st} B"] for n, st, sl, sa in L.sizes([0, 1, 3, 5, 10, 100, 1000])]
 nb.table(["元素个数 n", "tuple(range(n))", "list(range(n))（一次建好）", "逐个 append 出来的 list", "append 版比 tuple 多"], rows)
@@ -180,9 +262,10 @@ print(f"64 位 CPython 里一个引用 {L.PTR} 字节。tuple 是 40 + 8n 字节
       f"注意 `getsizeof` 只算容器本身，不算元素对象：元素是共享的，两者一样。\n")
 ```
 
-### 3.2 list 怎么长：逐个 append，看容量什么时候变
+**步骤 2：list 怎么长。**
 
 ```{python}
+#| echo: false
 #| output: asis
 g = L.growth(80)
 rows = [[n, c, f"{s} B", f"{c / n:.2f}"] for n, c, s in g]
@@ -190,7 +273,13 @@ nb.table(["append 之后的长度", "新容量", "getsizeof", "新容量 / 当�
 print(f"和 CPython 源码 `Objects/listobject.c` 里的公式逐行比对：**{'完全一致' if L.growth(5000) == L.predicted_growth(5000) else '不一致'}**（测到 5000 个元素）。\n")
 ```
 
-公式是：容量不够、需要 `newsize` 个槽位时，新容量 $=\big(\text{newsize} + \lfloor\text{newsize}/8\rfloor + 6\big)$ 再向下取到 4 的倍数。比如长度到 9 时：$9 + 1 + 6 = 16$；到 17 时：$17 + 2 + 6 = 25 \to 24$。大约每次放大 1.125 倍，小的时候多给几个。
+公式是：容量不够、需要 `newsize` 个槽位时，新容量取
+
+$$
+\text{newsize} + \lfloor\text{newsize}/8\rfloor + 6
+$$
+
+再向下取到 4 的倍数。比如长度到 9 时是 16；到 17 时是 25，取到 24（第 2 问的检查里逐步算了）。大约每次放大 1.125 倍，小的时候多给几个。
 
 ```{python}
 #| fig-cap: "逐个 append 时容量（已分配的槽位数）随长度的变化。Python list 每次只放大约 1.125 倍，阶梯很密；C++ 的 std::vector（libstdc++）每次翻倍，阶梯稀但每级跨度大。两者都是几何增长，所以 append / push_back 摊还都是 O(1)。"
@@ -207,15 +296,19 @@ ax.set_xlabel("长度（元素个数）"); ax.set_ylabel("容量（槽位数）"
 plt.show()
 ```
 
-### 3.3 为什么 append 摊还是 $O(1)$
+**步骤 3：为什么 append 摊还是 $O(1)$。**
 
 每次扩容都要申请一块更大的数组，把旧的引用全部搬过去，代价和当时的长度成正比。设每次扩容把容量放大 $r > 1$ 倍。append 到第 $n$ 个元素时，历次扩容时的长度依次约为 $n, n/r, n/r^2, \dots$，搬运总量不超过
 
-$$n\Big(1 + \frac1r + \frac1{r^2} + \cdots\Big) = n\cdot\frac{r}{r - 1}.$$
+$$
 
+n\Big(1 + \frac1r + \frac1{r^2} + \cdots\Big) = n\cdot\frac{r}{r - 1}.
+
+$$
 平均到每次 append 是常数 $r/(r-1)$。Python 的 $r\approx 1.125$，常数约 9；实测（按每次扩容搬运全部旧元素计）：
 
 ```{python}
+#| echo: false
 #| output: asis
 rows = [[f"{n:,}", f"{L.copies_per_append(n):.2f}"] for n in [100, 10_000, 1_000_000]]
 nb.table(["append 次数", "平均每次 append 搬运的元素数"], rows)
@@ -223,23 +316,12 @@ nb.table(["append 次数", "平均每次 append 搬运的元素数"], rows)
 
 实际上 `realloc` 常常能在原地往后扩，不用真的搬。C++ 的 $r = 2$，常数是 2，但最多浪费一半内存；Python 选了“省内存、多搬几次”。**tuple 没有这些：长度建好就固定，一次分配恰好够用的内存。**
 
-## 4 区别一览，逐条讲原因
-
-| | `list` | `tuple` | 原因 |
-|:---|:---|:---|:---|
-| 修改 | `l[0] = 9`、`append`、`del l[0]` | 全部报 `TypeError` | 设计上 tuple 就是“建好不改”的记录 |
-| 哈希 | `hash([1])` 报错 | `hash((1, 2))` 可以 | 可变对象的哈希值会变，放进 dict 会“丢” |
-| 内存 | 更大，还有空位 | 更小 | list 要支持增长：多一个指针、容量字段、预留槽位 |
-| 创建 | 每次执行都 `BUILD_LIST` | 全常量时直接 `LOAD_CONST` | 不可变的对象可以在编译时建好、反复使用 |
-| 拷贝 | `l[:]`、`list(l)` 都复制 | `t[:]`、`tuple(t)` 直接返回自己 | 不可变，复制没有意义 |
-| 线程安全 | 多线程同时改要加锁 | 不会被改，可以放心共享 | 同上 |
-| 语义 | 同一类东西排成一串，个数会变 | 一条记录，每个位置有固定含义 | Python 官方 FAQ 的说法：tuple 像 C 的 struct，list 像数组 |
-
-## 5 速度：常量折叠和实测
+**步骤 4：速度：常量折叠和实测。**
 
 用 `dis` 看两种字面量编译出来的字节码：
 
 ```{python}
+#| echo: false
 #| output: asis
 for src in ["x = (1, 2, 3)", "y = [1, 2, 3]", "w = (1, [2])"]:
     ops = L.bytecode(src)
@@ -253,6 +335,7 @@ for src in ["x = (1, 2, 3)", "y = [1, 2, 3]", "w = (1, [2])"]:
 实测（单位：纳秒/次）：
 
 ```{python}
+#| echo: false
 #| output: asis
 rows = [[name, f"{tt:.1f}", f"{tl:.1f}" if tl is not None else "—", f"{tl / tt:.1f} 倍" if tl is not None else "—"]
         for name, tt, tl in L.timings()]
@@ -261,11 +344,36 @@ nb.table(["操作", "tuple", "list", "list / tuple"], rows)
 
 规律：**创建和拷贝 tuple 更快**（常量折叠；`t[:]` 直接返回自己），**下标和遍历两者差不多**（底层都是一块连续的引用数组，list 只多一次“先找到数组”的指针跳转）。所以“tuple 比 list 快”只在创建、拷贝这类场合成立。
 
-## 6 为什么 list 不能当 dict 的键
+### 检查
+
+- tuple 的大小：$40 + 8n$，$n$ 为 3 时是 64、$n$ 为 1000 时是 8040，和表一致。
+- 扩容公式：长度到 9 时 $9 + 1 + 6$ 是 16；到 17 时 $17 + 2 + 6$ 是 25，向下取到 4 的倍数是 24。
+- 摊还常数：$r$ 约 1.125 时 $r/(r-1)$ 约 9，和实测的“每次 append 搬运约 8 到 9 个元素”一致。
+
+```{python}
+#| echo: false
+for _n in (9, 17, 25):
+    _c = (_n + (_n >> 3) + 6) & ~3
+    print(f"需要 {_n} 个槽位时的新容量：({_n} + {_n >> 3} + 6) 向下取到 4 的倍数 = {_c}")
+print("r = 1.125 时 r/(r−1) =", 1.125 / 0.125)
+```
+
+### 结论
+
+tuple 更小（没有容量字段、不预留空位）、创建和拷贝更快（常量折叠、拷贝返回自己）；下标和遍历两者差不多。
+
+## 第 3 问：为什么 list 不能当 dict 的键
+
+### 直觉
+
+dict 找东西靠哈希值（背景 3）。键放进去以后内容又变了，哈希值也跟着变，下次就去了另一个槽，找不到原来的东西。所以只有“内容永远不变”的对象能当键。
+
+### 推导
 
 假设 Python 允许可变对象当键。下面用一个“能改、又硬给了 `__hash__`”的类模拟这件事：
 
 ```{python}
+#| echo: false
 #| output: asis
 nb.table(["步骤", "结果"], [[a, f"`{b}`"] for a, b in L.broken_dict()], ["l", "l"])
 ```
@@ -275,19 +383,45 @@ nb.table(["步骤", "结果"], [[a, f"`{b}`"] for a, b in L.broken_dict()], ["l"
 几种对象能不能 hash：
 
 ```{python}
+#| echo: false
 #| output: asis
 nb.table(["对象", "能否 hash", "报错"], [[f"`{a}`", "能" if b else "不能", f"`{c}`" if c else ""] for a, b, c in L.hashability()], ["l", "c", "l"])
 ```
 
 `tuple` 的哈希值是由每个元素的哈希值组合出来的，所以只要有一个元素不能 hash，整个 tuple 就不能 hash。
 
-C++ 的 `std::map` 用另一种办法解决同一个问题：它把键**拷贝**一份存进去，树里那份是 `const` 的，外面的变量怎么改都影响不到它（第 9 节的 `map` 模式）。Python 的 dict 不拷贝，只存引用，所以只能要求键本身不可变。
+C++ 的 `std::map` 用另一种办法解决同一个问题：它把键**拷贝**一份存进去，树里那份是 `const` 的，外面的变量怎么改都影响不到它（拓展 3 的 C++ 程序）。Python 的 dict 不拷贝，只存引用，所以只能要求键本身不可变。
 
-## 7 什么时候 tuple 会“变得可变”
+### 检查
 
-### 7.1 里面装了可变对象
+`hash((1, 2))` 是由 `hash(1)`、`hash(2)` 按顺序组合出来的：同样的元素、不同的顺序，哈希值不同；任何一个元素不可哈希，整个 tuple 就不可哈希。
 
 ```{python}
+#| echo: false
+print("hash((1, 2)) == hash((2, 1)) ?", hash((1, 2)) == hash((2, 1)))
+print("hash((1, 2)) == hash((1, 2)) ?", hash((1, 2)) == hash((1, 2)))
+try:
+    hash((1, [2]))
+except TypeError as _e:
+    print("hash((1, [2])) 报错:", _e)
+```
+
+### 结论
+
+可变对象的哈希值会随内容变，放进 dict 后会“丢”；所以 list 不可哈希。tuple 的哈希值由元素组合而成，只有元素都可哈希时 tuple 才可哈希。
+
+## 第 4 问：什么时候 tuple 会“变得可变”
+
+### 直觉
+
+tuple 的槽位里存的是引用（背景 1）。tuple 保证这些引用不能换，但管不了引用指向的对象：指向一个 list，那个 list 照样能 append。
+
+### 推导
+
+**步骤 1：里面装了可变对象。**
+
+```{python}
+#| echo: false
 t = (1, "a", [2])
 before = id(t[2])
 t[2].append(3)                      # 顺着引用改 list，tuple 的槽位没动
@@ -298,9 +432,10 @@ except TypeError as e:
     print("hash(t) 报错:", e)
 ```
 
-### 7.2 `t[i] += [x]`：报错了，但改成功了
+**步骤 2：`t[i] += [x]`：报错了，但改成功了。**
 
 ```{python}
+#| echo: false
 #| output: asis
 msg, t2 = L.gotcha()
 print(f"执行 `t = (1, [2]); t[1] += [3]`：报错 `TypeError: {msg}`，但之后 `t == {t2}`。\n")
@@ -317,14 +452,16 @@ nb.table(["步", "字节码", "做了什么"], [[i + 1, f"`{op} {arg}`".replace(
 对比 `+=` 作用在名字上：
 
 ```{python}
+#| echo: false
 #| output: asis
 rows = [[k, b, a, "是" if same else "否", f"`{alias}`"] for k, b, a, same, alias in L.iadd_demo()]
 nb.table(["类型", "+= 之前的 id", "+= 之后的 id", "同一个对象", "另一个名字（别名）看到的值"], rows)
 ```
 
-### 7.3 “拷贝”一个 tuple
+**步骤 3：“拷贝”一个 tuple。**
 
 ```{python}
+#| echo: false
 #| output: asis
 nb.table(["操作", "对 tuple：返回同一个对象？", "对 list：返回同一个对象？"],
          [[a, "是" if b else "否", "—" if c is None else ("是" if c else "否")] for a, b, c in L.copies()], ["l", "c", "c"])
@@ -332,46 +469,140 @@ nb.table(["操作", "对 tuple：返回同一个对象？", "对 list：返回�
 
 不可变的东西不需要复制，所以 `tuple(t)`、`t[:]`、`copy.copy(t)` 都直接返回 `t` 本身。但如果 tuple 里有 list，浅拷贝之后两份“共享”同一个 list，改一个另一个也变；要真正独立，用 `copy.deepcopy`，它会发现里面有可变对象，于是新建一个 tuple。
 
-### 7.4 解释器内部：tuple 并不是一直“不可变”
+**步骤 4：解释器内部。**
 
 - **构造的时候**：C 代码先分配一个空的 tuple，再一格一格填进去（`PyTuple_SET_ITEM`），填完才交给 Python 代码。在这之前它是“可写”的。
 - **复用**：`zip`、`enumerate`、`dict.items()` 的迭代器为了少分配内存，如果上一次返回的 tuple 已经没人引用了，就直接改它的槽位、当作下一个结果返回。你在 Python 里观察不到，因为只有“没人引用”时才这么做。
 - **硬改**：用 `ctypes` 直接写内存，可以换掉一个已经存在的 tuple 的槽位（下面在单独的子进程里演示，不要在正式代码里这么做：tuple 可能被缓存、被共享，还可能已经算过哈希值放在 dict 里）：
 
 ```{python}
+#| echo: false
 #| output: asis
 before, after = L.ctypes_hack()
 print(f"改之前：`{before}`  \n改之后：`{after}`（最后一列是 id，同一个对象）\n")
 ```
 
 ```{python}
+#| echo: false
 #| output: asis
 print("```python\n" + L.CTYPES_HACK.strip() + "\n```\n")
 ```
 
 所以面试里可以这样说：**在 Python 语言层面，tuple 永远不可变；“可变”只有两种含义：里面装的对象可变，或者绕开语言直接改内存。**
 
-## 8 Python 代码（逐行注释）
+### 检查
+
+步骤 2 的过程可以按背景 2 的规则手推：`t[1] += [3]` 等于“先 `tmp = t[1].__iadd__([3])`，再 `t[1] = tmp`”。第一步把 list 原地改成 `[2, 3]`，第二步对 tuple 赋值报错。改成 `t[1].extend([3])` 只有第一步，所以不报错：
 
 ```{python}
-#| output: asis
-nb.show_code("code/listtuple.py")
+#| echo: false
+_t = (1, [2]); _t[1].extend([3]); print("t[1].extend([3]) 之后：", _t)
 ```
 
+### 结论
+
+语言层面 tuple 永远不可变；“可变”只有两种含义：里面装的对象可变（于是内容会变、不能 hash，`+=` 会先改成功再报错），或者绕开语言直接改内存（未定义行为）。
+
+## 考官的多种问法
+
+- **“30 秒说一下区别。”**
+
+  > list 可变、tuple 不可变。所以 tuple 能当 dict 的键、能放进 set（前提是元素都能 hash）；list 有 append、sort 等方法，tuple 只有 count 和 index。list 为了支持增长会多留空位、多一层指针，tuple 更省内存，全常量的 tuple 字面量还会被编译器常量折叠，创建更快；下标和遍历两者差不多。习惯上 list 放同类、个数会变的东西，tuple 放一条固定结构的记录。tuple 的不可变是浅的：槽位里的引用不能换，但引用指向的 list 可以改，这时 tuple 就不能 hash 了；还有 `t[i] += [x]` 会先原地改 list 再在写回时报错。
+
+- **“现场演示一下 tuple 变了。”**
+
+  ```python
+  t = (1, [2])
+  t[1].append(3)          # 可以：改的是 list，不是 tuple
+  print(t)                # (1, [2, 3])
+  # hash(t)               # TypeError: unhashable type: 'list'
+  try:
+      t[1] += [4]         # 先 list.__iadd__ 成功，再 t[1] = ... 失败
+  except TypeError:
+      pass
+  print(t)                # (1, [2, 3, 4])：报错了，但改成功了
+
+  import sys
+  print(sys.getsizeof((1, 2, 3)), sys.getsizeof([1, 2, 3]))   # 64 88
+  ```
+
+- **“`t = (1)` 是 tuple 吗？”**不是，是整数 1。造 tuple 的是逗号，不是括号：`(1,)` 或 `1,`。空 tuple 是 `()`。
+- **“函数返回多个值、`*args` 用的是什么？”**用的都是 tuple：`return a, b` 返回 `(a, b)`；`def f(*args)` 里 `args` 是 tuple。
+- **“tuple 能比较大小吗？”**能，按字典序逐个比较：`(1, 2) < (1, 3)`。所以常用 tuple 当排序的键：`sorted(rows, key=lambda r: (r.date, -r.size))`。
+- **“namedtuple、`@dataclass(frozen=True)` 呢？”**需要“有名字的字段”时用。namedtuple 本身就是 tuple 的子类，同样不可变、可哈希；frozen dataclass 禁止给字段赋值，但字段里的 list 照样能改，问题和 tuple 一样。
+- **“想要真正冻结的容器？”**把里面的 list 换成 tuple，set 换成 frozenset，dict 换成 `types.MappingProxyType`（只读视图）或第三方的 frozendict。
+- **“为什么 tuple 的 `+=` 不会报错？”**因为对名字 `t` 赋值是允许的：`t += (3,)` 等于 `t = t + (3,)`，生成新对象再让 `t` 指向它。报错只发生在“写回 tuple 的槽位”时。
+- **“默认参数用 tuple 而不是 list？”**`def f(x, opts=[])` 的默认值只在定义函数时建一次，被修改后会影响以后的调用；用 tuple 或 `None` 可以避免（第 17 题讲过这个坑）。
+- **“numpy 数组呢？”**`np.array` 是可变的、不能 hash；`arr.flags.writeable = False` 可以把它设成只读。量化代码里常把参数设成只读，防止被意外改掉。
+- **“在量化代码里要注意什么？”**
+
+  - **复合键**：研究代码里常用 `(symbol, date)`、`(symbol, venue)` 当字典的键，必须是 tuple（不可变、可哈希）；list 不能当键（第 80 题的 as-of join 用拼接字符串或 tuple 当键）。
+  - **不可变的配置**：策略参数用 tuple 或者冻结的 dataclass，防止在回测里被意外修改，导致结果不可复现。
+  - **“tuple 里放 list”的坑**：`(symbol, fills_list)` 这样的 tuple 看起来不可变，其实里面的 list 可以被改；当作缓存的键或者跨进程共享时会出错。
+  - **内存**：几百万条记录时，tuple 比 list 小、创建更快；但真正的大数据要用 numpy 数组或 pandas，不要用 Python 对象的列表（第 63 题）。
+
+- **“两分钟讲一下。”**
+
+  最根本的区别是 list 可变、tuple 不可变。由此带来几件事：tuple 能 hash，所以能当 dict 的键、放进 set，前提是它的元素也都能 hash；list 不行，因为它的哈希值会随内容变，放进 dict 以后就找不到了。内存上，list 要支持增长，多一个指向元素数组的指针和容量字段，还按大约 1.125 倍预留空位，所以 append 摊还是 O(1)；tuple 一次分配恰好够用，更小。速度上，全是常量的 tuple 字面量会被编译器常量折叠，创建和拷贝更快，下标和遍历两者差不多。语义上 list 放同类、个数会变的东西，tuple 放一条结构固定的记录。至于 tuple 什么时候会“变”：tuple 不可变的只是槽位里的引用，引用指向的对象如果可变，比如一个 list，它照样能改，这时 tuple 的内容就变了，也随之不能 hash；还有一个经典的坑，`t[i] += [x]` 会先调用 list 的 `__iadd__` 原地改成功，再在写回 tuple 时报 TypeError。只有用 ctypes 之类直接改内存，才能真正换掉 tuple 的槽位，那是未定义行为。
+
+## 拓展
+
+### 拓展 1：tuple 的哈希值是怎么组合的
+
+**推导。**CPython 用类似 xxHash 的方法：从一个常数出发，按顺序把每个元素的哈希值乘一个大素数、加进累加器、再循环移位。所以顺序不同结果不同，而且元素的哈希值必须存在。相等的 tuple（逐元素相等）哈希值相同，满足 dict 的要求。
+
+**检查。**`(1, 2)` 和 `(2, 1)` 哈希值不同；`(1, 2)` 和 `(1.0, 2)` 相等，哈希值也相同（`hash(1.0)` 等于 `hash(1)`）：
+
 ```{python}
-print("容量变化:", L.growth(40))
-print("公式推算:", L.predicted_growth(40))
-print("t[1] += [3]:", L.gotcha())
+#| echo: false
+print("hash((1, 2))   =", hash((1, 2)))
+print("hash((2, 1))   =", hash((2, 1)))
+print("hash((1.0, 2)) =", hash((1.0, 2)), "  (1.0, 2) == (1, 2):", (1.0, 2) == (1, 2))
 ```
 
-## 9 C++ 代码（逐行注释）
+### 拓展 2：namedtuple 和冻结的 dataclass 同样是“浅”的
+
+**推导。**namedtuple 是 tuple 的子类，规则完全一样；`@dataclass(frozen=True)` 禁止给字段赋值（`__setattr__` 报错），但字段里的 list 照样能改，而且自动生成的 `__hash__` 会对字段求哈希，字段里有 list 时同样报错。要“真正冻结”，把里面的 list 换成 tuple、set 换成 frozenset。
+
+**检查。**
 
 ```{python}
+#| echo: false
+from collections import namedtuple
+from dataclasses import dataclass, FrozenInstanceError
+_P = namedtuple("_P", "sym fills"); _p = _P("AAPL", [100]); _p.fills.append(200); print("namedtuple：", _p)
+@dataclass(frozen=True)
+class _Cfg:
+    name: str
+    params: list
+_c = _Cfg("mom", [20]); _c.params.append(60); print("frozen dataclass 里的 list 改了：", _c)
+try:
+    _c.name = "x"
+except FrozenInstanceError as _e:
+    print("给字段赋值：FrozenInstanceError", _e)
+try:
+    hash(_c)
+except TypeError as _e:
+    print("hash：TypeError", _e)
+```
+
+### 拓展 3：C++ 里的对应物
+
+**推导。**`std::vector` 对应 list（`size()` 是元素个数，`capacity()` 是已分配的槽位）；`std::array`、`std::tuple` 对应定长的 tuple。C++ 的 `const` 是按值的：vector 直接存在 const 的 tuple 里时，const 一路管到 vector 的元素；存的是指针或引用时，const 只管到指针这一层（“浅 const”），和 Python tuple 里放 list 一样。`std::map` 用另一种办法解决“键会变”的问题：它把键拷贝一份存进树里，树里那份是 const 的。
+
+**检查。**下面的程序演示 vector 的扩容、浅 const 和 map 的键：
+
+::: {.callout-note collapse="true"}
+## C++ 对照程序
+
+```{python}
+#| echo: false
 #| output: asis
 nb.show_code("code/listtuple.cpp")
 ```
 
 ```{python}
+#| echo: false
 for mode in ["growth 40", "shallow", "map", "sizes"]:
     print(f"$ echo '{mode}' | ./listtuple")
     print(cpprun.run(EXE, mode + "\n"))
@@ -380,6 +611,7 @@ for mode in ["growth 40", "shallow", "map", "sizes"]:
 注释掉的两行如果打开，编译器会直接拒绝。实际编译一下：
 
 ```{python}
+#| echo: false
 #| output: asis
 e1 = compile_error("#include <tuple>\n#include <vector>\nint main() {\n  const std::tuple<int, std::vector<int>> owned(1, std::vector<int>{2});\n  std::get<1>(owned).push_back(3);\n}\n")
 e2 = compile_error("#include <vector>\nstruct Holder { int id; std::vector<int>* data; };\nint main() {\n  std::vector<int> v;\n  const Holder h{1, &v};\n  h.id = 5;\n}\n")
@@ -388,70 +620,16 @@ print(f"- `h.id = 5`（给 const 结构体的成员赋值）：`{e2}`\n")
 ```
 
 和 Python 对照：C++ 的 `const` 是**按值的**，vector 直接存在 tuple 里时，const 会一路管到 vector 的元素；只有存的是指针或引用时才是“浅”的。Python 的容器里永远存的是引用，所以 tuple 的不可变永远是“浅”的。
-
-## 10 考场上最简洁的写法
-
-口头回答（30 秒版）：
-
-> list 可变、tuple 不可变。所以 tuple 能当 dict 的键、能放进 set（前提是元素都能 hash）；list 有 append、sort 等方法，tuple 只有 count 和 index。list 为了支持增长会多留空位、多一层指针，tuple 更省内存，全常量的 tuple 字面量还会被编译器常量折叠，创建更快；下标和遍历两者差不多。习惯上 list 放同类、个数会变的东西，tuple 放一条固定结构的记录。tuple 的不可变是浅的：槽位里的引用不能换，但引用指向的 list 可以改，这时 tuple 就不能 hash 了；还有 `t[i] += [x]` 会先原地改 list 再在写回时报错。
-
-现场演示的代码：
-
-```python
-t = (1, [2])
-t[1].append(3)          # 可以：改的是 list，不是 tuple
-print(t)                # (1, [2, 3])
-# hash(t)               # TypeError: unhashable type: 'list'
-try:
-    t[1] += [4]         # 先 list.__iadd__ 成功，再 t[1] = ... 失败
-except TypeError:
-    pass
-print(t)                # (1, [2, 3, 4])：报错了，但改成功了
-
-import sys
-print(sys.getsizeof((1, 2, 3)), sys.getsizeof([1, 2, 3]))   # 64 88
-```
-
-C++ 的“浅 const”：
-
-```cpp
-std::vector<int> v{2};
-const std::tuple<int, std::vector<int>&> t(1, v);   // 存的是引用
-std::get<1>(t).push_back(3);                        // 可以：v 变成 {2, 3}
-```
-
-## 11 追问
-
-- **`t = (1)` 是 tuple 吗？**不是，是整数 1。造 tuple 的是逗号，不是括号：`(1,)` 或 `1,`。空 tuple 是 `()`。
-- **函数返回多个值、`*args`** 用的都是 tuple：`return a, b` 返回 `(a, b)`；`def f(*args)` 里 `args` 是 tuple。
-- **tuple 能比较大小吗？**能，按字典序逐个比较：`(1, 2) < (1, 3)`。所以常用 tuple 当排序的键：`sorted(rows, key=lambda r: (r.date, -r.size))`。
-- **namedtuple、`@dataclass(frozen=True)`**：需要“有名字的字段”时用。namedtuple 本身就是 tuple 的子类，同样不可变、可哈希；frozen dataclass 禁止给字段赋值，但字段里的 list 照样能改，问题和 tuple 一样。
-- **想要“真正冻结”的容器？**把里面的 list 换成 tuple，set 换成 frozenset，dict 换成 `types.MappingProxyType`（只读视图）或第三方的 frozendict。
-- **为什么 tuple 的 `+=` 不会报错？**因为对名字 `t` 赋值是允许的：`t += (3,)` 等于 `t = t + (3,)`，生成新对象再让 `t` 指向它。报错只发生在“写回 tuple 的槽位”时。
-- **默认参数用 tuple 而不是 list？**`def f(x, opts=[])` 的默认值只在定义函数时建一次，被修改后会影响以后的调用；用 tuple 或 `None` 可以避免（第 17 题讲过这个坑）。
-- **numpy 数组呢？**`np.array` 是可变的、不能 hash；`arr.flags.writeable = False` 可以把它设成只读。量化代码里常把参数设成只读，防止被意外改掉。
-
-## 12 在高频交易和量化研究里的应用
-
-- **复合键**：研究代码里常用 `(symbol, date)`、`(symbol, venue)` 当字典的键，必须是 tuple（不可变、可哈希）；list 不能当键（第 80 题的 as-of join 用拼接字符串或 tuple 当键）。
-- **不可变的配置**：策略参数用 tuple 或者冻结的 dataclass，防止在回测里被意外修改，导致结果不可复现。
-- **“tuple 里放 list”的坑**：`(symbol, fills_list)` 这样的 tuple 看起来不可变，其实里面的 list 可以被改；当作缓存的键或者跨进程共享时会出错。
-- **内存**：几百万条记录时，tuple 比 list 小、创建更快；但真正的大数据要用 numpy 数组或 pandas，不要用 Python 对象的列表（第 63 题）。
-
-## 13 面试时一分钟
-
-::: {.oneliner}
-最根本的区别是 list 可变、tuple 不可变。由此带来几件事：tuple 能 hash，所以能当 dict 的键、放进 set，前提是它的元素也都能 hash；list 不行，因为它的哈希值会随内容变，放进 dict 以后就找不到了。内存上，list 要支持增长，多一个指向元素数组的指针和容量字段，还按大约 1.125 倍预留空位，所以 append 摊还是 O(1)；tuple 一次分配恰好够用，更小。速度上，全是常量的 tuple 字面量会被编译器常量折叠，创建和拷贝更快，下标和遍历两者差不多。语义上 list 放同类、个数会变的东西，tuple 放一条结构固定的记录。至于 tuple 什么时候会“变”：tuple 不可变的只是槽位里的引用，引用指向的对象如果可变，比如一个 list，它照样能改，这时 tuple 的内容就变了，也随之不能 hash；还有一个经典的坑，t[i] += [x] 会先调用 list 的 `__iadd__` 原地改成功，再在写回 tuple 时报 TypeError。只有用 ctypes 之类直接改内存，才能真正换掉 tuple 的槽位，那是未定义行为。
 :::
 
-**English version:** “The core difference is that a list is mutable and a tuple is immutable. That has consequences: a tuple is hashable, so it can be a dict key or a set member, provided all its elements are hashable; a list isn't, because its hash would change with its contents and it would get lost inside a dict. In memory, a list has an extra pointer to a separate element array plus a capacity field and over-allocates by about 1.125×, which makes append amortized O(1); a tuple is allocated exactly once and is smaller. A tuple literal of constants is constant-folded at compile time, so creating and copying tuples is faster, while indexing and iteration cost about the same. Idiomatically, lists hold a variable number of homogeneous items and tuples hold a fixed-structure record. As for when a tuple 'becomes mutable': the tuple only freezes the references in its slots. If a slot refers to a mutable object such as a list, that object can still change, so the tuple's value changes and it stops being hashable. The classic gotcha is t[i] += [x]: list.__iadd__ mutates the list in place and succeeds, then storing the result back into the tuple raises TypeError. Truly replacing a slot requires bypassing the language with ctypes or the C API, which is undefined behavior.”
+和 Python 对照：libstdc++ 的 vector 每次翻倍（$r$ 为 2，摊还常数 2，最多浪费一半内存），Python 的 list 每次约 1.125 倍（常数约 9，省内存）。
 
 ## 参考资料
 
 - Python 官方 FAQ *Why are there separate tuple and list data types?*（tuple 像 C 的 struct，存一组相关的、可能不同类型的数据；list 像数组，存个数可变的同类元素；只有可哈希的对象能当键）. <https://docs.python.org/3/faq/design.html#why-are-there-separate-tuple-and-list-data-types>
 - Python 官方 FAQ *Why must dictionary keys be immutable?*（dict 按哈希值找键，键一变哈希值就变，条目就找不到了；需要用 list 的内容当键时先转成 tuple）. <https://docs.python.org/3/faq/design.html#why-must-dictionary-keys-be-immutable>
 - Python 官方 FAQ *How are lists implemented in CPython?*（list 是引用的可变长数组，下标代价与位置无关；append 时多分配一些空间，避免每次都重新分配）. <https://docs.python.org/3/faq/design.html#how-are-lists-implemented-in-cpython>
-- Python 官方 FAQ *Why does a_tuple[i] += ['item'] raise an exception when the addition works?*（增强赋值仍是赋值：先调用 list 的 `__iadd__` 原地扩展成功，再赋值回 tuple 时报错）. <https://docs.python.org/3/faq/programming.html#why-does-a-tuple-i-item-raise-an-exception-when-the-addition-works>
+- Python 官方 FAQ *Why does `a_tuple[i] += ['item']` raise an exception when the addition works?*（增强赋值仍是赋值：先调用 list 的 `__iadd__` 原地扩展成功，再赋值回 tuple 时报错）. <https://docs.python.org/3/faq/programming.html#why-does-a-tuple-i-item-raise-an-exception-when-the-addition-works>
 - Python 文档 *Glossary: hashable*. <https://docs.python.org/3/glossary.html#term-hashable>
 - Python 文档 *Sequence Types — list, tuple, range*. <https://docs.python.org/3/library/stdtypes.html#sequence-types-list-tuple-range>
 - CPython 源码 `Objects/listobject.c` 的 `list_resize`（扩容公式）. <https://github.com/python/cpython/blob/main/Objects/listobject.c>
