@@ -55,3 +55,27 @@ def rational_market(values=VALUES, probs=PROBS, price=PRICE):
 def conditional_mean(sell_set, values=VALUES, probs=PROBS):
     mass = sum(p for v, p in zip(values, probs) if v in sell_set)
     return sum(p * v for v, p in zip(values, probs) if v in sell_set) / mass
+
+
+# ---------- 拓展 ----------
+
+def info_value(price, values=VALUES, probs=PROBS):
+    """拓展 1：信息的价值 E[max] − max(E) = E[(V − K)⁺] − (E[V] − K)⁺。"""
+    return contract_value(values, probs, price) - blind_value(values, probs, price)
+
+
+def put_value(price, values=VALUES, probs=PROBS):
+    """E[(K − V)⁺]：看跌期权的价值。K 不超过 E[V] 时它等于信息的价值（看涨看跌平价）。"""
+    return sum(p * max(price - v, 0) for v, p in zip(values, probs))
+
+
+def partition_value(cells, values=VALUES, probs=PROBS, price=PRICE):
+    """拓展 2：验货只告诉你 V 落在哪一组（cells 是若干个值的集合）。每组按条件均值决定买不买。"""
+    tot = F(0)
+    for cell in cells:
+        mass = sum(p for v, p in zip(values, probs) if v in cell)
+        if mass == 0:
+            continue
+        mean = sum(p * v for v, p in zip(values, probs) if v in cell) / mass
+        tot += mass * max(mean - price, 0)
+    return tot
