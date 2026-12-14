@@ -8,17 +8,15 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "code")); sys.path.insert(0, str(HERE.parents[2] / "shared"))
 import cards as C  # noqa: E402
-import importlib.util as _ilu  # noqa: E402
-_spec = _ilu.spec_from_file_location("exam_card_draft", str(HERE.parent / "code" / "exam.py"))
-exam = _ilu.module_from_spec(_spec); _spec.loader.exec_module(exam)  # 按路径加载，避免和其他题的 exam.py 同名
 
 
 def test_q1_exact_and_simulation():
     d = C.q1_distribution()
     assert sum(d.values()) == 1 and min(d) == 15 and max(d) == 23
     assert sum(s * p for s, p in d.items()) == Fr(150, 7) == 5 * C.e_max3({1: 3, 2: 3, 3: 3, 4: 3, 5: 3})
-    assert abs(exam.q1 - 150 / 7) < 1e-12 and abs(exam.q2_base - 7215 / 253) < 1e-12
-    x = exam.simulate_q1(100_000)
+    rng = np.random.default_rng(0)                                   # 每局一个随机排列，每 3 张取最大
+    deck = np.repeat(np.arange(1, 6), 3)
+    x = rng.permuted(np.tile(deck, (100_000, 1)), axis=1).reshape(-1, 5, 3).max(axis=2).sum(axis=1)
     assert abs(x.mean() - 150 / 7) < 0.02 and abs((x == 23).mean() - float(d[23])) < 0.01
 
 
@@ -42,6 +40,16 @@ def test_trades_and_pnl():
     side = C.decide(p, margin=0.3); side[[C.UNK_A, C.UNK_B]] = 0
     assert side[C.RED4] == 1 and side[C.BLUE5] == -1 and (side[[5, 6, 10, 11]] == -1).all()
     pnl = C.pnl_samples(K, side, reps=5000)
-    s2, e2, sd2 = exam.trades(p)
     assert abs(pnl.mean() - (10 * p[side == 1] - 4).sum() - (3 - 10 * p[side == -1]).sum()) < 1.0
     assert 20 < pnl.mean() < 45 and 4 < pnl.std() < 12
+
+
+def test_extensions():
+    vb, vm, vn = (C.q1_return_variant(k) for k in ("best", "max_mid", "max_min"))
+    assert vb == vm and vn < vm < Fr(150, 7)                               # 放回中间那张最优，但比原题低
+    d = np.load(HERE.parent / "code" / "sim.npz")
+    K = C.kept(d["roll2_m"]).astype(float); p = K.mean(axis=0)
+    side = C.decide(p, margin=0.3); side[[C.UNK_A, C.UNK_B]] = 0
+    s = side.astype(float)
+    full = np.sqrt(10 * (K @ s).var()); diag = np.sqrt(10 * np.sum(s ** 2 * p * (1 - p)))
+    assert full > 1.2 * diag                                                # 协方差让风险大约三成

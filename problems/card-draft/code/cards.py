@@ -126,3 +126,44 @@ def pnl_samples(K, side, n=10, reps=20000, bid=3, ask=4, seed=0):
     counts = K[idx].sum(axis=1)                          # (reps, 24)：每张牌在这 n 局里被选了几次
     gain = np.where(side == 1, counts - ask, np.where(side == -1, bid - counts, 0))
     return gain.sum(axis=1)
+
+
+# ---------- 拓展 ----------
+
+def q1_return_variant(policy="best", rounds=5):
+    """拓展 1：第 1 问的变体：每轮抽 3 张，留 1 张、扔 1 张、另 1 张放回牌堆。
+    状态是 1 到 5 各剩几张（最多各 3 张）。policy："best" 留和放回都最优；
+    "max_mid" 留最大、放回中间那张；"max_min" 留最大、放回最小那张。返回期望得分（精确分数）。"""
+    from functools import lru_cache
+
+    @lru_cache(maxsize=None)
+    def V(cnt, r):
+        if r == 0:
+            return Fr(0)
+        m = sum(cnt)
+        tot = Fr(0)
+        for a in _draws(cnt):
+            p = Fr(int(np.prod([comb(cnt[v], a[v]) for v in range(5)])), comb(m, 3))
+            hand = sorted(v for v in range(5) for _ in range(a[v]))      # 0 表示数字 1
+            after = list(cnt)
+            for v in hand:
+                after[v] -= 1
+            if policy == "best":
+                opts = set()
+                for i in range(3):
+                    for j in range(3):
+                        if i != j:
+                            opts.add((hand[i], hand[j]))                  # (留下的, 放回的)
+            elif policy == "max_mid":
+                opts = {(hand[2], hand[1])}
+            else:
+                opts = {(hand[2], hand[0])}
+            best = None
+            for keep, back in opts:
+                nxt = list(after); nxt[back] += 1
+                val = keep + 1 + V(tuple(nxt), r - 1)
+                best = val if best is None or val > best else best
+            tot += p * best
+        return tot
+
+    return V((3, 3, 3, 3, 3), rounds)
