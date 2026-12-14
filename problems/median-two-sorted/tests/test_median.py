@@ -73,3 +73,15 @@ def test_cpp():
     assert "bad 0" in out
     out = cpprun.run(exe, "steps 1000000 1000000\n")
     assert int(out.split()[-1]) <= 21
+
+
+def test_exam_python_and_cpp():
+    import median_exam as E
+    cases = [c for c in random_cases(3000, seed=5) if len(c[0]) + len(c[1]) > 0]
+    for a, b in cases:
+        assert E.median_two(a, b) == M.brute(a, b)
+    exe = cpprun.compile_cpp(HERE.parent / "code" / "median_exam.cpp")
+    inp = "".join(f"{len(a)} {' '.join(map(str, a))}\n{len(b)} {' '.join(map(str, b))}\n" for a, b in cases[:800])
+    out = cpprun.run(exe, inp).split()
+    assert [float(v) for v in out] == [float(M.brute(a, b)) for a, b in cases[:800]]
+
