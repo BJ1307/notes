@@ -80,3 +80,29 @@ def brute(rule="kelly", w=W, step=1.0, bmax=1000):
         if val[i] > bestv:
             bestv, arg = val[i], (B, h[i], t[i], H[i], T[i])
     return bestv, arg
+
+
+# ---------- 拓展 ----------
+
+def brute_general(p=0.5, b1=1.5, b2=0.8, w=W, bmax=700, step=1.0, rule="kelly"):
+    """拓展：正面概率 p、两个赌注的净赔率 b1、b2 任意；押注可以不押光（剩下的现金原样留着）。
+    对借款（每 100 一档）、正面押注 h、反面押注 t 穷举，返回 (目标值, (借款, h, t, 正面结果, 反面结果))。"""
+    bestv, arg = -np.inf, None
+    for B in np.arange(0, bmax + 1e-9, 100.0):
+        debt = B + interest(B)
+        cash = w + B
+        g = np.arange(0, cash + 1e-9, step)
+        h, t = np.meshgrid(g, g, indexing="ij")
+        ok = h + t <= cash + 1e-9
+        left = cash - h - t
+        H = left + h * (1 + b1) - debt
+        T = left + t * (1 + b2) - debt
+        if rule == "kelly":
+            with np.errstate(divide="ignore", invalid="ignore"):
+                val = np.where(ok & (H > 0) & (T > 0), p * np.log(np.maximum(H, 1e-300)) + (1 - p) * np.log(np.maximum(T, 1e-300)), -np.inf)
+        else:
+            val = np.where(ok & (H >= -1e-9) & (T >= -1e-9), p * H + (1 - p) * T, -np.inf)
+        i = np.unravel_index(int(np.argmax(val)), val.shape)
+        if val[i] > bestv:
+            bestv, arg = float(val[i]), (float(B), float(h[i]), float(t[i]), float(H[i]), float(T[i]))
+    return bestv, arg

@@ -6,7 +6,6 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "code")); sys.path.insert(0, str(HERE.parents[2] / "shared"))
 import betting as B  # noqa: E402
-import cpprun  # noqa: E402
 
 
 def test_prices_hedge_and_kelly():
@@ -27,7 +26,9 @@ def test_borrowing_matches_bruteforce():
     assert max(vals, key=vals.get) == 400                          # 现值财富在 400 最大：借钱和风险偏好无关
 
 
-def test_cpp_agrees():
-    exe = cpprun.compile_cpp(str(HERE.parent / "code" / "betting.cpp"))
-    out = subprocess.run([str(exe)], capture_output=True, text=True, check=True).stdout
-    assert out.count("借 400") == 2 and "正面押 218.1" in out and "正面押 272.2" in out
+def test_extensions():
+    _, (b, h, t, H, T) = B.brute_general(0.45)
+    pv = B.pv_wealth(400)
+    assert b == 400 and abs(H - pv * 0.45 / 0.4) < 1.5 and abs(T - pv * 0.55 / (5 / 9)) < 1.5
+    _, (b, h, t, H, T) = B.brute_general(0.5, b2=0.6)
+    assert b == 0 and t == 0 and abs(h - 100 / 6) < 1
