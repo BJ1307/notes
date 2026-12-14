@@ -79,3 +79,62 @@ def learning_loss(n):
         k = (t + 1) // 2
         s += k / (2 * k + 1)
     return n / 2 - s
+
+
+# ---------- 第 5 问：学习损失的精确展开 ----------
+
+def learning_loss_exact(n=100):
+    """p 均匀、n 为偶数：损失 = 1/2 + (1/3 + 1/5 + … + 1/(n−1)) + 1/(2(n+1))（分数）。"""
+    return F(1, 2) + sum(F(1, 2 * k + 1) for k in range(1, n // 2)) + F(1, 2 * (n + 1))
+
+
+def learning_loss_asym(n):
+    """渐近：½ ln n + ½ ln 2 + γ/2 − 1/2 ≈ ½ ln n + 0.135。"""
+    from math import log
+    gamma = 0.5772156649015329
+    return 0.5 * log(n) + 0.5 * log(2) + gamma / 2 - 0.5
+
+
+# ---------- 拓展 ----------
+
+def ev_mixture(w, n=100):
+    """拓展 1：以 w 的概率是公平硬币、1 − w 的概率 p 均匀。跟多数仍然最优，价值 (1 − w)·ev_uniform。
+    这里按定义逐次计算：每次的后验预测 = w·1/2 + (1 − w)·(h+1)/(t+2)，h 的分布是两种情况的混合。"""
+    w = F(w)
+    tot = F(0)
+    for t in range(n):
+        for h in range(t + 1):
+            ph_fair = comb(t, h) * F(1, 2 ** t)
+            ph_unif = F(1, t + 1)
+            ph = w * ph_fair + (1 - w) * ph_unif
+            # 后验：公平的权重 ∝ w·ph_fair，均匀的权重 ∝ (1 − w)·ph_unif
+            wf = w * ph_fair / ph
+            q = wf * F(1, 2) + (1 - wf) * F(h + 1, t + 2)
+            tot += ph * abs(2 * q - 1)
+    return tot
+
+
+def ev_skip(c, n=100, allow_skip=True):
+    """拓展 2：猜对 +1、猜错 −c，可以跳过（得 0）。p 均匀。猜不猜不影响以后看到什么，所以逐次最优。
+    后验里更可能的一面的概率 m，猜的收益 (1 + c)m − c；可以跳过时取 max(0, ·)。"""
+    c = F(c)
+    tot = F(0)
+    for t in range(n):
+        for h in range(t + 1):
+            q = F(h + 1, t + 2)
+            m = max(q, 1 - q)
+            g = (1 + c) * m - c
+            tot += F(1, t + 1) * (max(g, 0) if allow_skip else g)
+    return tot
+
+
+def ev_skip_known(c, n=100):
+    """知道 p 时的上界：每次 max(0, (1 + c)·max(p, 1 − p) − c)，对 p 均匀取平均。
+    令 m = max(p, 1 − p) 在 [1/2, 1] 上均匀，收益为正要求 m > c/(1 + c)。"""
+    c = F(c)
+    a = c / (1 + c)
+    if a < F(1, 2):
+        a = F(1, 2)
+    # ∫_a^1 ((1+c)m − c)·2 dm
+    val = 2 * ((1 + c) * (1 - a * a) / 2 - c * (1 - a))
+    return n * val
