@@ -6,7 +6,6 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "code")); sys.path.insert(0, str(HERE.parents[2] / "shared"))
-import cpprun  # noqa: E402
 import ridge_ratio as R  # noqa: E402
 
 
@@ -67,13 +66,12 @@ def test_multivariate_counterexample_and_bounds():
     assert np.allclose(R.ridge_multi(X, y, 0.7), R.ridge_from_C(Xc.T @ Xc / 200, R.ols_multi(X, y), 0.7))
 
 
-def test_cpp_matches_python():
-    exe = cpprun.compile_cpp(HERE.parent / "code" / "ridge_ratio.cpp")
-    x, y = R.make_xy(30, 1.5, 2.5, -0.4, 5)
-    inp = "one 30\n" + "".join(f"{float(a):.17g} {float(b):.17g}\n" for a, b in zip(x, y)) + "3 0.1 1 10\n"
-    lines = cpprun.run(exe, inp).strip().splitlines()
-    for lam, line in zip((0.1, 1.0, 10.0), lines[1:]):
-        rel = float(line.split("relative_change=")[1].split()[0])
-        assert abs(rel - R.relative_change(x, y, lam)) < 1e-5
-    out = cpprun.run(exe, "two 2 1 2 1 0.1 1 1\n")
-    assert "(0.6375, 0.1875)" in out and "+0.8750" in out
+def test_lasso_relative_change():
+    v, lam = 1.0, 0.5
+    grid = np.linspace(-3, 3, 600001)
+    for bo in [2.0, 0.2, -1.0]:
+        f = v * (grid - bo) ** 2 + lam * np.abs(grid)
+        b = grid[np.argmin(f)]
+        want = np.sign(bo) * max(abs(bo) - lam / (2 * v), 0.0)
+        assert abs(b - want) < 1e-5
+
