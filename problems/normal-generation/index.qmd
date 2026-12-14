@@ -1,7 +1,7 @@
 ---
 title: "用均匀随机数生成正态：逆变换 Φ⁻¹(U)；F(X) 为什么是均匀的；比逆变换和“12 个均匀数相加”都好的 Box–Muller 和极坐标法"
 subtitle: '逆变换：U 均匀，Z = Φ⁻¹(U) 的分布函数是 P(Φ⁻¹(U) ≤ z) = P(U ≤ Φ(z)) = Φ(z)。反过来 X 的分布函数 F 连续时，P(F(X) ≤ u) = P(X ≤ F⁻¹(u)) = F(F⁻¹(u)) = u，所以 F(X) 均匀。难点是 Φ⁻¹ 没有闭式；12 个均匀数相加减 6 均值 0、方差 1，但尾巴被截在 ±6，4 个标准差外的概率只有正态的四分之一。Box–Muller：两个独立标准正态的平方和是均值 2 的指数分布、角度均匀，所以 R = √(−2 ln U₁)、θ = 2πU₂ 给出 R cos θ、R sin θ 两个独立正态，每个正态只用一个均匀数，精确。极坐标法把 cos、sin 换成“在单位圆里随机取点”，接受率 π/4，每个正态平均 4/π ≈ 1.27 个均匀数。'
-categories: [Five Rings]
+categories: [Five Rings, 随机数生成, 概率]
 ---
 
 ```{python}
@@ -14,25 +14,34 @@ import matplotlib.pyplot as plt
 from matplotlib.patches import Circle, Rectangle
 from statistics import NormalDist
 import plotstyle as ps
+plt.rcParams["axes.axisbelow"] = True
 import nb
 import gauss as G
 
 PHI = NormalDist()
 ```
 
-## 0 题目
+## 题目
 
-这是 Five Rings 的一道题（面经原文）：
+Five Rings 面经原文：
 
 > (a) How can you generate a standard normal random variable from a source of uniform randomness?
 > (b) If X has continuous CDF F, can you prove that F(X) is Uniform[0, 1]?
 > (c) Inverse-transform sampling may require a difficult inverse CDF, while a central-limit approximation may require many samples. Can you construct an alternative efficient method for generating Gaussian random variables?
 
-中文：(a) 只有均匀随机数，怎么生成一个标准正态随机变量？(b) 如果 X 的分布函数 F 连续，证明 F(X) 在 [0, 1] 上均匀。(c) 逆变换要用难算的反函数，中心极限定理的近似要很多个样本。能不能构造一个高效的生成正态随机数的方法？
+### 先把题干拆清楚
 
-### 0.1 先把一个均匀数变成正态数
+**"a source of uniform randomness"。**可以要多少个就要多少个 $[0, 1)$ 上独立、均匀的随机数 $U_1, U_2, \dots$。
 
-抽到 U = 0.975。找一个 z，使标准正态小于 z 的概率正好是 0.975：z = 1.96（“95% 置信区间”的那个数）。再抽一个 U = 0.5：z = 0；U = 0.16：z ≈ −1。
+**"standard normal random variable"。**均值 0、方差 1 的正态分布 $N(0, 1)$。它的分布函数记作 $\Phi(z)$，即"标准正态小于 $z$ 的概率"，比如 $\Phi(0) = 0.5$、$\Phi(1.96) \approx 0.975$。
+
+**"X has continuous CDF F"。**$F(x)$ 是 $X$ 小于等于 $x$ 的概率；连续指它的图像没有跳跃，也就是 $X$ 不会以正的概率取某一个值。
+
+**"F(X) is Uniform[0, 1]"。**把随机变量 $X$ 代进它自己的分布函数，得到的新随机变量在 $[0, 1]$ 上均匀。
+
+**"inverse-transform … difficult inverse CDF; central-limit approximation … many samples"。**(c) 要一个"精确、用的均匀数少、计算便宜"的方法。
+
+先把一个均匀数变成正态数：抽到 $U = 0.975$，找 $z$ 使 $\Phi(z) = 0.975$，得 $z = 1.96$；$U = 0.5$ 得 $z = 0$；$U = 0.16$ 得 $z \approx -1$。
 
 ```{python}
 #| fig-cap: "逆变换：标准正态的分布函数 Φ(z)（蓝）。从纵轴上的均匀数 U 出发，水平走到曲线、再垂直落到横轴，得到 z = Φ⁻¹(U)。三个例子：U = 0.16 → z ≈ −1，U = 0.5 → z = 0，U = 0.975 → z = 1.96。曲线中间陡、两头平，所以纵轴上均匀撒的点落到横轴时中间密、两头稀——正好是正态的样子。"
@@ -49,119 +58,201 @@ ax.set_xlim(-3.5, 3.5); ax.set_ylim(-0.12, 1.05); ax.set_xlabel("z"); ax.set_yla
 plt.show()
 ```
 
-**先问清楚的问题。**
+### 编号的问题
 
-1. **“均匀随机数”是 [0, 1) 上独立的均匀数？**是。
-2. **(c) 的“高效”指什么？**每个正态数用的均匀数少、计算便宜、而且分布是精确的（不是近似）。
+1. (a) 只有均匀随机数，怎么生成标准正态？
+2. (b) $F$ 连续时，证明 $F(X)$ 在 $[0, 1]$ 上均匀。
+3. (c) 构造一个比逆变换和中心极限定理都高效的生成正态的方法。
 
-## 1 先看直觉
+## 答案一览
 
-::: {.callout-tip}
-## 一句话：任何分布都能用“把均匀数代进反分布函数”得到；正态的反函数难算，但两个正态放在一起看（极坐标）就简单了——半径的平方是指数分布、角度是均匀的
+| 问 | 答案 |
+|---|---|
+| 第 1 问 | 逆变换 $Z = \Phi^{-1}(U)$；$\Phi^{-1}$ 要用有理函数近似 |
+| 第 2 问 | 对每个 $u$，"$F(X) \le u$"和"$X \le x_u$"是同一个事件，概率 $F(x_u) = u$ |
+| 第 3 问 | Box–Muller：$R^2 = -2\ln U_1$、角度 $2\pi U_2$，一次得到两个独立正态；Marsaglia 极坐标法不用三角函数 |
+
+几种方法的比较：
 
 | 方法 | 每个正态用几个均匀数 | 精确吗 | 难点 |
 |---|---|---|---|
-| 逆变换 Φ⁻¹(U) | 1 | 精确（取决于 Φ⁻¹ 的近似精度） | Φ⁻¹ 没有闭式 |
-| 12 个均匀数相加 − 6 | 12 | 近似 | 尾巴截在 ±6，远处太薄 |
-| Box–Muller | 1 | 精确 | 要算 log、√、cos、sin |
-| Marsaglia 极坐标法 | 4/π ≈ 1.27 | 精确 | 有拒绝，但不用三角函数 |
-:::
+| 逆变换 | 1 | 精确（取决于 $\Phi^{-1}$ 的近似精度） | $\Phi^{-1}$ 没有闭式 |
+| 12 个均匀数相加减 6 | 12 | 近似 | 永远在正负 6 之内，尾巴太薄 |
+| Box–Muller | 1 | 精确 | 要算 log、开方、cos、sin |
+| Marsaglia 极坐标法 | 约 1.27 | 精确 | 有拒绝，但不用三角函数 |
 
-## 2 工具箱：从最简单的例子讲起
+## 需要的背景
 
-### 2.1 逆变换：均匀数代进反分布函数
+### 背景 1：逆变换
 
-最简单的例子：要一个均值 1 的指数分布，F(x) = 1 − e^{−x}，反函数 F⁻¹(u) = −ln(1 − u)。U 均匀时 X = −ln(1 − U)：P(X ≤ x) = P(U ≤ 1 − e^{−x}) = 1 − e^{−x} ✓。（1 − U 也是均匀的，所以常写 −ln U。）
+**它是什么。**$U$ 均匀、$F$ 严格递增时，$X = F^{-1}(U)$ 的分布函数就是 $F$。
 
-### 2.2 两个独立正态的平方和（本站第 168 题）
+**最小的手算例子。**均值 1 的指数分布：
 
-X、Y 独立标准正态，P(X² + Y² < c) = 1 − e^{−c/2}：X² + Y² 是均值 2 的指数分布。联合密度只看半径，所以角度在 [0, 2π) 上均匀，而且和半径独立。
+$$
+F(x) = 1 - e^{-x} , \qquad F^{-1}(u) = -\ln(1 - u) .
+$$
 
-### 2.3 中心极限定理
+$U = 0.5$ 时 $X$ 是 $\ln 2$，约 0.69，正好是指数分布的中位数。因为 $1 - U$ 也均匀，常写成 $X = -\ln U$。
 
-12 个 [0, 1) 均匀数，每个均值 1/2、方差 1/12，加起来均值 6、方差 1。减 6 就是均值 0、方差 1，形状接近正态。
+**一般推导。**$F$ 严格递增，所以"$F^{-1}(U) \le x$"和"$U \le F(x)$"是同一件事：
 
-## 3 逐问对话
+$$
+P(F^{-1}(U) \le x) = P(U \le F(x)) = F(x) .
+$$
 
-### 3.1 (a) 从均匀数生成标准正态
+最后一步用的是均匀分布的性质：$U$ 落在 $[0, a]$ 的概率就是 $a$。
 
-#### 对话
+**这一题里用在哪。**第 1 问直接用；第 3 问用它生成指数分布的半径平方。
 
-**面试官：**“怎么从均匀数生成标准正态？”
+### 背景 2：两个独立正态在极坐标下
 
-**你：**“最直接的是逆变换：Z = Φ⁻¹(U)。
+**它是什么。**$X, Y$ 独立标准正态，联合密度
 
-为什么对：Φ 严格递增，所以 Φ⁻¹(U) ≤ z 等价于 U ≤ Φ(z)，
+$$
+\frac{1}{2\pi} e^{-(x^2 + y^2)/2}
+$$
+
+只依赖半径。所以角度在 $[0, 2\pi)$ 上均匀，和半径独立；半径平方 $R^2 = X^2 + Y^2$ 是均值 2 的指数分布。
+
+**最小的手算例子。**$P(R^2 > c)$：在半径 $\sqrt c$ 的圆外积分，换成极坐标（面积元 $r\,dr\,d\theta$）：
+
+$$
+P(R^2 > c) = \int_0^{2\pi} \int_{\sqrt c}^{\infty} \frac{1}{2\pi} e^{-r^2/2}\, r\, dr\, d\theta = \left[-e^{-r^2/2}\right]_{\sqrt c}^{\infty} = e^{-c/2} .
+$$
+
+$c = 2$ 时 $e^{-1} \approx 0.37$：两个正态的平方和超过 2（它的平均值）的概率约 37%。
+
+**这一题里用在哪。**第 3 问 Box–Muller 的全部依据。本站第 168 题有更多讨论。
+
+### 背景 3：12 个均匀数相加
+
+**它是什么。**每个均匀数均值 $\frac12$、方差 $\frac{1}{12}$，12 个相加均值 6、方差 1。减 6 就是均值 0、方差 1，形状接近正态（中心极限定理）。
+
+**最小的手算例子。**最远的尾巴：和小于 1 要 12 个数加起来不到 1，概率是 12 维单纯形的体积
+
+$$
+P(S < 1) = \frac{1}{12!} \approx 2.1 \times 10^{-9} .
+$$
+
+所以"减 6 以后小于负 5"只有 $2.1 \times 10^{-9}$，真正的正态是 $2.9 \times 10^{-7}$，差 137 倍。
+
+**一般公式。**和小于 $x$ 的概率（Irwin–Hall 分布）：
+
+$$
+P(S < x) = \frac{1}{12!} \sum_{k = 0}^{\lfloor x \rfloor} (-1)^k \binom{12}{k} (x - k)^{12} .
+$$
+
+$x = 2$：
+
+$$
+P(S < 2) = \frac{2^{12} - 12}{12!} \approx 8.5 \times 10^{-6} ,
+$$
+
+对应"小于负 4"；正态是 $3.2 \times 10^{-5}$，只有它的约四分之一。
+
+**这一题里用在哪。**第 3 问说明中心极限定理的近似为什么不够好。
+
+## 第 1 问：从均匀数生成标准正态
+
+### 直觉
+
+$\Phi$ 把横轴上的 $z$ 压到 0 到 1 之间；倒过来，把均匀的 $U$ 从纵轴"投"回横轴。$\Phi$ 中间陡、两头平，所以纵轴上均匀撒的点投到横轴上中间密、两头稀，正好是正态的形状。
+
+### 推导
+
+**步骤 1：公式。**$Z = \Phi^{-1}(U)$。
+
+**步骤 2：为什么对。**背景 1，$\Phi$ 严格递增：
 
 $$
 P(Z \le z) = P(U \le \Phi(z)) = \Phi(z) .
 $$
 
-实际里 Φ⁻¹ 没有闭式，要用有理函数近似（比如 Acklam 或 Wichura 的算法，精度到 10⁻⁹ 以上）。另一个思路是中心极限定理（12 个均匀数相加减 6），或者下面 (c) 的 Box–Muller。”
+**步骤 3：怎么算 $\Phi^{-1}$。**它没有闭式，实际里用有理函数近似（Wichura 的 AS241、Acklam 的算法），精度到 $10^{-9}$ 以上；numpy、Python 的 statistics 库都用这类近似。
 
-#### 这一问的得分点
+### 检查
 
-- Z = Φ⁻¹(U)，一行证明 P(Z ≤ z) = Φ(z)。
-- 知道 Φ⁻¹ 要数值近似。
+**三个点。**$U = 0.5$ 得 0；$U = 0.975$ 得 1.96；$U = 0.16$ 得约 $-0.99$。和标准正态表一致。
 
-### 3.2 (b) 证明 F(X) 均匀
+### 结论
 
-#### 对话
+$Z = \Phi^{-1}(U)$，难点是 $\Phi^{-1}$ 要数值近似。
 
-**面试官：**“证明 F(X) 是均匀的。”
+## 第 2 问：证明 F(X) 均匀
 
-**你：**“设 F 连续。对 u ∈ (0, 1)，令 x_u 为满足 F(x) = u 的最大的 x（F 连续、从 0 增到 1，由介值定理存在；可能有一段平台，取右端点）。
+### 直觉
 
-- 如果 F(X) ≤ u，那么 X ≤ x_u：否则 X > x_u，而 x_u 是 F 等于 u 的最大的点，它右边 F 都严格大于 u，于是 F(X) > u，矛盾。
-- 反过来 X ≤ x_u 推出 F(X) ≤ F(x_u) = u。
+$F(X)$ 是"$X$ 在自己分布里的分位数"。$X$ 落在最低 30% 的概率正好是 30%，所以分位数小于 0.3 的概率是 0.3：分位数是均匀的。连续性保证每个分位数都"取得到"，不会有一整块概率堆在一个点上。
 
-所以 P(F(X) ≤ u) = P(X ≤ x_u) = F(x_u) = u，正是均匀分布的分布函数。
+### 推导
 
-连续性必不可少：如果 X 只取 0 和 1 各一半，F(X) 只取 1/2 和 1，不是均匀的。”
+**步骤 1：取分界点。**对 $u \in (0, 1)$，令 $x_u$ 为满足 $F(x) = u$ 的最大的 $x$。$F$ 连续、从 0 增到 1，由介值定理存在这样的 $x$；$F$ 可能有一段平台等于 $u$，取平台的右端点。
 
-**面试官：**“这和 (a) 什么关系？”
+**步骤 2：两个事件相同。**
 
-**你：**“是同一件事的两个方向：(b) 说任何连续分布的 X 经过 F 变成均匀的（概率积分变换）；(a) 说均匀的 U 经过 F⁻¹ 变成分布为 F 的变量（逆变换抽样）。”
+- 若 $F(X) \le u$，则 $X \le x_u$：否则 $X > x_u$，而 $x_u$ 右边 $F$ 都严格大于 $u$，于是 $F(X) > u$，矛盾。
+- 若 $X$ 不超过 $x_u$，因为 $F$ 不减，$F(X)$ 不超过 $F(x_u)$，也就是 $u$。
 
-#### 这一问的得分点
-
-- P(F(X) ≤ u) = P(X ≤ x_u) = u；说明平台怎么处理、连续性为什么需要（离散的反例）。
-
-### 3.3 (c) 更高效的方法：Box–Muller 和极坐标法
-
-#### 对话
-
-**面试官：**“逆变换要难算的反函数，中心极限定理要很多样本。有没有更好的办法？”
-
-**你：**“先说中心极限定理的问题：12 个均匀数相加减 6 永远在 [−6, 6] 里，远处的尾巴太薄。4 个标准差以外的概率：真正的正态约 3.2 × 10⁻⁵，这个近似只有约 8.5 × 10⁻⁶，少了四分之三；5 个标准差外差一百多倍。做风险模拟时尾巴恰恰最重要。
-
-**Box–Muller：**一次生成两个。一个正态的反函数难算，但两个独立正态 (X, Y) 用极坐标看很简单（第 2.2 节）：
-
-- 半径的平方 R² = X² + Y² 是均值 2 的指数分布：用逆变换 R² = −2 ln U₁（第 2.1 节的指数分布，乘 2）；
-- 角度 θ 在 [0, 2π) 上均匀，和 R 独立：θ = 2πU₂。
-
-于是
+**步骤 3：算概率。**
 
 $$
-X = \sqrt{-2\ln U_1}\,\cos(2\pi U_2), \qquad Y = \sqrt{-2\ln U_1}\,\sin(2\pi U_2)
+P(F(X) \le u) = P(X \le x_u) = F(x_u) = u ,
 $$
 
-是两个独立的标准正态。两个均匀数换两个正态，精确，只用 log、√、cos、sin。
+正是 $[0, 1]$ 上均匀分布的分布函数。
 
-**Marsaglia 极坐标法：**把 cos、sin 也省掉。在正方形 [−1, 1]² 里随机取点 (V₁, V₂)，不在单位圆里就重抽（接受率 π/4）。在圆里时，S = V₁² + V₂² 在 (0, 1) 上均匀、角度均匀，所以 cos θ = V₁/√S、sin θ = V₂/√S，而 S 可以直接当 U₁ 用：
+### 检查
+
+**指数分布。**$X$ 是均值 1 的指数分布，$F(X)$ 是 $1 - e^{-X}$：
 
 $$
-X = V_1 \sqrt{\frac{-2\ln S}{S}}, \qquad Y = V_2 \sqrt{\frac{-2\ln S}{S}} .
+P(1 - e^{-X} \le u) = P(X \le -\ln(1 - u)) = 1 - e^{\ln(1 - u)} = u .
 $$
 
-每对平均要抽 4/π ≈ 1.27 次，每个正态平均用 4/π ≈ 1.27 个均匀数，没有三角函数。实际软件里还常用 ziggurat 方法（大多数时候只要一次比较），更快。”
+**连续性不能去掉。**$X$ 只取 0 和 1，各一半：$F(0) = \frac12$、$F(1) = 1$，所以 $F(X)$ 只取 $\frac12$ 和 1，不是均匀的。
 
-**面试官：**“S 为什么是均匀的？”
+**和第 1 问的关系。**同一件事的两个方向：第 2 问说任何连续分布经过 $F$ 变成均匀（概率积分变换）；第 1 问说均匀经过 $F^{-1}$ 变成分布 $F$（逆变换抽样）。
 
-**你：**“圆里均匀的点，半径小于 r 的概率是面积比 r²/1，所以 S = r² 小于 s 的概率是 s——均匀。”
+### 结论
+
+对每个 $u$，"$F(X) \le u$"就是"$X \le x_u$"，概率 $u$，所以 $F(X)$ 均匀；$F$ 必须连续。
+
+## 第 3 问：更高效的方法
+
+### 直觉
+
+一个正态的反函数难算，但两个独立正态放在一起，用极坐标看就简单了：方向是均匀的，半径平方是指数分布，而指数分布的反函数只要一个对数（背景 1、2）。
+
+### 推导
+
+**步骤 1：中心极限定理的毛病。**12 个均匀数相加减 6 永远在正负 6 之内；背景 3 算过，4 个标准差以外只有正态的四分之一，5 个标准差以外差一百多倍。做风险模拟时尾巴恰恰最重要。
+
+**步骤 2：Box–Muller。**
+
+- 半径平方：均值 2 的指数分布，用逆变换 $R^2 = -2\ln U_1$；
+- 角度：均匀，$\theta = 2\pi U_2$，和半径独立。
+
+$$
+X = \sqrt{-2\ln U_1}\,\cos(2\pi U_2) , \qquad Y = \sqrt{-2\ln U_1}\,\sin(2\pi U_2)
+$$
+
+是两个独立的标准正态（背景 2 的极坐标分解倒过来用）。两个均匀数换两个正态，精确。
+
+**步骤 3：Marsaglia 极坐标法，省掉三角函数。**在正方形 $[-1, 1]^2$ 里随机取点 $(V_1, V_2)$，不在单位圆里就重抽（接受率 $\frac\pi4$）。在圆里时：
+
+- 半径平方 $S$（即 $V_1^2 + V_2^2$）在 $(0, 1)$ 上均匀：圆里均匀的点，半径小于 $r$ 的概率是面积比 $r^2$，所以 $S$ 小于 $s$ 的概率是 $s$；
+- 角度均匀，而且 $\cos\theta = \frac{V_1}{\sqrt S}$、$\sin\theta = \frac{V_2}{\sqrt S}$；
+- $S$ 本身就可以当作 $U_1$ 用（它均匀，且和角度独立）。
+
+$$
+X = V_1 \sqrt{\frac{-2\ln S}{S}} , \qquad Y = V_2 \sqrt{\frac{-2\ln S}{S}} .
+$$
+
+每对平均抽 $\frac4\pi \approx 1.27$ 次，每次 2 个均匀数，所以每个正态平均用约 1.27 个均匀数。
 
 ```{python}
-#| fig-cap: "左：Box–Muller 把 (U₁, U₂) 变成平面上的点：半径 √(−2 ln U₁)、角度 2πU₂。U₁ 越接近 0 半径越大（落到尾巴），U₂ 决定方向。中：极坐标法在正方形里随机取点，单位圆里的（蓝，约 78.5%）接受，外面的（灰）重抽。右：四种方法各 10 万个样本，|Z| 超过 3、3.5、4 的比例（对数纵轴）和真正的正态（黑线）对比；12 个均匀数相加（橙）在远处明显偏低。"
+#| fig-cap: "左：Box–Muller 把 (U₁, U₂) 变成平面上的点：半径 √(−2 ln U₁)、角度 2πU₂；U₁ 越接近 0 半径越大（落到尾巴），U₂ 决定方向。中：极坐标法在正方形里随机取点，单位圆里的（蓝，理论 78.5%）接受，外面的（灰）重抽。右：|Z| 超过 z 的精确概率（对数纵轴），正态（细线）和 12 个均匀数相加减 6（橙，Irwin–Hall 公式）。z = 4 以外只剩约四分之一，5 以外差一百多倍，6 以外是 0。"
 rng = np.random.default_rng(5)
 fig, axs = plt.subplots(1, 3, figsize=(10.4, 3.2), layout="constrained")
 u1 = rng.random(400); u2 = rng.random(400)
@@ -172,75 +263,125 @@ v = rng.uniform(-1, 1, size=(500, 2)); inside = (v ** 2).sum(1) < 1
 axs[1].scatter(v[inside, 0], v[inside, 1], s=5, color=ps.BLUE); axs[1].scatter(v[~inside, 0], v[~inside, 1], s=5, color=ps.MUTED)
 axs[1].add_patch(Circle((0, 0), 1, fill=False, edgecolor=ps.ORANGE, lw=1.2))
 axs[1].set_xlim(-1.1, 1.1); axs[1].set_ylim(-1.1, 1.1); axs[1].set_aspect("equal"); axs[1].set_title(f"极坐标法：接受 {inside.mean():.1%}", fontsize=9)
-zs = [3.0, 3.5, 4.0]
-for m, col, lab in (("inverse", ps.AQUA, "逆变换"), ("clt12", ps.ORANGE, "12 个相加"), ("box_muller", ps.VIOLET, "Box–Muller"), ("polar", ps.BLUE, "极坐标")):
-    xs, _ = G.sample(m, 100000, 7)
-    xs = np.abs(np.array(xs))
-    axs[2].semilogy(zs, [max((xs > zz).mean(), 1e-6) for zz in zs], "o-", color=col, ms=4, label=lab)
+zs = np.linspace(2, 5.5, 36)
 axs[2].semilogy(zs, [2 * (1 - PHI.cdf(zz)) for zz in zs], color=ps.TEXT, lw=1.2, label="正态")
-axs[2].set_xlabel("z"); axs[2].set_ylabel("P(|Z| > z)"); axs[2].legend(fontsize=7, frameon=False)
+axs[2].semilogy(zs, [2 * G.clt12_tail(float(zz))[0] for zz in zs], color=ps.ORANGE, lw=1.6, label="12 个相加减 6")
+axs[2].set_xlabel("z"); axs[2].set_ylabel("P(|Z| > z)"); axs[2].legend(fontsize=8, frameon=False); axs[2].set_title("尾巴的精确概率", fontsize=9)
 plt.show()
 ```
 
-#### 这一问的得分点
+### 检查
 
-- 指出中心极限定理近似的尾巴问题（±6 截断，4σ 外少四分之三）。
-- Box–Muller 的推导：R² 指数、角度均匀；极坐标法：圆内取点、S 均匀、接受率 π/4。
+**手算一个 Box–Muller。**取 $U_1$ 为 $e^{-2}$（约 0.135）、$U_2$ 为 $\frac14$：
 
-## 4 考场上怎么想：一张纸写完
+$$
+\sqrt{-2\ln U_1} = \sqrt 4 = 2 , \qquad 2\pi U_2 = \frac\pi2 ,
+$$
 
-| 问题 | 写什么 |
-|---|---|
-| (a) | Z = Φ⁻¹(U)，P(Z ≤ z) = P(U ≤ Φ(z)) = Φ(z) |
-| (b) | P(F(X) ≤ u) = P(X ≤ x_u) = u；离散反例 |
-| (c) | R² = −2 ln U₁ ~ 指数（均值 2），θ = 2πU₂；极坐标法接受率 π/4 |
+得到 $(X, Y) = (0, 2)$。$U_1$ 越接近 0，半径越大，落到尾巴；$U_1$ 接近 1，落在原点附近。
 
-## 5 严格推导
+**接受率。**单位圆面积 $\pi$，正方形面积 4，接受率 $\frac\pi4 \approx 0.785$。
 
-Box–Muller：设 (X, Y) 独立标准正态，极坐标 (R, Θ) 的联合密度是 (1/2π) e^{−r²/2} r（雅可比 r），分解为 Θ 的密度 1/(2π) 乘 R 的密度 r e^{−r²/2}，所以独立；R² 的分布函数 1 − e^{−c/2}。反过来，取 R = √(−2 ln U₁)、Θ = 2πU₂，(R cos Θ, R sin Θ) 的联合密度由变量替换得 (1/2π) e^{−(x² + y²)/2}。极坐标法：(V₁, V₂) 在单位圆内均匀时，S = V₁² + V₂² 和角度独立，S ~ U(0, 1)，代入 Box–Muller 即可。
-
-## 6 文献和博客里的说法
-
-- **Box & Muller（1958）**：最早的精确正态生成方法之一。
-- **Marsaglia & Bray（1964）**：极坐标法；Marsaglia & Tsang（2000）的 ziggurat 方法是现在许多数值库的默认。
-- **逆变换的近似**：Wichura（1988）AS241、Acklam 的算法，numpy、statistics 等库的 Φ⁻¹ 都用这类有理近似。
-
-## 7 在量化研究里的应用
-
-- **蒙特卡洛定价和风险**：期权定价、VaR 模拟都要大量正态数；尾部风险对生成方法的尾巴很敏感，“12 个均匀数相加”会严重低估极端事件。
-- **拟蒙特卡洛**：用低差异序列代替均匀随机数时只能用逆变换（保持一一对应和低差异性），Box–Muller 会破坏结构。
-
-## 8 代码核对（只用来核对）
+::: {.callout-note collapse="true"}
+## 电脑核对：四种方法各 10 万个样本
 
 ```{python}
+#| echo: false
 #| output: asis
-nb.show_code("code/gauss.py")
-```
-
-```{python}
-for m in ("inverse", "clt12", "box_muller", "polar"):
+rows = []
+for m, lab in (("inverse", "逆变换"), ("clt12", "12 个相加"), ("box_muller", "Box–Muller"), ("polar", "极坐标法")):
     xs, per = G.sample(m, 100000, 1)
-    s = G.summary(xs)
-    print(f"{m:10s} 每个正态用 {per:.3f} 个均匀数；", {k: round(v, 4) for k, v in s.items()})
-print("12 个均匀数相加：P(Z > 4)、P(Z > 5) 对比正态：", G.clt12_tail(4), G.clt12_tail(5))
+    sm = G.summary(xs)
+    rows.append([lab, f"{per:.3f}", f"{sm['均值']:.4f}", f"{sm['方差']:.4f}", f"{sm['峰度']:.3f}", f"{sm['KS 距离']:.4f}"])
+nb.table(["方法", "每个正态用的均匀数", "均值", "方差", "峰度（正态是 3）", "KS 距离"], rows)
+t4, n4 = G.clt12_tail(4); t5, n5 = G.clt12_tail(5)
+print(f"\n12 个相加：超过 4 的精确概率 {t4:.3e}（正态 {n4:.3e}）；超过 5：{t5:.3e}（正态 {n5:.3e}）")
 ```
 
-## 9 追问
-
-- **“只要一个正态，Box–Muller 的另一个浪费吗？”**存起来下次用，不浪费；两个是独立的。
-- **“怎么生成相关系数 ρ 的两个正态？”**Z₁、Z₂ 独立，令 X = Z₁、Y = ρZ₁ + √(1 − ρ²) Z₂；多维用 Cholesky 分解。
-- **“均匀数用完了 [0, 1) 的端点？”**U₁ = 0 时 ln 0 无穷，要排除（代码里遇到 0 就重抽）。
-
-## 10 面试时一分钟
-
-::: {.oneliner}
-逆变换：U 均匀，Z = Φ⁻¹(U)，因为 P(Φ⁻¹(U) ≤ z) = P(U ≤ Φ(z)) = Φ(z)。反过来 F 连续时 P(F(X) ≤ u) = P(X ≤ F⁻¹(u)) = u，所以 F(X) 均匀；F 不连续时不对，比如只取两个值。Φ⁻¹ 没有闭式；12 个均匀数相加减 6 均值 0 方差 1，但永远在 ±6 以内，4 个标准差外的概率只有正态的四分之一。更好的是 Box–Muller：两个独立正态的平方和是均值 2 的指数分布、角度均匀且独立，所以 R = √(−2 ln U₁)、θ = 2πU₂，R cos θ 和 R sin θ 是两个独立的标准正态，精确、每个只用一个均匀数。极坐标法在单位圆里取点代替三角函数，接受率 π/4。
+10 万个样本看均值、方差都分不出好坏；12 个相加的毛病在尾巴（峰度略小于 3），要看极端分位数才明显。
 :::
 
-**English version:** “Inverse transform: with U uniform, Z = Φ⁻¹(U) works because P(Φ⁻¹(U) ≤ z) = P(U ≤ Φ(z)) = Φ(z). Conversely, for continuous F, P(F(X) ≤ u) = P(X ≤ F⁻¹(u)) = u, so F(X) is uniform; it fails for discontinuous F, e.g. a two-point distribution. Φ⁻¹ has no closed form, and summing 12 uniforms minus 6 has mean 0 and variance 1 but never leaves ±6, so beyond 4 sigma it has only a quarter of the normal's tail. Better is Box–Muller: the squared radius of two independent normals is exponential with mean 2 and the angle is uniform and independent, so R = √(−2 ln U₁), θ = 2πU₂ gives R cos θ and R sin θ, two exact independent standard normals at one uniform each. The polar method replaces the trig functions by sampling a point in the unit disk, accepted with probability π/4.”
+### 结论
+
+Box–Muller：$R = \sqrt{-2\ln U_1}$、$\theta = 2\pi U_2$，一次两个精确的独立正态；Marsaglia 极坐标法用拒绝省掉 cos、sin。实际软件里还常用 ziggurat 方法（大多数时候只要一次比较），更快。
+
+## 考官的多种问法
+
+**"只要一个正态，Box–Muller 的另一个浪费吗？"**
+
+存起来下次用。两个是独立的，第二个和新抽的一样好。
+
+**"怎么生成相关系数 $\rho$ 的两个正态？"**
+
+$Z_1, Z_2$ 独立，令
+
+$$
+X = Z_1 , \qquad Y = \rho Z_1 + \sqrt{1 - \rho^2}\, Z_2 .
+$$
+
+$Y$ 的方差是 $\rho^2 + (1 - \rho^2) = 1$，$X$ 和 $Y$ 的协方差是 $\rho$。多维时用协方差矩阵的 Cholesky 分解 $L L^\top$，$X = L Z$。
+
+::: {.callout-note collapse="true"}
+## 电脑核对：相关系数 0.6
+
+```{python}
+#| echo: false
+import random
+rng = random.Random(4)
+pairs = [G.correlated_pair(rng, 0.6) for _ in range(60000)]
+a = np.array(pairs)
+print("样本相关系数：", round(float(np.corrcoef(a[:, 0], a[:, 1])[0, 1]), 4), "；两个方差：", np.round(a.var(0), 4))
+```
+:::
+
+**"$U_1$ 抽到 0 怎么办？"**
+
+$\ln 0$ 是负无穷。$[0, 1)$ 上的随机数可能正好是 0，要重抽或者用 $1 - U$（它在 $(0, 1]$ 上）。
+
+**"拟蒙特卡洛（低差异序列）里能用 Box–Muller 吗？"**
+
+最好用逆变换：它是一一对应、保序的，能保持低差异序列的均匀结构；Box–Muller 把两个坐标搅在一起，会破坏这种结构。
+
+## 拓展
+
+### 只用对数的拒绝抽样
+
+**推导。**先生成 $\lvert Z \rvert$，再随机加正负号。$\lvert Z \rvert$ 的密度是
+
+$$
+f(x) = \sqrt{\frac2\pi}\, e^{-x^2/2} , \qquad x > 0 .
+$$
+
+用均值 1 的指数分布 $g(x) = e^{-x}$ 做提议（$X = -\ln U$）。两者之比
+
+$$
+\frac{f(x)}{g(x)} = \sqrt{\frac2\pi}\, e^{x - x^2/2} = \sqrt{\frac{2e}{\pi}}\, e^{-(x - 1)^2/2} \le \sqrt{\frac{2e}{\pi}} \approx 1.315 ,
+$$
+
+最大值在 $x = 1$。拒绝抽样：以概率 $e^{-(X - 1)^2/2}$ 接受。接受率是上界的倒数
+
+$$
+\sqrt{\frac{\pi}{2e}} \approx 0.760 .
+$$
+
+每次尝试用 2 个均匀数，加上符号 1 个，每个正态平均用 $\frac{2}{0.760} + 1 \approx 3.63$ 个均匀数。比 Box–Muller 费均匀数，但只要一个对数和一个指数。
+
+**检查。**$X = 1$ 时一定接受；$X = 3$ 时接受概率 $e^{-2} \approx 0.14$：远处的提议多被拒绝，因为指数分布的尾巴比正态厚。
+
+::: {.callout-note collapse="true"}
+## 电脑核对：拒绝抽样
+
+```{python}
+#| echo: false
+xs, per = G.sample("exp_reject", 100000, 1)
+sm = G.summary(xs)
+print(f"每个正态用 {per:.3f} 个均匀数（理论 3.631）；", {k: round(v, 4) for k, v in sm.items()})
+```
+:::
 
 ## 参考资料
 
-- G. E. P. Box, M. E. Muller (1958), “A Note on the Generation of Random Normal Deviates”, *Annals of Mathematical Statistics* 29(2), 610–611.
-- G. Marsaglia, T. A. Bray (1964), “A Convenient Method for Generating Normal Variables”, *SIAM Review* 6(3), 260–264.
+- G. E. P. Box, M. E. Muller (1958), "A Note on the Generation of Random Normal Deviates", *Annals of Mathematical Statistics* 29(2), 610–611.
+- G. Marsaglia, T. A. Bray (1964), "A Convenient Method for Generating Normal Variables", *SIAM Review* 6(3), 260–264.
+- L. Devroye (1986), *Non-Uniform Random Variate Generation*, Springer（拒绝抽样、ziggurat 等）。
 - 本站：[第 168 题：两个正态的平方和](../gauss-disk/index.qmd)、[给你一组数，怎么按它们的分布随机生成新的值](../sample-from-data/index.qmd)。

@@ -48,6 +48,8 @@ def sample(method, n=200000, seed=0):
             out.extend(box_muller(rng)); uniforms += 2
         elif method == "polar":
             a, b, t = polar(rng); out.extend((a, b)); uniforms += 2 * t
+        elif method == "exp_reject":
+            a, t = exp_reject(rng); out.append(a); uniforms += t
     return out[:n], uniforms / n
 
 
@@ -63,8 +65,28 @@ def summary(xs):
 
 
 def clt12_tail(z=4.0):
-    """12 个均匀数之和减 6 超过 z 的概率（Irwin–Hall 精确值），对比正态。"""
-    s = z + 6
+    """12 个均匀数之和减 6 超过 z 的概率（Irwin–Hall 精确值，用对称性 P(S > 6 + z) = P(S < 6 − z) 避免相减误差），对比正态。"""
+    from fractions import Fraction
     from math import comb, factorial
-    cdf = sum((-1) ** k * comb(12, k) * (s - k) ** 12 for k in range(int(s) + 1)) / factorial(12)
-    return 1 - cdf, 1 - PHI.cdf(z)
+    x = Fraction(6) - Fraction(z).limit_denominator(1000)
+    cdf = sum((-1) ** k * comb(12, k) * (x - k) ** 12 for k in range(int(x) + 1)) / factorial(12)
+    return float(cdf), 1 - PHI.cdf(z)
+
+
+def exp_reject(rng):
+    """拒绝抽样：从均值 1 的指数分布提议 X，以概率 exp(−(X − 1)²/2) 接受，得到 |Z|；再随机加正负号。
+    返回 (正态数, 用了几个均匀数)。接受率 sqrt(π/(2e)) ≈ 0.760。"""
+    used = 0
+    while True:
+        u = rng.random() or 1e-300
+        x = -math.log(u)
+        used += 2
+        if rng.random() < math.exp(-(x - 1) ** 2 / 2):
+            used += 1
+            return (x if rng.random() < 0.5 else -x), used
+
+
+def correlated_pair(rng, rho):
+    """两个相关系数 rho 的标准正态：X = Z1，Y = rho Z1 + sqrt(1 − rho²) Z2。"""
+    z1, z2 = box_muller(rng)
+    return z1, rho * z1 + math.sqrt(1 - rho * rho) * z2
