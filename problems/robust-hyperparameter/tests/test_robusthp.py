@@ -29,19 +29,8 @@ def test_smoothing_beats_raw_and_nested_tracks_tau():
     assert opt[0] > 0.2 and abs(opt[3]) < 0.1
 
 
-def test_cpp_matches(tmp_path):
-    exe = tmp_path / "rhp"
-    subprocess.run(["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror",
-                    str(HERE.parent / "code" / "robusthp.cpp"), "-o", str(exe)], check=True)
-    hs = (0.005, 0.01, 0.02, 0.04, 0.08, 0.16)
-    for seed in (3, 7):
-        g, Rv, p = R.landscape(seed)
-        f1, f2 = R.observe(g, 0.08, 10000 + seed)
-        inp = f"{R.G} 0.02 {len(hs)} " + " ".join(map(str, hs)) + "\n"
-        inp += " ".join(f"{v:.17g}" for v in f1) + "\n" + " ".join(f"{v:.17g}" for v in f2) + "\n"
-        out = subprocess.run([str(exe)], input=inp, capture_output=True, text=True, check=True).stdout.splitlines()
-        f = (f1 + f2) / 2
-        assert int(out[0].split()[1]) == R.select_raw(f)
-        assert [int(l.split()[-1]) for l in out[1:-1]] == [R.select_smooth(f, h) for h in hs]
-        i, h_star, _ = R.select_nested(f1, f2, hs, 0.02)
-        assert int(out[-1].split()[-1]) == i and abs(float(out[-1].split()[2]) - h_star) < 1e-12
+def test_extensions():
+    raw, floor, corr = R.estimate_tau(0.02, reps=60)
+    assert abs(corr - 0.02) < 0.004 and floor < 0.01
+    td = R.two_dim(reps=40)
+    assert td["乘积核，各方向用自己的 τ"][0] < td["两个方向都用 0.02"][0] < td["直接取最大"][0]

@@ -254,6 +254,63 @@ def compare_search(reps=200, budget=60):
     return {k: (np.mean(v), np.std(v, ddof=1) / np.sqrt(len(v))) for k, v in out.items()}
 
 
+
+def estimate_tau(tau, K=8, reps=150, sigma=0.08, h=0.02, seed0=700):
+    """走步验证估计 τ：K 个时期，每个时期的真实地形是同一个山包整体平移 δ_k ~ N(0, τ²)，各自加噪声观测、各自平滑选最优，
+    τ̂ = 这 K 个最优位置的标准差。返回 τ̂ 的平均，以及 τ = 0 时（只有评估噪声）同样算出来的“噪声底”。"""
+    est, floor = [], []
+    for r in range(reps):
+        rng = np.random.default_rng(seed0 + r)
+        c, w, a = rng.uniform(0.3, 0.7), rng.uniform(0.03, 0.08), rng.uniform(0.8, 1.0)
+        for t, store in ((tau, est), (0.0, floor)):
+            picks = []
+            for k in range(K):
+                d = rng.normal(0, t)
+                f = bump(THETA, c + d, w, a) + sigma * rng.standard_normal(len(THETA))
+                picks.append(THETA[select_smooth(f, h)])
+            store.append(np.std(picks, ddof=1))
+    est, floor = np.array(est), np.array(floor)
+    corrected = np.sqrt(np.maximum(np.mean(est ** 2) - np.mean(floor ** 2), 0))
+    return float(np.sqrt(np.mean(est ** 2))), float(np.sqrt(np.mean(floor ** 2))), float(corrected)
+
+
+G2 = 101
+TH2 = np.linspace(0.0, 1.0, G2)
+
+
+def _k1(h):
+    d = TH2[:, None] - TH2[None, :]
+    W = np.exp(-0.5 * (d / h) ** 2)
+    return W / W.sum(1, keepdims=True)
+
+
+def two_dim(reps=150, sigma=0.08, tau=(0.02, 0.06), seed0=900):
+    """两个超参数：一个高原（宽 0.1）加一个更高的尖峰（宽约 0.01），各自在两个方向上的漂移是 τ = (τ₁, τ₂)。
+    比较：直接取最大、两个方向都按各自的 τ 平滑（乘积核）、两个方向用同一个带宽 0.02。返回平均稳健遗憾。"""
+    out = {"直接取最大": [], "乘积核，各方向用自己的 τ": [], "两个方向都用 0.02": []}
+    X, Y = np.meshgrid(TH2, TH2, indexing="ij")
+    for r in range(reps):
+        rng = np.random.default_rng(seed0 + r)
+        while True:
+            cp, cs = rng.uniform(0.15, 0.85, 2), rng.uniform(0.15, 0.85, 2)
+            if np.hypot(*(cp - cs)) > 0.3:
+                break
+        comps = [(cp, 0.1, rng.uniform(0.8, 0.95)), (cs, rng.uniform(0.008, 0.012), rng.uniform(1.05, 1.3))]
+        g = sum(a * np.exp(-0.5 * (((X - c[0]) / w) ** 2 + ((Y - c[1]) / w) ** 2)) for c, w, a in comps)
+        Rv = 0
+        for c, w, a in comps:
+            s1, s2 = np.hypot(w, tau[0]), np.hypot(w, tau[1])
+            Rv = Rv + a * (w / s1) * (w / s2) * np.exp(-0.5 * (((X - c[0]) / s1) ** 2 + ((Y - c[1]) / s2) ** 2))
+        F = g + sigma * rng.standard_normal(g.shape)
+        picks = {
+            "直接取最大": F,
+            "乘积核，各方向用自己的 τ": _k1(tau[0]) @ F @ _k1(tau[1]).T,
+            "两个方向都用 0.02": _k1(0.02) @ F @ _k1(0.02).T,
+        }
+        for k, S in picks.items():
+            out[k].append(Rv.max() - Rv.flat[int(np.argmax(S))])
+    return {k: (float(np.mean(v)), float(np.std(v, ddof=1) / np.sqrt(len(v)))) for k, v in out.items()}
+
 if __name__ == "__main__":
     import time
     t = time.time()
