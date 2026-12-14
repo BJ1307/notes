@@ -1,10 +1,9 @@
-"""第 55 题：各检验和 scipy 一致；z² = 卡方；模拟的误报率、检验力合理；C++ 和 Python 一致。"""
+"""第 55 题：各检验和 scipy 一致；z² = 卡方；模拟的误报率、检验力合理；Pocock 边界把偷看的误报率压回 5%。"""
 import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "code")); sys.path.insert(0, str(HERE.parents[2] / "shared"))
-import cpprun  # noqa: E402
 import abtest as A  # noqa: E402
 
 
@@ -34,16 +33,11 @@ def test_bayes_and_power():
     assert abs(A.power(0.10, 0.125, int(n) + 1, int(n) + 1) - 0.8) < 0.01
 
 
-def test_simulation_and_cpp():
+def test_simulation():
     p0 = (A.K_A + A.K_B) / (A.N_A + A.N_B)
     reps = 4000
     h0, h1 = A.simulate(p0, p0, reps, 7), A.simulate(0.10, 0.125, reps, 8)
     any_, last, _ = A.peeking(p0, reps, 9)
     assert 0.04 < h0 < 0.06 and 0.6 < h1 < 0.7 and any_ > 0.15 and 0.04 < last < 0.06
-    exe = cpprun.compile_cpp(HERE.parent / "code" / "abtest.cpp")
-    v = cpprun.run(exe, f"sim {reps}\n").split()
-    assert float(v[1]) == h0 and float(v[3]) == h1 and float(v[5]) == any_ and float(v[7]) == last
-    out = {ln.split()[0]: ln.split() for ln in cpprun.run(exe, "tests\n").splitlines()}
-    assert abs(float(out["z"][1]) - A.two_prop_z()["z"]) < 1e-10
-    assert abs(float(out["fisher"][1]) - A.fisher_exact()["p_two"]) < 1e-10
-    assert abs(float(out["bayes"][1]) - A.bayes_prob()) < 1e-9
+    pocock, _, _ = A.peeking(p0, reps, 9, crit=2.555)
+    assert 0.035 < pocock < 0.065

@@ -6,7 +6,7 @@
   chi_square      2×2 列联表卡方检验（= z²），以及 Yates 连续性修正
   fisher_exact    Fisher 精确检验：固定边际，超几何分布
   bayes_prob      贝叶斯：均匀先验下 P(p_B > p_A)，网格数值积分
-模拟（随机数 splitmix64，和 C++ 逐位一致；二项分布用"逆累积分布"抽样，一次一个均匀数）：
+模拟（随机数 splitmix64，固定种子；二项分布用“逆累积分布”抽样，一次一个均匀数）：
   simulate        原假设下的误报率、备择假设下的检验力
   peeking         每来一批数据就看一次 p 值、一显著就停：误报率涨到多少
 """
@@ -170,7 +170,7 @@ def uniforms(seed, n):
 
 
 def binom_cdf(n, p):
-    """二项分布 Binomial(n, p) 的累积分布表 [P(X ≤ 0), ..., P(X ≤ n)]，逐项累加（和 C++ 同样的顺序）。"""
+    """二项分布 Binomial(n, p) 的累积分布表 [P(X ≤ 0), ..., P(X ≤ n)]，逐项累加。"""
     out, c = [], 0.0
     lp, lq = log(p), log(1 - p)
     for k in range(n + 1):
@@ -203,8 +203,8 @@ def simulate(pa, pb, reps, seed, na=N_A, nb=N_B):
     return rej / reps
 
 
-def peeking(p, reps, seed, looks=10):
-    """原假设成立（两组都是 p）。每次新来 A 100 人、B 1000 人，看一次检验，显著就宣布胜利。"""
+def peeking(p, reps, seed, looks=10, crit=Z975):
+    """原假设成立（两组都是 p）。每次新来 A 100 人、B 1000 人，看一次检验，|z| 超过 crit 就宣布胜利。"""
     ca, cb = binom_cdf(N_A // looks, p), binom_cdf(N_B // looks, p)
     u = uniforms(seed, 2 * reps * looks)
     rej_any = rej_last = 0
@@ -215,7 +215,7 @@ def peeking(p, reps, seed, looks=10):
         hit = False
         for j in range(looks):
             ka += draw(ca, u[idx]); kb += draw(cb, u[idx + 1]); idx += 2
-            sig = abs(z_pooled(ka, (j + 1) * (N_A // looks), kb, (j + 1) * (N_B // looks))) > Z975
+            sig = abs(z_pooled(ka, (j + 1) * (N_A // looks), kb, (j + 1) * (N_B // looks))) > crit
             if sig and not hit:
                 hit = True
                 first_hit[j] += 1
