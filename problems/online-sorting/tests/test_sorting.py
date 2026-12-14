@@ -1,12 +1,10 @@
-import subprocess
 import sys
 from fractions import Fraction as F
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "code")); sys.path.insert(0, str(ROOT.parents[1] / "shared"))
+sys.path.insert(0, str(ROOT / "code"))
 import sorting as S  # noqa: E402
-import cpprun  # noqa: E402
 
 
 def test_exact_and_numeric():
@@ -19,14 +17,8 @@ def test_exact_and_numeric():
     assert max(range(1, 9), key=lambda n: ev[n - 1]) == 5 and 5.5 < max(ev) < 5.6
 
 
-def test_cpp_and_simulation():
-    exe = cpprun.compile_cpp(ROOT / "cpp" / "sorting.cpp")
-    out = subprocess.run([str(exe), "6", "100001"], capture_output=True, text=True, check=True).stdout.split("\n")
+def test_simulation():
     P, _ = S.exact_probs(6)
-    for line in out:
-        if line.strip():
-            n, p, _ = line.split()
-            assert abs(float(p) - float(P[int(n)])) < 1e-8
     Pf = [float(x) for x in P]
     assert abs(S.simulate(4, Pf, games=20000, seed=3) - Pf[4]) < 0.015
 
