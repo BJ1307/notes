@@ -66,3 +66,20 @@ def test_cpp_matches_python():
         a0, b = R.ridge_via_ols(X, y, lam)
         assert np.allclose(out[0], [a0, *b], rtol=1e-9) and np.allclose(out[1], [a0, *b], rtol=1e-9)
         assert np.isclose(out[2][0], R.objective(X, y, b, lam, a0), rtol=1e-9)
+
+
+def test_exam_python_and_cpp_and_loo():
+    import extensions as X_
+    import ridge_exam as RE
+    rng = np.random.default_rng(5)
+    Xr = rng.normal(size=(30, 3)); yr = Xr @ [1.0, -0.5, 0.2] + 2 + rng.normal(size=30)
+    c0, c = R.ridge_centered(Xr, yr, 2.0)
+    e0, e = RE.ridge_via_ols(Xr, yr, 2.0)
+    assert abs(c0 - e0) < 1e-10 and np.allclose(c, e)
+    exe = cpprun.compile_cpp(HERE.parent / "code" / "ridge_exam.cpp")
+    inp = "30 3 2\n" + "\n".join(" ".join(f"{v:.17g}" for v in [*Xr[i], yr[i]]) for i in range(30)) + "\n"
+    got = list(map(float, cpprun.run(exe, inp).split()))
+    assert np.allclose(got, [c0, *c], atol=1e-6)
+    assert np.allclose(X_.loo_closed(Xr, yr, 2.0), X_.loo_brute(Xr, yr, 2.0))
+    x1 = np.array([[1.0], [2.0]]); y1 = np.array([1.0, 3.0])
+    assert np.allclose(X_.loo_closed(x1, y1, 1.0), [-0.2, 2.0])
