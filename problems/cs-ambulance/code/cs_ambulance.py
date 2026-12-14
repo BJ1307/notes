@@ -90,11 +90,12 @@ def calls(Z, seed=1, days=7):
     return C
 
 
-def simulate(Z, C, home, seed=2, plan=None, move_cost=20.0, days=7):
+def simulate(Z, C, home, seed=2, plan=None, move_cost=20.0, days=7, handoff_extra=0.0, priority=True):
     """离散事件模拟。派车规则：最近的空闲车；没有空闲车时排队，危急程度高的先派、同级先来先派。
     一次任务 = 出车 + 现场 12–20 分钟 + （需要时）送最近的医院 + 交接 + 回站。
     plan = {换班的分钟（一天里）: 新的站点表}：到点时，站点变了的空闲车开过去，路上 move_cost 分钟不能接单；
     正在忙的车做完后回新站点。
+    handoff_extra：每次交接额外多出的分钟（医院拥挤的情景）；priority=False 时排队按先来先派，不看危急程度。
     返回每个呼叫的等待（排队）时间、行驶时间、响应时间、派出的车；以及每辆车的忙碌区间（含调动）。"""
     rng = np.random.default_rng(seed)
     XY = Z[["x", "y"]].to_numpy()
@@ -120,7 +121,7 @@ def simulate(Z, C, home, seed=2, plan=None, move_cost=20.0, days=7):
         if rng.random() < TRANSPORT_P[SV[i] - 1]:
             hd = np.hypot(*(HOSPITALS - CXY[i]).T)
             hsp = HOSPITALS[hd.argmin()]
-            end += travel_min(hd.min(), hr, rng) + handoff_min(((end % 1440) / 60)) * rng.lognormal(-0.02, 0.2)
+            end += travel_min(hd.min(), hr, rng) + (handoff_min(((end % 1440) / 60)) + handoff_extra) * rng.lognormal(-0.02, 0.2)
             back = np.hypot(*(hsp - XY[home[j]]))
         else:
             back = np.hypot(*(CXY[i] - XY[home[j]]))
@@ -153,7 +154,7 @@ def simulate(Z, C, home, seed=2, plan=None, move_cost=20.0, days=7):
                 avail[j] = False
                 dispatch(k, now, j)
             else:
-                heapq.heappush(queue, (SV[k], T[k], k))
+                heapq.heappush(queue, (SV[k] if priority else 0, T[k], k))
         else:
             if queue:
                 _, _, i = heapq.heappop(queue)
@@ -260,3 +261,65 @@ def little_check(S, B, N, days=7):
     dur = (B.end - B.start).mean()
     U = utilization(B, N, days)
     return pd.DataFrame({"lam": lam, "pred_busy": lam * dur, "obs_busy": U.mean(0) * N, "dur": dur})
+
+
+def mexclp_value(Z, home, q, cover, weight):
+    """MEXCLP 的目标值：Σ_i 加权需求_i × (1 − q^{k_i})。"""
+    k = np.array([sum(cover[i, h] for h in home) for i in range(len(Z))])
+    return float((weight * (1 - q ** k)).sum())
+
+
+def mgn_sim(load, mean=60.0, n=55, cv=0.5, customers=200_000, seed=0):
+    """M/G/n 先来先服务的排队模拟：泊松到达（负载 = 到达率 × 平均任务时长），任务时长对数正态、变异系数 cv。
+    返回（来了要等的比例, 平均等待）。"""
+    rng = np.random.default_rng(seed)
+    lam = load / mean
+    arr = np.cumsum(rng.exponential(1 / lam, customers))
+    s2 = np.log(1 + cv ** 2)
+    svc = rng.lognormal(np.log(mean) - s2 / 2, np.sqrt(s2), customers)
+    free = [0.0] * n
+    heapq.heapify(free)
+    waits = np.empty(customers)
+    for i in range(customers):
+        f = heapq.heappop(free)
+        start = max(arr[i], f)
+        waits[i] = start - arr[i]
+        heapq.heappush(free, start + svc[i])
+    w = waits[customers // 10:]
+    return float((w > 1e-9).mean()), float(w.mean())
+
+
+def coverage_prob(Z, hour=18, target=TARGET, prob=0.9, sigma=0.3):
+    """随机行驶时间下的覆盖：P(行驶时间 ≤ 目标) ≥ prob 才算覆盖。行驶时间 = 平均 × 对数正态(−σ²/2, σ)。"""
+    from scipy.stats import norm
+    XY = Z[["x", "y"]].to_numpy()
+    d = np.hypot(XY[:, None, 0] - XY[None, :, 0], XY[:, None, 1] - XY[None, :, 1])
+    m = travel_min(d, hour) - 1.5
+    p = norm.cdf((np.log(np.maximum(target - 1.5, 1e-9) / np.maximum(m, 1e-9)) + sigma ** 2 / 2) / sigma)
+    return p >= prob
+
+
+def milp_add(Z, home, n_add, q, cover, weight, kmax=8):
+    """把 MEXCLP 线性化以后用整数规划求"再加 n_add 辆车放哪"：
+    变量 n_j（站点 j 新加几辆，整数）、y_ik（片区 i 至少被 k 辆车覆盖，0/1）；
+    目标 max Σ_i w_i Σ_k (1 − q) q^{k−1} y_ik；约束 Σ_k y_ik ≤ 现有覆盖数_i + Σ_j a_ij n_j，Σ_j n_j = n_add。"""
+    from scipy.optimize import milp, LinearConstraint, Bounds
+    nz = len(Z)
+    k0 = np.array([sum(cover[i, h] for h in home) for i in range(nz)])
+    nv = nz + nz * kmax
+    c = np.zeros(nv)
+    for i in range(nz):
+        for k in range(1, kmax + 1):
+            c[nz + i * kmax + k - 1] = -weight[i] * (1 - q) * q ** (k - 1)
+    A_rows, lo, hi = [], [], []
+    for i in range(nz):
+        row = np.zeros(nv)
+        row[nz + i * kmax: nz + (i + 1) * kmax] = 1
+        row[:nz] = -cover[i, :].astype(float)
+        A_rows.append(row); lo.append(-np.inf); hi.append(k0[i])
+    row = np.zeros(nv); row[:nz] = 1
+    A_rows.append(row); lo.append(n_add); hi.append(n_add)
+    res = milp(c, constraints=LinearConstraint(np.array(A_rows), lo, hi), integrality=np.ones(nv),
+               bounds=Bounds(np.zeros(nv), np.r_[np.full(nz, n_add), np.ones(nz * kmax)]))
+    n = np.round(res.x[:nz]).astype(int)
+    return [j for j in range(nz) for _ in range(n[j])], -res.fun

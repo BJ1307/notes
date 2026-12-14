@@ -1,4 +1,3 @@
-import subprocess
 import sys
 from pathlib import Path
 import numpy as np
@@ -6,7 +5,6 @@ import pandas as pd
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "code")); sys.path.insert(0, str(HERE.parents[2] / "shared"))
 import cs_ambulance as A
-import cpprun
 
 
 def test_formulas():
@@ -29,8 +27,14 @@ def test_city_and_sim():
     assert A.metrics(S2)["危急8分钟内"] > m["危急8分钟内"] + 0.03
 
 
-def test_cpp():
-    exe = cpprun.compile_cpp(str(HERE.parent / "code" / "cs_ambulance.cpp"))
-    out = subprocess.run([str(exe), "48", "60", "55", "1.0", "100000"], capture_output=True, text=True, check=True).stdout
-    sim = float(out.split("要等的比例")[1].split("，")[0]); erl = float(out.split("要等的概率")[1].split("，")[0])
-    assert abs(sim - erl) < 0.02                                     # 指数分布的任务时长：模拟和 Erlang C 一致
+def test_exam_code_and_milp():
+    import ambulance_exam as E
+    for a in (20, 45, 52):
+        assert abs(E.erlang_c(a, 55) - A.erlang_c(a / 60, 1 / 60, 55)[0]) < 1e-12
+    Z = A.city(); home = A.base_fleet(Z)
+    cover = A.coverage_matrix(Z, hour=18, target=10); w = A.zone_weight(Z, range(17, 23))
+    picks, val = A.milp_add(Z, home, 3, 0.7, cover, w)
+    g = [j for j, _ in A.greedy_add(Z, home, 3, 0.7, cover, w)]
+    assert sorted(picks) == sorted(g)
+    p, mw = A.mgn_sim(45, customers=40_000)
+    assert abs(p - A.erlang_c(45 / 60, 1 / 60, 55)[0]) < 0.03
