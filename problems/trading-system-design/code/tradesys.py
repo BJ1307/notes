@@ -8,7 +8,7 @@
   OMS           订单状态机 NEW → ACKED → FILLED / CANCELED，或者 REJECTED；跟踪在途订单
   Exchange      模拟交易所：订单晚 1 个时间步到达，按那时的盘口撮合 IOC 限价单
   Position/PnL  按成交更新仓位和现金，按中间价算盯市盈亏；亏损超过上限就熔断（kill switch）：撤单、平仓、停止交易
-随机数用 splitmix64，所有价格是整数，Python 和 C++ 的结果逐项相同。
+随机数用 splitmix64，所有价格是整数，结果可复现。
 """
 from dataclasses import dataclass, field
 
@@ -17,7 +17,7 @@ GOLDEN = 0x9E3779B97F4A7C15
 
 
 def splitmix64(seed, n):
-    """第 i 个随机数 = 搅拌(seed + i·GOLDEN)，纯 Python 整数实现（和 numpy、C++ 版相同）。"""
+    """第 i 个随机数 = 搅拌(seed + i·GOLDEN)，纯 Python 整数实现（和 numpy 版相同）。"""
     out = []
     for i in range(1, n + 1):
         z = (seed + i * GOLDEN) & MASK
@@ -112,8 +112,11 @@ class System:
             return "stale"
         if qty <= 0 or qty > L.max_qty:
             return "qty"
-        pending = sum(o.side * o.qty for o in self.open_orders)            # 在途订单可能全部成交
-        if abs(self.pos + pending + side * qty) > L.max_pos:
+        pend_buy = sum(o.qty for o in self.open_orders if o.side > 0)     # 在途的买单可能全部成交
+        pend_sell = sum(o.qty for o in self.open_orders if o.side < 0)    # 在途的卖单也可能全部成交
+        if side > 0 and self.pos + pend_buy + qty > L.max_pos:           # 最坏的多头：已有 + 在途买单 + 这一笔
+            return "position"
+        if side < 0 and self.pos - pend_sell - qty < -L.max_pos:          # 最坏的空头：已有 − 在途卖单 − 这一笔
             return "position"
         if abs(price - self.mid) > L.band:
             return "band"
@@ -194,9 +197,9 @@ class System:
                 self.counts["sent"] += 1
 
 
-def run(n=2000, seed=1, trend=False):
-    """主循环：每个时间步依次处理 行情 → 交易所撮合 → 盈亏和熔断 → 策略下单。"""
-    sys_ = System()
+def run(n=2000, seed=1, trend=False, limits=None):
+    """主循环：每个时间步依次处理 行情 → 交易所撮合 → 盈亏和熔断 → 策略下单。limits 不给就用默认的风控参数。"""
+    sys_ = System(limits=limits or Limits())
     msgs = dict(make_feed(n, seed, trend))
     for t in range(1, n + 1):
         if t in msgs:                                           # 丢了的消息这一步什么也收不到
