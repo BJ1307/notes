@@ -78,3 +78,42 @@ def is_stable(seat_set):
 def deviation_average(k):
     """其他人都在 5 号位 claim、你每次在 k 号位 claim：你的循环是 1 到 k − 1 号位拿钱、k 号位拿 0，平均 Σ(11 − j)/k。"""
     return F(sum(PAY[j] for j in range(1, k)), k)
+
+
+# ---------- 拓展：一般的奖金和人数 ----------
+
+def long_run_general(pay, strategies, first=0):
+    """n = len(pay) 个人，号位 j（从 1 数）拿 pay[j − 1]。规则同上。返回每人在循环里的每轮平均。"""
+    n = len(pay)
+    seen, hist, s = {}, [], first
+    while s not in seen:
+        seen[s] = len(hist)
+        got, claimant = [0] * n, None
+        for seat in range(1, n + 1):
+            p = (s + seat - 1) % n
+            if claimant is None and seat in strategies[p]:
+                claimant = p
+            else:
+                got[p] = pay[seat - 1]
+        hist.append(got)
+        s = claimant if claimant is not None else s
+    cyc = hist[seen[s]:]
+    return [F(sum(g[p] for g in cyc), len(cyc)) for p in range(n)]
+
+
+def stable_last_seat(pay):
+    """“大家都在最后一个号位 claim”稳不稳定：玩家 0 单独换成 2^n 种做法里的任何一种，从任何起点出发都不更好。"""
+    n = len(pay)
+    base = [long_run_general(pay, [{n}] * n, first)[0] for first in range(n)]
+    for bits in product([0, 1], repeat=n):
+        strat = [{n}] * n
+        strat[0] = {k + 1 for k in range(n) if bits[k]}
+        for first in range(n):
+            if long_run_general(pay, strat, first)[0] > base[first]:
+                return False
+    return True
+
+
+def cycle_average(pay, k):
+    """别人都在最后一个号位 claim、你在 k 号位 claim 时你的循环平均：(pay_1 + … + pay_{k−1})/k。"""
+    return F(sum(pay[:k - 1]), k)
