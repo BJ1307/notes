@@ -1,5 +1,4 @@
-// 考场版：DAG 上数 Fibonacci 路径（答案对 MOD 取模）。按拓扑序递推，O(V + E) 期望时间。
-#include <cstdio>
+#include <algorithm>
 #include <iostream>
 #include <queue>
 #include <unordered_map>
@@ -8,7 +7,9 @@
 using namespace std;
 const long long MOD = 1'000'000'007;
 
-long long countFibPaths(int n, const vector<long long>& value, const vector<pair<int, int>>& edges) {
+long long countFibPaths(int n, const vector<long long>& value, vector<pair<int, int>> edges) {
+    sort(edges.begin(), edges.end());
+    edges.erase(unique(edges.begin(), edges.end()), edges.end());   // 同一对点只算一条边
     vector<vector<int>> out(n);
     vector<int> indeg(n, 0), order;
     for (auto [u, v] : edges) { out[u].push_back(v); ++indeg[v]; }
@@ -36,11 +37,13 @@ long long countFibPaths(int n, const vector<long long>& value, const vector<pair
     return ans;
 }
 
-int main() {                                              // 测试用：n m，n 个值，m 条边
-    int n, m; cin >> n >> m;
+int main() {
+    int n, m;
+    cin >> n >> m;
     vector<long long> val(n);
     for (auto& x : val) cin >> x;
     vector<pair<int, int>> e(m);
     for (auto& [u, v] : e) cin >> u >> v;
-    printf("%lld\n", countFibPaths(n, val, e));
+    cout << countFibPaths(n, val, e) << "\n";
+    return 0;
 }
