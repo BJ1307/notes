@@ -42,3 +42,44 @@ def exact_half():
     p = [F(1, 3), F(2, 3), F(0)]
     q = [F(0), F(1, 3), F(2, 3)]
     return payoff(p, q), p, q
+
+
+# ---------- 拓展 ----------
+
+def value_formula(h):
+    """拓展 1：正面概率 h 时的价值（手算的分段公式）。"""
+    h = F(h)
+    if h <= F(1, 3):
+        return F(0)
+    if h <= F(2, 3):
+        return h - F(1, 3)
+    return 2 * h - 1
+
+
+def value_forced_set(h, allowed):
+    """拓展 2：正面（概率 h）时对手只能从 allowed 里出（任意混合），反面随便出。
+    对手选“实际出拳的分布” m = h·x + (1 − h)·y，最小化你的最好纯策略的期望 max_i (A m)_i。线性规划。"""
+    from scipy.optimize import linprog
+    allowed = list(allowed)
+    k = len(allowed)
+    # 变量：x（k 个）、y（3 个）、w
+    n = k + 3 + 1
+    A_ub, b_ub = [], []
+    for i in range(3):
+        row = [0.0] * n
+        for t, j in enumerate(allowed):
+            row[t] = h * A[i][j]
+        for j in range(3):
+            row[k + j] = (1 - h) * A[i][j]
+        row[-1] = -1.0
+        A_ub.append(row); b_ub.append(0.0)
+    A_eq = [[1.0] * k + [0.0] * 4, [0.0] * k + [1.0] * 3 + [0.0]]
+    r = linprog([0.0] * (n - 1) + [1.0], A_ub=A_ub, b_ub=b_ub, A_eq=A_eq, b_eq=[1, 1],
+                bounds=[(0, None)] * (n - 1) + [(None, None)], method="highs")
+    return r.fun
+
+
+def value_no_scissors_formula(h):
+    """正面时对手只是不能出剪刀（石头、布随便）：h ≤ 2/3 时 0，否则 h − 2/3。"""
+    h = F(h)
+    return F(0) if h <= F(2, 3) else h - F(2, 3)
