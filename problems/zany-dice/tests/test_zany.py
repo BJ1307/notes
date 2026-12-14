@@ -8,7 +8,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "code")); sys.path.insert(0, str(HERE.parents[2] / "shared"))
 import zany as Z  # noqa: E402
 import importlib.util as _ilu  # noqa: E402
-_spec = _ilu.spec_from_file_location("exam_zany_dice", str(HERE.parent / "code" / "exam.py"))
+_spec = _ilu.spec_from_file_location("exam_zany_dice", str(HERE.parent / "code" / "zany_exam.py"))
 exam = _ilu.module_from_spec(_spec); _spec.loader.exec_module(exam)  # 按路径加载，避免和其他题的 exam.py 同名
 
 
@@ -42,7 +42,17 @@ def test_exam_code():
 
 def test_cpp():
     import cpprun
-    exe = cpprun.compile_cpp(HERE.parent / "code" / "zany.cpp")
+    exe = cpprun.compile_cpp(HERE.parent / "code" / "zany_exam.cpp")
     out = subprocess.run([str(exe), "1500", "0.8"], capture_output=True, text=True, check=True).stdout
     vals = dict(kv.split("=") for kv in out.split())
     assert abs(float(vals["round_robin"]) - 5500) < 30 and 6800 < float(vals["ucb"]) < float(vals["oracle"])
+
+
+def test_extensions():
+    assert abs(Z.mean_tail_exact(3) - 0.22) < 1e-12                       # 数格子：220 / 1000
+    assert abs(Z.mean_tail_exact(3, 8) - 0.084) < 1e-12                   # 84 / 1000
+    assert Z.mean_tail_exact(50) < 1e-3
+    n, faces, mu = Z.draw_faces(np.random.default_rng(4), 300, "loguniform")
+    a = Z.play(Z.make_ucb(0.8), n, faces, np.random.default_rng(5))
+    b = Z.play(Z.make_ucb_fixed(0.8), n, faces, np.random.default_rng(5))
+    assert abs((a - b).mean()) < 30                                       # 剩余次数这一项只值几分

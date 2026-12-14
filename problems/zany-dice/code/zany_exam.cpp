@@ -1,5 +1,5 @@
-// 第 106 题：Zany dice。模拟 G 局，比较“轮流掷”“后验均值 + 探索奖励（UCB）”和“事先知道答案”的平均总分。
-// 用法：./zany G c（c 是探索系数，默认 0.8）
+// Zany dice 考场版（C++）：模拟 G 局，比较“轮流掷”“后验均值 + 探索奖励”和“事先知道答案”的平均总分。
+// 用法：./zany_exam G c（G 是局数，c 是探索系数，默认 0.8）
 #include <algorithm>
 #include <cmath>
 #include <cstdio>

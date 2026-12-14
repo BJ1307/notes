@@ -20,4 +20,6 @@ if __name__ == "__main__":
     rng = np.random.default_rng(0)
     n = np.floor(3 * (1000 / 3) ** rng.random(20)).astype(int)
     faces = [rng.integers(1, 11, size=m) for m in n]
-    print(play(n, lambda i: faces[i][rng.integers(len(faces[i]))]), "oracle", 1000 * max(f.mean() for f in faces))
+    print("面数：", " ".join(str(x) for x in sorted(n)))
+    print("我的策略：", play(n, lambda i: faces[i][rng.integers(len(faces[i]))]))
+    print("上限（事先知道哪个最好）：", round(1000 * max(f.mean() for f in faces)))

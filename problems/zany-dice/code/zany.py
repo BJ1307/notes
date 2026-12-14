@@ -125,3 +125,24 @@ def trace(strategy, n, faces, rng, rolls=ROLLS):
         rows.append((t, c, int(n1[0, c]), y, float(m[0, c]), float(v[0, c])))
         k[0, c] += 1; S[0, c] += y
     return rows, k[0], S[0]
+
+
+# ---------- 拓展 ----------
+
+def make_ucb_fixed(c):
+    """拓展 1：探索奖励里用固定的 ln(1000)，不随剩余次数变小。"""
+    def ucb(t, n, k, S, rng):
+        m, v = posterior(n, k, S)
+        bonus = c * np.sqrt(v * np.log(ROLLS))
+        return np.argmax(m + bonus + 1e-9 * rng.random(m.shape), axis=1)
+    return ucb
+
+
+def mean_tail_exact(n, thresh=7.0):
+    """拓展 2：n 个面（每个面是 1 到 10 的均匀整数）的平均值不低于 thresh 的精确概率（卷积）。"""
+    p = np.zeros(1); p[0] = 1.0
+    face = np.full(10, 0.1)
+    for _ in range(n):
+        p = np.convolve(p, face)                      # p[j] 是和等于 j + 已加的面数 的概率
+    sums = np.arange(len(p)) + n                      # 每个面最小是 1
+    return float(p[sums >= thresh * n - 1e-9].sum())
