@@ -57,6 +57,34 @@ def trampoline(f, *args):
     return r                               # 栈深度始终只有一两层
 
 
+
+CALLS = [0]
+
+
+def fib_naive(n):
+    """两次递归调用，都不在尾位置：调用次数随 n 指数增长。"""
+    CALLS[0] += 1
+    return n if n < 2 else fib_naive(n - 1) + fib_naive(n - 2)
+
+
+def fib_tail(n, a=0, b=1):
+    """两个累加器：a、b 是相邻的两个斐波那契数。每层一次调用，而且是尾调用。"""
+    CALLS[0] += 1
+    return a if n == 0 else fib_tail(n - 1, b, a + b)
+
+
+def fib_loop(n):
+    a, b = 0, 1
+    for _ in range(n):
+        a, b = b, a + b
+    return a
+
+
+def count_calls(f, n):
+    CALLS[0] = 0
+    v = f(n)
+    return v, CALLS[0]
+
 def stack_depth():
     """当前调用栈有多少层。"""
     d, fr = 0, sys._getframe()

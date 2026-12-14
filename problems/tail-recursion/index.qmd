@@ -6,13 +6,14 @@ categories: [Headlands, 第一轮]
 
 ```{python}
 #| include: false
-import sys, subprocess, tempfile, timeit
+import sys, subprocess, tempfile, timeit, shutil
 from pathlib import Path
 sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
 import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.patches import FancyBboxPatch
 import plotstyle as ps
+plt.rcParams["axes.axisbelow"] = True
 import nb
 import tailrec as T
 
@@ -44,62 +45,191 @@ def asm(O, fn):
 STACK_KB = int(subprocess.run(["bash", "-c", "ulimit -s"], capture_output=True, text=True).stdout.strip())
 ```
 
-## 0 题目
+## 题目
 
 > Asked about tail recursion.
 
-中文：面试官问了尾递归（tail recursion）。面经里只有这一句，通常会接着问：什么是尾递归？为什么它重要？Python 和 C++ 会不会优化它？怎么把一个普通递归改成尾递归，再改成循环？
+**中文翻译**
 
-**答案。**
+> 面试官问了尾递归。
 
-- **定义**：如果一个函数调用是调用者做的**最后一件事**——它的返回值被原样返回，调用者之后不再做任何运算——这个调用就叫**尾调用**。递归调用是尾调用时，叫**尾递归**。例：`sum_tail(n, acc) = sum_tail(n-1, acc+n)` 是尾递归；`sum_plain(n) = n + sum_plain(n-1)` 不是，因为递归回来以后还要加 `n`。
-- **为什么重要**：普通递归每深入一层，就要在调用栈上保留一个栈帧，记住“回来后还要做什么”，深度 $n$ 时占用 $O(n)$ 的栈，太深会栈溢出。尾调用之后调用者什么都不用做，它的栈帧可以直接**复用**给被调用者（尾调用优化，TCO）：`call` 变成 `jmp`，递归变成循环，栈占用 $O(1)$。
-- **怎么改写**：把“回来后要做的事”提前做掉，结果放进**累加器**参数；尾递归再机械地改成 `while` 循环：参数变成循环变量。
-- **语言**：CPython **不做** TCO（Guido van Rossum 明确拒绝，理由是会丢失调试用的调用栈），默认递归上限约 1000 层，所以 Python 里要写循环，或者用蹦床（trampoline）。C++ 标准**不保证** TCO，但 GCC/Clang 在 `-O2` 下通常会做；`-O0` 不做。Scheme 语言标准**要求**尾调用不占栈。
-- **常见的坑**：在 C++ 里，函数里只要有一个需要析构的局部对象（`std::string`、锁、智能指针），调用之后还要运行析构函数，递归调用就**不在尾位置**了，编译器无法优化——看起来是尾递归，实际不是。
+### 先把题干拆清楚
 
-## 1 先看直觉
+- **tail recursion**：尾递归。函数的最后一步是调用自己，并且把这个调用的结果原样返回。
+- 面经里只有这一句。面试官通常会接着问：什么是尾递归？为什么它重要？怎么把普通递归改成尾递归、再改成循环？Python 和 C++ 会不会优化它？
+- 同一轮还讨论了把股票代码哈希成 64 位整数（[第 84 题](../ticker-hash/index.qmd)）。
 
-::: {.callout-tip}
-## 一句话：普通递归是“每一层都留一张便签，记着回来以后还要做什么”；尾递归是“要做的事已经做完写进参数里了，不用留便签，直接把任务交出去”
+### 编号的问题
 
-**先想一个生活里的场景。** 你要数一叠 100 张钞票的总额，规定每次只能数一张，再把剩下的交给同事。
+1. 什么是尾递归？为什么它重要？
+2. 怎么把普通递归改成尾递归，再改成循环？
+3. Python 和 C++ 会不会优化它？有哪些坑？
 
-- **普通的做法**：你拿走第一张（100 元），把剩下的 99 张交给同事，**在便签上写“等他告诉我结果，我再加 100”**，然后你得一直等着。同事也这样做，又留一张便签……到最后一个人数完，结果一层层往回传，每个人加上自己那张，再往回传。整个过程中，**桌上同时压着 100 张便签**（100 个人都在等）。
-- **尾递归的做法**：你拿走第一张，在交接单上写“**到目前为止是 100 元**”，把剩下的钞票和交接单一起交给同事，**然后你就可以走了**——你不用再做任何事，同事算出来的最终结果就是答案。下一个人在交接单上改成“到目前为止 150 元”，再交出去。整个过程中，**任何时刻只有一张交接单**。交接单就是“累加器”。
-- 既然每个人交出去后就走了，那其实**根本不需要换人**：同一个人不断“拿一张、改交接单”就行——这就是循环。编译器把尾递归变成循环，就是做了这件事。
+### 读法和假设
 
-**用 $1+2+3+4$ 手算一遍。**
+本页的 C++ 用 g++ 13 编译，比较 `-O0`（不优化）和 `-O2`（常用的发布级别）；拓展 2 用 clang++ 演示 `[[clang::musttail]]`。Python 是 CPython 3。
 
-普通递归 `sum_plain(4)`：
+## 答案一览
 
-- `sum_plain(4)` = 4 + `sum_plain(3)`，等着（便签：回来加 4）
-- `sum_plain(3)` = 3 + `sum_plain(2)`，等着（便签：回来加 3）
-- `sum_plain(2)` = 2 + `sum_plain(1)`，等着（便签：回来加 2）
-- `sum_plain(1)` = 1 + `sum_plain(0)`，等着（便签：回来加 1）
-- `sum_plain(0)` = 0。这时桌上压着 **4 张便签**，然后往回算：1+0 = 1，2+1 = 3，3+3 = 6，4+6 = **10**。
+| 问 | 答案 |
+|---|---|
+| 第 1 问 | 调用是调用者做的最后一件事、返回值原样返回，就是尾调用；调用自己时叫尾递归。尾调用之后调用者不再需要自己的栈帧，可以复用（尾调用优化）：call 变成 jmp，递归变成循环，栈从 O(n) 变成 O(1) |
+| 第 2 问 | 把“回来以后要做的事”提前做掉，结果放进累加器参数，就得到尾递归；再把参数变成循环变量、同时更新，就得到 while 循环。要求那件事能提前做（比如加法满足结合律） |
+| 第 3 问 | CPython 不做尾调用优化（为了保留完整的回溯），默认递归上限约 1000 层，要写循环或用蹦床。C++ 标准不保证，GCC、Clang 在 -O2 下通常会做，-O0 不做；局部对象有析构函数时，调用不在尾位置，优化不了。Clang 的 musttail 可以强制要求 |
+
+## 需要的背景
+
+### 背景 1：调用栈和栈帧
+
+**它是什么。**
+
+程序每调用一次函数，就在一块叫**调用栈**的内存上压入一个**栈帧**，里面有：返回地址（结束后回到调用者的哪条指令）、保存的寄存器、局部变量和参数。函数返回时栈帧被弹出。栈的大小有限：Linux 主线程默认 `ulimit -s` 是 `{python} STACK_KB` KB；递归深度乘以每层栈帧的大小超过它，进程就会因为访问栈外的保护页而收到段错误。
+
+**最小的手算例子。**
+
+`sum_plain(4)` 递归到 `sum_plain(0)` 时，栈上同时有 `sum_plain(4)`、`(3)`、`(2)`、`(1)`、`(0)` 五个栈帧。每层 32 字节时，8 MB 的栈能撑
+
+$$
+8 \times 1024 \times 1024 / 32 \approx 26
+$$
+
+万层。
+
+**一般公式和推导。**最大递归深度约等于栈大小除以每层栈帧的大小。
+
+**这一题里用在哪。**第 1 问、第 3 问。
+
+### 背景 2：尾位置
+
+**它是什么。**
+
+一个调用处于**尾位置**，是指它的返回值就是调用者的返回值，中间不做任何处理。判断方法：**调用返回之后，调用者还要不要做任何事？**
+
+| 写法 | 是尾调用吗 | 调用之后还要做什么 |
+|:---|:---|:---|
+| `return f(n - 1, acc + n)` | 是 | 无 |
+| `return n + f(n - 1)` | 否 | 加 `n` |
+| `return n * f(n - 1)` | 否 | 乘 `n` |
+| `return f(n - 1) if c else g(n)` | 两个都是 | 无（条件表达式的分支都在尾位置） |
+| `{ std::string s; …; return f(n - 1); }`（C++） | 否 | 析构 `s` |
+| `try: return f(n - 1)` `finally: …`（Python） | 否 | 执行 `finally` |
+
+调用的是自己时叫尾递归；调用别的函数也可以优化，GCC 叫它**兄弟调用优化**。
+
+**最小的手算例子。**
+
+`return n * f(n - 1)`：`f(n - 1)` 返回以后，还要乘以 `n`，不是尾调用。`return f(n - 1, acc * n)`：乘法在调用之前做完了，调用之后什么都不做，是尾调用。
+
+**一般公式和推导。**把调用之后的剩余计算叫“续体” $k$，函数的返回值是 $k(g(x))$；尾调用就是 $k$ 为恒等函数。
+
+**这一题里用在哪。**第 1 问。
+
+### 背景 3：汇编里的三条指令
+
+**它是什么。**
+
+- `call f`：把下一条指令的地址（返回地址）压栈，跳到 `f`。
+- `ret`：从栈上弹出返回地址，跳回去。
+- `jmp L`：直接跳到 `L`，不压栈、不记得从哪来。`jne L`（不相等则跳）是条件跳转，用来实现循环。
+
+**最小的手算例子。**
+
+`call` 每执行一次，栈就多 8 字节的返回地址，再加上新栈帧；`jmp` 不改变栈。尾调用优化在汇编里的标志就是：递归调用处的 `call` 变成了 `jmp`，或者干脆变成循环里的条件跳转。
+
+**一般公式和推导。**`call f` 等价于“压入返回地址，再 `jmp f`”；尾调用时返回地址可以沿用调用者自己的，所以只剩 `jmp`。
+
+**这一题里用在哪。**第 3 问看汇编。
+
+### 背景 4：累加器和结合律
+
+**它是什么。**
+
+把“回来以后要做的事”提前做掉，中间结果作为一个额外参数（累加器）传下去。要求这件事可以**提前做**。
+
+**最小的手算例子。**
+
+加法满足结合律：
+
+$$
+4 + (3 + (2 + 1)) = ((4 + 3) + 2) + 1 = 10
+$$
+
+右边就是“边往下走边加”的顺序，所以可以先加进累加器。浮点加法不严格满足结合律：$(10^{16} + 1) - 10^{16}$ 在 double 里是 0，而 $10^{16} + (1 - 10^{16})$ 是 1；编译器因此不能随意改变浮点加法的顺序。
+
+**一般公式和推导。**对满足结合律的运算 $\oplus$，
+
+$$
+a_1 \oplus (a_2 \oplus (\dots \oplus a_n)) = ((a_1 \oplus a_2) \oplus \dots) \oplus a_n.
+$$
+
+**这一题里用在哪。**第 2 问，以及 GCC 为什么能优化普通递归的 `n + f(n - 1)`。
+
+### 背景 5：蹦床
+
+**它是什么。**
+
+在不做尾调用优化的语言里模拟尾调用：函数不直接调用下一步，而是**返回一个“下一步”的对象**（比如一个无参函数 `lambda: f(n - 1, acc + n)`），外面有一个循环不断执行这些“下一步”，直到返回的是普通值。
+
+**最小的手算例子。**
+
+`trampoline(sum_tramp, 3)`：第一次调用返回“下一步：`sum_tramp(2, 3)`”；循环执行它，返回“下一步：`sum_tramp(1, 5)`”；再执行，返回“下一步：`sum_tramp(0, 6)`”；再执行，返回 6，是普通值，结束。每一步都回到了外面的循环，栈始终只有两三层。
+
+**一般公式和推导。**代价是每一步都要创建一个函数对象，比循环慢。
+
+**这一题里用在哪。**第 3 问的 Python 部分。
+
+## 第 1 问：什么是尾递归，为什么重要
+
+### 直觉
+
+你要数一叠 100 张钞票的总额，规定每次只能数一张，再把剩下的交给同事。
+
+- **普通的做法**：你拿走第一张（100 元），把剩下的交给同事，在便签上写“等他告诉我结果，我再加 100”，然后一直等着。每个人都留一张便签，到最后桌上同时压着 100 张便签。
+- **尾递归的做法**：你拿走第一张，在交接单上写“到目前为止是 100 元”，把剩下的钞票和交接单一起交给同事，**然后你就可以走了**。任何时刻只有一张交接单。交接单就是累加器。
+- 既然每个人交出去后就走了，其实根本不需要换人：同一个人不断“拿一张、改交接单”就行，这就是循环。
+
+### 推导
+
+**步骤 1：定义。**调用是调用者做的最后一件事、返回值原样返回，叫尾调用（背景 2）；递归调用是尾调用时，叫尾递归。`sum_tail(n, acc) = sum_tail(n − 1, acc + n)` 是尾递归；`sum_plain(n) = n + sum_plain(n − 1)` 不是，递归回来以后还要加 `n`。
+
+**步骤 2：为什么栈帧可以丢掉。**栈帧存在的唯一目的，是在被调用者返回后执行续体 $k$：它保存了 $k$ 需要的局部变量和返回位置。尾调用时 $k$ 是恒等函数，不需要任何局部变量，也不需要回到调用者，所以调用者的栈帧在调用那一刻已经是死的，可以释放或复用；被调用者返回时直接返回给最初的调用者，结果相同。
+
+**步骤 3：尾调用优化。**把新参数写到参数的位置，然后 `jmp` 到被调用函数的开头，而不是 `call`。对自己的尾调用，就等价于“改参数、回到函数开头”，一个循环；栈从 $O(n)$ 变成 $O(1)$。
+
+**步骤 4：手算 $1 + 2 + 3 + 4$。**
+
+普通递归 `sum_plain(4)`：往下走时每层留一张“回来加 $n$”的便签，到 `sum_plain(0)` 时压着 4 张便签，然后往回算：$1 + 0 = 1$，$2 + 1 = 3$，$3 + 3 = 6$，$4 + 6 = 10$。
 
 尾递归 `sum_tail(4, 0)`：
 
-- `sum_tail(4, 0)` → `sum_tail(3, 0+4)` = `sum_tail(3, 4)`
-- → `sum_tail(2, 4+3)` = `sum_tail(2, 7)`
-- → `sum_tail(1, 7+2)` = `sum_tail(1, 9)`
-- → `sum_tail(0, 9+1)` = `sum_tail(0, 10)` → 返回 **10**。
+$$
+(4, 0) \to (3, 4) \to (2, 7) \to (1, 9) \to (0, 10) \to \text{返回 } 10
+$$
 
-加法是在**往下走的时候**做的，到底时答案已经算好，回来的路上什么都不用做，原样返回 10 即可。
+加法在往下走的时候做完了，到底时答案已经算好，回来的路上什么都不用做。
 
-**为什么尾调用的栈帧可以复用？** 栈帧里存的是“回来以后还要用的东西”：局部变量、要加的那个 `n`、回到哪一行继续执行。尾调用之后调用者没有任何事要做，这些东西都不会再用到——保留它们纯属浪费，于是被调用者可以直接覆盖这块地方。
+### 检查
 
-**这和题目有什么关系？** 面试官想听到三层：（1）定义——最后一步是调用、结果原样返回；（2）后果——可以复用栈帧，$O(n)$ 的栈变成 $O(1)$，等价于循环；（3）现实——Python 不做，C++ 看编译器和优化级别，有析构函数时不是尾调用。
+两种轨迹：
 
-**要小心的地方。**
+```{python}
+#| echo: false
+#| output: asis
+rows = []
+n, acc = 4, 0
+while True:
+    rows.append([f"sum_tail({n}, {acc})", "到底了，返回 acc" if n == 0 else f"sum_tail({n - 1}, {acc} + {n} = {acc + n})", 1])
+    if n == 0:
+        break
+    n, acc = n - 1, acc + n
+nb.table(["当前调用", "下一步", "栈帧数（有 TCO 时）"], rows)
+print()
+rows = [[f"sum_plain({k})", f"{k} + sum_plain({k - 1})" if k else "0", 5 - k] for k in range(4, -1, -1)]
+nb.table(["当前调用", "要算的式子", "此刻栈帧数"], rows)
+print(f"\n四个版本的结果：普通 {T.sum_plain(4)}，尾递归 {T.sum_tail(4)}，循环 {T.sum_loop(4)}，蹦床 {T.trampoline(T.sum_tramp, 4)}。\n")
+```
 
-- “看起来像”不等于“是”：`return f(n-1) + 1`、`return n * f(n-1)` 都不是尾调用——调用之后还有运算。
-- Python 里尾递归和普通递归**一样会**撞到递归上限，改成尾递归没有任何好处（本页第 3 节实测：两者深度一样）。
-- C++ 里的 TCO 是优化，不是保证：调试版本（`-O0`）照样栈溢出；局部对象有析构函数、取了局部变量的地址传给被调用者，都会阻止优化。
-
-**记住这一句：** 尾调用 = 调用之后什么都不用做，所以栈帧可以复用，递归变循环；把剩下的工作塞进累加器参数就能得到尾递归；Python 不优化，C++ 靠编译器，析构函数会破坏尾位置。
-:::
+调用栈随时间的变化：
 
 ```{python}
 #| fig-cap: "计算 1+2+3+4 时调用栈随时间的变化（从左到右是时间，每一列是那一刻的栈，下面是最早的调用）。左：普通递归，往下走时每层留一个“回来加 n”的栈帧，栈长到 5 层，回来时一层层做加法。中：尾递归但语言不做优化（CPython），栈同样长到 5 层，回来时每层只是把 10 原样传回去——这些栈帧完全是浪费。右：尾递归 + 尾调用优化（C++ -O2），只有一个栈帧，参数被就地改写，等价于循环。"
@@ -126,99 +256,60 @@ axs[0].set_ylabel("栈的层数")
 plt.show()
 ```
 
-## 2 工具箱：从零讲起
+### 结论
 
-### 2.1 调用栈和栈帧
+尾调用之后调用者没事可做，栈帧可以复用；尾递归经过优化就是循环，栈占用 $O(1)$。
 
-程序运行时，每调用一次函数，就在一块叫**调用栈**的内存上压入一个**栈帧**（stack frame）。栈帧里有：
+## 第 2 问：改成尾递归，再改成循环
 
-- **返回地址**：被调用的函数结束后，回到调用者的哪一条指令继续执行；
-- **保存的寄存器**、**局部变量**、**参数**（一部分通过寄存器传递）；
-- 函数返回时，栈帧被弹出。
+### 直觉
 
-栈的大小是有限的：Linux 主线程默认 `ulimit -s` = `{python} STACK_KB` KB（8 MB），线程栈也常是 8 MB 或更小。递归深度乘以每层栈帧的大小超过这个数，进程就会因为访问栈外的保护页而收到段错误（SIGSEGV）。
+把交接单上要写的东西想清楚：普通递归“回来以后要做的事”，就是交接单上要提前写好的东西。
 
-### 2.2 尾位置和尾调用
+### 推导
 
-一个调用处于**尾位置**，是指它的返回值就是调用者的返回值，中间不做任何处理。判断方法：**在调用返回之后，调用者还要不要做任何事？**
+**步骤 1：引入累加器。**`n + sum_plain(n − 1)` 回来后要加 `n`。把这个加法提前做，结果传给下一层：
 
-| 写法 | 是尾调用吗 | 调用之后还要做什么 |
-|:---|:---|:---|
-| `return f(n - 1, acc + n)` | 是 | 无 |
-| `return n + f(n - 1)` | 否 | 加 `n` |
-| `return n * f(n - 1)` | 否 | 乘 `n` |
-| `return f(n - 1) if c else g(n)` | 两个都是 | 无（条件表达式的分支都在尾位置） |
-| `{ std::string s; …; return f(n - 1); }`（C++） | 否 | 析构 `s` |
-| `try: return f(n - 1)` `finally: …`（Python） | 否 | 执行 `finally` |
-
-调用的是自己时叫**尾递归**；调用的是别的函数时也可以优化，GCC 叫它**兄弟调用优化**（sibling call optimization）。
-
-### 2.3 尾调用优化（TCO）
-
-既然尾调用之后调用者没事要做，它的栈帧就可以释放或直接复用：把新参数写到参数的位置，然后**跳转**（`jmp`）到被调用函数的开头，而不是**调用**（`call`，会压入返回地址、新建栈帧）。被调用者结束时，直接返回到最初的调用者。对自己的尾调用，就等价于“改参数、回到函数开头”——一个循环。
-
-### 2.4 累加器
-
-把“回来以后要做的事”提前做掉，中间结果作为一个额外参数（累加器，accumulator）传下去。要求这件事可以**提前做**：加法满足结合律，$4 + (3 + (2 + 1)) = ((4 + 3) + 2) + 1$，所以顺序可以换。
-
-### 2.5 蹦床（trampoline）
-
-在不做 TCO 的语言里模拟尾调用：函数不直接调用下一步，而是**返回一个“下一步”的对象**（比如一个无参函数 `lambda: f(n - 1, acc + n)`），外面有一个循环不断执行这些“下一步”，直到返回的是普通值。每次“调用”都回到了外面的循环，所以栈不增长。代价是每一步都要创建一个函数对象，比循环慢。
-
-### 2.6 汇编里的三条指令
-
-- `call f`：把下一条指令的地址（返回地址）压栈，跳到 `f`。
-- `ret`：从栈上弹出返回地址，跳回去。
-- `jmp L`：直接跳到 `L`，不压栈、不记得从哪来。`jne L`（不相等则跳）是条件跳转，用来实现循环。
-
-TCO 在汇编里的标志就是：**递归调用处的 `call` 变成了 `jmp`（或者干脆变成循环里的条件跳转）**。
-
-### 2.7 编译器优化级别
-
-`-O0`：不优化，每个变量都放在栈上，便于调试。`-O2`：常用的发布级别，包括 `-foptimize-sibling-calls`（尾调用、兄弟调用优化）。Clang 还有 `[[clang::musttail]]` 属性，要求编译器**必须**把某个 `return` 处的调用变成尾调用，做不到就报编译错误；GCC 15 起也支持类似的 `musttail`。
-
-## 3 一步一步
-
-**第一步：手算的两种轨迹。**
-
-```{python}
-#| output: asis
-rows = []
-n, acc = 4, 0
-while True:
-    rows.append([f"sum_tail({n}, {acc})", "到底了，返回 acc" if n == 0 else f"sum_tail({n - 1}, {acc} + {n} = {acc + n})", 1])
+```python
+def sum_tail(n, acc=0):
     if n == 0:
-        break
-    n, acc = n - 1, acc + n
-nb.table(["当前调用", "下一步", "栈帧数（有 TCO 时）"], rows)
-print()
-rows = [[f"sum_plain({k})", f"{k} + sum_plain({k - 1})" if k else "0", 5 - k] for k in range(4, -1, -1)]
-nb.table(["当前调用", "要算的式子", "此刻栈帧数"], rows)
-print(f"\n四个版本的结果：普通 {T.sum_plain(4)}，尾递归 {T.sum_tail(4)}，循环 {T.sum_loop(4)}，蹦床 {T.trampoline(T.sum_tramp, 4)}。\n")
+        return acc
+    return sum_tail(n - 1, acc + n)
 ```
 
-**第二步：Python 里递归到底时栈有多深。**在 `n = 0` 那一层数一下栈帧（`sys._getframe` 一路往回数），减去调用前的层数：
+**步骤 2：正确性（不变量）。**令 $S(n) = 1 + \dots + n$，$N$ 是最初的参数。断言：每次进入 `sum_tail(n, acc)` 时
 
-```{python}
-#| output: asis
-nb.table(["n", "普通递归", "尾递归", "蹦床"], [[n, T.depth_reached("plain", n), T.depth_reached("tail", n), T.depth_reached("tramp", n)] for n in (10, 100, 500)])
+$$
+\mathrm{acc} + S(n) = S(N)
+$$
+
+开始时 $\mathrm{acc} = 0$，成立。若成立，下一次的参数是 $(n - 1, \mathrm{acc} + n)$，
+
+$$
+(\mathrm{acc} + n) + S(n - 1) = \mathrm{acc} + S(n),
+$$
+
+仍然成立。到 $n = 0$ 时 $S(0) = 0$，返回的 $\mathrm{acc}$ 就是 $S(N)$。
+
+**步骤 3：机械地改成循环。**形如“如果做完了就返回 `out(x)`，否则返回 `f(step(x))`”的尾递归，每次把 $x$ 替换成 $\mathrm{step}(x)$，等价于
+
+```python
+def f(x):
+    while not done(x):
+        x = step(x)
+    return out(x)
 ```
 
-尾递归和普通递归一样，都是 $n + 1$ 层——CPython 不做 TCO。蹦床始终 3 层（外面的循环、`trampoline` 本身、当前这一步）。
+两者访问的 $x$ 序列完全相同。多个参数时要**同时**更新（Python 里 `n, acc = n - 1, acc + n`），否则后面的参数会用到已经更新过的值。
 
-**第三步：默认递归上限下能跑多深。**
+**步骤 4：不是所有递归都能这样改。**要求“回来以后要做的事”能提前做：加法、乘法满足结合律，可以；有两个递归调用的（比如二叉树遍历、朴素的斐波那契），只能把其中一个变成尾调用，另一个需要显式的栈，或者换一种表示（拓展 1）。
 
-```{python}
-#| output: asis
-lim = sys.getrecursionlimit()
-nb.table(["函数", "不报 RecursionError 的最大 n"], [["sum_plain", T.max_depth_ok(T.sum_plain, 1000)], ["sum_tail", T.max_depth_ok(T.sum_tail, 1000)]])
-m = T.max_depth_ok(T.sum_tail, 1000)
-print(f"\n上限设为 1000 时两者一样，都是 {m}。差的 {1000 - m} 层是调用它们的代码自己占用的（运行这个页面的 Jupyter 内核、二分查找函数）。蹦床跑 100 万层没有问题：结果 {T.trampoline(T.sum_tramp, 1_000_000):,}。\n")
-```
+### 检查
 
-**第四步：Python 里几种写法的速度。**$n = 900$，每种重复 2000 次，取每次的平均：
+四个版本在小的 $n$ 上结果相同，见第 1 问检查的最后一行。Python 里几种写法的速度（$n = 900$）：
 
 ```{python}
+#| echo: false
 #| output: asis
 def tm(stmt):
     return min(timeit.repeat(stmt, globals={"T": T}, number=2000, repeat=3)) / 2000 * 1e6
@@ -230,9 +321,51 @@ nb.table(["写法", "每次耗时（微秒）", "相对循环"], [[a, f"{b:.1f}"
 
 函数调用在 CPython 里很贵：递归比循环慢两到三倍；尾递归多传一个参数，并没有更快；蹦床每步还要创建一个 `lambda` 再调用它，最慢。
 
-**第五步：C++ 两种编译选项、四种写法，能递归多深。**对每种组合，用二分查找找出不崩溃的最大 $n$（上限试到 1 亿）：
+### 结论
+
+累加器把“回来以后要做的事”提前做掉，得到尾递归；参数变成循环变量、同时更新，就得到循环。
+
+## 第 3 问：Python 和 C++ 会不会优化
+
+### 直觉
+
+尾调用优化是语言实现的选择。Python 选择保留完整的调用栈来方便调试；C++ 把它当作一种可做可不做的优化，交给编译器。
+
+### 推导
+
+**步骤 1：Python 不做。**Guido van Rossum 在 2009 年的博客里解释过：优化会把中间的栈帧丢掉，出错时回溯里看不到完整的调用链；Python 鼓励用循环和迭代器；而且在可以运行时替换函数名的语言里，很难在编译时确定一个调用是不是对自己的调用。所以 Python 里尾递归和普通递归一样会撞到递归上限（默认约 1000），要写循环或用蹦床（背景 5）。
+
+**步骤 2：C++ 不保证，但 GCC、Clang 在 `-O2` 下通常会做。**`-O2` 包括 `-foptimize-sibling-calls`；`-O0` 不做，调试版本照样栈溢出。GCC 甚至能把普通递归 `n + sum_plain(n − 1)` 也变成循环：整数加法满足结合律（有符号溢出是未定义行为，编译器可以假设不溢出），它自动做了我们手工做的累加器变换（背景 4）。浮点加法（不开 `-ffast-math` 时）不能这样做。
+
+**步骤 3：析构函数会破坏尾位置。**C++ 里函数中只要有一个需要析构的局部对象（`std::string`、锁、智能指针），调用之后还要运行析构函数，续体就不是恒等函数，看起来是尾递归，实际不是。取了局部变量的地址传给被调用者，也会阻止优化。改法：让对象在递归调用之前离开作用域（内层花括号），或者写成循环。
+
+**步骤 4：强制要求。**Clang 的 `[[clang::musttail]]` 要求编译器必须把某个 `return` 处的调用变成尾调用，做不到就报编译错误（拓展 2）；GCC 15 起也支持类似的 `musttail`。
+
+### 检查
+
+Python 里递归到底时栈有多深：
 
 ```{python}
+#| echo: false
+#| output: asis
+nb.table(["n", "普通递归", "尾递归", "蹦床"], [[n, T.depth_reached("plain", n), T.depth_reached("tail", n), T.depth_reached("tramp", n)] for n in (10, 100, 500)])
+```
+
+尾递归和普通递归一样，都是 $n + 1$ 层，CPython 不做尾调用优化；蹦床始终只有几层。默认递归上限下能跑多深：
+
+```{python}
+#| echo: false
+#| output: asis
+lim = sys.getrecursionlimit()
+nb.table(["函数", "不报 RecursionError 的最大 n"], [["sum_plain", T.max_depth_ok(T.sum_plain, 1000)], ["sum_tail", T.max_depth_ok(T.sum_tail, 1000)]])
+m = T.max_depth_ok(T.sum_tail, 1000)
+print(f"\n上限设为 1000 时两者一样，都是 {m}。差的 {1000 - m} 层是调用它们的代码自己占用的（运行这个页面的 Jupyter 内核、二分查找函数）。蹦床跑 100 万层没有问题：结果 {T.trampoline(T.sum_tramp, 1_000_000):,}。\n")
+```
+
+C++ 两种编译选项、四种写法，用二分查找找出不崩溃的最大 $n$（上限试到 1 亿）：
+
+```{python}
+#| echo: false
 #| output: asis
 rows = []
 for O in ("O0", "O2"):
@@ -246,94 +379,35 @@ for O in ("O0", "O2"):
 nb.table(["编译", "写法", "不崩溃的最大 n", "每层占的栈（字节）"], rows)
 ```
 
-- `-O0` 下尾递归和普通递归都在 26 万层左右崩溃，每层 32 字节：返回地址 8 + 保存的 `rbp` 8 + 两个参数各 8。
-- `-O2` 下尾递归变成了循环，1 亿层也没问题；**普通递归也没问题**——GCC 认出了“`n + f(n-1)`、加法满足结合律”这个模式，自动引入了累加器（见第 4 节）。
-- `raii` 版本在 `-O2` 下仍然在 10 万层左右崩溃：每层的 `std::string` 要在递归调用返回后析构，调用不在尾位置。
+- `-O0` 下尾递归和普通递归都在 26 万层左右崩溃，每层 32 字节：返回地址 8、保存的 `rbp` 8、两个参数各 8。
+- `-O2` 下尾递归变成了循环，1 亿层也没问题；普通递归也没问题，GCC 自动引入了累加器。
+- `raii` 版本在 `-O2` 下仍然崩溃：每层的 `std::string` 要在递归调用返回后析构，调用不在尾位置。
 
-**第六步：看汇编。**`-O0` 的 `sum_tail`：
+看汇编。`-O0` 的 `sum_tail`：
 
 ```{python}
+#| echo: false
 print(asm("O0", "_Z8sum_tailll"))
 ```
 
 递归处是 `call _Z8sum_tailll`：压入返回地址、建新栈帧。`-O2` 的 `sum_tail`：
 
 ```{python}
+#| echo: false
 print(asm("O2", "_Z8sum_tailll"))
 ```
 
-没有 `call` 了。`.L2` 到 `jne .L2` 是一个循环；GCC 还顺手把循环展开了两步：每圈 `acc += n + (n − 1) = 2n − 1`（`leaq -1(%rax,%rdi,2), %rax` 就是 `rax = rax + 2*rdi − 1`），`n -= 2`。前面那段 `testb $1, %dil` 处理 $n$ 是奇数时多出来的一步（`.L17` 是函数末尾的另一个 `ret`，这里没有打印）。`-O2` 的 `sum_plain` 也变成了最简单的循环：
+没有 `call` 了。`.L2` 到 `jne .L2` 是一个循环；GCC 还把循环展开了两步：每圈 `acc += n + (n − 1) = 2n − 1`（`leaq -1(%rax,%rdi,2), %rax` 就是 `rax = rax + 2*rdi − 1`），`n -= 2`；前面那段 `testb $1, %dil` 处理 $n$ 是奇数时多出来的一步。`-O2` 的 `sum_plain` 也变成了循环：
 
 ```{python}
+#| echo: false
 print(asm("O2", "_Z9sum_plainl"))
 ```
 
-## 4 推导和证明
-
-**为什么尾调用后调用者的栈帧可以丢掉。**设函数 $f$ 的某次执行在位置 $p$ 处调用 $g(x)$，调用之后的剩余计算（“续体”）记为 $k$，$f$ 的返回值是 $k(g(x))$。栈帧存在的唯一目的，是在 $g$ 返回后能执行 $k$——它保存了 $k$ 需要的局部变量和返回位置。尾调用的定义就是 $k$ 是恒等函数：$f$ 的返回值就是 $g(x)$。恒等函数不需要任何局部变量，执行它也不需要回到 $f$，所以 $f$ 的栈帧在调用 $g$ 时已经是死的，可以释放；$g$ 返回时直接返回给 $f$ 的调用者，结果相同。$\blacksquare$
-
-**尾递归 → 循环的机械改写。**对形如
-```
-f(x):  if done(x): return out(x)
-       return f(step(x))
-```
-的尾递归，令变量 $x$ 每次被替换为 $\mathrm{step}(x)$，等价于
-```
-f(x):  while not done(x): x = step(x)
-       return out(x)
-```
-两者访问的 $x$ 序列完全相同，最后返回的值也相同。多个参数时 $x$ 是元组，要**同时**更新（Python 里 `n, acc = n - 1, acc + n`），否则后面的参数会用到已经更新过的值。$\blacksquare$
-
-**累加器版本的正确性（循环不变量）。**令 $S(n) = 1 + \dots + n$。断言：每次进入 `sum_tail(n, acc)` 时，$\mathrm{acc} + S(n) = S(N)$（$N$ 是最初的参数）。开始时 $\mathrm{acc} = 0$，成立。若成立，下一次调用的参数是 $(n - 1, \mathrm{acc} + n)$，$(\mathrm{acc} + n) + S(n - 1) = \mathrm{acc} + S(n)$，仍然成立。到 $n = 0$ 时 $S(0) = 0$，所以返回的 $\mathrm{acc} = S(N)$。$\blacksquare$
-
-**为什么 GCC 能把 `n + sum_plain(n − 1)` 也变成循环。**把它展开：$n + ((n - 1) + ((n - 2) + \dots))$。因为整数加法满足结合律（无符号或有符号溢出视为未定义行为时，编译器可以假设不溢出），可以改成从左往右加：$((n + (n - 1)) + (n - 2)) + \dots$，于是“回来后加 $n$”可以改成“先加进累加器”——编译器做的就是我们手工做的累加器变换。对不满足结合律的运算（例如浮点加法，不开 `-ffast-math` 时）、或者调用之后有副作用的情况，它不能这样做。
-
-**为什么 `raii` 版本不能优化。**`std::string guard` 的生命周期到函数结束，C++ 规定离开作用域时调用析构函数——在递归调用**返回之后**。所以续体 $k$ 是“加上 $n$，再析构 `guard`”，不是恒等函数，栈帧（里面有 `guard`）必须保留。改法：让 `guard` 在递归调用之前离开作用域（用一个内层花括号把它包起来），或者干脆写成循环。
-
-## 5 文献和博客里的说法
-
-- **为什么 Python 不做 TCO**：Guido van Rossum 在 2009 年的两篇博客里解释过。主要理由：TCO 会把中间的栈帧丢掉，出错时回溯（traceback）里看不到完整的调用链，调试变难；Python 鼓励用循环和迭代器，而不是把递归当作主要的循环方式；而且在 Python 这样可以在运行时替换函数名的语言里，编译时很难确定一个调用是不是“对自己的”调用。
-- **迭代过程和递归过程**：《计算机程序的构造和解释》（SICP）第 1.2.1 节区分了“递归过程”（要记住一串延迟的运算，占用随 $n$ 增长）和“迭代过程”（状态完全由几个变量描述），并指出：在支持尾调用的语言（Scheme）里，用递归**语法**写的程序也可以是迭代**过程**。Scheme 语言标准要求实现必须做到“真正的尾调用”。
-- **用 `musttail` 写快速的解析器**：Josh Haberman 在 2021 年介绍了 protobuf 的 upb 解析器如何用 Clang 的 `[[clang::musttail]]`，让每种字段的处理函数通过保证的尾调用互相跳转，比一个大的 `switch` 循环更快，因为编译器能给每个小函数更好地分配寄存器。
-
-## 6 在高频交易和量化研究里的应用
-
-- **热路径上别依赖递归**：交易系统的行情处理、下单路径要求延迟稳定。递归的深度取决于输入（比如订单簿里的价格层数、消息里嵌套的字段），最坏情况下可能栈溢出；即使不溢出，栈越用越深，第一次碰到新的栈页时还会触发缺页中断，造成延迟抖动。通常写成循环或者用显式的、预分配好大小的栈。
-- **不能指望 `-O2` 的优化一直在**：调试版本（`-O0`）、加了 sanitizer 的版本、有人往函数里加了一个带析构函数的日志对象或锁，都会让原来被优化掉的递归恢复成真递归，生产环境才出问题。真需要保证时，用 `musttail` 让编译器检查，或者干脆写循环。
-- **线程栈比主线程小**：交易系统常把工作线程绑在固定的 CPU 核上，这些线程的栈大小是创建时指定的，可能比 8 MB 小得多，同样的递归在主线程没事、在工作线程里崩溃。
-- **解析器和解释器**：解析 FIX/SBE/JSON 这类消息，或者在策略框架里解释一个小的表达式语言（比如因子公式），递归下降很自然；对不可信的、可能被恶意构造的深度嵌套输入，要限制深度。高性能的解析器有时用保证的尾调用来写（第 5 节）。
-- **量化研究里的递归**：动态规划（最优执行的 Almgren–Chriss 离散版本、期权的二叉树定价倒推）用递归写最直观，但在 Python 里应该改成自底向上的循环或数组运算；树模型的预测是沿着树往下走，本身就是尾递归，实现上就是一个 `while` 循环。指数移动平均 $m_t = \lambda m_{t-1} + (1 - \lambda)x_t$ 是递推式，写成循环或用 `scipy.signal.lfilter` 向量化（第 19 题的滚动统计量、第 85 题）。
-
-## 7 Python 代码（逐行注释）
+C++ 程序：
 
 ```{python}
-#| output: asis
-nb.show_code("code/tailrec.py")
-```
-
-| 代码 | 意思 |
-|---|---|
-| `return n + sum_plain(n - 1)` | 先递归，回来后再加 `n`：这一层的栈帧必须保留到递归返回 |
-| `def sum_tail(n, acc=0):` | `acc` 是累加器：到目前为止已经加好的部分 |
-| `return sum_tail(n - 1, acc + n)` | 加法在调用前做完，调用的结果原样返回：尾调用 |
-| `while n != 0:` | 尾递归的终止条件取反，就是循环条件 |
-| `n, acc = n - 1, acc + n` | 同时更新两个“参数”：右边先全部算完再赋值，所以 `acc + n` 用的是旧的 `n` |
-| `return acc if n <= 1 else fact_tail(n - 1, acc * n)` | 阶乘的尾递归版本：乘法同样满足结合律 |
-| `return a if b == 0 else gcd(b, a % b)` | 欧几里得算法：$\gcd(a, b) = \gcd(b, a \bmod b)$，天然是尾递归 |
-| `return lambda: sum_tramp(n - 1, acc + n)` | 蹦床版本不直接调用，而是返回一个“下一步”（无参函数） |
-| `while callable(r): r = r()` | 只要拿到的还是“下一步”，就在循环里执行它；每次执行完都回到这里，栈不增长 |
-| `d, fr = 0, sys._getframe()` | `sys._getframe()` 返回当前的栈帧对象 |
-| `d, fr = d + 1, fr.f_back` | `f_back` 是调用者的栈帧，一路往回数到 `None` 就是栈的总层数 |
-| `seen.append(stack_depth())` | 在递归最深处记录栈的层数 |
-| `return seen[0] - base` | 减去调用前已有的层数，得到这次递归占用的层数 |
-| `mid = (lo + hi + 1) // 2` | 二分查找取中点时向上取整，否则 `lo = mid` 时区间可能不缩小、死循环 |
-| `sys.setrecursionlimit(limit)` | 设置 Python 的递归上限：超过就抛出 `RecursionError` |
-| `except RecursionError: return False` | 超过上限视为“这个深度不行” |
-| `finally: sys.setrecursionlimit(old)` | 不管成功失败都恢复原来的上限 |
-
-## 8 C++ 代码（逐行注释）
-
-```{python}
+#| echo: false
 #| output: asis
 nb.show_code("code/tailrec.cpp")
 ```
@@ -348,71 +422,142 @@ nb.show_code("code/tailrec.cpp")
 | `std::strcmp(argv[1], "tail") == 0` | 比较命令行参数，选择运行哪个版本 |
 | `std::printf("%ld\n", r);` | 打印结果；栈溢出时进程在这之前就被 SIGSEGV 终止了 |
 
-用 `-O0` 和 `-O2` 各编译一次，$n = 1000$ 万：
+### 结论
 
-```{python}
-n = 10_000_000
-print(f"$ ulimit -s   # {STACK_KB} KB")
-for O in ("O0", "O2"):
-    for w in ("tail", "plain", "raii", "loop"):
-        code, out = cpp(O, w, n)
-        print(f"$ ./tailrec_{O} {w:5s} {n}  ->  " + (out if code == 0 else f"崩溃（退出码 {code}，{'SIGSEGV' if code in (-11, 139) else '?'}）"))
-print(f"\n正确答案 n(n+1)/2 = {n * (n + 1) // 2}")
-```
+CPython 不做尾调用优化；C++ 在 `-O2` 下通常会做，`-O0` 不做；有析构函数的局部对象会让调用离开尾位置；需要保证时用 `musttail`。
 
-## 9 考场上最简洁的写法
+## 考官的多种问法
+
+- **“`return f(n − 1) + 1` 是尾递归吗？”**
+
+  不是。调用之后还要加 1。`return n * f(n − 1)` 也不是。
+
+- **“Python 里改成尾递归有好处吗？”**
+
+  没有。CPython 不做优化，尾递归和普通递归撞到同样的递归上限，还多传一个参数。要么写循环，要么用蹦床，要么 `sys.setrecursionlimit`（治标，太深还是会让解释器崩溃）。
+
+- **“为什么 Python 不做？”**
+
+  为了保留完整的回溯方便调试；鼓励用循环；动态语言里很难确定一个调用是不是对自己的。
+
+- **“C++ 里怎么确认编译器做了？”**
+
+  看汇编里递归调用处是 `call` 还是 `jmp`；或者用 Clang 的 `[[clang::musttail]]` 让编译器在做不到时报错。
+
+- **“在量化研究里哪里会碰到？”**
+
+  - 递归下降的解析器：解析 FIX 消息、配置文件、表达式时，递归的深度由输入决定，恶意或异常的输入可能造成栈溢出；热路径上一般写成循环加显式的栈。protobuf 的 upb 解析器用 `musttail` 让各个字段的处理函数互相跳转，比大 `switch` 循环更快。
+  - 低延迟系统的线程栈：交易线程的栈常常设得很小，调试版本（`-O0`）不做尾调用优化，递归在测试时就会崩，在发布版本里却正常，行为不一致。
+  - 析构函数的坑：在递归函数里放一个 `std::lock_guard` 或者日志对象，就会悄悄让尾调用优化失效。
+  - 研究代码里的 Python：树、图的遍历用递归写在 Python 里，数据一大就撞到递归上限，改成循环加显式的栈。
+
+- **“要你写几行代码？”**
 
 ```python
-# 尾递归 → 循环
-def f(n, acc=0):
-    while n:                      # 原来的终止条件取反
-        n, acc = n - 1, acc + n   # 原来递归调用的参数，同时赋值
-    return acc
+def sum_tail(n, acc=0):          # 尾递归：累加器
+    return acc if n == 0 else sum_tail(n - 1, acc + n)
 
-# 非尾递归（树形递归）→ 显式栈
-def dfs(root):
-    stack, out = [root], []
-    while stack:
-        node = stack.pop()
-        out.append(node.val)
-        stack.extend(reversed(node.children))
-    return out
+def sum_loop(n):                 # 机械地改成循环：参数变成循环变量，同时更新
+    acc = 0
+    while n:
+        n, acc = n - 1, acc + n
+    return acc
 ```
 
 ```cpp
-// 需要编译器保证尾调用时（Clang 13+，GCC 15+）
-long f(long n, long acc) {
-    if (n == 0) return acc;
-    [[clang::musttail]] return f(n - 1, acc + n);
-}
+long sum_tail(long n, long acc) { return n == 0 ? acc : sum_tail(n - 1, acc + n); }   // -O2 下变成循环
 ```
 
-口头框架：“定义（最后一步是调用，结果原样返回）→ 后果（栈帧可复用，$O(n)$ 栈变 $O(1)$，等价于循环）→ 怎么改（累加器 → 循环；非尾递归用显式栈）→ 语言现状（Python 不做，C++ 看编译器和优化级别，析构函数破坏尾位置）。”
+- **“两分钟讲一下。”**
 
-## 10 追问
+  ::: {.oneliner}
+  尾调用是指一个函数调用是调用者做的最后一件事，返回值原样返回，调用者之后不再做任何运算；调用的是自己就叫尾递归。比如 sum_tail(n, acc) 返回 sum_tail(n 减 1, acc 加 n) 是尾递归，而 n 加 sum_plain(n 减 1) 不是，因为回来以后还要加 n。它重要是因为普通递归每一层都要保留一个栈帧，记住回来以后要做什么，深度 n 就占 O(n) 的栈，太深会栈溢出；尾调用之后调用者什么都不用做，它的栈帧可以直接复用，call 变成 jmp，递归就变成了循环，栈是 O(1)。改写的方法是把回来要做的事提前做掉、放进累加器参数，然后再机械地把参数变成循环变量。语言方面，CPython 不做尾调用优化，Guido 的理由是会丢掉调试用的调用栈，默认递归上限大约一千层，所以 Python 里要写循环或者用蹦床；C++ 标准不保证，但 GCC 和 Clang 在 O2 下通常会做，O0 不做，我实测过 O0 下二十六万层左右栈溢出，O2 下一亿层没问题，GCC 甚至能把 n 加 f(n 减 1) 这种也变成循环。要小心的是，C++ 函数里只要有一个需要析构的局部对象，比如 string 或者锁，调用之后还要析构，就不在尾位置了，优化不了；需要保证时可以用 Clang 的 musttail，做不到会直接编译报错。
+  :::
 
-- **所有递归都能改成尾递归吗？**可以，但不一定划算。斐波那契 $F(n) = F(n-1) + F(n-2)$ 这种树形递归，可以用两个累加器 `(a, b) → (b, a + b)` 改成尾递归；一般的树遍历要么用显式栈，要么用续体传递风格（CPS）——把“回来后要做的事”打包成一个函数作为参数传下去，这样所有调用都是尾调用，但续体本身会在堆上越积越多，只是把栈搬到了堆上。
-- **相互递归呢？**`is_even(n) = is_odd(n-1)`，`is_odd(n) = is_even(n-1)`：两个调用都是尾调用，支持一般 TCO 的编译器（GCC 的兄弟调用优化）可以优化，但只支持“对自己”的尾递归优化的实现（Scala 的 `@tailrec`、Kotlin 的 `tailrec`）不行。
-- **其他语言？**Scheme 标准要求；Java/JVM 不做（Scala、Kotlin 在编译时把自递归改成循环）；JavaScript 的 ES2015 标准要求真正的尾调用，但实际上主要只有 Safari 实现了；Rust 不保证（有一个 `become` 关键字的提案）；Haskell 是惰性求值，问题的形式不同（要小心累加器里堆积未求值的 thunk）。
-- **TCO 的代价？**调试时调用栈里看不到被跳过的那些层；性能分析器（profiler）的调用图也会少几层。这正是 Python 不做的理由之一。
-- **Python 里把递归上限调大行不行？**可以（`sys.setrecursionlimit`）。CPython 3.11 以后纯 Python 函数之间的调用不再占用 C 的栈，调大上限没以前那么危险，但每层栈帧仍然要占内存、仍然慢；遇到 C 扩展里的回调时仍可能耗尽 C 栈。更好的办法是改成循环。
-- **怎么确认 C++ 里真的被优化了？**看汇编（`g++ -O2 -S`，或 Compiler Explorer），递归处是 `jmp`/循环而不是 `call`；或者用 `musttail` 让编译器保证；或者像第 3 节那样用大的 $n$ 测试。
+## 拓展
 
-## 11 面试时一分钟
+### 拓展 1：两个累加器，把指数级的斐波那契变成线性
 
-::: {.oneliner}
-尾调用就是函数最后一步做的调用，它的返回值原样返回，调用者之后不再做任何事；递归调用是尾调用时就叫尾递归，比如求和写成 f(n, acc) 等于 f(n − 1, acc + n)，而 n 加 f(n − 1) 就不是，因为回来后还要加 n。重要性在于：普通递归每层都要保留一个栈帧记住回来后要做什么，深度 n 时占 O(n) 的栈，太深就栈溢出；尾调用之后调用者没事可做，它的栈帧可以直接复用，编译器把 call 换成 jmp，递归就变成了循环，栈是 O(1) 的。改写的办法是把回来后要做的事提前做掉、放进累加器参数，再机械地改成 while 循环；非尾的树形递归用显式栈。现实中，CPython 不做尾调用优化，默认递归上限一千层左右，尾递归和普通递归一样会报 RecursionError，所以要写循环或者用蹦床；C++ 标准不保证，但 GCC 在 -O2 下会做，我实测 -O0 下二十六万层就栈溢出，-O2 下一亿层没问题。要小心的是函数里有需要析构的局部对象时，析构发生在调用返回之后，调用就不在尾位置了，编译器优化不了。真需要保证时可以用 Clang 的 musttail。
-:::
+**推导。**朴素的
 
-**English version:** “A tail call is a call that's the very last thing a function does — its result is returned unchanged, with no work left in the caller. If the call is to itself, it's tail recursion: sum written as f(n, acc) returns f(n − 1, acc + n) is tail-recursive, while n plus f(n − 1) isn't, because the addition happens after the call returns. It matters because ordinary recursion keeps a stack frame per level to remember the pending work, so depth n costs O(n) stack and can overflow; after a tail call the caller has nothing left to do, so its frame can be reused — the compiler turns the call into a jump and the recursion into a loop with O(1) stack. To convert, you move the pending work into an accumulator argument, and then mechanically rewrite it as a while loop; non-tail tree recursion needs an explicit stack. In practice CPython does no tail-call optimization — the default recursion limit is about a thousand, and tail recursion hits it just like plain recursion — so you write a loop or use a trampoline. C++ doesn't guarantee it, but GCC does it at -O2: in my test the -O0 build overflowed at about 260 thousand levels while -O2 ran a hundred million. The classic trap is a local object with a destructor: the destructor runs after the call returns, so the call isn't in tail position and can't be optimized. If you need a guarantee, Clang's musttail attribute enforces it.”
+$$
+F(n) = F(n - 1) + F(n - 2)
+$$
+
+有两个递归调用，都不在尾位置，调用次数
+
+$$
+C(n) = C(n - 1) + C(n - 2) + 1,
+$$
+
+$$
+C(0) = C(1) = 1,
+$$
+
+解出来
+
+$$
+C(n) = 2F(n + 1) - 1,
+$$
+
+随 $n$ 指数增长。换一种表示：用两个累加器 $a, b$ 记住相邻的两个斐波那契数，每一步把 $(a, b)$ 换成 $(b, a + b)$：
+
+$$
+\text{fib\_tail}(n, a, b) = \text{fib\_tail}(n - 1, b, a + b), \qquad \text{fib\_tail}(0, a, b) = a
+$$
+
+只有一个调用，而且是尾调用；不变量是“$a = F(k)$、$b = F(k + 1)$，$k$ 是已经走过的步数”。$n = 20$：朴素版本调用
+
+$$
+2F(21) - 1 = 2 \times 10946 - 1 = 21891
+$$
+
+次，尾递归版本 21 次。
+
+**检查。**
+
+```{python}
+#| echo: false
+#| output: asis
+rows = []
+for n in (10, 20, 25):
+    v1, c1 = T.count_calls(T.fib_naive, n)
+    v2, c2 = T.count_calls(T.fib_tail, n)
+    rows.append([n, v1, f"{c1:,}", v2, c2, T.fib_loop(n)])
+nb.table(["n", "朴素递归的结果", "朴素递归的调用次数", "尾递归的结果", "尾递归的调用次数", "循环的结果"], rows)
+```
+
+### 拓展 2：用 `musttail` 让编译器保证尾调用
+
+**推导。**`[[clang::musttail]]` 写在 `return` 前面，要求这个调用必须编译成尾调用：调用者和被调用者的参数类型相同、调用之后没有任何事要做。满足时，即使 `-O0` 也不占栈；不满足时（比如有需要析构的局部对象），编译器直接报错，而不是悄悄生成一个会栈溢出的程序。
+
+**检查。**`-O0` 编译，递归 5000 万层；以及在有 `std::string` 局部对象的版本上加 `musttail`：
+
+```{python}
+#| echo: false
+#| output: asis
+nb.show_code("code/musttail.cpp")
+```
+
+```{python}
+#| echo: false
+if shutil.which("clang++"):
+    mt = TMP / "musttail"
+    subprocess.run(["clang++", "-std=c++17", "-O0", "-Wall", "-Wextra", "-Werror", "code/musttail.cpp", "-o", str(mt)], check=True)
+    r = subprocess.run([str(mt), "50000000"], capture_output=True, text=True)
+    print(f"$ clang++ -O0 musttail.cpp && ./musttail 50000000\n{r.stdout.strip()}（退出码 {r.returncode}）")
+    bad = subprocess.run(["clang++", "-std=c++17", "-O0", "code/musttail_bad.cpp", "-o", str(TMP / "bad")], capture_output=True, text=True)
+    print("\n$ clang++ -O0 musttail_bad.cpp")
+    print("\n".join(l for l in bad.stderr.splitlines() if "error" in l or "note" in l))
+else:
+    print("这台机器上没有 clang++。")
+```
 
 ## 参考资料
 
-- G. van Rossum (2009), *Tail Recursion Elimination*. <https://neopythonic.blogspot.com/2009/04/tail-recursion-elimination.html>
-- G. van Rossum (2009), *Final Words on Tail Calls*. <https://neopythonic.blogspot.com/2009/04/final-words-on-tail-calls.html>
-- H. Abelson, G. J. Sussman, *Structure and Interpretation of Computer Programs*, 2nd ed., §1.2.1 Linear Recursion and Iteration. <https://sarabander.github.io/sicp/html/1_002e2.xhtml>
-- GCC 文档，*Options That Control Optimization*（`-foptimize-sibling-calls`）. <https://gcc.gnu.org/onlinedocs/gcc/Optimize-Options.html>
+- G. van Rossum (2009), *Tail Recursion Elimination* 和 *Final Words on Tail Calls*（为什么 Python 不做尾调用优化）. <https://neopythonic.blogspot.com/2009/04/tail-recursion-elimination.html>
+- H. Abelson, G. J. Sussman, *Structure and Interpretation of Computer Programs*, 1.2.1 Linear Recursion and Iteration（递归过程和迭代过程）. <https://mitp-content-server.mit.edu/books/content/sectbyfn/books_pres_0/6515/sicp.zip/full-text/book/book-Z-H-11.html>
+- J. Haberman (2021), *Parsing Protobuf at 2+GB/s: How I Learned To Love Tail Calls in C*（`musttail` 的实际应用）. <https://blog.reverberate.org/2021/04/21/musttail-efficient-interpreters.html>
 - Clang 文档，*Attributes in Clang: musttail*. <https://clang.llvm.org/docs/AttributeReference.html#musttail>
-- J. Haberman (2021), *Parsing Protobuf at 2+GB/s: How I Learned To Love Tail Calls in C*. <https://blog.reverberate.org/2021/04/21/musttail-efficient-interpreters.html>
-- Python 文档，*sys.setrecursionlimit*. <https://docs.python.org/3/library/sys.html#sys.setrecursionlimit>
-- 相关的题：第 87 题（Python 默认参数）、第 83 题（OOP 事件过滤器）、第 19 题（最近 k 个数的方差：递推更新）。
+- GCC 文档，*Optimize Options: -foptimize-sibling-calls*. <https://gcc.gnu.org/onlinedocs/gcc/Optimize-Options.html>
+- 相关的题：[第 81 题](../cpp17-constructors/index.qmd)（析构函数和对象的生命周期）、[第 84 题](../ticker-hash/index.qmd)（同一轮的另一道题）。
