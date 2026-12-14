@@ -114,3 +114,34 @@ def part4_bounds(n=10, top=100):
     lower = min(L for L in range(1, top + 1) if 0.2 * sum(1 - L / j for j in range(L, top + 1)) <= 1)
     upper = max(L for L in range(2, top + 1) if 0.9 * (L - 1) <= f(top, 1 / (top + 1 - L)))
     return lower, upper
+
+
+# ---------- 拓展 ----------
+
+def greedy_values(b, n=45, values=(5, 4, 3, 2, 1)):
+    """拓展 2：每号 b 个箱子、n 人、大家每轮都选剩下最大的号（流体：抽签按比例）。
+    返回每一轮“还没拿到的人”的期望价值 [V_1, V_2, …] 和每轮选的号。"""
+    rounds = []
+    left = n
+    for v in values:
+        if left <= 0:
+            break
+        rounds.append((v, left, min(b, left)))
+        left -= b
+    # 倒推：最后一轮所有人都拿到
+    V = None
+    out = []
+    for v, m, got in reversed(rounds):
+        V = F(v) if V is None else (F(got, m) * v + F(m - got, m) * V)
+        out.append((v, m, V))
+    return list(reversed(out))
+
+
+def greedy_is_equilibrium(b, n=45, values=(5, 4, 3, 2, 1)):
+    """每一轮单独改选下一个号（稳拿它）都不更好 ⇔ 每轮的价值不低于下一个号的价值。"""
+    vals = greedy_values(b, n, values)
+    for (v, m, V) in vals:
+        nxt = v - 1
+        if nxt >= 1 and V < nxt:
+            return False
+    return True

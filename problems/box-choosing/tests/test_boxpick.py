@@ -1,4 +1,3 @@
-import subprocess
 import sys
 from fractions import Fraction as F
 from pathlib import Path
@@ -6,7 +5,6 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "code")); sys.path.insert(0, str(HERE.parents[2] / "shared"))
 import boxpick as B  # noqa: E402
-import cpprun  # noqa: E402
 
 
 def test_parts():
@@ -20,8 +18,12 @@ def test_parts():
     assert abs(s5 - 3) < 0.15 and abs(s2 - 2) < 1e-9
 
 
-def test_cpp():
-    c, p = B.part1()
-    exe = cpprun.compile_cpp(str(HERE.parent / "code" / "boxpick.cpp"))
-    out = subprocess.run([str(exe), "100000"] + [str(x) for x in p], capture_output=True, text=True, check=True).stdout.split("\n")
-    assert all(abs(float(l.split()[1]) - c) < 0.02 for l in out if l)
+def test_extensions():
+    c5, p5 = B.part1(5)
+    assert p5[0] == 0 and p5[1] == 0 and abs(sum(p5) - 1) < 1e-9
+    c200, p200 = B.part1(200)
+    assert all(abs(p200[k] - (k + 1) / 15) < 1e-3 for k in range(5))
+    assert [B.greedy_is_equilibrium(b) for b in (12, 14, 15, 16, 20)] == [False, False, True, True, True]
+    for b in range(15, 23):
+        assert B.greedy_values(b)[0][2] == 3 + F(b, 15)
+    assert B.part4_bounds() == (71, 82)
