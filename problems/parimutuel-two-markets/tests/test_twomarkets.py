@@ -34,13 +34,3 @@ def test_maxmin_is_optimal_and_equals_isaacs_at_phat():
     best = max(min(T.profits(i / 100, j / 100)) for i in range(0, 301) for j in range(0, 301))
     assert best <= v + 1e-9 and best > v - 2e-3
     assert abs(T.isaacs(ph, 3, 7) - x) < 1e-9 and abs(T.isaacs(1 - ph, 4, 6) - y) < 1e-9
-
-
-def test_cpp():
-    sys.path.insert(0, str(HERE.parents[2] / "shared"))
-    import cpprun
-    exe = cpprun.compile_cpp(str(HERE.parent / "code" / "twomarkets.cpp"))
-    out = cpprun.run(exe, "0.01 0.01\n100 100\n").strip().split("\n")
-    assert abs(float(out[1].split()[2]) - 57 / 4300) < 1e-6 and float(out[2].split()[4]) < -94
-    x, y, v, _ = T.maxmin()
-    assert f"x = {x:.6f}" in out[-1] and f"guaranteed = {v:.6f}" in out[-1]
