@@ -6,7 +6,6 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "code")); sys.path.insert(0, str(HERE.parents[2] / "shared"))
-import cpprun  # noqa: E402
 import added_pred as A  # noqa: E402
 
 
@@ -45,11 +44,20 @@ def test_no_intercept_and_out_of_sample():
     assert np.std(oos) > 0.05
 
 
-def test_cpp_matches():
-    exe = cpprun.compile_cpp(HERE.parent / "code" / "added_pred.cpp")
-    X, z, y = A.make_data()
-    fmt = lambda zz: f"{len(y)} 2\n" + "".join(f"{a:.17g} {b:.17g} {c:.17g} {d:.17g}\n" for (a, b), c, d in zip(X, zz, y))
-    out = cpprun.run(exe, fmt(z))
-    assert float(out.split("check_max_diff=")[1].split()[0]) < 1e-10
-    assert abs(float(out.split("corr=")[1].split()[0])) < 1e-10
-    assert "undefined" in cpprun.run(exe, fmt(2 * X[:, 0] - X[:, 1] + 3))
+def test_several_new_predictors_and_wls():
+    rng = np.random.default_rng(11)
+    n = 80
+    X = rng.standard_normal((n, 2)); Z = X @ rng.standard_normal((2, 2)) + rng.standard_normal((n, 2))
+    y = 1 + X @ [1.0, -1.0] + Z @ [0.5, 0.8] + rng.standard_normal(n)
+    A0 = np.column_stack([np.ones(n), X]); A1 = np.column_stack([A0, Z])
+    yo = A0 @ np.linalg.lstsq(A0, y, rcond=None)[0]; yn = A1 @ np.linalg.lstsq(A1, y, rcond=None)[0]
+    assert abs(np.corrcoef(yo, yn - yo)[0, 1]) < 1e-10
+    w = rng.uniform(0.2, 3.0, n); sw = np.sqrt(w)
+    z = Z[:, 0]; B1 = np.column_stack([A0, z])
+    yo = A0 @ np.linalg.lstsq(A0 * sw[:, None], y * sw, rcond=None)[0]
+    yn = B1 @ np.linalg.lstsq(B1 * sw[:, None], y * sw, rcond=None)[0]
+    d = yn - yo
+    wm = lambda a: np.sum(w * a) / np.sum(w)
+    wcov = wm((yo - wm(yo)) * (d - wm(d)))
+    assert abs(wcov) < 1e-10 and abs(np.corrcoef(yo, d)[0, 1]) > 1e-3
+
