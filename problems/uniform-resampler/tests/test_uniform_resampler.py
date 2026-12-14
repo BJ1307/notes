@@ -101,3 +101,19 @@ def test_bad_arguments():
         UniformResampler(1.0, 1.0, 4)
     with pytest.raises(ValueError):
         UniformResampler(0.0, 1.0, 0)
+
+
+def test_exam_code_python_and_cpp():
+    import subprocess
+    import sys as _sys
+    root = Path(__file__).resolve().parents[1]
+    sys.path.insert(0, str(root.parents[1] / "shared"))
+    import cpprun
+    out_py = subprocess.run([_sys.executable, str(root / "code" / "uniform_resampler_exam.py")],
+                            capture_output=True, text=True, check=True).stdout.split("\n")
+    exe = cpprun.compile_cpp(root / "code" / "uniform_resampler_exam.cpp")
+    out_cpp = subprocess.run([str(exe)], capture_output=True, text=True, check=True).stdout.split("\n")
+    for out in (out_py, out_cpp):
+        acc = float(out[0].split()[1])
+        shares = [float(v) for v in out[1].split()]
+        assert 0.40 < acc < 0.45 and len(shares) == 10 and all(abs(v - 0.1) < 0.006 for v in shares)
