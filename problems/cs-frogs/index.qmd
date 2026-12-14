@@ -1,0 +1,396 @@
+---
+title: "青蛙跳：成功前进一步、失败摔回 0，得分是到过的最远距离——一只、三只、五只（成功率未知）"
+subtitle: '一只青蛙 100 跳，得分是最长的连续成功，永远不要提前停（继续跳不会让最大值变小），期望 5.99，最常见是 5。三只青蛙分 100 跳：如果得分是最好那只的纪录，和一只一样，关键是不要在连跑中途换青蛙；如果得分是三只纪录之和，“跳离刷新纪录最近的那只”约 14.38，和动态规划的最优 14.37 一样，比平均分三份的 13.31 好。五只成功率随机（均匀）时，要边试边选：正在连跑就不换、摔回 0 时用 Thompson 抽样选下一只，约 26.3，知道答案时是 29.5。追问：后验同样是 0.9，正态先验 N(0.5, 0.2) 下要连续 16 次成功才能到，均匀先验只要 8 次；正态下你对这只更有把握、别的青蛙更不可能更好，所以更愿意在正态的情形下继续跳它。'
+categories: [Citadel Securities, onsite]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import subprocess
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import cs_frogs as F
+
+EXE = cpprun.compile_cpp("code/cs_frogs.cpp")
+Q100 = F.longest_run_pmf(100, 0.5)
+E100 = F.e_longest(100)
+SPLIT, SPLITV = F.best_static_split()
+THREE = {name: F.three_frogs(pol) for name, pol in (("一只跳到底", F.pol_one), ("平均分三份", F.pol_static), ("离纪录最近优先", F.pol_gap))}
+POL5 = [("一直跳后验均值最大的", F.p5_greedy), ("Thompson 抽样", F.p5_thompson),
+        ("连跑不换 + Thompson", F.p5_stay_thompson), ("每只先试 4 次再定", F.p5_explore_commit)]
+FIVE = {pr: {name: F.five_frogs(pol, pr) for name, pol in POL5} for pr in ("u", "n")}
+ORA = {pr: F.oracle5(pr) for pr in ("u", "n")}
+KU, KN = F.successes_to_reach(0.9, "u"), F.successes_to_reach(0.9, "n")
+MN, SN = F.posterior_normal(KN, 0)
+SU = np.sqrt((KU + 1) * 1 / ((KU + 2) ** 2 * (KU + 3)))
+TU, TN = F.tail_prob(0.9, "u"), F.tail_prob(0.9, "n")
+```
+
+## 第一部分：问题
+
+### 题目（整理版）
+
+一只青蛙每跳一次：以 0.5 的概率向前跳一步，以 0.5 的概率摔回起点 0。摔回之后还可以继续跳。
+
+1. **一只青蛙：**一共 100 跳。得分是青蛙到过的最远距离（不管你提前停，还是用完 100 跳）。你的策略是什么？（答完会实际玩一次。）
+2. **三只青蛙：**一共 100 跳，你自己决定每一跳用哪只。策略是什么？（答完会实际玩一次。）
+3. **五只青蛙：**每只的成功概率是从 U(0, 1) 里随机抽的，你不知道。策略是什么？
+4. **追问：**如果成功概率是从正态 N(0.5, 0.2) 里抽的，而你算出某只青蛙的后验是 0.9。在正态和均匀两种情形下，你更愿意在哪一种里继续跳这只青蛙？
+
+### 面经原文
+
+> Frogs: Probability Game. 1-Frog Version: You have 100 jumps. A frog has a 0.5 chance to successfully jump forward and a 0.5 chance to fall back to zero. Your score is the maximum distance the frog makes it, whether you choose to stop early or hit the 100-jump limit. You can keep jumping even after falling back to zero. What is your strategy? (Played the game after answering). 3-Frog Version: You now have 3 frogs and 100 jumps to distribute between them. What is your strategy? (Played the game after answering). 5-Frog Version (Uniform Probabilities): You now have 5 frogs, but their individual jump success probabilities are randomly drawn from a Uniform(0,1) distribution. What is your strategy? Alternative Distribution Follow-Up: Suppose the frogs' true probabilities were instead drawn from a Normal distribution with a mean of 0.5 and a standard deviation of 0.2. If your calculated posterior for a specific frog is 0.9, would you rather continue moving this frog under the Normal distribution scenario or the Uniform distribution scenario?
+
+### 题意的补充
+
+- “到过的最远距离”就是最长的一段连续成功。
+- 三只青蛙时，得分有两种可能的定义：最好那只的纪录，或者三只纪录之和。两种都答。
+- 五只青蛙时，得分按“所有青蛙里到过的最远距离”算（找到最好的青蛙并一直跳它）。
+- 正态先验要截在 [0, 1] 里（成功率不能小于 0 或大于 1）。“后验是 0.9”理解为后验均值是 0.9。
+
+### 先问清楚的问题
+
+- 三只、五只时得分是最大值还是和？
+- 能不能看到每只青蛙当前的位置和纪录？（能。）
+- 换青蛙时，被换下的那只是停在原地（连跑保留，下次接着算），还是摔回 0？下面假设停在原地。
+
+### 答案一览
+
+| 版本 | 策略 | 期望得分 |
+|---|---|---|
+| 一只 | 跳满 100 次，永远不停 | 5.99 |
+| 三只，取最好的 | 不在连跑中途换；其他怎么分都一样 | 5.99 |
+| 三只，取和 | 跳“离刷新纪录最近”的那只（m − s 最小） | 约 14.38（最优 14.37） |
+| 三只，取和，平均分 | 33、33、34 | 13.31 |
+| 五只，均匀 | 连跑不换；摔回 0 时 Thompson 抽样 | 约 26.3（知道答案 29.5） |
+| 追问 | 更愿意在正态情形下继续 | 见 3.4 |
+
+## 第二部分：解答
+
+### 统一记号
+
+- s：某只青蛙现在的位置（当前连跑的长度）；m：它的纪录（到过的最远距离），s ≤ m。
+- Lₙ：n 次独立试验里最长的连续成功。
+- 成功率 p；q = 1 − p。
+
+**最简单的例子。**只跳 4 次、p = 0.5。16 种结果里最长连续成功的分布：
+
+| 最长连跑 | 0 | 1 | 2 | 3 | 4 |
+|---|---|---|---|---|---|
+| 序列个数 | 1 | 7 | 5 | 2 | 1 |
+
+（0：全失败；4：全成功；3：成成成败、败成成成；2：比如成成败败、败成成败、败败成成、成成败成、成败成成。）期望是
+
+$$
+\frac{0 \cdot 1 + 1 \cdot 7 + 2 \cdot 5 + 3 \cdot 2 + 4 \cdot 1}{16} = \frac{27}{16} \approx 1.69
+$$
+
+100 跳就是把这个计数做大，用动态规划。
+
+### 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：得分是“最大值”，所以多跳永远不亏；多只青蛙时，问题变成“下一跳给谁，最可能刷新纪录”
+
+**先想一个生活里的场景。**投篮比赛只记你最长的连续命中。多投永远不会让纪录变低，所以不会提前停。如果有三个人轮流用你的 100 次机会、而成绩按三人纪录之和算，你会把下一次机会给“再中一两个就破纪录”的那个人。
+
+**手算。**
+
+- 一只：连续成功 k 次的概率是 2⁻ᵏ。100 跳里大约有 50 次“新一段的开始”（每次失败之后），要在 50 次尝试里至少有一段到 k，大约需要 50 × 2⁻ᵏ ≈ 1，k ≈ log₂ 50 ≈ 5.6。精确的期望是 5.99。
+- 三只、取和：平均分三份，每份 33 跳，每只约 4.4，合计 13.3。但如果有一只纪录是 0，跳它一下成功就得 1 分，比跳纪录已经是 5 的那只划算得多。
+- 五只、成功率未知：最好那只的成功率平均是 5/6 ≈ 0.83，连跑会长得多（知道答案时约 29.5）；难点是先找到它。
+
+**这和题目有什么关系。**一只：不停。三只：如果取最好，等同一只，只要别在连跑中途换；如果取和，按“离刷新纪录还差几步”排序。五只：边试边选（多臂老虎机）。
+
+**要小心的地方。**连跑中途换青蛙不会让它摔回 0（它停在原地），但会浪费跳数在别的青蛙上。在“取最好”的目标下，中途换走是纯损失。
+
+**记住这一句。**最长连跑约 log₂(n/2) + 0.33；取和时跳 m − s 最小的那只。
+:::
+
+```{python}
+#| fig-cap: "左：一只青蛙 100 跳最长连续成功的精确分布（动态规划）。中：三只青蛙、得分取三只纪录之和时的三种策略（模拟 4 万局）和动态规划的最优值。右：五只青蛙、成功率随机时各策略的平均得分（模拟 2 万局），以及知道每只成功率时的上限。"
+fig, axs = plt.subplots(1, 3, figsize=(11.6, 3.5), layout="constrained")
+L = np.arange(len(Q100))
+axs[0].bar(L[:16], Q100[:16], color=ps.BLUE, width=0.75)
+axs[0].axvline(E100, color=ps.ORANGE, ls="--", lw=1.2); axs[0].text(E100 + 0.3, Q100.max() * 0.95, f"期望 {E100:.2f}", fontsize=8.5, color=ps.ORANGE)
+axs[0].set_xlabel("100 跳里最长的连续成功"); axs[0].set_ylabel("概率")
+names3 = ["平均分三份", "离纪录最近优先"]
+vals3 = [THREE["平均分三份"][1], THREE["离纪录最近优先"][1]]
+axs[1].bar([0, 1], vals3, color=[ps.ORANGE, ps.BLUE], width=0.6)
+axs[1].axhline(14.367, color=ps.TEXT2, ls="--", lw=1); axs[1].text(1.45, 14.42, "动态规划最优 14.37", ha="right", fontsize=8, color=ps.TEXT2)
+for x, v in zip([0, 1], vals3):
+    axs[1].text(x, v - 0.35, f"{v:.2f}", ha="center", fontsize=9, color="#ffffff")
+axs[1].set_xticks([0, 1]); axs[1].set_xticklabels(names3, fontsize=8.5); axs[1].set_ylim(12, 15); axs[1].set_ylabel("三只纪录之和的期望")
+lab = ["后验均值\n最大", "Thompson", "连跑不换\n+ Thompson", "先各试\n4 次"]
+x = np.arange(4)
+axs[2].bar(x - 0.2, [FIVE["u"][n] for n, _ in POL5], width=0.38, color=ps.BLUE, label=f"均匀先验（上限 {ORA['u']:.1f}）")
+axs[2].bar(x + 0.2, [FIVE["n"][n] for n, _ in POL5], width=0.38, color=ps.ORANGE, label=f"正态先验（上限 {ORA['n']:.1f}）")
+axs[2].set_xticks(x); axs[2].set_xticklabels(lab, fontsize=7.5); axs[2].set_ylabel("五只里最远距离的期望"); axs[2].set_ylim(0, 33)
+axs[2].legend(fontsize=7.5, loc="upper left")
+plt.show()
+```
+
+### 2 工具箱：从零讲起
+
+#### 2.1 最长连跑的分布：动态规划
+
+直接数“最长连跑 = L”的序列不方便，改为算“最长连跑 ≤ L”的概率。固定 L，记录每一步之后“当前连跑长度 = j”（j = 0, 1, …, L）的概率；一旦连跑超过 L 就把这条路径丢掉。每一跳：
+
+- 失败：所有状态都回到 j = 0，概率乘 q；
+- 成功：j 变成 j + 1，概率乘 p；j = L 时再成功就超过 L，丢掉。
+
+跳完 n 次，剩下的总概率就是 P(Lₙ ≤ L)。对 L = 0, 1, 2, … 各做一遍，相邻相减得到分布；期望可以用
+
+$$
+E[L_n] = \sum_{L \ge 0} P(L_n > L)
+$$
+
+#### 2.2 近似公式
+
+每次失败后开始一段新的连跑，大约有 nq 段。每段长度至少 k 的概率是 pᵏ。最长的那段大约在 nq · pᵏ ≈ 1 处，即
+
+$$
+k \approx \log_{1/p}(nq)
+$$
+
+更精确的结果（Schilling 1990 等）还要加一个常数：
+
+$$
+E[L_n] \approx \log_{1/p}(nq) + \frac{\gamma}{\ln(1/p)} - \frac{1}{2}
+$$
+
+γ ≈ 0.5772。n = 100、p = 0.5：log₂ 50 = 5.64，加上 0.833 − 0.5，得 5.98，精确值 5.99。
+
+#### 2.3 Beta 后验
+
+成功率 p 的先验是 U(0, 1) = Beta(1, 1)。看到 k 次成功、f 次失败之后，后验是 Beta(1 + k, 1 + f)，均值
+
+$$
+\frac{k + 1}{k + f + 2}
+$$
+
+正态先验不是 Beta，后验要数值积分：后验密度 ∝ 先验密度 × pᵏ(1 − p)ᶠ。
+
+#### 2.4 Thompson 抽样
+
+多臂老虎机的一种简单策略：每只青蛙按自己的后验抽一个成功率，跳抽到最大的那只。后验越不确定，越容易被抽到偏高的值，所以自然地兼顾“试新的”和“用好的”。
+
+### 3 一步一步
+
+#### 3.1 一只青蛙：永远不停
+
+得分是“到过的最远距离”，多跳只可能让它变大（或不变），所以停下来没有任何好处。期望和分布：
+
+```{python}
+#| echo: false
+#| output: asis
+nb.table(["最长连跑 L", "概率"], [[str(k), f"{Q100[k]:.3f}"] for k in range(2, 12)] + [["≥ 12", f"{Q100[12:].sum():.4f}"]])
+```
+
+期望 `{python} f"{E100:.3f}"`，最常见是 5，P(L ≥ 8) ≈ `{python} f"{Q100[8:].sum():.2f}"`。
+
+#### 3.2 三只青蛙
+
+**取最好那只：**一只青蛙失败回到 0，和换一只（它也在 0 或者有一段旧连跑）相比，换不换没有区别——只要别在一只青蛙连跑的中途换走（那等于把连跑切断、少了接下来的机会）。所以和一只一样，5.99。一个反例：严格按 33、33、34 轮流（到时间就换，不管是不是在连跑），模拟得 `{python} f"{THREE['平均分三份'][0]:.2f}"`，比 5.99 低。
+
+**取三只纪录之和：**事先平均分（33、33、34）是最好的静态分法，`{python} f"{SPLITV:.2f}"`。但可以动态地做得更好。思路：一跳成功能让总分加 1 的情况，是某只青蛙 s = m（正站在自己的纪录上）。所以每只青蛙离“下一次成功就加分”还差 m − s 步。规则：
+
+- 跳 m − s 最小的那只；平局时跳纪录 m 小的那只（小纪录更容易刷新）。
+
+模拟 4 万局得 `{python} f"{THREE['离纪录最近优先'][1]:.2f}"`。用动态规划算真正的最优（每只青蛙的状态是 (s, m)，三只合起来是一个大状态表，见 C++ 代码）得 14.367，两者在模拟误差内一样。
+
+#### 3.3 五只青蛙，成功率未知
+
+先算上限：如果知道每只的成功率，就一直跳最好的那只。5 个 U(0, 1) 的最大值平均 5/6，此时 100 跳的最长连跑约 `{python} f"{ORA['u']:.1f}"`。
+
+不知道时，要在“试试别的”和“跳目前看起来最好的”之间权衡。模拟比较几种策略（每局 100 跳）：
+
+```{python}
+#| echo: false
+#| output: asis
+rows = [[n, f"{FIVE['u'][n]:.2f}", f"{FIVE['n'][n]:.2f}"] for n, _ in POL5]
+rows.append(["上限：知道成功率", f"{ORA['u']:.2f}", f"{ORA['n']:.2f}"])
+nb.table(["策略", "均匀先验", "正态先验"], rows)
+```
+
+两个要点：
+
+- 只按后验均值选（贪心）很差：一开始运气不好的好青蛙再也不会被试。
+- “正在连跑就不换”很重要：连跑中途换走，等于放弃一段可能很长的纪录。连跑断了（摔回 0）再决定下一只，用 Thompson 抽样。
+
+#### 3.4 追问：后验 0.9，正态还是均匀
+
+先算“后验均值到 0.9”需要多少证据：
+
+```{python}
+#| echo: false
+#| output: asis
+rows = []
+for pr, name in (("u", "均匀 U(0,1)"), ("n", "正态 N(0.5, 0.2)")):
+    for f in (0, 1):
+        k = F.successes_to_reach(0.9, pr, f)
+        if pr == "u":
+            a, b = k + 1, f + 1
+            mu, sd = a / (a + b), np.sqrt(a * b / ((a + b) ** 2 * (a + b + 1)))
+        else:
+            mu, sd = F.posterior_normal(k, f)
+        rows.append([name, str(f), str(k), f"{mu:.3f}", f"{sd:.3f}"])
+nb.table(["先验", "失败次数", "需要的成功次数", "后验均值", "后验标准差"], rows)
+```
+
+两个比较：
+
+- **对这只青蛙的把握：**正态先验认为 0.9 这么高很罕见，要 16 次连续成功才能把它推到 0.9；均匀先验只要 8 次。证据多，后验更集中（标准差 0.076 对 0.091）。
+- **别的青蛙有多大可能更好：**一只新青蛙 p > 0.9 的概率，均匀是 `{python} f"{TU:.2f}"`，正态只有 `{python} f"{TN:.3f}"`（截断前就是 1 − Φ(2) ≈ 0.023）。其余 4 只里至少有一只 > 0.9 的概率：均匀 `{python} f"{1 - (1 - TU) ** 4:.2f}"`，正态 `{python} f"{1 - (1 - TN) ** 4:.3f}"`。
+
+所以在正态情形下更愿意继续跳这只：你更确定它确实好，而且别的青蛙几乎不可能比它更好，探索的价值很低。在均匀情形下，后验 0.9 的“确定性”更差，而且三分之一的机会有别的青蛙更好，值得留一点跳数去试。
+
+还有一个细节：要用掉 16 跳才到 0.9，意味着正态情形下剩下的跳数更少；但这影响的是“还能跳多少”，不影响“下一跳给谁”。
+
+```{python}
+#| fig-cap: "追问的两个先验（虚线）和“后验均值刚到 0.9”时的后验（实线）：均匀先验连续 8 次成功后是 Beta(9, 1)；正态先验连续 16 次成功后更集中。右边阴影是 p > 0.9 的区域：在正态先验下一只新青蛙落在这里的机会只有 1.7%。"
+g = F.GRID
+pu = np.ones_like(g); pn = np.exp(-0.5 * ((g - 0.5) / 0.2) ** 2)
+def norm(w): return w / (w.sum() * (g[1] - g[0]))
+fig, ax = plt.subplots(figsize=(7.6, 3.3), layout="constrained")
+ax.plot(g, norm(pu), color=ps.BLUE, ls="--", lw=1.4, label="均匀先验")
+ax.plot(g, norm(pn), color=ps.ORANGE, ls="--", lw=1.4, label="正态先验 N(0.5, 0.2)")
+ax.plot(g, norm(pu * g ** KU), color=ps.BLUE, lw=2, label=f"均匀：连续 {KU} 次成功后")
+ax.plot(g, norm(pn * g ** KN), color=ps.ORANGE, lw=2, label=f"正态：连续 {KN} 次成功后")
+ax.axvspan(0.9, 1.0, color=ps.FILL_SOFT, zorder=0)
+ax.set_xlabel("成功率 p"); ax.set_ylabel("密度"); ax.legend(fontsize=8, loc="upper left")
+plt.show()
+```
+
+### 4 考场上怎么想：用简单的数学现场想清楚
+
+这一节把现场的思路按顺序写出来。
+
+**第一问（一只）：先看得分是什么。**“最远距离”是一个最大值。问自己：多跳会不会让最大值变小？不会。所以永远不停，这是一句话的答案。接着面试官多半会问“你预计能到多远”。心算：每次摔回 0 之后重新开始，100 跳里大约有 50 次重新开始；要连续成功 k 次的概率是 2⁻ᵏ；50 次里出现一次的条件是 50 × 2⁻ᵏ ≈ 1，k ≈ 5.6。答“大约 6，最常见 5”。
+
+**第二问（三只）：先问得分怎么算。**如果是最好那只：一只青蛙摔回 0，它和一只新青蛙一模一样，所以三只等于一只；唯一要说的是“不要在连跑中途换”。如果是三只之和：问自己“哪一跳最可能加分？”——只有站在自己纪录上的青蛙，再成功一次才加 1 分。纪录是 0 的青蛙站在 0 上，所以一开始应该每只先跳一下拿到 1 分；之后看谁离纪录最近。用一个小例子检验：A 的纪录 5、现在在 0；B 的纪录 1、现在在 0。跳 B 只要连续成功 2 次就加分（概率 1/4），跳 A 要连续 6 次（1/64），显然跳 B。
+
+**第三问（五只、均匀）：认出这是多臂老虎机。**说三件事：1）上限：5 个均匀的最大值平均 5/6。把 p = 5/6 代进 2.2 的近似公式，大约 18；但最好那只的成功率常常非常接近 1（比如 0.97 时一段连跑就能有几十步），对 p 取平均之后上限是 29.5——平均值被少数 p 接近 1 的局拉高。2）策略：正在连跑就不换；摔了再选，选的时候兼顾“看起来好”和“还不确定”（Thompson 抽样，或者后验均值加一个不确定性的奖励）。3）不要纯贪心，因为一开始的几次失败会让好青蛙被错杀。
+
+**追问：抓住“同样是 0.9，背后的证据不同”。**均匀先验很“宽容”，8 次连续成功就能让后验到 0.9；正态先验认为 0.9 极少见（2 个标准差之外），要 16 次才行。于是：
+
+- 正态下你对这只青蛙更有把握；
+- 正态下别的青蛙更不可能比它好（新青蛙 > 0.9 的概率约 2%，均匀是 10%）。
+
+两条都指向：正态情形下更应该继续跳这只。一句话：“后验一样，但先验越集中，同样的后验意味着越多的证据和越少的更好选项。”
+
+**一个常见的错误。**把“后验均值都是 0.9”当成两种情形一样。它们的后验分布形状不同，外面的选择也不同。
+
+### 5 严格推导和证明
+
+**一只青蛙不停最优。**记 Mₜ 为前 t 跳的最远距离，它对 t 单调不减，所以 E[M₁₀₀] ≥ E[Mₜ] 对任何停止时刻 t 成立。
+
+**取最好时三只等于一只。**一只青蛙在 s = 0 时，它的未来只依赖于将来的试验，与它的纪录 m 无关（目标是所有青蛙纪录的最大值）。所以“摔回 0 后换一只”与“继续跳同一只”在分布上相同。若在 s > 0 时换走，下一次回到它时 s 保留，但中间消耗的跳数只能在另一只从 0 开始的连跑上，不会更好。
+
+**取和的动态规划。**三只青蛙的状态是 ((s₁, m₁), (s₂, m₂), (s₃, m₃)) 和剩余跳数 n。还剩 n 跳的最优值满足
+
+$$
+V_n(x) = \max_{i} \Big[ p\,\big(r_i(x) + V_{n-1}(x_i^{+})\big) + q\,V_{n-1}(x_i^{-}) \Big]
+$$
+
+其中 xᵢ⁺ 是第 i 只成功后的状态，rᵢ(x) 是这次成功让它的纪录增加的量（0 或 1），xᵢ⁻ 是它摔回 0 后的状态。把 s、m 截在 15（超过的概率约 100 × 2⁻¹⁶ ≈ 0.0015），算得 V₁₀₀ = 14.367。
+
+**近似公式。**设 Rₖ 是长度 ≥ k 的连跑段数，E[Rₖ] ≈ nqpᵏ。最长连跑 < k 当且仅当 Rₖ = 0，用泊松近似 P(Lₙ < k) ≈ exp(−nqpᵏ)，这是 Gumbel 型分布，期望给出 log_{1/p}(nq) + γ/ln(1/p) 再加上离散修正 −1/2。
+
+**正态先验要更多成功才能到 0.9。**后验 ∝ exp(−(p − 0.5)²/(2 × 0.04)) pᵏ。先验在 0.9 处比在 0.5 处小 exp(−2) ≈ 0.135 倍，要靠更大的 k 才能把后验质量推过去；数值上 k = 16。
+
+### 6 文献和博客里的说法
+
+- M. F. Schilling (1990) 的 “The longest run of heads” 讲了最长连跑约 log₂ n 的规律和精确分布的算法。
+- 多臂老虎机和 Thompson 抽样：W. R. Thompson (1933)；Russo 等 (2018) 的教程。
+- 这一题的追问和“经验贝叶斯收缩”是同一个想法：先验越集中，同样的观察被拉回均值越多。
+- 站内相关：[129 硬币选择游戏：什么时候换币](../coin-bandit-mm/index.qmd)（同样是先验越集中、要越多证据才换）。
+
+### 7 在高频交易和量化研究里的应用
+
+- **策略分配：**几个策略的真实夏普未知，要分配资本和试验时间；越集中的先验（大多数策略都一般）意味着要更多证据才相信一个策略特别好。
+- **不要打断正在赚钱的过程：**“连跑不换”对应于在一个有效的状态（行情、流动性窗口）里不要过早切换。
+- **最长连跑的直觉：**看到一段很长的连续盈利时，要和“纯随机下的最长连跑约 log₂ n”比较，否则容易把运气当成能力。
+
+### 8 Python 代码（逐行注释）
+
+这一节和下一节只是核对纸笔推导。
+
+```{python}
+#| output: asis
+nb.show_code("code/cs_frogs.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `longest_run_pmf` | 动态规划算最长连跑的精确分布 |
+| `pol_gap` | 跳 m − s 最小的那只 |
+| `five_frogs` | 五只青蛙并行模拟 T 局 |
+| `p5_stay_thompson` | 连跑不换，摔了用 Thompson 抽样 |
+| `posterior_normal` | 正态先验下的后验（数值积分） |
+
+### 9 C++ 代码（逐行注释）
+
+三只青蛙、取和的精确最优值：状态表有 136³ ≈ 250 万个格子，跳 100 步，大约 1 秒。
+
+```{python}
+#| output: asis
+nb.show_code("code/cs_frogs.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `id[s][m]` | 一只青蛙的状态编号 |
+| `SU`、`RW`、`FA` | 成功后的状态、纪录增量、失败后的状态 |
+| `W[at(a, b, c)] = max(...)` | 贝尔曼方程：三只里选最好的一只跳 |
+
+运行：
+
+```{python}
+print(subprocess.run([str(EXE), "100", "15"], capture_output=True, text=True).stdout.strip())
+```
+
+### 10 考场上最简洁的写法
+
+```{python}
+#| output: asis
+nb.show_code("code/exam.py")
+```
+
+```{python}
+#| echo: false
+print(subprocess.run([sys.executable, "code/exam.py"], capture_output=True, text=True).stdout.strip())
+```
+
+| 代码 | 意思 |
+|---|---|
+| `np.r_[v.sum() * (1 - p), v[:-1] * p]` | 一跳之后的连跑长度分布 |
+| `((m - s) * 1000 + m).argmin(1)` | 先比 m − s，再比 m |
+| `prior * g ** k` | 网格上的后验（连续 k 次成功） |
+
+### 11 追问
+
+**如果 p 不是 0.5？**一只青蛙的期望约 log_{1/p}(100q) + 常数，p 越大增长越快。三只取和的规则不变。
+
+**如果可以花一跳“重置”一只青蛙的纪录？**没有意义，纪录只会帮你。
+
+**五只的情形下，什么时候该放弃一只？**当它的后验让它被 Thompson 抽中的概率很小时，它自然就不会被选到；不需要硬性规则。
+
+### 12 面试时一分钟
+
+::: {.oneliner}
+得分是最大值，多跳不亏，所以一只青蛙跳满 100 次，期望约 6（log₂ 50 加一点），最常见 5。三只时如果算最好那只，摔回 0 的青蛙和新青蛙一样，所以等于一只，只要别在连跑中途换；如果算三只之和，每跳给 m − s 最小、也就是离刷新纪录最近的那只，约 14.4，和动态规划的最优一样，比平均分的 13.3 好。五只成功率未知时，连跑中不换，摔了用 Thompson 抽样选下一只，约 26，上限 29.5。追问：正态先验下要 16 次连续成功才到 0.9，均匀只要 8 次，所以正态下更有把握、别的青蛙也更不可能更好，我更愿意在正态的情形下继续跳它。
+:::
+
+**English version:** “The score is a maximum, so extra jumps never hurt: one frog uses all 100 jumps and expects about 6, roughly log₂ 50 plus a constant, with 5 the most likely. With three frogs scored on the best one, a frog back at zero is the same as a fresh frog, so it equals one frog as long as I never switch mid-streak. Scored on the sum, I jump the frog with the smallest m minus s, the one closest to a new record, which gives about 14.4, matching the dynamic-programming optimum and beating 13.3 from an even split. With five unknown frogs I never switch during a streak and pick the next frog by Thompson sampling after a fall, about 26 against an oracle of 29.5. On the follow-up, reaching a posterior of 0.9 takes 16 straight successes under the normal prior and only 8 under the uniform, so under the normal I'm more certain about this frog and the others are far less likely to be better. I'd rather keep jumping it in the normal scenario.”
+
+## 参考资料
+
+- M. F. Schilling (1990). The longest run of heads. *The College Mathematics Journal* 21(3), 196–207.
+- W. R. Thompson (1933). On the likelihood that one unknown probability exceeds another in view of the evidence of two samples. *Biometrika* 25(3/4), 285–294.
+- D. Russo, B. Van Roy, A. Kazerouni, I. Osband, Z. Wen (2018). A tutorial on Thompson sampling. *Foundations and Trends in Machine Learning* 11(1), 1–96.

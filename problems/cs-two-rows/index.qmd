@@ -1,0 +1,462 @@
+---
+title: "两行三张牌的做市：面试官看得到 a1 和 b1，你在和、行和的最大值、“A 行比 B 行大”三个合约上报价"
+subtitle: '六张牌是 1–13 里不重复的数，全部 1,235,520 种发牌可以直接列出来。和的均值 42、标准差 7；行和最大值的均值 24.9；A 行严格更大的概率 48.2%（平局 3.7%）。面试官多知道 a1、b1，他对和的估值和你差平均 2.6，对最大值差 1.5，对二元合约差 20.3（以 100 为满分）。所以三个合约里二元的不确定性最大，最该报宽，而允许的 6 或 8 远远不够，每报一次平均要亏 16 以上。宽度的选择：和用可选的 4（亏 1.10 好过强制 2 的 1.63），最大值用强制的 4（赚 0.54），二元用 8。他每次买、卖、不交易都告诉你 a1、b1 的范围：和与最大值的交易互相有信息，和二元的交易几乎无关。另一个反直觉的地方：公开别的牌不会削弱他的优势，反而让它变大。'
+categories: [Citadel Securities, onsite]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import subprocess
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import cs_tworows as T
+
+EXE = cpprun.compile_cpp("code/cs_tworows.cpp")
+D = T.deals(); X = T.contracts(D)
+NAMES = ["和", "最大", "二元"]
+WS = (2, 4, 6, 8)
+PN = {k: [T.pnl(D, X[k], w) for w in WS] for k in NAMES}
+STAGES = [(), ("a2",), ("a2", "b2"), ("a2", "b2", "a3"), ("a2", "b2", "a3", "b3")]
+EDGES = {st: {k: T.edge(D, X[k], st)[1] for k in NAMES} for st in STAGES}
+CROSS = []
+for c in NAMES:
+    th = T.group_mean(D, ["a1", "b1"], X[c]); m = X[c].mean()
+    for act, mask in (("买", th > m), ("卖", th < m)):
+        CROSS.append([f"{c}：他买" if act == "买" else f"{c}：他卖", f"{mask.mean():.3f}"] + [f"{X[k][mask].mean():.2f}" for k in NAMES])
+HAND = (10, 4, 8, 3, 12, 6)
+LOG, POS, FINAL, PNL = T.play_example(D, X, HAND)
+HIST = [(r["合约"], tuple(r["公开"]), r["中"], r["宽"], r["强制"], r["反应"]) for r in LOG]
+ALIVE = np.zeros((14, 14), int)
+for k in range(len(HIST) + 1):
+    rev = dict(LOG[k - 1]["公开"]) if k > 0 else {}
+    ok = T.consistent(D, X, rev, HIST[:k])
+    pairs = np.unique(D[ok][:, [0, 3]], axis=0)
+    ALIVE[pairs[:, 0], pairs[:, 1]] = k + 1
+LP = np.log(X["积"])
+```
+
+## 第一部分：问题
+
+### 题目（整理版）
+
+六张牌从 1 到 13 里不放回地抽出，摆成两行：
+
+```
+a1  a2  a3
+b1  b2  b3
+```
+
+面试官一开始看得到 a1 和 b1（每行一张），你一张都看不到。你要在几个由两行导出的合约上反复做市：
+
+- **和：**六张之和；
+- **最大：**max(A 行之和, B 行之和)；
+- **二元：**A 行之和严格大于 B 行之和时结算为 100，否则为 0。
+
+每个合约你报一个买价和卖价，宽度只能在两个里选一个：
+
+| 市场 | 窄（他必须交易） | 宽（他可以不交易） |
+|---|---|---|
+| 市场 1 | 2 | 4 |
+| 市场 2 | 4 | 6 |
+| 市场 3 | 6 | 8 |
+
+面试官可以在你的卖价买、在你的买价卖，或者（你报宽的时候）不交易。轮与轮之间会公开一些牌（两行轮流公开）。你要决定每个市场的中心、宽度，以及他的交易（或不交易）说明了什么，并据此更新三个合约。
+
+另一个版本：面试官看得到 a1 和 b3；合约是和、六张之积、二元（A 行之和 > B 行之和）。
+
+### 面经原文
+
+第一份记录：
+
+> Another Person's Interview Question. The Setup: There are 6 cards numbered 1-13, arranged as: a1, a2, a3 / b1, b2, b3. The interviewer can only see a1 and b3. You are tasked with making markets and trading on: The sum of the 6 cards. The product of the 6 cards. A binary contract on whether the sum of row 'a' is larger than the sum of row 'b'. Between markets, specific cards are gradually revealed to update the information state.
+
+第二份记录：
+
+> There are two sets, A and B, each consisting of 3 cards drawn without replacement from the values 1–13 (so 6 distinct cards total: a1, a2, a3 and b1, b2, b3). At the start, the interviewer can see a1 and b1 (one card from each row); the remaining four cards are hidden from you. The interviewer holds private information beyond what you can see, and cards are revealed progressively between rounds (alternating which row reveals a card), so the amount of hidden information decreases as the game goes on. You repeatedly quote markets on quantities derived from A and B, including things like: sum(A) + sum(B); max(sum(A), sum(B)); binary contract: 100 · P(sum of row A > sum of row B). For each of the three markets, you choose between two possible widths: Market 1: width of 2 or 4; Market 2: width of 4 or 6; Market 3: width of 6 or 8. The tighter width in each pair (2, 4, 6) guarantees the interviewer will trade with you. The wider width in each pair (4, 6, 8) does not guarantee a trade — the interviewer has the option to decline. His action — including his choice of whether to trade at all — gives you information because he knows private card information that you don't. Then you must: update your estimate of the hidden cards; update fair values; change subsequent markets; manage the inventory created by previous trades. You had to decide: where each market should be centered; how wide each spread should be, and whether to guarantee a trade or accept the risk of no trade in exchange for a better spread; which contract has more uncertainty and deserves a wider spread; what an interviewer buy/sell (or non-trade) implies about his hidden value; how that information should update all three related contracts, not just the one he traded. The interviewer later specifically discussed whether you had updated enough based on the trades and said the markets were broadly right overall.
+
+两份是同一道题的两个版本，合并成这一页。
+
+### 题意的补充
+
+- 假设“市场 1、2、3”依次对应和、最大、二元三个合约（这样宽度和每个合约的量级大致匹配）。下面也给出每个合约在 2、4、6、8 四种宽度下的结果，换一种对应方式也能直接查。
+- 面试官是理性的：他的估值是“给定他看到的牌”时合约的条件期望；估值高于你的卖价就买，低于买价就卖；宽报价时估值落在你的买卖价之间就不交易。
+- 每次交易 1 手。
+- 面试官看 a1、b3 的版本和看 a1、b1 的版本完全等价（同一行里三张的位置可以互换），下面只算 a1、b1。
+
+### 先问清楚的问题
+
+- 三个“市场”是三个合约，还是三轮？
+- 每次交易多少手、有没有仓位上限？
+- 公开牌的顺序？（下面的例子用：第一轮之后公开 a2 和 b2。）
+- 面试官会不会故意不按自己的估值交易（虚张声势）？
+
+### 答案一览
+
+| 合约 | 均值 | 他的估值和你差（平均） | 选的宽度 | 你每次的期望盈亏 |
+|---|---|---|---|---|
+| 和 | 42 | 2.63 | 可选 4 | −1.10 |
+| 最大 | 24.87 | 1.46 | 强制 4 | +0.54 |
+| 二元 | 48.16 | 20.34 | 8（他总会交易） | −16.34 |
+
+- 二元的不确定性最大，最该宽；允许的宽度远不够，所以要最小手数、并把它的成交当成获取信息的代价。
+- 和与最大值的交易告诉你 a1 + b1 的大小；二元的交易告诉你 a1 − b1 的符号；两类信息几乎不重叠。
+- 公开别的牌之后，他相对你的优势变大（和：2.6 → 4.0），所以后面的轮次不能因为“信息变多了”就收窄。
+
+## 第二部分：解答
+
+### 统一记号
+
+- sA = a1 + a2 + a3，sB = b1 + b2 + b3。
+- 你的估值 m：给定你知道的东西时合约的条件期望。面试官的估值 θ：再加上 a1、b1 之后的条件期望。
+- w：你报的宽度，买价 m − w/2、卖价 m + w/2。
+
+**最简单的例子。**牌只有 1 到 4，每行只有一张：A 行是 a1、B 行是 b1，合约是 a1 + b1。你什么都不知道时估值是两张不同牌之和的期望：
+
+$$
+m = 2 \times 2.5 = 5
+$$
+
+面试官知道 a1。如果 a1 = 4，另一张是 1、2、3 之一，θ = 4 + 2 = 6；如果 a1 = 1，θ = 1 + 3 = 4。他和你的差平均是 (1 + 1/3 + 1/3 + 1)/4 = 2/3。你报 5 ± 1（宽度 2、强制成交），每次平均赚 1 − 2/3 = 1/3；报 5 ± 0.5 就平均亏 1/6。本题就是把这个计算放到 6 张牌和三个合约上。
+
+### 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：他多知道两张牌；先算这两张牌能让他的估值偏离你多少，再决定宽度；他的每个动作都在告诉你这两张牌
+
+**先想一个生活里的场景。**你在二手市场给一箱旧书报价，卖家（对面）已经翻过最上面两本。你的报价要宽到足以覆盖“他看到的两本可能让他比你多知道多少”。他抢着买，说明他看到的两本不错；他不搭理你，说明你的价格大致合理。
+
+**手算。**
+
+- 和：每张平均 7，六张 42。他知道 a1 + b1，而 a1 + b1 每偏离 14 一点，他的估值就偏离约 0.64 倍（另外 4 张的期望会因为两张已知牌而略微反向变化）。a1 + b1 的标准差约 5，所以他和你的差的标准差约 3.2，平均约 2.6。
+- 二元：A 行赢的概率本来接近一半。如果他看到 a1 = 13、b1 = 1，A 行赢的概率接近 90%；看到 a1 = 1、b1 = 13 就接近 10%。所以他的估值在 10 到 90 之间大幅摆动，和你的 48 平均差 20。
+- 宽度 w 的报价，你的边是 w/2；他的边是 |θ − m|。
+
+**这和题目有什么关系。**和：w/2 = 2 对 2.6，还不够；最大：w/2 = 2 对 1.5，够了；二元：w/2 = 4 对 20，远远不够。
+
+**要小心的地方。**不交易也是信息：你报宽、他不交易，说明他的估值就在你的买卖价之间。
+
+**记住这一句。**宽度至少是 2 × E|θ − m|；二元合约在这个游戏里一定是亏的。
+:::
+
+```{python}
+#| fig-cap: "全部 1,235,520 种发牌上的精确结果：三个合约在 2、4、6、8 四种宽度下你每次报价的期望盈亏。蓝线是他必须交易（强制），橙线是他可以不交易（可选）。空心圈标出题目允许的那两个宽度。二元合约里他的优势远大于半宽，可选时他也总会交易，两条线重合。"
+fig, axs = plt.subplots(1, 3, figsize=(11.4, 3.3), layout="constrained")
+allowed = {"和": (2, 4), "最大": (4, 6), "二元": (6, 8)}
+for ax, k in zip(axs, NAMES):
+    f = [p[0] for p in PN[k]]; o = [p[1] for p in PN[k]]
+    ax.plot(WS, f, color=ps.BLUE, marker="o", ms=4, label="强制成交")
+    ax.plot(WS, o, color=ps.ORANGE, marker="o", ms=4, label="可选成交")
+    lo, hi = allowed[k]
+    ax.scatter([lo], [f[WS.index(lo)]], s=140, facecolors="none", edgecolors=ps.TEXT, lw=1.4, zorder=5)
+    ax.scatter([hi], [o[WS.index(hi)]], s=140, facecolors="none", edgecolors=ps.TEXT, lw=1.4, zorder=5)
+    ax.axhline(0, color=ps.EDGE, lw=1)
+    ax.set_title(f"{k}（他的优势 E|θ − m| = {abs(PN[k][0][0] - 1):.2f}）", fontsize=9.5)
+    ax.set_xlabel("宽度 w"); ax.set_xticks(WS)
+axs[0].set_ylabel("你每次的期望盈亏"); axs[0].legend(fontsize=8, loc="lower right")
+plt.show()
+```
+
+### 2 工具箱：从零讲起
+
+#### 2.1 全部列出来
+
+六张有序发牌一共 13 × 12 × 11 × 10 × 9 × 8 = 1,235,520 种，等可能。任何“给定某些牌时合约的期望”，都是在这些发牌里挑出符合条件的行求平均。面试官的估值 θ 就是按 (a1, b1) 分组的组内平均。
+
+#### 2.2 面试官对“和”的估值
+
+知道 a1、b1 后，另外四张是剩下 11 张里不放回的四张，每张的期望是剩余牌的平均：
+
+$$
+\theta_{\text{和}} = a_1 + b_1 + 4 \cdot \frac{91 - a_1 - b_1}{11}
+$$
+
+$$
+= \frac{364}{11} + \frac{7}{11}(a_1 + b_1)
+$$
+
+a1 + b1 = 14 时恰好是 42。所以他对和的估值只取决于 a1 + b1，而且每多 1 点只多 7/11 ≈ 0.64。
+
+#### 2.3 强制和可选成交的期望盈亏
+
+你的中心是 m，宽度 w。面试官的估值是 θ，它是真实结算值的条件期望，所以你每次交易的期望盈亏可以用 θ 来算。
+
+强制成交：他一定会选对自己有利的一边，你赚 w/2、亏 |θ − m|：
+
+$$
+\text{强制} = \frac{w}{2} - E\big|\theta - m\big|
+$$
+
+可选成交：只有 |θ − m| > w/2 时他才交易，否则什么都不发生：
+
+$$
+\text{可选} = -E\Big[\big(|\theta - m| - \tfrac{w}{2}\big)^{+}\Big]
+$$
+
+可选成交的期望盈亏永远 ≤ 0（他只在对他有利时才交易），但它亏得少，而且“他不交易”本身告诉你 |θ − m| ≤ w/2。强制成交在 w/2 > E|θ − m| 时是正的。
+
+#### 2.4 用他的动作更新
+
+他买，说明 θ > 你的卖价（强制时是 θ > m）。θ 只取决于 a1、b1（和公开的牌），所以这等于排除掉一部分 (a1, b1) 组合。把所有和“他过去每一次的动作”一致的发牌留下，你的新估值就是在它们上面求平均。
+
+### 3 一步一步
+
+#### 3.1 无条件的数
+
+```{python}
+#| echo: false
+#| output: asis
+rows = []
+for k in NAMES:
+    rows.append([k, f"{X[k].mean():.3f}", f"{X[k].std():.3f}"])
+rows.append(["积", f"{X['积'].mean():,.0f}", f"{X['积'].std():,.0f}"])
+rows.append(["ln(积)", f"{LP.mean():.3f}", f"{LP.std():.3f}"])
+nb.table(["合约", "均值", "标准差"], rows)
+```
+
+二元的均值是 100 × P(sA > sB) = 48.16：A、B 对称，平局（sA = sB）的概率 3.67% 算作 0，所以是 (100 − 3.67)/2。
+
+#### 3.2 宽度怎么选
+
+四种宽度的精确结果（括号里是可选成交时他交易的概率）：
+
+```{python}
+#| echo: false
+#| output: asis
+rows = []
+for k in NAMES:
+    rows.append([k] + [f"{f:+.2f}" for f, o, p in PN[k]] + [f"{o:+.2f}（{p:.2f}）" for f, o, p in PN[k]])
+nb.table(["合约", "强制 w=2", "强制 w=4", "强制 w=6", "强制 w=8", "可选 w=2", "可选 w=4", "可选 w=6", "可选 w=8"], rows)
+```
+
+在题目允许的两个宽度里选：
+
+- **和（2 或 4）：**强制 2 亏 1.63，可选 4 亏 1.10，选可选的 4。他大约一半的时候会交易，不交易时你还学到 a1 + b1 在 11 到 17 之间。
+- **最大（4 或 6）：**强制 4 赚 0.54，可选 6 亏 0.05，选强制的 4。最大值对 a1、b1 不那么敏感（只有一行的和起作用），他的优势小。
+- **二元（6 或 8）：**他的优势 20 比任何半宽都大，可选时他也总会交易，所以选 8（亏 16.3 而不是 17.3）。
+
+#### 3.3 他的一个动作如何更新三个合约
+
+在第一轮、以无条件均值为中心、强制成交时，他的动作让你的三个估值变成：
+
+```{python}
+#| echo: false
+#| output: asis
+nb.table(["他的动作", "概率", "和", "最大", "二元"], CROSS)
+```
+
+规律很清楚：
+
+- 他买和 → a1 + b1 偏大 → 和与最大值都往上调；二元不动（a1 + b1 大不说明哪一行更大）。
+- 他买二元 → a1 > b1 → 二元大幅上调（到 68.5）；和与最大值不动。
+- 所以和与最大值的交易可以互相参考；二元要靠它自己的交易。
+
+#### 3.4 公开别的牌之后，他的优势变大
+
+按 a2、b2、a3、b3 的顺序公开，他（多知道 a1、b1）和你的估值差的平均：
+
+```{python}
+#| echo: false
+#| output: asis
+lab = ["开始", "公开 a2", "公开 a2、b2", "公开 a2、b2、a3", "公开四张"]
+nb.table(["阶段"] + NAMES, [[l] + [f"{EDGES[st][k]:.2f}" for k in NAMES] for l, st in zip(lab, STAGES)])
+```
+
+原因：公开的是他也不知道的牌，你们俩同时学到；而 a1、b1 一直只有他知道，并且剩下的不确定性里，a1、b1 占的比例越来越大。例如四张都公开后，和的不确定性全部来自 a1 + b1，而他知道它。所以后面的轮次要更宽（或者靠他之前的交易已经知道了 a1、b1 的范围）。
+
+#### 3.5 一个完整的例子
+
+真实的牌：A 行 10、4、8，B 行 3、12、6。面试官看到 a1 = 10、b1 = 3。第一轮三个合约依次报价，之后公开 a2 = 4、b2 = 12，再报一轮。你的中心永远是“和所有已知信息一致的发牌”上的平均：
+
+```{python}
+#| echo: false
+#| output: asis
+rows = []
+for r in LOG:
+    rows.append([str(r["轮"]), r["合约"], f"{r['中']:.1f}", f"{r['宽']}（{'强制' if r['强制'] else '可选'}）",
+                 f"{r['他的估值']:.2f}", r["反应"], str(r["剩余a1b1组合"]),
+                 f"{r['a1加b1范围'][0]}–{r['a1加b1范围'][1]}", f"{r['a1减b1范围'][0]}–{r['a1减b1范围'][1]}"])
+nb.table(["轮", "合约", "你的中", "宽", "他的估值", "他的反应", "剩下的 (a1, b1)", "a1 + b1", "a1 − b1"], rows)
+```
+
+逐笔解读：
+
+- **和，可选 4，他不交易：**他的估值在 40 到 44 之间，即 a1 + b1 在 11 到 17 之间。156 种 (a1, b1) 剩 76 种。
+- **最大，中心调到 25.3，强制 4，他卖：**他的估值低于 25.3，排除掉 a1 + b1 偏大或者两张差得很大的组合，剩 40 种。
+- **二元，中心 48.2，可选 8，他买：**他的估值高于 52.2，说明 a1 > b1，剩 20 种。
+- **公开 a2 = 4、b2 = 12：**排除含 4、12 的组合。和的中心调到 42.8，他不交易；最大值中心 24.3，他卖，剩 6 种；二元中心 42.8，他不交易，剩 2 种：(10, 3) 和 (9, 2)。
+
+```{python}
+#| fig-cap: "上面例子里，每一种 (a1, b1) 组合在第几次报价后被排除（颜色越亮，存活越久）。最亮的两格是最后剩下的 (10, 3) 和 (9, 2)，圆圈是真实的 (10, 3)。"
+fig, ax = plt.subplots(figsize=(5.4, 4.6), layout="constrained")
+Z = np.ma.masked_where(ALIVE[1:, 1:] == 0, ALIVE[1:, 1:].astype(float))
+im = ax.imshow(Z.T, origin="lower", extent=(0.5, 13.5, 0.5, 13.5), cmap=ps.SEQ, vmin=1, vmax=len(HIST) + 1)
+ax.scatter([10], [3], s=260, facecolors="none", edgecolors=ps.ORANGE, lw=2)
+ax.set_xlabel("a1"); ax.set_ylabel("b1"); ax.set_xticks(range(1, 14)); ax.set_yticks(range(1, 14)); ax.grid(False)
+cb = fig.colorbar(im, ax=ax, ticks=range(1, len(HIST) + 2), shrink=0.85)
+cb.ax.set_yticklabels(["开始"] + [f"第 {k} 次报价后" for k in range(1, len(HIST) + 1)], fontsize=7.5)
+cb.set_label("存活到", fontsize=8.5)
+plt.show()
+```
+
+结算：和 = 43，最大 = 22，二元 = 100。你的仓位和盈亏（每笔 1 手）：
+
+```{python}
+#| echo: false
+#| output: asis
+rows = []
+for k in NAMES:
+    trades = "；".join(f"{s} {p:.1f}" for s, p in POS[k]) or "无"
+    rows.append([k, trades, f"{FINAL[k]:.0f}", f"{PNL[k]:+.1f}"])
+nb.table(["合约", "成交", "结算", "盈亏"], rows)
+```
+
+二元那一笔亏 47.8，正是“二元的优势远大于半宽”的代价；但它换来了 a1 > b1 的信息，后面的报价都用上了。
+
+#### 3.6 另一个版本：六张之积
+
+积的均值约 78,693、标准差约 121,727，分布极度右偏。面试官知道 a1、b1，他的估值是
+
+$$
+\theta_{\text{积}} = a_1 b_1 \cdot E[\text{另外四张之积}]
+$$
+
+a1b1 从 2 到 156，差 78 倍。在对数尺度上，ln(积) 的标准差 1.38，他的优势平均 0.52：意思是他的估值和你的常常差 e^0.52 ≈ 1.7 倍。所以积要按比例报价（比如 ±50%），并且看对数而不是看点数。
+
+### 4 考场上怎么想：用简单的数学现场想清楚
+
+这一节把现场的思路按顺序写出来。
+
+**第一步：三个合约各给一个中心。**和：每张平均 7，六张 42。最大：先把它拆开，
+
+$$
+\max(s_A, s_B) = \frac{s_A + s_B}{2} + \frac{|s_A - s_B|}{2}
+$$
+
+前一项平均 21。后一项要估两行之差的大小：一张牌的方差是 (13² − 1)/12 = 14；一行三张不放回，方差 3 × 14 × 10/12 = 35；两行共用一个牌池，互相负相关，差的方差是 91，标准差约 9.5。近似正态时绝对值的平均是标准差的 0.8 倍，约 7.6，一半是 3.8。合计约 24.8（精确 24.87）。二元：两行对称，扣掉平局约 4%，约 48。
+
+**第二步：问“他多知道什么、能偏离我多少”。**他知道 a1、b1。
+
+- 和：a1 + b1 的方差约 2 × 14 × 11/12 ≈ 25.7，标准差约 5；他的估值每单位只动 0.64，偏离的标准差约 3.2，平均约 2.6。
+- 最大：用上面的拆法，他知道的信息一半作用在“和的一半”上（约 1.3），另一半作用在“差的绝对值的一半”上，合起来约 1.5。
+- 二元：a1 − b1 的方差约 30，占两行之差总方差 91 的三分之一。a1 − b1 偏离一个标准差（约 5.5）时，剩下的差的标准差约 7.8，A 行赢的概率在他眼里变成约 Φ(5.5/7.8) ≈ 76% 或 24%。所以他的估值常常离 48 二三十，平均约 20。
+
+**第三步：按 2.3 的公式比较宽度。**强制：w/2 − 偏离；可选：只亏偏离超过 w/2 的部分。现场可以这样说：“和：半宽 1 对 2.6，强制必亏 1.6；半宽 2 的可选只在他偏离超过 2 时亏，约亏 1，选可选的 4。最大：半宽 2 对 1.5，强制赚，选强制的 4。二元：半宽 4 对 20，怎么选都亏，选 8，最小手数。”
+
+**第四步：他动了以后，翻译成牌。**
+
+- 和的动作 → a1 + b1 的范围（因为他的估值只依赖 a1 + b1）。
+- 二元的动作 → a1 − b1 的符号和大小。
+- 最大的动作 → 两者的混合（a1 + b1 大、或者 |a1 − b1| 大都会让最大值的估值变大）。
+
+然后立刻说出对另外两个合约的影响：和的买单 → 最大值也上调、二元不动；二元的买单 → 二元大幅上调、和与最大不动。
+
+**第五步：公开牌以后，不要自动收窄。**问自己：公开的牌他知道吗？不知道。那他的优势没有减少，而且在剩下的不确定性里比例更大了。除非你已经从他的交易推断出 a1、b1，否则宽度应该保持或加大。
+
+**第六步：管理仓位。**每个合约分开记仓位。如果你已经在二元上卖给他，之后看到对 A 行有利的公开牌，要在后续报价里往上倾斜（愿意买回来），而不是继续在原来的中心报价。
+
+**一个常见的错误。**以为“他不交易”没有信息。可选宽度下的不交易，等于告诉你他的估值落在你的买卖价之间，往往比一次交易排除的组合还多。
+
+### 5 严格推导和证明
+
+**面试官的估值是条件期望时，用 θ 算盈亏是对的。**结算值记为 Y，他的信息记为 I，θ = E[Y | I]。你在买价 b 从他买入时的盈亏 Y − b，他只在 θ < b 时卖给你，所以你的期望盈亏是 E[(Y − b)·1{θ < b}] = E[(θ − b)·1{θ < b}]（对 I 取条件期望，指示函数只依赖 I）。
+
+**可选成交的期望盈亏非正。**它是 −E[(|θ − m| − w/2)⁺]，被积函数非负。
+
+**和的估值。**给定 a1、b1，另外 4 张是剩下 11 张里的不放回样本，每张的边际分布是这 11 张上的均匀分布，期望 (91 − a1 − b1)/11，四张相加乘以 4。
+
+**和的交易对二元没有信息。**交换 (a1, b1) ↔ (b1, a1) 同时交换两行，a1 + b1 不变，而 1{sA > sB} 变成 1{sB > sA}。所以在任何只依赖 a1 + b1 的事件上，sA > sB 和 sB > sA 的概率相同，二元的条件期望仍是 48.16。
+
+### 6 文献和博客里的说法
+
+- Glosten 和 Milgrom (1985) 的模型：做市商的价差补偿和知情交易者成交的损失；知情者占比越高、信息越大，价差越宽。本题的 E|θ − m| 就是这个“信息大小”。
+- Kyle (1985)：知情交易者的交易逐步把信息带进价格。本题里你看他的动作更新估值，是同一个过程的手动版本。
+- 站内相关：[122 基础做市：四张暗牌上的五个合约](../card-mm-basic/index.qmd)（同样是“按剩下的牌重算”），[147 三人抽牌做市](../three-card-mm/index.qmd)。
+
+### 7 在高频交易和量化研究里的应用
+
+- **相关合约的联动报价：**期权做市时，一个行权价上的成交会更新整个波动率曲面；但不是所有成交都对所有合约有信息（就像和的成交对二元无信息）。要分清每个成交对应的是哪一个“因子”。
+- **不成交也是数据：**挂单没被打、报价没人理，说明对手的估值在你的价差之内。
+- **信息不对称不会因为公开信息而消失：**公开数据发布后，内部人掌握的那部分不确定性占比反而更高，价差未必收窄。
+
+### 8 Python 代码（逐行注释）
+
+这一节和下一节只是核对纸笔推导。
+
+```{python}
+#| output: asis
+nb.show_code("code/cs_tworows.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `deals` | 列出全部有序发牌 |
+| `group_mean` | 按若干列分组求平均 = 知道这些牌的人的估值 |
+| `pnl` | 强制、可选成交的期望盈亏 |
+| `consistent` | 和公开牌、他过去动作都一致的发牌 |
+| `play_example` | 逐笔重放一个例子 |
+
+### 9 C++ 代码（逐行注释）
+
+六层循环枚举全部发牌，按 (a1, b1) 累加，再算各宽度下的盈亏。
+
+```{python}
+#| output: asis
+nb.show_code("code/cs_tworows.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `used[...]` | 保证六张牌不重复 |
+| `k = c[0] * 14 + c[3]` | 面试官看到的 (a1, b1) |
+| `ea` | E\|θ − m\| |
+| `opt` | 可选成交的期望盈亏 |
+
+运行：
+
+```{python}
+print(subprocess.run([str(EXE)], capture_output=True, text=True).stdout.strip())
+```
+
+### 10 考场上最简洁的写法
+
+```{python}
+#| output: asis
+nb.show_code("code/exam.py")
+```
+
+```{python}
+#| echo: false
+print(subprocess.run([sys.executable, "code/exam.py"], capture_output=True, text=True).stdout.strip())
+```
+
+| 代码 | 意思 |
+|---|---|
+| `itertools.permutations(range(1, 14), 6)` | 全部有序发牌 |
+| `x.groupby([D.a1, D.b1]).transform("mean")` | 每一行对应的面试官估值 |
+| `(gap - w / 2).clip(lower=0).mean()` | 可选成交时的损失 |
+
+### 11 追问
+
+**如果他看到的是 a1 和 a2（同一行两张）？**和的优势一样（只看两张之和），但二元的优势更大：他知道 A 行的三分之二，A 行比 B 行大的概率在他眼里摆动更大。
+
+**如果他会虚张声势？**那他的动作只是部分可信，更新要打折扣；但他每次虚张声势都要在你的价差上亏钱，所以长期看他的动作还是有信息。
+
+**能不能用二元的信息倒推和？**几乎不能：二元的动作只告诉你 a1 − b1，和 a1 + b1 几乎无关（3.3 的表）。
+
+### 12 面试时一分钟
+
+::: {.oneliner}
+六张牌全部列出来只有 123 万种，所以每个估值都能算准：和 42、最大约 24.9、二元 48.2（平局 3.7% 算 0）。他多知道 a1、b1：和的估值只取决于 a1 + b1，每多 1 点动 0.64，平均偏离我 2.6；最大偏离 1.5；二元偏离 20。宽度按“半宽 − 偏离”来选：和用可选的 4 亏得最少，最大用强制的 4 能赚，二元无论 6 还是 8 都亏 16 以上，所以最小手数、当作买信息。他的买卖翻译成牌：和的动作告诉我 a1 + b1，二元的动作告诉我 a1 − b1，两者几乎无关；不交易也是信息。公开别的牌之后他的优势反而变大，所以不能自动收窄。
+:::
+
+**English version:** “There are only 1.24 million deals, so every fair value can be computed exactly: the sum is 42, the max about 24.9, and the binary 48.2 after counting ties, 3.7%, as zero. He also knows a1 and b1. His sum theo depends only on a1 + b1, moving 0.64 per point and differing from mine by 2.6 on average; for the max the gap is 1.5 and for the binary 20. I choose widths by half-width minus his edge: the optional 4 loses least on the sum, the forced 4 makes money on the max, and the binary loses over 16 at either 6 or 8, so I trade minimum size and treat it as buying information. His trades translate into cards: sum trades reveal a1 + b1, binary trades reveal a1 − b1, and the two are nearly independent; a no-trade is information too. Revealing other cards actually increases his edge, so I shouldn't tighten automatically.”
+
+## 参考资料
+
+- L. Glosten, P. Milgrom (1985). Bid, ask and transaction prices in a specialist market with heterogeneously informed traders. *Journal of Financial Economics* 14(1), 71–100.
+- A. S. Kyle (1985). Continuous auctions and insider trading. *Econometrica* 53(6), 1315–1335.

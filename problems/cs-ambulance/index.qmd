@@ -1,0 +1,545 @@
+---
+title: "急救车调度案例：一周的纽约急救呼叫数据，找出系统什么时候、哪里最紧张，再决定 3 辆空闲车放哪、要不要花 20 分钟调车"
+subtitle: '“紧张”不是呼叫多，而是空闲车少：车的利用率超过 85% 左右之后，排队会突然暴涨（Erlang C 的悬崖），所以紧张集中在傍晚到深夜和周末夜里，而不是呼叫最多的那一刻；地点上是“每辆车分到的需求”最高的区（模拟数据里是 Bronx）。检验模型特征时用 Little 公式（忙碌车数 = 到达率 × 平均任务时长）和排队公式核对，注意随时间变化时忙碌车数会滞后于呼叫。3 辆空闲车用 MEXCLP 打分：片区的加权需求 × 已有覆盖都忙的概率 q^k × (1 − q)，三辆都该放 Bronx，模拟里危急呼叫 8 分钟内到达的比例从 68% 升到 77%；按“平均响应最慢”放会去 Staten Island，效果差一截。调车要 20 分钟时，只有当 收益 × (H − 1/3 小时) > 损失 × H 才搬：少量、按时段计划好的调动有用，频繁追着需求跑反而更差。'
+categories: [Citadel Securities, onsite]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import subprocess
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import cs_ambulance as A
+
+EXE = cpprun.compile_cpp("code/cs_ambulance.cpp")
+Z = A.city(); HOME = A.base_fleet(Z); N = len(HOME)
+SEEDS = (1, 11, 21, 31, 41, 51)
+CS = [A.calls(Z, seed=s) for s in SEEDS]
+C0 = CS[0]
+S0, B0 = A.simulate(Z, C0, HOME, seed=2)
+U0 = A.utilization(B0, N)
+LIT = A.little_check(S0, B0, N)
+COVER = A.coverage_matrix(Z, hour=18, target=10)
+W = A.zone_weight(Z, range(17, 23))
+G0, K0 = A.mexclp_gain(Z, HOME, 0.7, COVER, W)
+PICKS = A.greedy_add(Z, HOME, 3, 0.7, COVER, W)
+HOME3 = HOME + [j for j, _ in PICKS]
+BASE = [A.simulate(Z, C, HOME, seed=s + 1)[0] for C, s in zip(CS, SEEDS)]
+ALLB = pd.concat(BASE)
+MOST = ALLB.groupby("zone").size().sort_values(ascending=False).index[:3].tolist()
+SLOW = ALLB.groupby("zone").resp.mean().sort_values(ascending=False).index[:3].tolist()
+DAY, DAYMV = A.rebalance(Z, HOME3, 0.5, COVER, A.zone_weight(Z, range(8, 15)), 7, max_moves=4)
+PLAN3 = {}
+cur = HOME3
+for m, hrs, H, qq in ((0, range(0, 8), 8, 0.35), (480, range(8, 15), 7, 0.5), (900, range(15, 24), 9, 0.7)):
+    cur, _ = A.rebalance(Z, cur, qq, COVER, A.zone_weight(Z, hrs), H)
+    PLAN3[m] = cur
+
+def evaluate(home, plan=None, cost=20.0):
+    M = [A.metrics(A.simulate(Z, C, home, seed=s + 1, plan=plan, move_cost=cost)[0]) for C, s in zip(CS, SEEDS)]
+    df = pd.DataFrame(M)
+    return df.mean(), df.std() / np.sqrt(len(df))
+
+RES = {
+    "现行 55 辆": evaluate(HOME),
+    "+3：呼叫最多的片区": evaluate(HOME + MOST),
+    "+3：平均响应最慢的片区": evaluate(HOME + SLOW),
+    "+3：MEXCLP 打分": evaluate(HOME3),
+    "+3 MEXCLP，再每天 8 点调 4 辆、15 点调回": evaluate(HOME3, {480: DAY, 900: HOME3}),
+    "+3 MEXCLP，每天 3 次大调动（每次最多 8 辆）": evaluate(PLAN3[0], PLAN3),
+}
+```
+
+## 第一部分：问题
+
+### 题目（整理版）
+
+给一份纽约急救（EMS）一周的派车呼叫数据，按片区和 5 个区分层，带有响应用时、危急程度等字段。目标是分配急救车，让系统的“压力”最小。面试是开放式的，依次讨论：
+
+1. 系统什么时候最紧张？为什么？一周里每天一样吗？
+2. 压力主要来自哪里（地点）？其他基本的数据探索。
+3. 给你一个“车辆分配的模型分布”，以及据此算出来的若干特征：推断的车队规模、平均等待时间、急救车周转时间等。检验这些特征的构造是否合理。
+4. 设计一个打分函数，给“3 辆空闲车放哪”排出最好的候选。
+5. 调动一辆车要花 20 分钟，这怎样改变放置算法？
+6. 目标函数是什么？需要哪些数据和状态变量？
+7. 怎样权衡响应时间、覆盖、公平和未来需求？空闲车停在哪里？
+8. 怎样处理随机的行驶时间和随机的呼叫？医院容量和交接延误怎么进入系统？不同危急程度怎么排优先级？
+9. 用静态优化、动态规划、模拟、强化学习还是别的框架？非线性关系怎样线性化？
+10. 怎样评估新方案真的比现行派车策略好？
+
+### 面经原文
+
+（第二份记录里同一段内容出现了两次，合并为一份。）
+
+> This was a fairly open-ended interview, so IMO it will be hard to overfit it. There is a data set of 1-week NYC EMT dispatch calls, and you must identify how to allocate ambulances to minimum some stress on the system. The data is stratified across specific districts and the 5 boroughs, and then also has some numerics on how long it took for the ambulance to respond and how critical the emergency was, bunch more.
+>
+> - When is there the most strain on the system and why
+> - Is this different over days of the week?
+> - Where is the most strain coming from (locationally)
+> - Other basic EDA tasks
+> - Then you are presented with a model distribution of ambulance allocations and then some computed empirical scoring of inferred fleet size, avg wait time, ambulance turnaround time, etc.
+> - You have to valid all this feature generation (not some mickeymouse IMC stuff but understanding if the modelling makes sense (fwiw I thought it was reasonable))
+> - Then you are asked to come up with some scoring function to rank the top candidates to allocate a free 3 ambulances
+> - Then you have to pay 20 mins to move ambulances around and how does this change the placement algo
+> - What is the objective function?
+> - What data and state variables do you need?
+> - How do you trade off response time, coverage, fairness, and expected future demand?
+> - How do you position idle ambulances?
+> - How do you handle stochastic travel times and uncertain call arrivals?
+> - How do hospital capacity and handoff delays enter the system?
+> - How do you prioritize calls of different severity?
+> - Would you use a static optimization, dynamic programming, simulation, reinforcement learning, or another framework?
+> - How would you linearize or otherwise transform nonlinear relationships if useful?
+> - How would you evaluate whether the system is actually better than the current dispatch policy?
+
+### 题意的补充
+
+面经没有给数据。这一页用一个**模拟城市**把整个分析做一遍，所有数字都是模拟的：
+
+- 5 个区、25 个片区（坐标在一个平面上，单位公里）；每个片区的站点在片区中心。
+- 一周约 `{python} f"{len(C0):,}"` 个呼叫。每个片区每小时泊松到达；Manhattan 白天人多，高峰在 13 点；其余区是住宅区，高峰在 18 点；周五、周六深夜多 25%。
+- 危急程度 1（最危急）到 3；Bronx 的危急比例更高。
+- 现行部署 `{python} N` 辆车，按“人口”而不是按需求分到各区（Brooklyn、Queens 车多，Bronx 车少）。
+- 派车：最近的空闲车；没有空闲车时排队，危急的先派。一次任务 = 出车 + 现场 12–20 分钟 + （多数情况下）送最近的医院 + 交接 + 回站；交接时间在傍晚急诊拥挤时更长；行驶速度白天慢、夜里快，并有随机波动。
+
+### 先问清楚的问题
+
+- “压力”用什么量？响应时间、排队的呼叫数、空闲车数，还是危急呼叫的达标率？（下面用：危急呼叫 8 分钟内到达的比例为主，平均和 90 分位响应为辅。）
+- 数据里的“响应时间”从哪一刻算起：接警、派车，还是出车？
+- 车是否跨区支援？派车规则是“最近的空闲车”吗？
+- 模型给出的“车队规模、等待时间、周转时间”是怎么算出来的？用的是平均值还是分时段？
+- 3 辆空闲车是永久加到某个站点，还是只在今晚？
+
+### 答案一览
+
+| 问题 | 结论（模拟城市里） |
+|---|---|
+| 什么时候紧张 | 傍晚到深夜（利用率 0.7–0.8），周五、周六夜里最严重；不是呼叫最多的时刻，而是“空闲车最少”的时刻 |
+| 哪里紧张 | 每辆车分到的需求最高的 Bronx；Staten Island 的问题是距离而不是车不够 |
+| 特征检验 | Little 公式核对忙碌车数；随时间变化时有滞后；排队公式在利用率 0.85 以上极敏感 |
+| 3 辆车放哪 | MEXCLP 打分：都放 Bronx；危急 8 分钟达标率 68% → 77% |
+| 20 分钟调车 | 只有 收益/损失 > H/(H − 1/3) 才搬；少量按时段计划的调动有用，频繁大调动反而变差 |
+| 目标函数 | 期望覆盖的加权需求（或加权的响应时间损失），加公平约束 |
+| 框架 | 静态优化定基本部署，近似动态规划或规则做实时调动，用模拟评估 |
+
+## 第二部分：解答
+
+### 统一记号
+
+- 片区 i 的需求 dᵢ：每小时的期望呼叫数乘以危急程度权重（1、0.5、0.2）。
+- 站点 j 的车数 nⱼ；kᵢ：能在目标时间内到达片区 i 的车数。
+- q：一辆车忙的概率（近似用系统利用率）。
+- λ：呼叫到达率；E[S]：一次任务的平均时长（周转时间）。
+
+**最简单的例子。**两个片区 A、B，各一个站点，城市一共 3 辆车。A 每小时 2 个呼叫，B 每小时 1 个。一次任务 1 小时，所以 A 平均有 2 辆车在忙、B 有 1 辆。如果按“人口”给 A 1 辆、B 2 辆：A 的车一直不够，A 的呼叫只能从 B 调车，跑得远；B 的车有一半时间闲着。如果给 A 2 辆、B 1 辆，每辆车的利用率都是 1——仍然很紧，但至少车在需求的地方。再加 1 辆车，应该加到 A（每辆车分到的需求最高）。整道题就是把这个“需求 ÷ 车”的比较做成精确的打分。
+
+### 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：急救系统的压力 = 空闲车太少；而空闲车数对利用率是非线性的——利用率从 70% 到 90%，排队会翻好几倍
+
+**先想一个生活里的场景。**超市收银台：人不多时，多来几个顾客几乎没人排队；快满的时候，再多来一点人，队伍就突然变得很长。急救车也一样：每辆车做完一单要一个小时左右，同时在忙的车越多，下一个呼叫越可能要从远处调车或者排队。
+
+**手算。**傍晚每小时约 33 个呼叫，每单约 1 小时，再加上下午积压的任务，19 点前后平均有 43 辆车在忙，55 辆车的利用率约 0.8；周六夜里接近 1。按排队公式（Erlang C），55 辆车时负载 45 要等的概率约 10%，负载 50 约 38%：负载只差 10%，要等的概率差将近 4 倍。
+
+**这和题目有什么关系。**“什么时候最紧张”要看利用率，而且忙碌车数会滞后于呼叫（下午的任务拖到晚上）；“哪里最紧张”要看每辆车分到的需求；“3 辆车放哪”要看每多一辆车能多覆盖多少需求。
+
+**要小心的地方。**按“平均响应最慢”的片区加车，会把车加到偏远、呼叫少的片区（那里慢是因为远，不是因为车忙），效果差。
+
+**记住这一句。**看利用率、看每车需求、看边际覆盖；调车要算 20 分钟的代价。
+:::
+
+```{python}
+#| fig-cap: "模拟城市的一周（现行 55 辆车）。左：每个小时平均有多少比例的车在忙（越亮越忙）；傍晚到深夜最忙，周六（第 6 天）夜里最严重。中：每个区每辆车每天分到的呼叫数。右：危急呼叫 8 分钟内到达的比例。"
+fig, axs = plt.subplots(1, 3, figsize=(11.8, 3.5), layout="constrained", gridspec_kw={"width_ratios": [1.6, 1, 1]})
+im = axs[0].imshow(U0, aspect="auto", cmap=ps.SEQ, vmin=0, vmax=1)
+axs[0].set_yticks(range(7)); axs[0].set_yticklabels(["周一", "周二", "周三", "周四", "周五", "周六", "周日"])
+axs[0].set_xticks(range(0, 24, 3)); axs[0].set_xlabel("小时"); axs[0].grid(False)
+fig.colorbar(im, ax=axs[0], shrink=0.85, label="忙碌比例")
+bor = list(A.BOROUGHS)
+cars = pd.Series(HOME).map(Z.borough).value_counts()
+per = [(C0.borough == b).sum() / 7 / cars[b] for b in bor]
+axs[1].barh(range(5), per, color=ps.BLUE); axs[1].set_yticks(range(5)); axs[1].set_yticklabels(bor, fontsize=8.5)
+axs[1].set_xlabel("每车每天的呼叫数"); axs[1].invert_yaxis()
+s1 = S0[S0.sev == 1]
+rate = [(s1[s1.borough == b].resp <= A.TARGET).mean() for b in bor]
+axs[2].barh(range(5), rate, color=ps.ORANGE); axs[2].set_yticks(range(5)); axs[2].set_yticklabels(bor, fontsize=8.5)
+axs[2].set_xlim(0, 1); axs[2].set_xlabel("危急呼叫 8 分钟内到达"); axs[2].invert_yaxis()
+plt.show()
+```
+
+### 2 工具箱：从零讲起
+
+#### 2.1 Little 公式
+
+在一个稳定的系统里，平均同时在忙的车数 L、到达率 λ、平均任务时长 E[S] 满足
+
+$$
+L = \lambda \cdot E[S]
+$$
+
+例：每分钟 0.5 个呼叫、每单 60 分钟，平均有 30 辆车在忙。它不需要任何分布假设，是检验“推断的车队规模”最直接的工具。到达率随时间变化时，t 时刻的忙碌车数取决于过去一段时间的到达：
+
+$$
+L(t) = \int_0^{\infty} \lambda(t - s)\,P(S > s)\,ds
+$$
+
+所以忙碌车数的高峰会比呼叫的高峰晚大约半个任务时长。
+
+#### 2.2 Erlang C（排队公式）
+
+n 辆车、负载 a = λE[S]（平均同时需要几辆车），泊松到达、指数任务时长时，一个呼叫来了要排队的概率是
+
+$$
+P_{\text{等}} = \frac{\dfrac{a^n}{n!}\cdot\dfrac{n}{n - a}}{\displaystyle\sum_{k=0}^{n-1} \frac{a^k}{k!} + \frac{a^n}{n!}\cdot\frac{n}{n - a}}
+$$
+
+平均等待时间是 P_等 × E[S]/(n − a)。关键性质：a 接近 n 时分母 n − a 趋于 0，等待暴涨。任务时长不是指数分布时，要等的概率仍然差不多，平均等待大约乘以 (1 + cv²)/2（cv 是任务时长的变异系数）。
+
+#### 2.3 MEXCLP：期望覆盖模型
+
+Daskin (1983) 的最大期望覆盖模型：片区 i 被 kᵢ 辆车“覆盖”（能在目标时间内到达）。每辆车以概率 q 在忙，而且近似独立，那么至少一辆空闲的概率是
+
+$$
+1 - q^{k_i}
+$$
+
+目标是最大化期望被覆盖的加权需求：
+
+$$
+\sum_i d_i\,\big(1 - q^{k_i}\big)
+$$
+
+再加一辆能覆盖 i 的车，覆盖概率从 1 − q^k 变成 1 − q^(k+1)，增加
+
+$$
+q^{k_i}(1 - q)
+$$
+
+这个增量随 k 递减（第一辆最值钱），所以可以贪心地一辆一辆加。
+
+#### 2.4 调车的代价
+
+一辆车从站点 a 调到 b 要 m = 20 分钟，途中两边都覆盖不到。设调到 b 每小时多覆盖 G（加权需求），a 每小时少覆盖 L，新部署要维持 H 小时。值得调的条件是
+
+$$
+G \cdot (H - m) > L \cdot H
+$$
+
+$$
+\frac{G}{L} > \frac{H}{H - m}
+$$
+
+m = 1/3 小时：H = 3 小时要求 G/L > 1.125；H = 1 小时要求 1.5；H = 0.5 小时要求 3。
+
+### 3 一步一步
+
+#### 3.1 数据长什么样
+
+```{python}
+print(S0[["t", "day", "hour", "zone", "borough", "sev", "wait", "travel", "resp"]].head(6).round(2).to_string())
+```
+
+`t` 是从周一 0 点起的分钟数；`resp` = 排队 `wait` + 行驶 `travel`。
+
+#### 3.2 什么时候最紧张，为什么
+
+按小时看呼叫、忙碌车数和响应时间（一周平均）：
+
+```{python}
+#| echo: false
+#| output: asis
+hrs = [3, 9, 13, 15, 18, 20, 22]
+g = S0.groupby("hour")
+rows = [[f"{h} 点", f"{g.size()[h] / 7:.1f}", f"{U0.mean(0)[h] * N:.1f}", f"{g.resp.mean()[h]:.1f}", f"{(g.wait.apply(lambda w: (w > 0.01).mean()))[h]:.3f}"] for h in hrs]
+nb.table(["小时", "每小时呼叫", "平均忙碌车数", "平均响应（分钟）", "排队比例"], rows)
+```
+
+三个原因叠加：傍晚的呼叫最多；行驶更慢（交通）；医院交接更久（急诊拥挤），所以每单占用车的时间更长。忙碌车数的高峰在 18–19 点之后还持续，因为下午的任务还没结束。按星期看：
+
+```{python}
+#| echo: false
+#| output: asis
+dn = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
+gd = S0.groupby("day")
+nb.table(["", "呼叫", "平均响应", "危急 8 分钟达标", "最高忙碌比例"],
+         [[dn[d], str(gd.size()[d]), f"{gd.resp.mean()[d]:.1f}", f"{(S0[(S0.day == d) & (S0.sev == 1)].resp <= 8).mean():.2f}", f"{U0[d].max():.2f}"] for d in range(7)])
+```
+
+周六的呼叫只比平时多一点，但它叠在周五深夜的高峰之后（周五、周六深夜多 25%），车一直没缓过来，响应时间翻倍。这就是排队的非线性。
+
+#### 3.3 哪里最紧张
+
+```{python}
+#| echo: false
+#| output: asis
+rows = []
+for b in A.BOROUGHS:
+    sb = S0[S0.borough == b]
+    rows.append([b, str(len(sb)), str(cars[b]), f"{len(sb) / 7 / cars[b]:.1f}", f"{sb.travel.mean():.1f}", f"{sb.wait.mean():.2f}", f"{(sb[sb.sev == 1].resp <= 8).mean():.2f}"])
+nb.table(["区", "一周呼叫", "车", "每车每天呼叫", "平均行驶", "平均排队", "危急 8 分钟达标"], rows)
+```
+
+两种不同的“紧张”：
+
+- **Bronx：车不够。**每辆车每天分到的呼叫最多，本区的车常常全忙，只能从 Manhattan 调车，行驶时间长。
+- **Staten Island：距离远。**每车呼叫不多，但片区分散、离其他区远，一旦本区的车忙了，别处的车要开很久。加车能救一点，但主要靠站点位置。
+
+#### 3.4 检验模型的特征
+
+面经说模型给了“推断的车队规模、平均等待、周转时间”。检验的思路是用不依赖模型假设的恒等式核对它们。
+
+**Little 公式核对忙碌车数。**平均任务时长 `{python} f"{LIT.dur.iloc[0]:.1f}"` 分钟。按小时，λ × E[S] 和实际忙碌车数：
+
+```{python}
+#| echo: false
+#| output: asis
+hh = [2, 6, 10, 14, 17, 19, 21, 23]
+lag = 0.5 * (LIT.lam + LIT.lam.shift(1, fill_value=LIT.lam.iloc[-1])) * LIT.dur
+nb.table(["小时", "λE[S]（同一小时）", "λE[S]（前后两小时平均）", "实际忙碌车数"],
+         [[f"{h} 点", f"{LIT.pred_busy[h]:.1f}", f"{lag[h]:.1f}", f"{LIT.obs_busy[h]:.1f}"] for h in hh])
+```
+
+一天平均下来两者一致（Little 公式对全天成立）；分小时看，实际忙碌车数比同一小时的 λE[S] 滞后——下午的呼叫占着车到晚上。用“前一小时和本小时的平均”就近得多。如果模型用同一小时的呼叫推断“需要的车队规模”，会低估晚上、高估下午。
+
+**排队公式核对等待时间。**C++ 代码模拟了 M/G/n 排队（55 辆车、任务 60 分钟、任务时长变异系数 0.5），和 Erlang C 比较（见第 9 节的输出）：要等的概率几乎一样；平均等待 Erlang C 偏高，模拟值大约是它的 (1 + 0.5²)/2 = 0.625 倍。更重要的是：负载从 40 到 52 辆车，要等的概率从 1.5% 涨到 57%。任何用“平均利用率”算出来的等待时间都会严重低估高峰。
+
+**周转时间。**它是 出车 + 现场 + 送医 + 交接 + 回站 之和。检验：交接时间是否按时段变化（傍晚更长）？回站时间算不算在内（算，车在回站途中一般不能接单，或者接单位置不同）？
+
+```{python}
+#| fig-cap: "左：按小时的 λE[S]（蓝，同一小时的呼叫）和实际平均忙碌车数（橙，模拟）。实际忙碌比呼叫滞后，晚上的忙碌来自下午的任务。右：Erlang C，55 辆车时来了要排队的概率随负载的变化：负载超过 45 之后急剧上升。"
+fig, axs = plt.subplots(1, 2, figsize=(9.8, 3.3), layout="constrained")
+axs[0].plot(LIT.index, LIT.pred_busy, color=ps.BLUE, marker="o", ms=3, label="λE[S]（同一小时）")
+axs[0].plot(LIT.index, LIT.obs_busy, color=ps.ORANGE, marker="o", ms=3, label="实际忙碌车数")
+axs[0].set_xlabel("小时"); axs[0].set_ylabel("车数"); axs[0].legend(fontsize=8)
+aa = np.linspace(20, 54.5, 200)
+axs[1].plot(aa, [A.erlang_c(a, 1.0, 55)[0] for a in aa], color=ps.BLUE)
+axs[1].set_xlabel("负载 a = λE[S]（同时需要的车数）"); axs[1].set_ylabel("来了要排队的概率")
+axs[1].axvline(55 * 0.85, color=ps.TEXT2, ls="--", lw=1); axs[1].text(55 * 0.85 - 0.5, 0.8, "利用率 85%", ha="right", fontsize=8, color=ps.TEXT2)
+plt.show()
+```
+
+#### 3.5 打分：3 辆空闲车放哪
+
+用 2.3 的 MEXCLP 边际收益给每个候选站点打分。参数：覆盖 = 晚高峰车速下 10 分钟内能到；q = 0.7（晚高峰的利用率）；需求权重 = 17–22 点的期望呼叫 × 危急程度权重。现行部署下得分最高的站点：
+
+```{python}
+#| echo: false
+#| output: asis
+top = np.argsort(-G0)[:6]
+nb.table(["片区", "区", "加权需求", "现在能覆盖它的车 k", "边际得分"],
+         [[str(j), Z.borough[j], f"{W[j]:.3f}", str(K0[j]), f"{G0[j]:.3f}"] for j in top])
+```
+
+一辆一辆贪心地加（加一辆后 k 变了，重新打分），三辆分别放到片区 `{python} ", ".join(str(j) for j, _ in PICKS)`，都在 Bronx。用 6 个独立的模拟周比较几种放法（同一批呼叫，“共同随机数”）：
+
+```{python}
+#| echo: false
+#| output: asis
+keys = ["现行 55 辆", "+3：呼叫最多的片区", "+3：平均响应最慢的片区", "+3：MEXCLP 打分"]
+nb.table(["方案", "危急 8 分钟达标", "危急平均响应", "全部平均响应", "全部 90 分位"],
+         [[k, f"{RES[k][0]['危急8分钟内']:.3f} ± {RES[k][1]['危急8分钟内']:.3f}", f"{RES[k][0]['危急平均']:.2f}", f"{RES[k][0]['全部平均']:.2f}", f"{RES[k][0]['全部P90']:.1f}"] for k in keys])
+```
+
+- MEXCLP 和“呼叫最多”几乎一样好：在这个城市里覆盖半径小，一个站点基本只覆盖自己的片区，两种打分挑出的片区大部分重合。当相邻片区互相覆盖时，MEXCLP 会避开“已经被邻居覆盖”的片区，两者就不同了。
+- “平均响应最慢”把车加到 Staten Island：那里慢是因为远，加车只帮到很少的呼叫。
+
+#### 3.6 调车要 20 分钟
+
+一辆车开到新站点要 20 分钟，途中两边都覆盖不到。按 2.4 的条件，H 越短，门槛越高：
+
+```{python}
+#| echo: false
+#| output: asis
+Hs = [0.5, 1, 2, 3, 7]
+nb.table(["新部署维持的小时数 H", "收益/损失 至少要超过"], [[str(h), f"{float(A.move_threshold(h)):.3f}"] for h in Hs])
+```
+
+这改变算法的三个地方：
+
+- **打分里减去搬运损失：**候选“从 a 调到 b”的分数是 G·(H − 1/3) − L·H，而不是 G − L。
+- **只搬空闲、离目标近的车：**离得越远，m 越大，门槛越高。
+- **加滞后（迟滞）：**需求短暂波动时不要来回搬；最好按时段事先计划（例如早上把车调向白天的 Manhattan）。
+
+模拟比较（6 个模拟周）：
+
+```{python}
+#| echo: false
+#| output: asis
+keys = ["+3：MEXCLP 打分", "+3 MEXCLP，再每天 8 点调 4 辆、15 点调回", "+3 MEXCLP，每天 3 次大调动（每次最多 8 辆）"]
+nb.table(["方案", "危急 8 分钟达标", "全部平均响应", "全部 90 分位"],
+         [[k, f"{RES[k][0]['危急8分钟内']:.3f}", f"{RES[k][0]['全部平均']:.2f}", f"{RES[k][0]['全部P90']:.1f}"] for k in keys])
+```
+
+8 点调走的 4 辆是：`{python} "；".join(f"{Z.borough[s]} {s} → {Z.borough[d]} {d}" for s, d, _, _ in DAYMV)`。少量、计划好的调动有帮助；每天三次、每次 8 辆的大调动并没有比不调更好（0.768 对 0.774，在误差范围内还略差）——每次调动都有 20 分钟的空窗，而且覆盖模型（MEXCLP）的目标和真正的评价指标并不完全一致，模型认为的小收益在模拟里被噪声和搬运成本吃掉了。
+
+```{python}
+#| fig-cap: "左：6 个模拟周上各方案的危急呼叫 8 分钟达标率（点是平均，误差线是 ±1 标准误；纵轴不从 0 开始）。右：调车 20 分钟时，“收益/损失”至少要达到的倍数随新部署维持时长 H 的变化。"
+fig, axs = plt.subplots(1, 2, figsize=(10.4, 3.5), layout="constrained", gridspec_kw={"width_ratios": [1.5, 1]})
+labs = ["现行", "呼叫最多", "响应最慢", "MEXCLP", "MEXCLP\n+ 计划调 4 辆", "MEXCLP\n+ 3 次大调动"]
+ks = list(RES)
+vals = [RES[k][0]["危急8分钟内"] for k in ks]; errs = [RES[k][1]["危急8分钟内"] for k in ks]
+for i, (v, e, c) in enumerate(zip(vals, errs, [ps.TEXT2, ps.BLUE, ps.BLUE, ps.ORANGE, ps.AQUA, ps.AQUA])):
+    axs[0].errorbar(i, v, yerr=e, fmt="o", color=c, ms=8, capsize=4, lw=1.6)
+    axs[0].text(i + 0.12, v, f"{v:.3f}", va="center", fontsize=8)
+axs[0].set_xticks(range(len(ks))); axs[0].set_xticklabels(labs, fontsize=7.5); axs[0].set_xlim(-0.5, len(ks) - 0.3)
+axs[0].set_ylabel("危急 8 分钟达标率")
+Hg = np.linspace(0.4, 8, 200)
+axs[1].plot(Hg, A.move_threshold(Hg), color=ps.BLUE)
+axs[1].set_ylim(1, 4); axs[1].set_xlabel("新部署维持的小时数 H"); axs[1].set_ylabel("收益/损失 的门槛")
+plt.show()
+```
+
+#### 3.7 其余讨论题
+
+**目标函数。**最常用的是“期望被及时覆盖的加权需求”（MEXCLP），或者直接最小化“危急程度加权的响应时间损失”，例如 Σ 权重 × max(0, 响应 − 目标)。加上公平约束：每个区的达标率不低于某个下限。
+
+**数据和状态变量。**静态规划需要：每个片区分时段的需求（按危急程度）、站点到片区的行驶时间分布（分时段）、任务时长的分布（现场、送医、交接、回站）。实时调度需要状态：每辆车的位置和状态（空闲、去现场、在现场、去医院、交接中、回站）、预计空闲时刻、排队的呼叫、各医院的拥挤程度。
+
+**权衡响应、覆盖、公平和未来需求。**把它们写成一个目标里的项和约束：响应和覆盖进目标；公平写成每个区的下限约束（否则优化会牺牲稀疏的 Staten Island）；未来需求通过“派哪辆车”体现——派最近的车会让那个片区暂时没车，好的规则会考虑派车之后剩下的覆盖（例如危急程度低的呼叫，可以派稍远但不破坏覆盖的车）。
+
+**空闲车停在哪里。**按时段的计划部署（MEXCLP 用该时段的需求和 q），加上门槛规则的实时补位（某片区覆盖掉到 0 时，从覆盖冗余的站点调一辆，满足 2.4 的条件才调）。
+
+**随机的行驶时间和到达。**覆盖用“P(行驶时间 ≤ 目标) ≥ 某个概率”来定义，而不是用平均行驶时间；到达用分时段的泊松强度；评价一律用模拟，并报告分位数而不只是平均。
+
+**医院容量和交接延误。**它们进入任务时长 E[S]，从而进入负载 a = λE[S]：交接每多 10 分钟，傍晚相当于多出约 5 到 6 辆车的负载（33 × 10/60 ≈ 5.5）。在排队悬崖附近，这比加一两辆车影响还大。送医时也可以把医院的拥挤程度算进去（不一定送最近的）。
+
+**不同危急程度的优先级。**排队时危急的先派（本页的模拟就是这样）；危急程度低的呼叫在系统很忙时可以延迟派车，保留覆盖。
+
+**框架。**分三层：静态的整数规划定基本部署（MEXCLP 或者 p-中位数）；实时调动用近似动态规划（Maxwell、Henderson、Topaloglu 2010）或者简单的规则；任何方案都用离散事件模拟评估。强化学习可以做实时调度，但需要大量模拟、难以解释，通常不是第一选择。
+
+**线性化。**覆盖概率 1 − q^k 是 k 的凹函数，可以写成增量的和：用 0/1 变量 yᵢₖ 表示“片区 i 至少有 k 辆车覆盖”，目标 Σ dᵢ (1 − q) q^(k−1) yᵢₖ 是线性的，约束 Σₖ yᵢₖ ≤ Σⱼ aᵢⱼ nⱼ 也是线性的；因为系数随 k 递减，最优解自动按顺序填满。排队延误这类凸函数可以用分段线性近似。对数变换可以把乘积形式的概率变成和。
+
+**怎样评估新方案。**第一步，用历史呼叫重放（trace-driven 模拟）：同一批呼叫、同样的随机种子，比较新旧方案，看危急达标率、各区达标率、90 分位。第二步，上线时做“分时段轮换”（switchback）实验：按天或按时段交替使用新旧方案，避免片区之间互相影响；看足够多的周（周六这种高峰周的方差很大）。
+
+### 4 考场上怎么想：用简单的数学现场想清楚
+
+这一节把现场的思路按顺序写出来。这是开放题，面试官看的是你能不能把模糊的问题变成可以算的量。
+
+**第一步：先定义“压力”。**不要直接画呼叫数。说：“我关心的是有没有空闲的车能及时到。所以压力用三个量看：空闲车比例（或者利用率）、排队的呼叫比例、危急呼叫的达标率。”
+
+**第二步：用 Little 公式估一个量级。**傍晚每小时约 33 个呼叫，每单约 1 小时，同时需要约 33 辆车；再加上下午积压的任务，19 点前后约 43 辆在忙。车队 55 辆，利用率约 0.8，周六夜里接近 1。马上说：“这已经在排队悬崖的边上了，再多 10% 的负载就会出事。”这个心算是整个面试的锚点。
+
+**第三步：解释“为什么是傍晚”。**三个因素相乘：λ 高；行驶慢使 E[S] 变长；医院交接慢使 E[S] 更长。负载 a = λE[S] 是乘积，所以两个各涨 20% 的因素合起来涨 44%。再加上滞后：下午积累的任务占着车到晚上。
+
+**第四步：解释“为什么是这个区”。**算每车需求：Bronx 每车每天约 17 单，Queens 约 6 单，差将近三倍。再分开“车不够”和“距离远”：看排队时间（车不够）和行驶时间（距离远）。
+
+**第五步：检验模型特征。**三个问题：它们满足 Little 公式吗？分时段还是平均？排队模型的输入（负载）用的是高峰还是平均？用平均利用率 0.5 算出的等待会是 0，而晚高峰在悬崖上。
+
+**第六步：打分函数。**说清楚为什么不用“呼叫最多”或“最慢”：前者忽略已有的车，后者会追偏远地区。MEXCLP 的一句话：“加到 dᵢ × q^kᵢ 最大的地方——需求大、现有的车都忙的概率高的地方。”心算一个例子：Bronx 一个片区加权需求 1.3、k = 2、q = 0.7：1.3 × 0.49 × 0.3 ≈ 0.19；Queens 一个片区加权需求 0.5、k = 3：0.5 × 0.34 × 0.3 ≈ 0.05。Bronx 赢将近四倍。
+
+**第七步：20 分钟。**写出 G(H − 1/3) > L·H。说：“如果高峰还要持续 3 小时，收益比损失大 12.5% 就值得；如果只是 30 分钟的波动，要大 3 倍，基本不值得。”然后说结论：计划好的、少量的时段调动；实时的只在覆盖掉到 0 时补位。
+
+**第八步：评估。**“我不会相信优化模型自己的目标值，要用历史呼叫重放模拟、看分位数和各区的达标率，再做轮换实验。”本页的模拟正好有一个反例：模型认为有益的大调动，在模拟里反而变差。
+
+### 5 严格推导和证明
+
+**Little 公式。**在 [0, T] 上，把每辆车的忙碌时间加起来：一方面等于 ∫₀ᵀ L(t) dt；另一方面等于所有任务时长之和 ≈ (λT) × E[S]（忽略边界）。两边除以 T。
+
+**Erlang C。**M/M/n 的稳态：状态 k（在忙的车数加排队数）的概率 πₖ ∝ aᵏ/k!（k ≤ n），k > n 时 πₖ = πₙ (a/n)^(k−n)。要等的概率是 Σ_{k≥n} πₖ，等比级数求和得 2.2 的公式。平均等待 = 排队长度 / λ，再用等比级数的矩。
+
+**MEXCLP 的边际收益递减。**(1 − q^(k+1)) − (1 − q^k) = q^k(1 − q)，对 k 严格递减，所以目标函数在“每个片区的覆盖数”上是可分的凹函数；在一般的覆盖矩阵下贪心不保证最优，但目标是单调的子模函数，贪心至少达到最优的 1 − 1/e（Nemhauser、Wolsey、Fisher 1978）。
+
+**调车条件。**在 H 小时内：不调时 a 处的覆盖带来 L·H；调动时，前 m 小时两边都没有，之后 b 处带来 G·(H − m)。调动更好当且仅当 G(H − m) > L·H。
+
+### 6 文献和博客里的说法
+
+- M. S. Daskin (1983)：最大期望覆盖模型（MEXCLP）。
+- R. C. Larson (1974)：急救车的超立方排队模型（hypercube queueing model），精确地处理“哪辆车忙”之间的相关性，比 MEXCLP 的独立假设更准。
+- M. S. Maxwell、S. G. Henderson、H. Topaloglu (2010)：用近似动态规划做急救车的实时调度（ambulance redeployment）。
+- 公开资料里，纽约市的急救响应数据（EMS Incident Dispatch Data）在 NYC Open Data 上可以下载，字段和面经描述的类似（片区、区、危急程度、各段用时）。
+
+### 7 在高频交易和量化研究里的应用
+
+- **容量和排队：**撮合引擎、风控服务、行情处理线程都是“服务台”；利用率超过 80–90% 后延迟暴涨，容量规划要看高峰而不是平均。
+- **资源的预先部署：**做市的资金和风险额度在各个品种、各个交易所之间的分配，和“车停在哪里”是同一类问题：在需求来之前放好，调动有成本（转账、保证金）。
+- **评估：**任何新策略都先用历史回放（同样的行情和订单流）评估，再用轮换或 A/B 实验上线，和本题的评估方法一样。
+
+### 8 Python 代码（逐行注释）
+
+这一节和下一节只是核对推导，并生成本页的模拟数据。
+
+```{python}
+#| output: asis
+nb.show_code("code/cs_ambulance.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `city`、`calls` | 模拟城市和一周的呼叫 |
+| `simulate` | 离散事件模拟：派最近的空闲车，排队时危急优先；支持按时段调车 |
+| `utilization`、`little_check` | 忙碌比例；Little 公式核对 |
+| `erlang_c` | 排队公式 |
+| `mexclp_gain`、`greedy_add` | MEXCLP 边际收益和贪心加车 |
+| `rebalance`、`move_threshold` | 计入 20 分钟搬运成本的调动规则 |
+
+### 9 C++ 代码（逐行注释）
+
+用模拟检验“排队公式”这一类特征：M/G/n 排队（对数正态任务时长）对比 Erlang C。
+
+```{python}
+#| output: asis
+nb.show_code("code/cs_ambulance.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `erlang_c` | 2.2 的公式 |
+| `freeAt` | 每辆车下次空闲的时刻（小顶堆） |
+| `std::max(t, f)` | 先到先服务：等到最早空闲的那辆车 |
+
+运行（55 辆车、任务平均 60 分钟、变异系数 0.5，负载分别为 40、48、52）：
+
+```{python}
+for lam in (40, 48, 52):
+    print(subprocess.run([str(EXE), str(lam), "60", "55", "0.5", "200000"], capture_output=True, text=True).stdout.strip(), "\n")
+```
+
+### 10 考场上最简洁的写法
+
+```{python}
+#| output: asis
+nb.show_code("code/exam.py")
+```
+
+```{python}
+#| echo: false
+print(subprocess.run([sys.executable, "code/exam.py"], capture_output=True, text=True).stdout.strip())
+```
+
+| 代码 | 意思 |
+|---|---|
+| `pivot_table(index="day", columns="hour", ...)` | 星期 × 小时的响应时间表 |
+| `每车呼叫` | 每辆车分到的需求 |
+| `np.cumprod(np.r_[1.0, a / np.arange(1, n + 1)])` | 一次算出 aᵏ/k! |
+| `q ** k * (1 - q)` | MEXCLP 的边际覆盖 |
+
+### 11 追问
+
+**如果只能加 1 辆车但可以随时调动？**先按 MEXCLP 放到 Bronx；实时规则只在某个片区的覆盖掉到 0、并且预计至少持续一个小时时补位。
+
+**MEXCLP 的独立假设错在哪里？**相邻站点的车会被同一个高峰同时占用（忙碌是正相关的），MEXCLP 高估了冗余覆盖的价值。超立方模型或模拟能纠正。
+
+**为什么不用强化学习？**状态空间大、需要大量模拟、策略难解释、出错的代价是人命。通常先用规则和近似动态规划，用强化学习做对比研究。
+
+### 12 面试时一分钟
+
+::: {.oneliner}
+我把压力定义为“没有空闲车能及时到”，看利用率、排队比例和危急达标率。傍晚每小时约 33 单、每单约 1 小时，加上下午积压，19 点前后约 43 辆车在忙，55 辆车利用率约 0.8，周六夜里接近 1，已经在排队悬崖边上，所以紧张在傍晚到深夜和周末夜里，而且忙碌比呼叫滞后。地点上看每车需求，Bronx 最高；Staten Island 慢是因为远。检验模型特征用 Little 公式和排队公式，注意分时段和滞后。3 辆车用 MEXCLP 打分：需求 × 现有覆盖都忙的概率 q^k × (1 − q)，三辆都放 Bronx，危急达标率从 68% 到 77%。调车 20 分钟时只有收益 × (H − 1/3) 大于损失 × H 才搬，所以做少量计划好的时段调动，而不是追着需求跑。最后一律用历史呼叫重放模拟和轮换实验评估。
+:::
+
+**English version:** “I define strain as having no free ambulance able to arrive in time, and track utilisation, the share of calls queued and the on-time rate for critical calls. In the evening, about 33 calls an hour at roughly an hour each, plus the afternoon backlog, keep about 43 of 55 units busy around 7 pm, 80% utilisation and close to 100% on Saturday night, right at the edge of the queueing cliff. So strain peaks from evening into the night and on weekend nights, and busy units lag the calls. By location I look at demand per ambulance: the Bronx is highest, while Staten Island is slow because of distance. I validate the model's features with Little's law and the queueing formula, watching for time-of-day effects and lag. For the three ambulances I score sites with MEXCLP, demand times the probability q^k that existing coverage is all busy times (1 − q). All three go to the Bronx, lifting critical on-time arrivals from 68% to 77%. With a 20-minute move I relocate only if gain × (H − 1/3) exceeds loss × H, so a few planned time-of-day moves rather than chasing demand. Everything is evaluated by replaying historical calls in simulation and a switchback test.”
+
+## 参考资料
+
+- M. S. Daskin (1983). A maximum expected covering location model: Formulation, properties and heuristic solution. *Transportation Science* 17(1), 48–70.
+- R. C. Larson (1974). A hypercube queuing model for facility location and redistricting in urban emergency services. *Computers & Operations Research* 1(1), 67–95.
+- M. S. Maxwell, S. G. Henderson, H. Topaloglu (2010). Approximate dynamic programming for ambulance redeployment. *INFORMS Journal on Computing* 22(2), 266–281.
+- G. L. Nemhauser, L. A. Wolsey, M. L. Fisher (1978). An analysis of approximations for maximizing submodular set functions—I. *Mathematical Programming* 14(1), 265–294.
+- J. D. C. Little (1961). A proof for the queuing formula L = λW. *Operations Research* 9(3), 383–387.

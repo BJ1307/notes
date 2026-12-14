@@ -1,0 +1,340 @@
+---
+title: "1–100 卡牌群体做市：8 人各拿 2 张、各弃 1 张，交易留下的 8 张之和"
+subtitle: '每个人留下的牌，如果弃小留大，期望是两张里较大的那张 67.3；弃大留小是 33.7。设 p 为弃小牌的比例，8 人之和的期望是 8 × 33.7 × (1 + p)。边池奖励弃得低的人，面经里 8 人中有 6 到 7 人弃小，p ≈ 0.8，和约 485、标准差约 73。弃牌要“和仓位反着动理论值”：多头弃小留大，空头弃大留小。第 3 轮公布高低后，每人的留牌期望变成 67.3 或 33.7；第 4 轮公布弃牌 d 后，变成 (d + 101)/2 或 d/2。宽度是第二价格拍卖，照实报你愿意做市的最窄宽度。'
+categories: [Citadel Securities, onsite]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import subprocess
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+import nb
+import cpprun
+import cs_groupcards as G
+
+EXE = cpprun.compile_cpp("code/cs_groupcards.cpp")
+ST = G.pair_stats()
+SIMS = {p: G.simulate_sum(p, trials=20_000, seed=11) for p in (0.5, 0.8, 1.0)}
+SPREAD_ABS, SPREAD_SD = G.theo_spread_round1(60_000)
+PB4 = {d: G.p_bottom4(d, trials=6000) for d in (15, 25, 35, 45, 55)}
+```
+
+## 第一部分：问题
+
+### 题目（整理版）
+
+8 名玩家，牌是 1 到 100，每人发 2 张（不放回）。游戏中途每人必须弃掉 1 张。交易的合约是最后 8 张留下的牌之和。
+
+- **宽度拍卖：**每轮先在纸上报一个市场宽度，报得最窄的人获胜，但他要按第二窄的宽度做市（第二价格拍卖）；其他人必须和他交易。
+- **4 轮：**
+  1. 报宽度、交易；
+  2. 每人自己选择弃哪张，再报宽度、交易；
+  3. 每人公布“弃掉的牌比留下的牌大还是小”，报宽度、交易；
+  4. 每人公布弃掉的那张牌是几，报宽度、交易。之后有一次讨论，最后公布 8 张留下的牌。
+- **边池：**弃牌最低的 4 个人拿到 1.5 倍的边池。
+
+要回答：每轮市场放在哪里、报多宽；第 2 轮弃哪张；第 3、4 轮的公开信息怎样更新。
+
+### 面经原文
+
+第一份记录：
+
+> Group Game: 1-100 Cards. Cards are numbered 1 to 100. Each player receives 2 cards. At a specific point in the game, everyone must discard 1 card. The contract you are trading on is the sum of the 8 final kept cards. You bid on the market width using a second-choice auction. The winner (the person who bids the tightest width) makes a market up to the second-lowest bid. Trading is forced. Bids are written on paper. The 4 rounds: bid on width, then trade. Discard a card of your choice, bid on width, then trade. Reveal whether your discarded card is higher or lower than your kept card, bid on width, then trade. Reveal the exact discarded card, bid on width, then trade. A final discussion occurs before revealing the 8 kept cards. Variance in Round 1: the variance of other players' theos in the first market is actually quite low because the theo is the sum of the averages of people's 2 cards. Discard strategy: you should discard the card that moves your theo in the opposite direction of your position (e.g. 25 and 75, long → discard the 25). High/Low reveal: a rational player should always discard their higher card if they are short, and their lower card if they are long. You can adjust your expected values from 17 to 34, or from 84 to 67 accordingly. In my game, everyone acted exactly as expected.
+
+第二份记录（补充规则和经验）：
+
+> There is a side pot. The 4 people with lowest discarded cards get 1.5x the side pot. Empirically, 6/8 and 7/8 discarded the lower card.
+
+两份记录是同一道题，合并成这一页。
+
+### 题意的补充
+
+- 8 名玩家（合约是 8 张留牌之和）。16 张牌互不相同。
+- “做市到第二低的报价”：赢家的市场宽度等于第二窄的那个报价。
+- 交易是强制的：做市者报出买价和卖价，其他人必须选一边成交。
+- 边池的具体出资规则没写清楚，下面把它看成“弃牌排在最低 4 名就拿到一笔奖金 B”。
+
+### 先问清楚的问题
+
+几个人（8 个）；交易单位多大、有没有仓位上限；边池奖金多大；交易时能否看到别人的仓位（通常能看到谁买谁卖）。
+
+### 答案一览
+
+| 轮次 | 每个陌生玩家留牌的期望 | 8 人之和 |
+|---|---|---|
+| 第 1 轮（p ≈ 0.8） | 33.7 × (1 + p) ≈ 60.6 | ≈ 485，标准差约 73 |
+| 第 2 轮 | 同上，但你自己的留牌已知 | 用你的真实留牌替换一个 60.6 |
+| 第 3 轮 | 弃小 → 67.3；弃大 → 33.7 | 逐人相加 |
+| 第 4 轮 | 弃小且弃 d → (d + 101)/2；弃大且弃 d → d/2 | 逐人相加 |
+
+弃牌规则：多头弃小留大，空头弃大留小（空头还要和边池奖金比较）。宽度：照实报你能接受的最窄宽度。
+
+## 第二部分：解答
+
+### 统一记号
+
+- 一个玩家的两张牌：较大 H、较小 L。留下的记为 K，弃掉的记为 D。
+- p：一个玩家弃小留大的概率。
+- S = K₁ + … + K₈，就是合约的最终值。
+
+**最简单的例子。**只有 1 个玩家、牌是 1 到 4。两张牌的组合有 6 种：(1,2)、(1,3)、(1,4)、(2,3)、(2,4)、(3,4)。较大那张的平均是 (2 + 3 + 4 + 3 + 4 + 4)/6 = 20/6 ≈ 3.33，较小那张的平均是 10/6 ≈ 1.67。一般地，n 张牌里随机两张，较大的平均是 2(n + 1)/3，较小的平均是 (n + 1)/3；n = 4 时就是 3.33 和 1.67，n = 100 时就是 67.3 和 33.7。
+
+### 1 先看直觉
+
+::: {.callout-tip}
+## 一句话：每个人能决定留哪张牌，所以合约的值一半是“牌”，一半是“人的选择”；先猜大家怎么选，再看每一轮公开的信息把选择说穿了多少
+
+**先想一个生活里的场景。**8 个人各抽两张彩票，每人只能兑一张，大家赌“兑出的总金额”。如果每个人都兑大的那张，总金额就高；如果有人故意兑小的（因为他赌总额低），总额就低。所以猜总额，先要猜每个人想要什么。
+
+**手算。**
+
+- 一个人两张牌里较大那张平均 67，较小那张平均 34，差 33。
+- 如果 8 人全留大牌，总和约 8 × 67 = 539；全留小牌约 8 × 34 = 269；一半一半约 404。
+- 边池奖励弃得低的人，所以大多数人会弃小留大。面经说 8 人里有 6 到 7 人这么做，p ≈ 0.8，总和约 485。
+
+**这和题目有什么关系。**第 1 轮的市场中心就是这个 485 左右；之后每一轮公开的信息（谁弃大、谁弃小、弃了几）都是在把“人的选择”说出来。
+
+**要小心的地方。**你自己的交易会影响你自己的弃牌：多头想要总和高，就留大牌；空头留小牌。所以买的人会把总和往上推，卖的人往下推。做市的人要把这一点算进宽度。
+
+**记住这一句。**留大 67、留小 34、差 33；公布方向后是 67 或 34，公布弃牌 d 后是 (d + 101)/2 或 d/2。
+:::
+
+```{python}
+#| fig-cap: "左：8 张留牌之和的模拟分布（每种 p 各模拟 2 万局；p 是弃小留大的比例）。右：一个陌生玩家留牌期望的变化：第 1 轮（p = 0.8）约 60.6；第 3 轮知道方向后跳到 67.3 或 33.7；第 4 轮知道弃牌 d 后沿两条直线移动。"
+fig, axs = plt.subplots(1, 2, figsize=(9.8, 3.4), layout="constrained")
+cols = {0.5: ps.AQUA, 0.8: ps.BLUE, 1.0: ps.ORANGE}
+bins = np.arange(150, 760, 15)
+for p, S in SIMS.items():
+    axs[0].hist(S, bins=bins, histtype="step", lw=1.6, color=cols[p], density=True, label=f"p = {p}，均值 {S.mean():.0f}")
+axs[0].set_xlabel("8 张留牌之和"); axs[0].set_ylabel("密度"); axs[0].legend(fontsize=8)
+d = np.arange(2, 100)
+axs[1].plot(d, (d + 101) / 2, color=ps.BLUE, lw=1.6, label="弃小且弃 d：(d + 101)/2")
+axs[1].plot(d, d / 2, color=ps.ORANGE, lw=1.6, label="弃大且弃 d：d/2")
+axs[1].axhline(G.kept_mean(0.8), color=ps.MUTED, ls="--", lw=1); axs[1].text(78, G.kept_mean(0.8) + 1.5, "第 1 轮 60.6", fontsize=8, color=ps.TEXT2)
+axs[1].axhline(ST["E_hi"], color=ps.BLUE, ls=":", lw=1); axs[1].text(78, ST["E_hi"] + 1.5, "第 3 轮弃小 67.3", fontsize=8, color=ps.BLUE)
+axs[1].axhline(ST["E_lo"], color=ps.ORANGE, ls=":", lw=1); axs[1].text(3, ST["E_lo"] + 1.5, "第 3 轮弃大 33.7", fontsize=8, color=ps.ORANGE)
+axs[1].set_xlabel("公布的弃牌 d"); axs[1].set_ylabel("留牌的期望"); axs[1].legend(fontsize=7.5, loc="lower right")
+plt.show()
+```
+
+### 2 工具箱：从零讲起
+
+#### 2.1 两张牌里较大、较小的期望
+
+从 1 到 n 里不放回取两张，所有 C(n, 2) 种组合等可能。较大那张等于 k 的组合有 k − 1 种（另一张从 1 到 k − 1 里选）：
+
+$$
+E[H] = \frac{\sum_{k=2}^{n} k\,(k - 1)}{\binom{n}{2}} = \frac{2(n + 1)}{3} .
+$$
+
+较小的那张由对称性 E[L] = (n + 1) − E[H] = (n + 1)/3。n = 100：E[H] ≈ 67.3，E[L] ≈ 33.7，平均差 33.7。
+
+#### 2.2 已知一张牌后另一张的条件分布
+
+知道弃掉的是小的那张、而且是 d，那么留下的那张就是 d + 1 到 100 里的任意一张（等可能），期望 (d + 1 + 100)/2。知道弃掉的是大的那张 d，留下的是 1 到 d − 1 里的任意一张，期望 d/2。
+
+#### 2.3 强制交易的做市
+
+你报买价 mid − w/2、卖价 mid + w/2。对手心里的估值是 θ。他一定会选对他更好的一边：θ > mid 时买、θ < mid 时卖。你每成交一单的期望盈亏是
+
+$$
+\frac{w}{2} - |\theta - \text{mid}| .
+$$
+
+对所有可能的 θ 取平均，保本的宽度是
+
+$$
+w^{*} = 2\,E\big|\theta - \text{mid}\big| .
+$$
+
+#### 2.4 第二价格拍卖
+
+赢家按“第二窄”的宽度做市。你报的数只决定你赢不赢，不决定你拿到的宽度，所以最好的报法是照实报你能接受的最窄宽度（和 Vickrey 拍卖照实报价是同一个道理）：报得比真实底线更窄，可能在你不愿意的宽度上被迫做市；报得更宽，只会丢掉本来划算的机会。
+
+### 3 一步一步
+
+#### 3.1 第 1 轮：市场中心
+
+每个陌生玩家留牌的期望：
+
+$$
+E[K] = p\,E[H] + (1 - p)\,E[L] = 33.7\,(1 + p) .
+$$
+
+8 个人加起来是 269.3 × (1 + p)。不同 p 下的模拟：
+
+```{python}
+#| echo: false
+#| output: asis
+rows = []
+for p in (0.0, 0.5, 0.8, 0.875, 1.0):
+    S = G.simulate_sum(p, trials=12_000, seed=21)
+    rows.append([f"{p}", f"{8 * G.kept_mean(p):.1f}", f"{S.mean():.1f}", f"{S.std():.1f}"])
+nb.table(["p（弃小留大的比例）", "公式 269.3(1 + p)", "模拟均值", "模拟标准差"], rows)
+```
+
+面经说 8 人里有 6 到 7 人弃小，p 在 0.75 到 0.875 之间，中心放在 480 到 505。你自己的两张牌知道，把公式里你那一项换成你打算留的牌。
+
+#### 3.2 第 1 轮：宽度
+
+别人的信息只有自己的两张牌。按面经的说法，第 1 轮每个人的估值大约是“自己两张牌的平均 + 其余 7 人的平均”，所以别人和你的估值差，主要来自两人“两张牌平均数”的差。两张牌平均数的标准差约 20，两人之差的标准差约 29，平均绝对差约 `{python} f"{SPREAD_ABS:.1f}"`：
+
+$$
+w^{*} \approx 2 \times 23.5 \approx 47 .
+$$
+
+这是面对一个对手时的保本宽度。比起合约本身约 73 的标准差，这个分歧确实不大，这就是面经说“第 1 轮别人估值的方差其实很低”。另外还要加上“买的人会留大牌”这件事：买方弃小留大会让总和比平均多出约 33.7/2 ≈ 17，卖方相反，这会让每一单再亏一些，所以第 1 轮报 40 到 60 是合理的，拍卖里照实报。
+
+#### 3.3 第 2 轮：弃哪张
+
+你的仓位是 q（正数是多头）。留大牌比留小牌，总和多 H − L，你的合约盈亏多 q × (H − L)：
+
+$$
+\text{留大牌的好处} = q\,(H - L) .
+$$
+
+多头（q > 0）弃小留大；空头弃大留小。例子：手上 25 和 75、第 1 轮后是多头，弃 25 留 75。
+
+空头还要考虑边池：弃大牌就很难排进最低 4 名。你弃 d 时排进最低 4 名的概率（其余 7 人按 p = 0.8 弃小，模拟）：
+
+```{python}
+#| echo: false
+#| output: asis
+nb.table(["你弃的牌 d", "排进最低 4 名的概率"], [[str(d), f"{v:.2f}"] for d, v in PB4.items()])
+```
+
+所以空头弃大留小的代价大约是“边池奖金 × 排名概率的下降”，和 |q| × (H − L) 比较，哪边大选哪边。
+
+#### 3.4 第 3 轮：公布高低
+
+每个人公布“弃牌比留牌大还是小”。弃小的人，留牌就是较大那张，期望 67.3；弃大的人，期望 33.7。新的中心：
+
+$$
+\hat S = 67.3 \times (\text{弃小的人数}) + 33.7 \times (\text{弃大的人数})
+$$
+
+（你自己的那一项用真实值）。这一轮还能检验谁理性：多头应该弃小、空头应该弃大。面经里所有人都照这个规则做了。
+
+#### 3.5 第 4 轮：公布弃牌
+
+知道弃牌 d 和方向后，每个人的留牌期望是 (d + 101)/2（弃小）或 d/2（弃大）。面经里的“17、34、84、67”正好是这几个公式的数：弃大且弃 34 → 留牌期望 17；弃小且弃 67 → 留牌期望 84；而 34 和 67 本身是第 3 轮只知道方向时的期望。宽度：每个人的留牌在一个已知区间里均匀，标准差约是区间长度 ÷ √12，比如弃小且弃 67 时留牌在 68 到 100 之间，标准差约 9.5。
+
+### 4 考场上怎么想：用简单的数学现场想清楚
+
+这一节把现场的思路按顺序写出来，每一步都只用心算。
+
+**第一步：先算一个人。**题目说 1 到 100、两张牌。先问自己：两张牌里大的平均是多少？想象 100 个数轴上随机扔两个点，它们把线段大致切成三段，所以小的在 1/3 处（约 34）、大的在 2/3 处（约 67）。这比背公式快。
+
+**第二步：猜大家怎么弃。**两股力量：边池奖励弃小（大家都想弃小留大）；仓位让空头想弃大留小。第 1 轮还没有仓位，边池的力量占上风，所以先按“大多数人弃小”算，p 取 0.75 到 0.875（面经的 6/8、7/8）。总和 ≈ 8 × (34 + 33 × p) ≈ 485 到 505。
+
+**第三步：报多宽。**问自己：别人比我多知道什么？只知道他自己的两张牌，最多让他的估值偏离我 20 到 30。再加上买方会留大牌、卖方会留小牌，每单再差十几。所以宽度在 40 到 60，第二价格拍卖照实报。
+
+**第四步：交易完再弃牌。**看自己的仓位：多头留大，空头留小；空头时再心算一下边池：比如手里是 20 和 80，空头 1 手，留小牌能让总和少 60，也就是合约多赚 60，通常比边池奖金重要。
+
+**第五步：第 3 轮读信息。**每听到一个“弃小”，就把他那一项从 60 调到 67；每听到一个“弃大”，就调到 34。同时检查：他之前是买还是卖？买了却弃大，要么不理性，要么在追边池，之后的信息要打折扣。
+
+**第六步：第 4 轮精确更新。**公布弃牌 d 后，逐人用 (d + 101)/2 或 d/2 算，再加起来。这时候剩下的不确定性只来自每个人留牌在区间里的位置，宽度可以收得很窄。
+
+**一个常见的错误。**第 1 轮按 8 × 50.5 = 404 报中心（假设大家随机弃）。实际上边池让大多数人留大牌，中心应该高出 80 到 100。
+
+### 5 严格推导和证明
+
+**E[H] 的推导。**较大那张等于 k 的组合有 k − 1 种：
+
+$$
+\sum_{k=2}^{n} k\,(k - 1) = \frac{(n - 1)\,n\,(n + 1)}{3} ,
+$$
+
+除以 C(n, 2) = n(n − 1)/2 得 E[H] = 2(n + 1)/3。
+
+**第 4 轮的条件期望。**已知某人弃小而且弃的是 d：他的两张牌是 {d, x}，x > d。在发牌时，所有包含 d 和另一张比 d 大的牌的组合等可能（只要弃牌规则只依赖“弃小还是弃大”，而不依赖具体数值），所以 x 在 d + 1 到 100（去掉已经公开的牌）里均匀，期望 (d + 101)/2。如果玩家的规则依赖数值（比如“两张差得小就弃大”），这个条件分布就要改。
+
+**弃牌规则的最优性。**留大和留小只改变自己那一项 K，从 L 变成 H，合约盈亏变化 q(H − L)，符号和 q 一样；在不考虑边池时，多头弃小、空头弃大一定最好。
+
+### 6 文献和博客里的说法
+
+- 这是交易公司（Citadel Securities、Optiver、SIG 等）常用的群体做市游戏的变体：先猜“人怎么选”，再用公开信息更新。
+- 第二价格（Vickrey）拍卖照实报价是占优策略，见 Vickrey (1961)。
+- 强制成交下的保本宽度 w* = 2E|θ − mid|，和 Glosten–Milgrom 模型里“价差补偿逆向选择”是同一个想法。
+
+### 7 在高频交易和量化研究里的应用
+
+- **会影响结果的对手方：**有些交易对手在成交后还能影响结算价格（比如大单在收盘时推价格）。做市要把这种“成交后的行为”算进价差。
+- **逐步公开的信息：**财报前后、拍卖的参考价，都是一轮一轮公开的信息；每一轮重新定中心、重新定宽度。
+
+### 8 Python 代码（逐行注释）
+
+这一节和下一节只是核对纸笔推导。
+
+```{python}
+#| output: asis
+nb.show_code("code/cs_groupcards.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `pair_stats` | 两张牌的较大、较小期望和波动 |
+| `kept_mean` | 一个陌生玩家留牌的期望 33.7(1 + p) |
+| `kept_after_exact` | 第 4 轮的条件期望 |
+| `theo_spread_round1` | 第 1 轮别人和你的估值差 |
+| `p_bottom4` | 边池：弃 d 排进最低 4 名的概率 |
+
+### 9 C++ 代码（逐行注释）
+
+```{python}
+#| output: asis
+nb.show_code("code/cs_groupcards.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `U(rng) < p` | 以概率 p 弃小牌 |
+| `dis == 34` | 核对“弃小且弃 34 时留牌期望 67.5” |
+
+运行（p = 0.8，20 万局）：
+
+```{python}
+print(subprocess.run([str(EXE), "0.8", "200000"], capture_output=True, text=True).stdout.strip())
+```
+
+### 10 考场上最简洁的写法
+
+```{python}
+#| output: asis
+nb.show_code("code/exam.py")
+```
+
+```{python}
+#| echo: false
+print(subprocess.run([sys.executable, "code/exam.py"], capture_output=True, text=True).stdout.strip())
+```
+
+| 代码 | 意思 |
+|---|---|
+| `2 * 101 / 3` | 两张牌里较大那张的期望 |
+| `(d + 101) / 2` | 弃小且弃 d 时留牌的期望 |
+
+### 11 追问
+
+**如果没有边池？**弃牌只由仓位决定。第 1 轮还没有仓位，不知道谁会多谁会空，p 约 0.5，中心约 404。
+
+**如果你是第 1 轮的做市者、成交后大部分人买了？**你成了大空头，第 2 轮你应该弃大留小，而买了的人都会弃小留大——两边的行为都可以预期，第 2 轮的中心要往上调（多数人留大），你自己的那项往下调。
+
+**最后的讨论环节说什么？**把每个人的 (d + 101)/2 或 d/2 加起来报一个精确的中心，再说剩下的不确定性有多大（每个区间的标准差合起来）。
+
+### 12 面试时一分钟
+
+::: {.oneliner}
+两张牌里大的平均 67、小的平均 34。边池奖励弃得低的人，所以多数人弃小留大，按面经 p ≈ 0.8，8 人之和约 485、标准差约 73。别人只多知道自己的两张牌，估值和我差 20 多，所以第 1 轮宽度 40 到 60，第二价格拍卖照实报。交易后多头弃小留大、空头弃大留小，空头再和边池比一比。第 3 轮听到“弃小”就把那人调到 67，“弃大”调到 34；第 4 轮看到弃牌 d，就用 (d + 101)/2 或 d/2。
+:::
+
+**English version:** “The larger of two cards averages 67, the smaller 34. The side pot rewards low discards, so most players keep their high card; with p ≈ 0.8 the sum is about 485 with a standard deviation near 73. Others only know their own two cards, so their theos differ from mine by 20-something; a first-round width of 40 to 60 is fair, and in a second-price auction I bid it truthfully. After trading, longs discard low and shorts discard high, weighing the side pot if short. In round 3 a ‘discarded lower’ moves that player to 67 and ‘discarded higher’ to 34; in round 4 with discard d it is (d + 101)/2 or d/2.”
+
+## 参考资料
+
+- W. Vickrey (1961). Counterspeculation, auctions, and competitive sealed tenders. *Journal of Finance* 16(1), 8–37.
+- L. Glosten and P. Milgrom (1985). Bid, ask and transaction prices in a specialist market with heterogeneously informed traders. *Journal of Financial Economics* 14(1), 71–100.
