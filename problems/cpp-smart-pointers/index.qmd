@@ -1,6 +1,6 @@
 ---
 title: "C++ 智能指针：动手试一遍，再看什么时候用"
-subtitle: '把“谁负责释放”写进类型：`unique_ptr` 独占、只能移动、零额外开销，默认就用它；`shared_ptr` 共享、引用计数归零才释放，代价是控制块 + 原子计数（按值复制一次约 3 ns，多线程争抢时上百 ns）；`weak_ptr` 只观察、不拥有，用 `lock()` 确认对象还在，用来打破循环引用。不拥有就用裸指针或引用。'
+subtitle: '把“谁负责释放”写进类型：unique_ptr 独占、只能移动、零额外开销，默认就用它；shared_ptr 共享、引用计数归零才释放，代价是控制块和原子计数（按值复制一次约几纳秒，多线程争抢时几十到上百纳秒）；weak_ptr 只观察、不拥有，用 lock() 确认对象还在，用来打破循环引用。不拥有就用裸指针或引用。'
 categories: [Headlands, 第一轮]
 ---
 
@@ -12,6 +12,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.patches import FancyBboxPatch
 import plotstyle as ps
+plt.rcParams["axes.axisbelow"] = True
 import nb
 import cpprun
 import refcount as RC
@@ -23,15 +24,126 @@ def run(mode):
     return cpprun.run(EXE, mode + "\n")
 ```
 
-## 0 题目
+## 题目
 
 > C++ smart pointers. (Advice from people who interviewed: if you have no hands-on experience, try them out yourself first and understand where each is used.)
 
-中文：C++ 的 smart pointer。如果没有相关经验，最好先自己试用一下，了解它的运用场景。
+**中文翻译**
+
+> C++ 智能指针。（面试过的人的建议：如果没有实际用过，最好先自己动手试一试，弄清楚每一种用在什么地方。）
+
+### 先把题干拆清楚
+
+- **smart pointers**：标准库里的 `std::unique_ptr`、`std::shared_ptr`、`std::weak_ptr`（头文件 `<memory>`）。它们是“会自己释放所指对象的指针”。
+- **try them out yourself**：面试官会追问细节：`use_count` 怎么变、为什么不能复制 `unique_ptr`、循环引用为什么泄漏、`shared_ptr` 有多慢。最有说服力的回答是“我试过”。
+- **where each is used**：三种指针表达的是三种所有权关系；在交易系统里各有典型用法，也有不该用的地方（热路径上的 `shared_ptr`）。
+
+### 编号的问题
+
+1. 三种智能指针的语义（所有权）分别是什么？
+2. 动手：`unique_ptr` 和 `shared_ptr` 的行为（移动、引用计数、内存分配）。
+3. 循环引用、`weak_ptr` 和 `enable_shared_from_this`。
+4. 在交易系统里用在哪里，代价多大，有哪些坑？
+
+### 读法和假设
 
 为什么 C++ 需要自己管理内存、Python 不需要，见第 63 题。
 
-**答案：**
+本页的 C++ 程序 `code/smartptr.cpp` 用 C++17、只用标准库；每一节运行其中一个演示，并逐行解释它的代码。
+
+## 答案一览
+
+| 问 | 答案 |
+|---|---|
+| 第 1 问 | unique_ptr 独占所有权，只能移动、不能复制，大小和裸指针一样；shared_ptr 共享所有权，控制块里记着强弱引用计数，最后一个拥有者放手时释放；weak_ptr 不拥有，只观察，用 lock() 拿临时的 shared_ptr |
+| 第 2 问 | 复制 shared_ptr 计数加一、离开作用域减一、按值传参多一份、按常量引用传参不变；make_shared 只分配一次（对象和控制块在一起），shared_ptr 加 new 分配两次 |
+| 第 3 问 | 两个对象互相 shared_ptr 永远不释放（C++ 没有垃圾回收）；一边改成 weak_ptr 就解开；对象要把自己交出去时用 enable_shared_from_this，不要写 shared_ptr(this) |
+| 第 4 问 | 默认 unique_ptr（工厂返回、容器里的多态对象、带删除器的资源）；只读配置快照、异步回调保活用 shared_ptr；观察者用 weak_ptr；热路径上不复制 shared_ptr，函数只用对象就传引用 |
+
+## 需要的背景
+
+### 背景 1：栈和堆
+
+**它是什么。**
+
+函数里的普通局部变量放在**栈**上，函数返回时自动消失。用 `new` 创建的对象放在**堆**上，必须用 `delete` 手动释放。需要堆的场合：对象要活得比创建它的函数久、大小运行时才知道、需要多态（用基类指针指向不同的派生类）。
+
+**最小的手算例子。**`int x = 5;` 在栈上，函数返回就没了；`Order* p = new Order(1);` 在堆上，函数返回后 `p` 这个局部变量没了，但堆上的 `Order` 还在。如果没人 `delete` 它，它就永远占着内存（泄漏）。
+
+**一般公式和推导。**栈上对象的生命周期由作用域决定，堆上对象的生命周期由 `delete` 决定；智能指针把后者变成前者。
+
+**这一题里用在哪。**第 1 问。
+
+### 背景 2：裸指针的三种错误
+
+**它是什么。**
+
+```cpp
+Order* p = new Order(1);
+// 1. 泄漏：忘了 delete，或者中间 return / 抛异常跳过了 delete
+// 2. 重复释放：delete p; ... delete p;
+// 3. 悬空：delete p; 之后还用 p->px（读到的是已经释放的内存，未定义行为）
+```
+
+问题的根源是：从 `Order*` 这个类型看不出**谁负责释放**。
+
+**最小的手算例子。**函数里先 `new` 一个订单，中间某个检查失败直接 `return`，后面的 `delete` 被跳过：每调用一次泄漏一个订单，一天几百万次就是几百 MB。
+
+**一般公式和推导。**每个 `new` 恰好要配一个 `delete`，而且要在最后一个使用者用完之后。程序有多个出口、多个使用者时，人工保证这一点很难。
+
+**这一题里用在哪。**第 1 问。
+
+### 背景 3：RAII
+
+**它是什么。**
+
+资源获取即初始化：把资源（内存、文件、锁、网络连接）交给一个对象，在构造函数里获取，在析构函数里释放。C++ 保证对象离开作用域时一定调用析构函数（包括抛异常时），所以资源一定会被释放。智能指针就是管理堆内存的 RAII 对象。
+
+**最小的手算例子。**`{ std::lock_guard<std::mutex> g(m); ... }`：构造时加锁，右花括号处析构时解锁；中间抛异常也一定解锁。
+
+**一般公式和推导。**C++ 保证：对象离开作用域（正常结束、`return`、异常）时调用析构函数。
+
+**这一题里用在哪。**第 1 问、第 2 问。
+
+### 背景 4：移动语义
+
+**它是什么。**
+
+`std::move(x)` 表示“我不再需要 x 了，可以把它的内容拿走”。对 `unique_ptr` 来说，就是把内部的指针转给新对象，旧对象变成空。这样所有权可以在函数之间传递，但任何时候只有一个拥有者。
+
+**最小的手算例子。**`auto c = std::move(b);`：`c` 拿到 `b` 里的指针，`b` 里的指针被置为空。整个过程只是复制了 8 个字节、改了一个指针，没有复制 `Order` 对象本身。
+
+**一般公式和推导。**移动构造函数的典型写法是“拿走对方的资源，把对方置为空”（拓展 1 自己写了一个）。
+
+**这一题里用在哪。**第 2 问。
+
+### 背景 5：控制块和原子操作
+
+**它是什么。**
+
+`shared_ptr` 需要一个地方记录“有几个拥有者”：控制块，里面有强引用计数、弱引用计数和删除器。多个线程可能同时复制、销毁指向同一对象的 `shared_ptr`，所以计数的加减必须是**原子操作**（CPU 保证不会被别的线程打断）。原子操作比普通加法慢，几个核同时修改同一个计数时，这块内存要在核之间来回传递，更慢。
+
+**最小的手算例子。**两个线程同时把计数从 5 加一：普通加法可能都读到 5、都写回 6，丢了一次；原子加法保证结果是 7。
+
+**一般公式和推导。**原子的“读取、加一、写回”是 CPU 的一条带锁前缀的指令；同一缓存行被多个核同时修改时，缓存行要在核之间来回传，所以争抢时更慢。
+
+**这一题里用在哪。**第 4 问（代价）。
+
+## 第 1 问：三种智能指针的语义
+
+### 直觉
+
+**先想一个生活里的场景。** 想象三种和房子有关的关系：
+
+- **你自己买的房子（`unique_ptr`）**：房产证上只有一个名字。你可以把房子过户给别人（移动），过户后你就不再拥有它；但你不能“复制”出第二本房产证。房主离开（离开作用域）时，房子就处理掉。
+- **合租的公寓（`shared_ptr`）**：门口有一张登记表，记着现在有几个人住（引用计数）。每搬进一个人加一，搬走一个减一。最后一个搬走的人负责退租（释放）。登记表本身也要占个地方（控制块），每次改登记表都要排队（原子操作）。
+- **知道地址、但没有钥匙的朋友（`weak_ptr`）**：他不在登记表上，所以他不会让公寓一直租着。他想去拜访时，先打电话问“还有人住吗”（`lock()`）：有人住就进去，并在拜访期间临时登记一下；没人住了就得到“空”。
+
+裸指针（`T*`）就像一张写着地址的纸条：它不知道房子还在不在，房子被处理掉以后你拿着纸条去，就会走进一片空地（悬空指针，未定义行为）。
+
+**为什么需要它们？** 用裸指针时，`new` 出来的对象必须有人在正确的时间 `delete` 一次：忘了就泄漏，删两次就崩溃，删早了别人还在用就悬空；中途抛异常、提前 `return`，更容易漏。智能指针利用 C++ 的析构函数（RAII）：离开作用域时自动释放，所有权在类型里写清楚，编译器帮你检查（`unique_ptr` 不能被复制）。
+
+### 推导
 
 | | `unique_ptr<T>` | `shared_ptr<T>` | `weak_ptr<T>` |
 |:---|:---|:---|:---|
@@ -46,41 +158,10 @@ def run(mode):
 1. 默认用 `unique_ptr`，确实需要共享时才用 `shared_ptr`（`unique_ptr` 可以随时移动转换成 `shared_ptr`，反过来不行）；
 2. 用 `make_unique` / `make_shared` 创建，不要 `new`；`make_shared` 把对象和控制块放在一次内存分配里；
 3. 函数只是用一下对象时，参数写 `T&` 或 `T*`，不要传智能指针；要转移所有权才按值传 `unique_ptr`，要共享所有权才按值传 `shared_ptr`；
-4. 不要用同一个裸指针创建两个 `shared_ptr`（两个控制块 → 重复释放）；对象要把自己交出去时继承 `enable_shared_from_this`；
+4. 不要用同一个裸指针创建两个 `shared_ptr`（会有两个控制块，导致重复释放）；对象要把自己交出去时继承 `enable_shared_from_this`；
 5. 热路径上避免复制 `shared_ptr`：每次复制都是原子操作，多线程争抢同一个计数时代价很大。
 
-## 1 先看直觉
-
-::: {.callout-tip}
-## 一句话：智能指针把“谁负责收拾”写进了类型——独占的自己收拾，共享的最后一个走的人收拾，只是看看的人不负责
-
-**先想一个生活里的场景。** 想象三种和房子有关的关系：
-
-- **你自己买的房子（`unique_ptr`）**：房产证上只有一个名字。你可以把房子过户给别人（移动），过户后你就不再拥有它；但你不能“复制”出第二本房产证。房主离开（离开作用域）时，房子就处理掉。
-- **合租的公寓（`shared_ptr`）**：门口有一张登记表，记着现在有几个人住（引用计数）。每搬进一个人加一，搬走一个减一。最后一个搬走的人负责退租（释放）。登记表本身也要占个地方（控制块），每次改登记表都要排队（原子操作）。
-- **知道地址、但没有钥匙的朋友（`weak_ptr`）**：他不在登记表上，所以他不会让公寓一直租着。他想去拜访时，先打电话问“还有人住吗”（`lock()`）：有人住就进去，并在拜访期间临时登记一下；没人住了就得到“空”。
-
-裸指针（`T*`）就像一张写着地址的纸条：它不知道房子还在不在，房子被处理掉以后你拿着纸条去，就会走进一片空地（悬空指针，未定义行为）。
-
-**用引用计数手算一遍。** 下面每一行之后，`a` 指向的对象的 `use_count` 是多少？
-
-1. `auto a = std::make_shared<Order>(1);` → 1
-2. `auto b = a;` → 2
-3. 再把 `a` 复制进一个容器 3 次 → 5
-4. `b` 和容器离开作用域 → 1
-5. 把 `a` 按值传进函数，在函数里看 → 2（参数是一份新的拷贝）；按常量引用传 → 1
-6. `a.reset();` → 0，对象析构
-
-第 3 节会把这个过程真的跑一遍，打印出来的数和这里一模一样。
-
-**为什么需要它们？** 用裸指针时，`new` 出来的对象必须有人在正确的时间 `delete` 一次：忘了就泄漏，删两次就崩溃，删早了别人还在用就悬空；中途抛异常、提前 `return`，更容易漏。智能指针利用 C++ 的析构函数（RAII）：离开作用域时自动释放，所有权在类型里写清楚，编译器帮你检查（`unique_ptr` 不能被复制）。
-
-**这和题目有什么关系？** 面试官问智能指针，想听的是：三种指针的语义差别、各自的代价（`shared_ptr` 的控制块和原子计数）、在交易系统里分别用在哪里，以及常见的坑（循环引用、两个控制块、热路径上复制 `shared_ptr`）。最有说服力的是“我试过”：知道 `use_count` 怎么变，知道循环引用真的不会释放。
-
-**要小心的地方。** `shared_ptr` 不是“更安全的 `unique_ptr`”：它让对象的生命周期变得难以推理，还更慢。能说清楚谁拥有，就用 `unique_ptr`。
-
-**记住这一句：** 默认 `unique_ptr`；真要共享才 `shared_ptr`；只观察用 `weak_ptr` 或裸指针 / 引用；创建用 `make_*`。
-:::
+### 检查
 
 ```{python}
 #| fig-cap: "三种所有权。左：unique_ptr 只有一个拥有者，可以把所有权移动给别人。中：shared_ptr 的几个拥有者都指向同一个控制块，控制块记着强引用数和弱引用数；make_shared 把控制块和对象放在同一块内存里。weak_ptr（虚线）只登记在弱引用数上，不让对象活着。右：两个对象用 shared_ptr 互相指着，外面的变量都没了，计数却永远是 1，谁也释放不了；把其中一条改成 weak_ptr 就解开了。"
@@ -124,38 +205,75 @@ ax.text(5, 0.4, "实线 = shared_ptr，虚线 = weak_ptr", ha="center", fontsize
 plt.show()
 ```
 
-## 2 工具箱：从零讲起
+图里的每一种关系，在第 2 问、第 3 问都会用程序真的跑一遍。
 
-### 2.1 栈和堆
+### 结论
 
-函数里的普通局部变量放在**栈**上，函数返回时自动消失。用 `new` 创建的对象放在**堆**上，必须用 `delete` 手动释放。需要堆的场合：对象要活得比创建它的函数久、大小运行时才知道、需要多态（用基类指针指向不同的派生类）。
+`unique_ptr` 独占、只能移动、零开销，默认用它；`shared_ptr` 共享、引用计数归零释放，有控制块和原子操作的代价；`weak_ptr` 不拥有，只观察。
 
-### 2.2 裸指针的三种错误
+## 第 2 问：动手试 unique_ptr 和 shared_ptr
 
-```cpp
-Order* p = new Order(1);
-// 1. 泄漏：忘了 delete，或者中间 return / 抛异常跳过了 delete
-// 2. 重复释放：delete p; ... delete p;
-// 3. 悬空：delete p; 之后还用 p->px（读到的是已经释放的内存，未定义行为）
-```
+### 直觉
 
-问题的根源是：从 `Order*` 这个类型看不出**谁负责释放**。
+**用引用计数手算一遍。** 下面每一行之后，`a` 指向的对象的 `use_count` 是多少？
 
-### 2.3 RAII
+1. `auto a = std::make_shared<Order>(1);`：1
+2. `auto b = a;`：2
+3. 再把 `a` 复制进一个容器 3 次：5
+4. `b` 和容器离开作用域：1
+5. 把 `a` 按值传进函数，在函数里看：2（参数是一份新的拷贝）；按常量引用传：1
+6. `a.reset();`：0，对象析构
 
-资源获取即初始化：把资源（内存、文件、锁、网络连接）交给一个对象，在构造函数里获取，在析构函数里释放。C++ 保证对象离开作用域时一定调用析构函数（包括抛异常时），所以资源一定会被释放。智能指针就是管理堆内存的 RAII 对象。
+下面会把这个过程真的跑一遍，打印出来的数和这里一模一样。
 
-### 2.4 移动语义
+### 推导
 
-`std::move(x)` 表示“我不再需要 x 了，可以把它的内容拿走”。对 `unique_ptr` 来说，就是把内部的指针转给新对象，旧对象变成空。这样所有权可以在函数之间传递，但任何时候只有一个拥有者。
-
-### 2.5 控制块和原子操作
-
-`shared_ptr` 需要一个地方记录“有几个拥有者”：控制块，里面有强引用计数、弱引用计数和删除器。多个线程可能同时复制、销毁指向同一对象的 `shared_ptr`，所以计数的加减必须是**原子操作**（CPU 保证不会被别的线程打断）。原子操作比普通加法慢，几个核同时修改同一个计数时，这块内存要在核之间来回传递，更慢。
-
-## 3 动手一：unique_ptr
+**步骤 1：程序里的“会报到的对象”和分配计数。**为了看清生命周期，程序里的 `Order` 在构造和析构时打印；还替换了全局的 `operator new`，数一共分配了几次内存。
 
 ```{python}
+#| echo: false
+#| output: asis
+nb.show_block("code/smartptr.cpp", "static std::atomic<long> g_allocs")
+nb.show_block("code/smartptr.cpp", "struct Order {")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `static std::atomic<long> g_allocs{0};` | 全局计数器；`std::atomic` 保证多线程同时加一也不会丢 |
+| `void* operator new(std::size_t n)` | 替换全局的分配函数：之后所有 `new`（包括标准库内部的）都会走这里 |
+| `g_allocs.fetch_add(1, std::memory_order_relaxed);` | 原子地加一；`relaxed` 表示只要求这个加法本身是原子的，不要求和别的内存操作排顺序 |
+| `if (void* p = std::malloc(n)) return p; throw std::bad_alloc();` | 真正的分配交给 `malloc`；失败时按标准要求抛 `bad_alloc` |
+| `void operator delete(void* p) noexcept { std::free(p); }` | 和 `new` 配对的释放函数 |
+| `explicit Order(long i, double p = 100.0) : id(i), px(p) { ... }` | 构造函数：`explicit` 禁止隐式转换（不能写 `Order o = 5;`）；冒号后面是成员初始化列表；打印并增加“活着的个数” |
+| `~Order() { ... }` | 析构函数：对象被释放时自动调用；打印并减少“活着的个数” |
+
+**步骤 2：`unique_ptr`。**
+
+```{python}
+#| echo: false
+#| output: asis
+nb.show_block("code/smartptr.cpp", "void take_ownership")
+nb.show_block("code/smartptr.cpp", "void demo_unique")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `void take_ownership(std::unique_ptr<Order> o)` | 参数按值接收 `unique_ptr`：调用方必须 `std::move` 交出所有权；函数结束时 `o` 析构，对象随之释放 |
+| `auto a = std::make_unique<Order>(1);` | 在堆上创建 `Order(1)`，由 `a` 独占；`auto` 让编译器推出类型 `std::unique_ptr<Order>` |
+| `}   // ← 这里 a 离开作用域` | 右花括号处 `a` 析构，自动 `delete` 它管理的对象 |
+| `// auto c = b;` | 复制构造被删除（`= delete`），打开这一行就编译失败 |
+| `auto c = std::move(b);` | 移动：所有权从 `b` 转到 `c`，`b` 变空 |
+| `b ? "非空" : "是空的"` | `unique_ptr` 可以当布尔值用：非空为真 |
+| `std::vector<std::unique_ptr<Order>> book;` | 容器拥有这些对象；`erase`、`clear` 或容器析构时对象自动释放 |
+| `book.push_back(std::make_unique<Order>(i));` | `make_unique` 返回的是临时对象（右值），可以直接移进容器 |
+| `auto back_to_pool = [](Order* o) { ...; delete o; };` | 自定义删除器：释放时先做别的事（比如还给内存池） |
+| `std::unique_ptr<Order, decltype(back_to_pool)> p(new Order(20), back_to_pool);` | 删除器是类型的一部分；`decltype` 取出这个 lambda 的类型 |
+| `sizeof(std::unique_ptr<Order, void (*)(Order*)>)` | 用函数指针当删除器时，要多存一个 8 字节的函数指针 |
+
+运行结果：
+
+```{python}
+#| echo: false
 print(run("unique"))
 ```
 
@@ -166,18 +284,77 @@ print(run("unique"))
 - **[3]**：容器拥有这些对象，`erase`、`clear` 时自动析构。这是放多态对象（例如 `vector<unique_ptr<StrategyBase>>`）的标准写法。
 - **[4]**：自定义删除器可以在释放时做别的事。无状态的 lambda 删除器不占空间；函数指针删除器要多存 8 字节。
 
-## 4 动手二：shared_ptr
+**步骤 3：`shared_ptr`。**
 
 ```{python}
+#| echo: false
+#| output: asis
+nb.show_block("code/smartptr.cpp", "void show_count")
+nb.show_block("code/smartptr.cpp", "void demo_shared")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `void show_count(const char* what, const std::shared_ptr<Order>& p)` | 按常量引用接收，不增加计数，只读 `use_count()` |
+| `void by_value(std::shared_ptr<Order> p)` | 按值接收：进入函数时复制一份（计数加一），返回时析构（计数减一） |
+| `auto a = std::make_shared<Order>(1);` | 创建对象并由 `a` 拥有，计数 1 |
+| `auto b = a;` | 复制：计数加一 |
+| `std::vector<std::shared_ptr<Order>> watchers(3, a);` | 用 `a` 填 3 个位置：计数再加三 |
+| `}` | `b` 和 `watchers` 离开作用域：计数减四 |
+| `a.reset();` | `a` 放手；它是最后一个拥有者，对象析构 |
+| `auto p = std::shared_ptr<Order>(new Order(2));` | 先 `new` 对象（一次分配），再单独分配控制块（第二次） |
+| `auto p = std::make_shared<Order>(3);` | 对象和控制块放在一块内存里：只分配一次 |
+| `sizeof(std::shared_ptr<Order>)` | 两个指针：一个指向对象，一个指向控制块，共 16 字节 |
+
+运行结果：
+
+```{python}
+#| echo: false
 print(run("shared"))
 ```
 
-- **[1]** 和第 1 节手算的完全一致：复制 +1，离开作用域 −1，按值传参多一份拷贝，按常量引用传参不变。
+- **[1]** 和第 2 问直觉里的手算完全一致：复制 +1，离开作用域 −1，按值传参多一份拷贝，按常量引用传参不变。
 - **[2]**：`shared_ptr<Order>(new Order)` 要分配两次（对象一次、控制块一次）；`make_shared` 一次分配放下两者，更快、内存更紧凑，也避免了“`new` 成功、控制块分配失败”时的泄漏。代价：只要还有 `weak_ptr`，这块内存（不是对象本身，对象已经析构）就不会归还。
 
-## 5 动手三：循环引用和 weak_ptr
+### 检查
+
+手算的 `use_count` 序列是 1、2、5、1、函数内按值 2、按引用 1、0，和运行结果一一对应；`sizeof` 的手算：`unique_ptr` 一个指针 8 字节，`shared_ptr` 两个指针 16 字节，函数指针删除器多 8 字节，也和输出一致。
+
+### 结论
+
+`unique_ptr` 不能复制、只能移动，离开作用域自动释放，零开销；`shared_ptr` 复制加一、析构减一，按值传参多一份，按引用传参不变；`make_shared` 比 `shared_ptr` 加 `new` 少一次分配。
+
+## 第 3 问：循环引用、weak_ptr、enable_shared_from_this
+
+### 直觉
+
+两个合租的人互相登记在对方的登记表上，谁都不会成为“最后一个搬走的人”，公寓永远退不了租。C++ 没有垃圾回收器来发现这种情况，所以只能在设计时就让其中一边只“知道地址”（`weak_ptr`），不登记。
+
+### 推导
+
+**步骤 1：循环引用和 `weak_ptr`。**
 
 ```{python}
+#| echo: false
+#| output: asis
+nb.show_block("code/smartptr.cpp", "struct NodeStrong")
+nb.show_block("code/smartptr.cpp", "void demo_cycle")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `std::shared_ptr<NodeStrong> other;` | 每个节点强引用另一个节点 |
+| `a->other = b; b->other = a;` | 成环：A 的计数是 2（`a` 和 `B.other`），B 也是 2 |
+| `}   // a、b 两个局部变量没了` | 两个局部变量析构，各自的计数减到 1，但永远到不了 0 |
+| `std::vector<std::weak_ptr<Strategy>> listeners;` | 订单簿只“观察”订阅它的策略，不拥有 |
+| `book->listeners.push_back(strat);` | 用 `shared_ptr` 构造 `weak_ptr`：弱引用数加一，强引用数不变 |
+| `if (auto s = book->listeners[0].lock())` | `lock()`：对象还活着就返回一个临时的 `shared_ptr`（强引用加一），否则返回空；在 `if` 里声明变量，只在这个 `if` 里有效 |
+| `spy.expired()` | 对象是否已经释放 |
+
+运行结果：
+
+```{python}
+#| echo: false
 print(run("cycle"))
 ```
 
@@ -185,7 +362,46 @@ print(run("cycle"))
 
 **[2]**：交易系统里常见的结构：策略拥有它用的订单簿（强引用），订单簿要通知所有订阅它的策略（如果也用强引用就成环了）。订单簿改用 `weak_ptr` 登记策略：通知前 `lock()`，策略还在就得到一个临时的 `shared_ptr`，已经被删了就得到空指针，跳过即可。
 
-## 6 在交易系统里用在哪里
+**步骤 2：对象把自己交出去。**
+
+```{python}
+#| echo: false
+#| output: asis
+nb.show_block("code/smartptr.cpp", "struct Session")
+nb.show_block("code/smartptr.cpp", "void demo_self")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `struct Session : std::enable_shared_from_this<Session>` | 继承这个模板（把自己的类型作为参数，这种写法叫 CRTP），对象内部就记着一个指向自己控制块的弱引用 |
+| `return shared_from_this();` | 返回一个和已有拥有者共享同一个控制块的 `shared_ptr` |
+| `Session raw_owned;` | 栈上的对象，没有任何 `shared_ptr` 管理它 |
+| `catch (const std::bad_weak_ptr&)` | 对它调用 `shared_from_this()` 会抛出这个异常（C++17 起） |
+
+```{python}
+#| echo: false
+print(run("self"))
+```
+
+### 检查
+
+手算：步骤 1 的环里，A 被 `a` 和 `B.other` 引用，计数 2；`a` 离开作用域后剩 1，B 同理，所以“还活着 2 个对象”。改成 `weak_ptr` 后，Strategy 的强引用只有 `strat` 一个，离开作用域就归零、析构，它持有的 Book 随后也归零、析构，所以“还活着 0 个”。
+
+### 结论
+
+互相 `shared_ptr` 会泄漏；一边改成 `weak_ptr`，通知前 `lock()`。对象要把指向自己的 `shared_ptr` 交出去，继承 `enable_shared_from_this`，不要写 `shared_ptr(this)`（会出现第二个控制块，重复释放）。
+
+## 第 4 问：交易系统里用在哪里，代价和坑
+
+### 直觉
+
+**要小心的地方。** `shared_ptr` 不是“更安全的 `unique_ptr`”：它让对象的生命周期变得难以推理，还更慢。能说清楚谁拥有，就用 `unique_ptr`。
+
+**记住这一句：** 默认 `unique_ptr`；真要共享才 `shared_ptr`；只观察用 `weak_ptr` 或裸指针 / 引用；创建用 `make_*`。
+
+### 推导
+
+**步骤 1：在交易系统里用在哪里。**
 
 | 场景 | 选择 | 说明 |
 |:---|:---|:---|
@@ -197,9 +413,12 @@ print(run("cycle"))
 | 异步回调里要保证对象还活着 | `shared_from_this()` 捕获进回调 | 回调执行时对象一定还在 |
 | 函数只是读一下订单 | `const Order&` 或 `const Order*` | 不涉及所有权，不要传智能指针 |
 
+**步骤 2：只读配置快照。**
+
 **动手四：只读快照**。交易线程一直在用配置，风控同事要改仓位上限。写的人不修改旧对象，而是创建新版本、原子地替换指针；读的人每次拿一份快照：
 
 ```{python}
+#| echo: false
 print(run("snapshot"))
 ```
 
@@ -207,15 +426,10 @@ print(run("snapshot"))
 - 最后一个使用 v1 的人放手时，v1 自动析构，不需要人来决定“什么时候可以删旧版本”；
 - 压力测试里一个线程不停地读、另一个线程发布 2 万个版本，读到的每个快照内容和版本号都一致。（C++20 起可以直接用 `std::atomic<std::shared_ptr<T>>`，本页为了 C++17 用的是 `std::atomic_load` / `std::atomic_store`。）
 
-**动手五：对象把自己交出去**：
+**步骤 3：代价。**
 
 ```{python}
-print(run("self"))
-```
-
-## 7 代价：什么时候 shared_ptr 会变慢
-
-```{python}
+#| echo: false
 B_OUT = run("bench")
 print(B_OUT)
 ```
@@ -240,7 +454,7 @@ plt.show()
 - 热路径上不要按值传、不要在循环里复制 `shared_ptr`；
 - 多个线程频繁复制同一个 `shared_ptr` 会互相拖慢，即使它们读的对象本身从不修改。
 
-## 8 常见的坑
+**步骤 4：常见的坑。**
 
 | 坑 | 后果 | 正确做法 |
 |:---|:---|:---|
@@ -253,75 +467,118 @@ plt.show()
 | 多个线程同时修改**同一个** `shared_ptr` 变量 | 数据竞争 | `std::atomic<std::shared_ptr<T>>`（C++20）或 `atomic_load` / `atomic_store` |
 | 数组：`unique_ptr<T>` 管理 `new T[n]` | 用 `delete` 而不是 `delete[]` 释放 | `unique_ptr<T[]>`，更好的是 `vector<T>` |
 
-## 9 Python 里的同一套概念
+### 检查
 
-Python 的每个变量都像一个 `shared_ptr`：对象带引用计数，最后一个引用消失时立即释放；`weakref` 对应 `weak_ptr`。不同的是 Python 多了一个循环垃圾回收器，能发现互相引用的对象（代价是第 63 题里看到的停顿）。
+代价的量级手算：一次原子加一、一次原子减一，在没有争抢时各约几纳秒；两个核争抢同一个计数时，每次都要把缓存行从另一个核拿过来，要几十到一两百纳秒。上面的实测落在这个量级里（数值每次运行有波动）。
+
+### 结论
+
+默认 `unique_ptr`；共享的只读配置快照、异步回调保活用 `shared_ptr`；观察者用 `weak_ptr`；热路径上用对象池加裸指针或下标，不复制 `shared_ptr`；只用对象的函数传 `const T&` 或 `T*`。
+
+::: {.callout-note collapse="true"}
+## 这一页用到的完整代码
 
 ```{python}
-print("[1] 引用计数"); _ = RC.ownership()
-print("[2] 循环引用（先关掉自动回收，再手动回收）"); _ = RC.cycle()
-print("[3] 弱引用"); _ = RC.weak()
-```
-
-## 10 C++ 代码（逐行注释）
-
-```{python}
+#| echo: false
 #| output: asis
 nb.show_code("code/smartptr.cpp")
 ```
 
 自己动手：把 `demo_unique` 里被注释掉的 `auto c = b;` 打开，看编译器报什么错；在 `demo_cycle` 里把 `Book::listeners` 改成 `vector<shared_ptr<Strategy>>`，看析构的打印是不是消失了。
 
-## 11 Python 代码（逐行注释）
-
 ```{python}
+#| echo: false
 #| output: asis
 nb.show_code("code/refcount.py")
 ```
-
-## 12 考场上最简洁的写法
-
-口头回答：
-
-> 智能指针把所有权写进类型，用 RAII 自动释放。unique_ptr 是独占所有权，只能移动不能复制，大小和裸指针一样、零开销，是默认选择：工厂返回值、容器里放多态对象、带自定义删除器管理文件或 socket。shared_ptr 是共享所有权，控制块里有原子的强弱引用计数，最后一个拥有者放手时释放，适合生命周期说不清的共享对象，比如只读的配置快照、异步回调里保活；代价是 16 字节、控制块分配和原子操作，热路径上不要按值复制。weak_ptr 不拥有，只能 lock() 成临时的 shared_ptr，用来做观察者、缓存、打破循环引用。创建用 make_unique、make_shared；不要用同一个裸指针建两个 shared_ptr，要把自己交出去用 enable_shared_from_this；函数只是使用对象时传引用或裸指针。
-
-最常写的几行：
-
-```cpp
-auto s = std::make_unique<MyStrategy>(cfg);                  // 独占
-std::vector<std::unique_ptr<StrategyBase>> all;
-all.push_back(std::move(s));                                  // 转移所有权
-std::shared_ptr<const Config> snap = std::atomic_load(&current);   // 读快照
-std::weak_ptr<Strategy> w = strat;
-if (auto p = w.lock()) p->on_book(book);                      // 还活着才通知
-void on_order(const Order& o);                                // 不涉及所有权：传引用
-```
-
-## 13 追问
-
-- **`unique_ptr` 能转成 `shared_ptr` 吗？**能：`std::shared_ptr<T> sp = std::move(up);`。反过来不行。所以先用 `unique_ptr`，需要时再升级。
-- **`make_shared` 有什么缺点？**对象和控制块在同一块内存里，只要还有 `weak_ptr`，这块内存就不能归还（对象已经析构）；不能指定自定义删除器。
-- **`shared_ptr` 是线程安全的吗？**控制块（计数）的修改是线程安全的；不同线程操作不同的 `shared_ptr` 实例（即使指向同一个对象）是安全的；同一个实例被多个线程同时修改不安全；对象本身的访问需要自己同步。
-- **`weak_ptr::lock()` 为什么返回 `shared_ptr` 而不是直接用？**检查“对象还活着”和“使用对象”必须是一个原子的动作，否则检查完到使用之间对象可能被别的线程释放；`lock()` 在活着时多加一个强引用，保证使用期间不会被释放。
-- **低延迟系统里还用智能指针吗？**用，但用法不同：启动时用 `unique_ptr` 建好所有长期对象；热路径上用预先分配的对象池和裸指针 / 索引访问，避免分配和原子计数；`shared_ptr` 只用在配置快照这类低频的地方。
-- **`std::move` 本身会移动吗？**不会，它只是把对象转成右值引用，真正的“拿走内容”发生在移动构造函数或移动赋值里。
-
-## 14 在高频交易和量化研究里的应用
-
-- **订单的所有权**：订单簿里每个订单对象由谁负责释放？用 `unique_ptr` 把所有权写进类型，删除订单时自动释放，不会泄漏、不会重复释放。
-- **热路径上避免 `shared_ptr`**：引用计数是原子操作，多线程争抢时很贵；行情和订单的热路径通常用对象池（第 67 题）+ 裸指针或下标，所有权由池统一管理。
-- **跨线程传递**：把一条消息从网络线程交给策略线程，用 `unique_ptr` 移动所有权（或者放进无锁队列，第 68 题），语义清楚：发出去就不再碰。
-- **`weak_ptr` 防止循环引用**：策略对象和它订阅的行情源互相持有引用时，一边用 `weak_ptr`，否则谁都释放不了。
-
-## 15 面试时一分钟
-
-::: {.oneliner}
-智能指针用 RAII 把所有权写进类型，离开作用域自动释放，解决裸指针的泄漏、重复释放和悬空问题。unique_ptr 是独占所有权，只能移动不能复制，大小和裸指针一样、没有额外开销，是默认选择：比如工厂函数的返回值、引擎用 vector of unique_ptr 持有多态的策略对象、用自定义删除器管理文件或 socket。shared_ptr 是共享所有权，内部有一个控制块记着原子的强引用和弱引用计数，最后一个拥有者放手时释放，适合生命周期说不清的共享对象，比如交易线程读、风控线程发布新版本的只读配置快照，旧版本会在最后一个读者用完后自动释放。它的代价是 16 字节、控制块分配和原子操作：我试过，按值传一次大约 3 纳秒，两个线程同时复制同一个 shared_ptr 会慢到上百纳秒，所以热路径上传引用。weak_ptr 不拥有，只观察，用 lock() 拿到临时的 shared_ptr，用来打破循环引用，比如订单簿用 weak_ptr 登记订阅它的策略。几个要点：用 make_unique、make_shared 创建；不要用同一个裸指针创建两个 shared_ptr，对象要把自己交出去时用 enable_shared_from_this；只是使用对象的函数传引用或裸指针。
 :::
 
-**English version:** “Smart pointers use RAII to encode ownership in the type and free memory automatically at scope exit, which removes the leaks, double frees and dangling pointers of raw new and delete. unique_ptr is exclusive ownership: move-only, the same size as a raw pointer, zero overhead, and the default choice — factory return values, a vector of unique_ptr holding polymorphic strategies, or a custom deleter managing a file or socket. shared_ptr is shared ownership: a control block holds atomic strong and weak counts and the object is destroyed when the last owner lets go. It fits shared objects with unclear lifetimes, such as a read-only config snapshot that trading threads read while risk publishes new versions — the old version is freed automatically after its last reader. The cost is 16 bytes, the control-block allocation and atomic operations: in my test a by-value copy costs about 3 ns, and two threads copying the same shared_ptr slowed to over 100 ns per call, so on the hot path I pass by reference. weak_ptr observes without owning and is upgraded with lock(); it breaks reference cycles, for example an order book registering subscribed strategies as weak_ptrs. Key rules: create with make_unique and make_shared, never build two shared_ptrs from the same raw pointer — use enable_shared_from_this — and pass plain references or pointers to functions that only use the object.”
+## 考官的多种问法
 
-## 参考资料
+- **“30 秒说一下。”**
+
+  > 智能指针把所有权写进类型，用 RAII 自动释放。unique_ptr 独占，只能移动，零开销，是默认选择；shared_ptr 共享，控制块里有原子的强弱引用计数，最后一个拥有者放手时释放，代价是 16 字节、控制块和原子操作；weak_ptr 不拥有，只能 lock() 成临时的 shared_ptr，用来做观察者、打破循环引用。创建用 make_unique、make_shared；不要用同一个裸指针建两个 shared_ptr；函数只是使用对象时传引用或裸指针。
+
+- **“写几行最常用的。”**
+
+  ```cpp
+  auto s = std::make_unique<MyStrategy>(cfg);                  // 独占
+  std::vector<std::unique_ptr<StrategyBase>> all;
+  all.push_back(std::move(s));                                  // 转移所有权
+  std::shared_ptr<const Config> snap = std::atomic_load(&current);   // 读快照
+  std::weak_ptr<Strategy> w = strat;
+  if (auto p = w.lock()) p->on_book(book);                      // 还活着才通知
+  void on_order(const Order& o);                                // 不涉及所有权：传引用
+  ```
+
+- **“下面每一行之后 use_count 是多少？”**
+
+  见第 2 问直觉里的手算：1、2、5、1、按值传进函数时 2、按常量引用 1、`reset()` 后 0。
+
+- **“`unique_ptr` 能转成 `shared_ptr` 吗？”**能：`std::shared_ptr<T> sp = std::move(up);`。反过来不行。所以先用 `unique_ptr`，需要时再升级。
+- **“`make_shared` 有什么缺点？”**对象和控制块在同一块内存里，只要还有 `weak_ptr`，这块内存就不能归还（对象已经析构）；不能指定自定义删除器。
+- **“`shared_ptr` 是线程安全的吗？”**控制块（计数）的修改是线程安全的；不同线程操作不同的 `shared_ptr` 实例（即使指向同一个对象）是安全的；同一个实例被多个线程同时修改不安全；对象本身的访问需要自己同步。
+- **“`weak_ptr::lock()` 为什么返回 `shared_ptr` 而不是直接用？”**检查“对象还活着”和“使用对象”必须是一个原子的动作，否则检查完到使用之间对象可能被别的线程释放；`lock()` 在活着时多加一个强引用，保证使用期间不会被释放。
+- **“低延迟系统里还用智能指针吗？”**用，但用法不同：启动时用 `unique_ptr` 建好所有长期对象；热路径上用预先分配的对象池和裸指针 / 索引访问，避免分配和原子计数；`shared_ptr` 只用在配置快照这类低频的地方。
+- **“`std::move` 本身会移动吗？”**不会，它只是把对象转成右值引用，真正的“拿走内容”发生在移动构造函数或移动赋值里。
+- **“在量化研究和高频里怎么用？”**
+
+  - **订单的所有权**：订单簿里每个订单对象由谁负责释放？用 `unique_ptr` 把所有权写进类型，删除订单时自动释放，不会泄漏、不会重复释放。
+  - **热路径上避免 `shared_ptr`**：引用计数是原子操作，多线程争抢时很贵；行情和订单的热路径通常用对象池（第 67 题）+ 裸指针或下标，所有权由池统一管理。
+  - **跨线程传递**：把一条消息从网络线程交给策略线程，用 `unique_ptr` 移动所有权（或者放进无锁队列，第 68 题），语义清楚：发出去就不再碰。
+  - **`weak_ptr` 防止循环引用**：策略对象和它订阅的行情源互相持有引用时，一边用 `weak_ptr`，否则谁都释放不了。
+
+- **“两分钟讲一下。”**
+
+  ::: {.oneliner}
+  智能指针用 RAII 把所有权写进类型，离开作用域自动释放，解决裸指针的泄漏、重复释放和悬空问题。unique_ptr 是独占所有权，只能移动不能复制，大小和裸指针一样、没有额外开销，是默认选择：比如工厂函数的返回值、引擎用 vector of unique_ptr 持有多态的策略对象、用自定义删除器管理文件或 socket。shared_ptr 是共享所有权，内部有一个控制块记着原子的强引用和弱引用计数，最后一个拥有者放手时释放，适合生命周期说不清的共享对象，比如交易线程读、风控线程发布新版本的只读配置快照，旧版本会在最后一个读者用完后自动释放。它的代价是 16 字节、控制块分配和原子操作：我试过，按值传一次只多几纳秒，但两个线程同时复制同一个 shared_ptr 会慢到几十甚至上百纳秒，所以热路径上传引用。weak_ptr 不拥有，只观察，用 lock() 拿到临时的 shared_ptr，用来打破循环引用，比如订单簿用 weak_ptr 登记订阅它的策略。几个要点：用 make_unique、make_shared 创建；不要用同一个裸指针创建两个 shared_ptr，对象要把自己交出去时用 enable_shared_from_this；只是使用对象的函数传引用或裸指针。
+  :::
+
+## 拓展
+
+### 拓展 1：自己写一个最小的 unique_ptr
+
+**推导。**`unique_ptr` 的全部魔法只有四件事：构造时接管一个指针；析构时 `delete`；删除复制构造和复制赋值（否则两个对象会各 `delete` 一次）；提供移动构造和移动赋值（拿走对方的指针，把对方置空）。它只存一个指针，所以大小是 8 字节。
+
+```{python}
+#| echo: false
+#| output: asis
+nb.show_code("code/my_unique.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `template <class T> class MyUnique {` | 类模板：`T` 是被管理的对象类型，`MyUnique<Order>` 就是管理 `Order` 的版本 |
+| `explicit MyUnique(T* p = nullptr) : p_(p) {}` | 接管一个裸指针；默认是空 |
+| `~MyUnique() { delete p_; }` | 析构时释放；对空指针 `delete` 什么也不做，所以不用判断 |
+| `MyUnique(const MyUnique&) = delete;` | 删除复制构造：任何复制的写法都编译失败 |
+| `MyUnique& operator=(const MyUnique&) = delete;` | 删除复制赋值 |
+| `MyUnique(MyUnique&& other) noexcept : p_(other.p_) { other.p_ = nullptr; }` | 移动构造：`&&` 是右值引用（只能绑定到“快要没用的”对象，比如 `std::move(b)` 的结果）；把对方的指针拿过来，再把对方置空；`noexcept` 承诺不抛异常，标准容器扩容时才敢用移动 |
+| `if (this != &other) { delete p_; p_ = other.p_; other.p_ = nullptr; }` | 移动赋值：防止自己赋给自己；先释放自己原来拥有的对象，再接管对方的 |
+| `T* operator->() const { return p_; }` | 重载 `->`，让 `u->id` 能用 |
+| `explicit operator bool() const` | 让 `if (u)` 能判断是否为空；`explicit` 防止被意外当成整数用 |
+
+**检查。**运行结果：Order 1 在右花括号处析构；移动后 `b` 为空；移动赋值时 `d` 原来的 Order 3 先被析构；大小 8 字节；`main` 结束时 `d` 析构 Order 2，`b`、`c` 是空的，什么也不做。
+
+```{python}
+#| echo: false
+print(cpprun.run(cpprun.compile_cpp("code/my_unique.cpp"), ""))
+```
+
+### 拓展 2：Python 里的同一套概念
+
+**推导。**
+
+Python 的每个变量都像一个 `shared_ptr`：对象带引用计数，最后一个引用消失时立即释放；`weakref` 对应 `weak_ptr`。不同的是 Python 多了一个循环垃圾回收器，能发现互相引用的对象（代价是第 63 题里看到的停顿）。
+
+**检查。**
+
+```{python}
+#| echo: false
+print("[1] 引用计数"); _ = RC.ownership()
+print("[2] 循环引用（先关掉自动回收，再手动回收）"); _ = RC.cycle()
+print("[3] 弱引用"); _ = RC.weak()
+```
 
 - cppreference, *std::unique_ptr*. <https://en.cppreference.com/w/cpp/memory/unique_ptr>
 - cppreference, *std::shared_ptr*（控制块、线程安全的说明、`atomic_load` 等）. <https://en.cppreference.com/w/cpp/memory/shared_ptr>

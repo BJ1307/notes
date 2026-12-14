@@ -33,3 +33,11 @@ def test_cpp_demos():
     sn = cpprun.run(exe, "snapshot\n")
     assert "对不上的次数：0" in sn and sn.index("- Config v1 析构") > sn.index("交易线程手里的仍是 version 1")
     assert "bad_weak_ptr" in cpprun.run(exe, "self\n")
+
+
+def test_my_unique():
+    exe = cpprun.compile_cpp(str(HERE.parent / "code" / "my_unique.cpp"))
+    out = cpprun.run(exe, "")
+    assert "b 是空的，c 指向 Order 2" in out and "sizeof(MyUnique<Order>) = 8" in out
+    assert out.index("- Order 3 析构") < out.index("d 指向 Order 2")      # 移动赋值先释放原来的对象
+    assert out.count("构造") == out.count("析构") == 3

@@ -18,3 +18,15 @@ def show_code(path, lang=None, title=None):
     lang = lang or {".py": "python", ".hpp": "cpp", ".cpp": "cpp", ".h": "cpp"}.get(p.suffix, "")
     attr = f'{{.{lang} filename="{title or p.name}"}}'
     print(f"```{attr}\n{p.read_text(encoding='utf-8').rstrip()}\n```\n")
+
+
+def show_block(path, prefix, lang=None, title=None):
+    """只打印文件里的一段：从第一行以 prefix 开头的行起，到下一个顶格的 “}” 行（含）为止。用来逐段讲解一个较长的源文件。"""
+    p = Path(path)
+    lines = p.read_text(encoding="utf-8").split("\n")
+    start = next(i for i, l in enumerate(lines) if l.startswith(prefix))
+    end = next(j for j in range(start, len(lines)) if lines[j].startswith("}"))
+    lang = lang or {".py": "python", ".hpp": "cpp", ".cpp": "cpp", ".h": "cpp"}.get(p.suffix, "")
+    attr = f'{{.{lang} filename="{title or p.name}（第 {start + 1}–{end + 1} 行）"}}'
+    print(f"```{attr}\n" + "\n".join(lines[start:end + 1]) + "\n```\n")
+
