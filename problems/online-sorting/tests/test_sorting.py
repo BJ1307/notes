@@ -39,3 +39,15 @@ def test_walkthrough():
     assert abs(rows[1][3] - 6 * 0.197 * 0.572 * 0.231) < 1e-9
     assert abs(rows[2][3] - 2 * 0.197 * 0.231) < 1e-9 and len(rows[2][1]) == 1
     assert abs(dict(rows[1][1])[5] - 3 * 0.197 * 0.572 ** 2 * 0.75) < 1e-9
+
+
+def test_extensions():
+    import math
+    from fractions import Fraction as F
+    P, _ = S.exact_probs(6)
+    PF = [float(x) for x in P]
+    assert S.prop_exact_3() == F(83, 162)
+    assert abs(S.simulate_rule(3, PF, "prop", 40000) - 83 / 162) < 0.01
+    assert S.simulate_rule(5, PF, "prop", 40000, seed=5) < PF[5]
+    e = S.simulate_rule(5, PF, "opt", 40000, sampler=lambda r: r.exponential(1.0), cdf=lambda x: 1 - math.exp(-x))
+    assert abs(e - PF[5]) < 0.01

@@ -138,3 +138,55 @@ def walkthrough(n, draws, P):
         filled[s] = x
         rows.append((x, opts, s, v))
     return rows
+
+
+# ---------- 拓展 ----------
+
+def _place(slots, u, n, rule, P):
+    """把 u 放进它所在那一段；rule = 'opt'（最优）或 'prop'（按比例）。放不下返回 False。"""
+    lo_i, hi_i = -1, n
+    for i in range(n):
+        if slots[i] is not None and slots[i] < u:
+            lo_i = i
+    for i in range(n - 1, -1, -1):
+        if slots[i] is not None and slots[i] > u:
+            hi_i = i
+    m = hi_i - lo_i - 1
+    if lo_i >= hi_i or m == 0:
+        return False
+    lo = slots[lo_i] if lo_i >= 0 else 0.0
+    hi = slots[hi_i] if hi_i < n else 1.0
+    if rule == "prop":
+        j = min(int((u - lo) / (hi - lo) * m), m - 1)        # 按在这一段里的相对位置放
+    else:
+        j = max(range(m), key=lambda t: value([(t, u - lo), (m - 1 - t, hi - u)], P))
+    slots[lo_i + 1 + j] = u
+    return True
+
+
+def simulate_rule(n, P, rule="prop", games=200000, seed=3, sampler=None, cdf=None):
+    """拓展 1、2：按某个规则玩 games 局，返回获胜比例。sampler/cdf 给定时，数从别的分布抽，先用分布函数变成均匀数再决定。"""
+    rng = np.random.default_rng(seed)
+    wins = 0
+    for _ in range(games):
+        slots = [None] * n
+        ok = True
+        for _ in range(n):
+            if sampler is None:
+                u = rng.random()
+            else:
+                u = cdf(sampler(rng))
+            if not _place(slots, u, n, rule, P):
+                ok = False
+                break
+        wins += ok
+    return wins / games
+
+
+def prop_exact_3():
+    """拓展 1：n = 3 时按比例放的精确获胜概率：x < 1/3 放第 1 格、1/3 到 2/3 放中间、x > 2/3 放第 3 格。
+    2 × [∫_0^{1/3} (3/4)(1 − x)² dx + ∫_{1/3}^{1/2} 2x(1 − x) dx] = 83/162。"""
+    a = F(1, 3)
+    left = F(3, 4) * (1 - (1 - a) ** 3) / 3
+    mid = (F(1, 4) - F(2, 3) * F(1, 8)) - (a ** 2 - F(2, 3) * a ** 3)
+    return 2 * (left + mid)
