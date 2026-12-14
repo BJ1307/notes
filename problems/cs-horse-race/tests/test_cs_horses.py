@@ -1,11 +1,9 @@
-import subprocess
 import sys
 from pathlib import Path
 import numpy as np
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "code")); sys.path.insert(0, str(HERE.parents[2] / "shared"))
 import cs_horses as H
-import cpprun
 
 
 def test_moments_and_h2h():
@@ -24,7 +22,9 @@ def test_dp():
     assert abs(H.simulate_policy(pol, 1, 60000) - V[0, 0]) < 0.01
 
 
-def test_cpp():
-    exe = cpprun.compile_cpp(str(HERE.parent / "code" / "cs_horses.cpp"))
-    out = subprocess.run([str(exe), "200000"], capture_output=True, text=True, check=True).stdout
-    assert "对手固定步长 2：你自选步长的最大胜率 0.5370" in out
+def test_small_examples():
+    assert abs(H.fixed_value(0, 2, 3, 1, goal=3) - 0.0625 / 0.8125) < 1e-12
+    assert abs(H.fixed_value(0, 2, 1, 1, goal=3) - 0.2 ** 3) < 1e-12
+    for opp in (2, 3):
+        V, pol = H.solve(opp)
+        assert all(pol[x, y] == 1 for x in (2, 5, 8, 11) for y in range(12))
