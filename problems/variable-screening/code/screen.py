@@ -317,3 +317,51 @@ def timing(D):
     t0 = time.perf_counter(); np.linalg.svd(Xc, full_matrices=False); out["SVD（PCA / Ridge 路径）"] = time.perf_counter() - t0
     t0 = time.perf_counter(); lasso_path(Xc, y - y.mean(), alphas=40, eps=1e-3); out["Lasso 路径（40 个 α）"] = time.perf_counter() - t0
     return out
+
+
+# ---------- 拓展 ----------
+
+def scaling(ps=(250, 500, 1000, 2000), n=6000, seed=0, reps=3):
+    """拓展 1：同样 n 行，p 变大时，单变量一遍（Σx、Σx²、Σxy）和累加 XᵀX 的时间。
+    返回 [(p, 单变量秒数, XᵀX 秒数, 时间比, 运算次数比 p/6)]。"""
+    rng = np.random.default_rng(seed)
+    out = []
+    for p in ps:
+        X = rng.standard_normal((n, p)); y = rng.standard_normal(n)
+        t0 = time.perf_counter()
+        for _ in range(reps):
+            X.sum(0); (X * X).sum(0); X.T @ y
+        t1 = (time.perf_counter() - t0) / reps
+        t0 = time.perf_counter()
+        for _ in range(reps):
+            X.T @ X
+        t2 = (time.perf_counter() - t0) / reps
+        out.append((p, t1, t2, t2 / t1, p / 6))
+    return out
+
+
+def selection_bias(D, k=50):
+    """拓展 2：按训练数据的 |t| 选前 k 个变量；同一批变量在“现在”的 20000 行上重新算斜率。
+    按类型分组，返回 {类型: (个数, 训练斜率绝对值的均值, 新数据上同号斜率的均值)}。"""
+    u = univariate(D["X"], D["y"])
+    v = univariate(D["Xte"], D["yte"])
+    top = np.argsort(-np.abs(u["t"]))[:k]
+    act = np.flatnonzero(D["beta"])
+    blocks = set((act // 10).tolist())
+    kinds = {}
+    for j in top:
+        if j in act:
+            g = "真正有用"
+        elif j == 160:
+            g = "只在前 3 年有用"
+        elif j // 10 in blocks:
+            g = "无用，但和有用变量同块"
+        else:
+            g = "无用"
+        kinds.setdefault(g, []).append(j)
+    out = {}
+    for g, js in kinds.items():
+        js = np.array(js)
+        sgn = np.sign(u["slope"][js])
+        out[g] = (len(js), float(np.abs(u["slope"][js]).mean()), float((sgn * v["slope"][js]).mean()))
+    return out

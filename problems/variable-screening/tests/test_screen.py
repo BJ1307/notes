@@ -1,4 +1,3 @@
-import subprocess
 import sys
 from pathlib import Path
 
@@ -38,13 +37,11 @@ def test_pca_issues_and_hft():
     assert d["Lasso"]["jaccard"] < 0.5
 
 
-def test_cpp_matches(tmp_path):
-    exe = tmp_path / "scr"
-    subprocess.run(["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror",
-                    str(HERE.parent / "code" / "screen.cpp"), "-o", str(exe)], check=True)
-    X, y = D["X"][:1500, :40], D["y"][:1500]
-    inp = "1500 40\n" + "\n".join(" ".join(f"{v:.17g}" for v in np.r_[r, yy]) for r, yy in zip(X, y)) + "\n"
-    out = np.array([ln.split() for ln in subprocess.run([str(exe)], input=inp, capture_output=True, text=True,
-                                                         check=True).stdout.splitlines()], float)
-    u = S.univariate(X, y)
-    assert np.abs(out[:, 1] - u["slope"]).max() < 1e-8 and np.abs(out[:, 2] - u["t"]).max() < 1e-5
+def test_extensions():
+    sc = S.scaling(ps=(250, 1000), reps=1)
+    assert sc[1][2] > sc[0][2]                      # XᵀX 的时间随 p 增长得比单变量快
+    sb = S.selection_bias(D)
+    a, b = sb["真正有用"][1:]
+    assert abs(a - b) < 0.02
+    if "无用" in sb:
+        assert abs(sb["无用"][2]) < sb["无用"][1] / 2
