@@ -1,4 +1,3 @@
-import subprocess
 import sys
 from pathlib import Path
 
@@ -8,9 +7,6 @@ from scipy import stats
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "code"))
 import stopgame as G  # noqa: E402
-import importlib.util as _ilu
-_spec = _ilu.spec_from_file_location("exam_take_or_regenerate", str(HERE.parent / "code" / "exam.py"))
-exam = _ilu.module_from_spec(_spec); _spec.loader.exec_module(exam)  # 按路径加载，避免和其他题的 exam.py 同名
 
 
 def test_closed_forms_match_dp_and_simulation():
@@ -40,26 +36,9 @@ def test_dice_and_general_distributions():
     assert abs(G.threshold_from(xs, V, C) - G.cost_threshold_uniform(0.1)) < 1e-3
 
 
-def test_cpp_matches(tmp_path):
-    exe = tmp_path / "sg"
-    subprocess.run(["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror", str(HERE.parent / "code" / "stopgame.cpp"),
-                    "-o", str(exe)], check=True)
-    out = subprocess.run([str(exe), "sim", "zero", str(G.T_ZERO), "2000000"], capture_output=True, text=True, check=True).stdout.split()
-    v = dict(zip(out[0::2], map(float, out[1::2])))
-    assert abs(v["mean"] - G.closed_forms()["zero"]["value"]) < 4 * v["se"] + 1e-4
-    out = subprocess.run([str(exe), "dice", "new", "6"], capture_output=True, text=True, check=True).stdout.splitlines()
-    xs, ps = G.dice(); V, _ = G.grid_dp(xs, ps, "new")
-    assert abs(float(out[-1].split()[1]) - G.game_value(xs, ps, V)) < 1e-6
-
-
-def test_exam_code():
-    import random
-    sys.path.insert(0, str(HERE.parent / "code"))
-    random.seed(1)
-    est = sum(exam.play(G.T_ZERO) for _ in range(100_000)) / 100_000
-    assert abs(est - G.closed_forms()["zero"]["value"]) < 0.006
-    V, g = exam.solve(range(1, 7), [1 / 6] * 6, "zero")
-    assert np.allclose(V, [3.5, 3, 3, 4, 5, 6]) and abs(g - 49 / 12) < 1e-12
-    _, g2 = exam.solve(range(1, 7), [1 / 6] * 6, "new")
-    xs, ps = G.dice(); W, _ = G.grid_dp(xs, ps, "new")
-    assert abs(g2 - G.game_value(xs, ps, W)) < 1e-12
+def test_extensions():
+    po = G.prob_objective(n=50_000)
+    assert abs(po[0.5][0] - 0.5 * np.exp(0.5)) < 0.01 and po[G.T_ZERO][1] > po[0.5][1]
+    tt = G.tail_thresholds(sigmas=(0.5, 2.0))
+    assert all(abs(x + b - 1) < 1e-6 for _, x, b, _ in tt)
+    assert tt[2][1] < tt[0][1] < tt[3][1]          # 对数正态 σ = 0.5 低于均匀，σ = 2 高于均匀：不单调

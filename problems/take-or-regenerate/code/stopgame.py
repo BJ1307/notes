@@ -158,3 +158,29 @@ def naive_strategies():
 def cost_threshold_uniform(c):
     """规则 zero、每次重抽付 c：x = (1 − x²)/2 − c → x* = √(2 − 2c) − 1。"""
     return sqrt(2 - 2 * c) - 1
+
+
+# ---------- 拓展 ----------
+
+def prob_objective(n=200_000, seed=3):
+    """拓展 1：规则 zero，目标改成“收益不低于 0.5 的概率”。比较门槛 0.5 和期望最优的门槛 √2 − 1：
+    返回 {门槛: (P(收益 ≥ 0.5)，期望收益)}，都来自模拟。"""
+    out = {}
+    for t in (0.5, T_ZERO):
+        pay, _, _ = simulate("zero", t, n=n, seed=seed)
+        out[t] = (float(np.mean(pay >= 0.5)), float(pay.mean()))
+    return out
+
+
+def tail_thresholds(sigmas=(0.25, 0.5, 1.0, 1.5, 2.0)):
+    """拓展 2：均值都是 1 的几种分布，规则 zero 的门槛 x* 和“门槛以下部分对均值的贡献” E[Y·1{Y ≤ x*}]。
+    门槛方程可以写成 x* = 1 − E[Y·1{Y ≤ x*}]。"""
+    from math import exp
+    dists = [("均匀 U(0, 2)", stats.uniform(0, 2)), ("指数（均值 1）", stats.expon())]
+    dists += [(f"对数正态，σ = {s}", stats.lognorm(s=s, scale=exp(-s * s / 2))) for s in sigmas]
+    out = []
+    for name, d in dists:
+        x = threshold_zero(d)
+        below = d.expect(lambda y: y, ub=x)
+        out.append((name, float(x), float(below), float(d.cdf(x))))
+    return out
