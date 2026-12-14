@@ -41,3 +41,14 @@ def test_cpp_matches_python():
 def test_simulation_matches_expectation():
     pnl, trades = PR.simulate(PR.policy_cond, games=3000, seed=3)
     assert abs(pnl.mean() - PR.per_game_ev(PR.policy_cond)) < 2.0
+
+
+def test_extensions_and_exam():
+    import subprocess as sp
+    V2 = PR.exact_finish_values()
+    assert abs(V2[99] - 36) < 1e-9 and 30 < V2[0] < 37
+    T = PR.simulate_exact_finish(3000)
+    assert abs(T.mean() - V2[0]) < 4 * T.std() / len(T) ** 0.5
+    assert PR.per_game_ev_decay(0.5) < PR.per_game_ev_decay(0.9) / 3
+    out = sp.run([sys.executable, str(ROOT / "code" / "product_exam.py")], capture_output=True, text=True).stdout
+    assert "V(0) = 8.8886" in out and "中心 7.95、15 份" in out and "44.99" in out

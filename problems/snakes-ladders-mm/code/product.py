@@ -183,3 +183,41 @@ def per_game_ev(policy):
     """一局的期望盈亏（解析）：Σ_x P(停在 x) × 这一回合的期望。"""
     vp = visit_probs()
     return float(sum(vp[x] * np.mean([market_ev(x, a, *policy(x, a)) for a in FACES]) for x in range(GOAL)))
+
+
+# ---------- 拓展 ----------
+
+def per_game_ev_decay(decay, smax=20):
+    """拓展 1：第 k 份成交的概率改成 decay^(k−1) 时，中心和数量都最优的一局期望盈亏。"""
+    vp = visit_probs()
+    tot = 0.0
+    for x in range(GOAL):
+        for a in FACES:
+            tot += vp[x] * best_market(x, a, smax=smax, decay=decay)[2] / 6
+    return tot
+
+
+def exact_finish_values(goal=GOAL):
+    """拓展 2：必须正好落在第 goal 格；越过就原地不动。
+    V(x) = 1 + Σ_{ab} [x + ab < goal] V(x + ab)/36 + [x + ab > goal] V(x)/36，正好落在 goal 时为 0。
+    把 V(x) 移到左边：V(x)(1 − 越过的概率) = 1 + Σ_{x+ab<goal} V(x + ab)/36。"""
+    V2 = np.zeros(goal + 1)
+    for x in range(goal - 1, -1, -1):
+        over = sum(1 for a in FACES for b in FACES if x + a * b > goal) / 36
+        s = sum(V2[x + a * b] for a in FACES for b in FACES if x + a * b < goal) / 36
+        V2[x] = (1 + s) / (1 - over)
+    return V2
+
+
+def simulate_exact_finish(games=20000, seed=11, goal=GOAL):
+    rng = np.random.default_rng(seed)
+    T = np.zeros(games)
+    for g in range(games):
+        x, t = 0, 0
+        while x != goal:
+            m = int(rng.integers(1, 7)) * int(rng.integers(1, 7))
+            t += 1
+            if x + m <= goal:
+                x += m
+        T[g] = t
+    return T
