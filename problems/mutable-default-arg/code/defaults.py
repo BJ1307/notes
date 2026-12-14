@@ -68,6 +68,23 @@ def memo_fib(n, cache={0: 0, 1: 1}):        # 少数"故意利用"它的写法�
     return cache[n]
 
 
+
+def add_iadd(order, book=[]):                # += 对列表是原地扩展：改的是默认的那个列表
+    book += [order]
+    return book
+
+
+def add_concat(order, book=[]):              # book + [...] 先造一个新列表，再让名字 book 指向它
+    book = book + [order]
+    return book
+
+
+def late_binding():
+    """拓展：闭包里的变量在调用时才去找（晚绑定）；默认参数在创建时就算好（早绑定）。"""
+    late = [lambda: i for i in range(3)]             # 三个函数都引用同一个名字 i，调用时 i 已经是 2
+    early = [lambda i=i: i for i in range(3)]        # i=i：创建每个 lambda 时把当时的 i 存进默认值
+    return [f() for f in late], [f() for f in early]
+
 if __name__ == "__main__":
     for row in trace_calls(add_order_bad, 3):
         print("坏：", row)

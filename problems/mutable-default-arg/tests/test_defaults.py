@@ -45,3 +45,12 @@ def test_cpp_default_args_reevaluated():
     assert out[3] == "make_book called 3 times"
     assert out[6].endswith("size 3: o1 o2 o3")                                   # static 局部变量会累积
     assert out[7] == "1001 A" and out[8] == "1002 B"                              # 默认实参每次重新求值
+
+
+def test_iadd_and_late_binding():
+    import importlib
+    importlib.reload(D)
+    assert D.add_iadd("a") == ["a"] and D.add_iadd("b") == ["a", "b"]          # += 原地改了默认值
+    assert D.add_concat("a") == ["a"] and D.add_concat("b") == ["b"]          # 新列表，默认值不变
+    assert D.add_concat.__defaults__ == ([],)
+    assert D.late_binding() == ([2, 2, 2], [0, 1, 2])
