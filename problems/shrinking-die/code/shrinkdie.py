@@ -34,3 +34,23 @@ def continuous(start=100, K=20):
 def approx(N=100, K=5):
     """小 K 的近似公式（第 5 节推导）：N − √(2KN) + 3K/2 + 1/2（最后的 1/2 来自点数是 1 到 n 的整数）。"""
     return N - sqrt(2 * K * N) + 1.5 * K + 0.5
+
+
+# ---------- 拓展 ----------
+
+def backward_faces(faces, cost=0):
+    """一般的面数序列 faces（依次掷），每次重掷付 cost。返回 [(面数, 门槛, 价值)]，从第一颗到最后一颗。"""
+    out = []
+    v = None
+    for n in reversed(faces):
+        if v is None:
+            c = None                                     # 最后一颗：只能拿走
+            val = F(n + 1, 2)
+            t = 1
+        else:
+            c = v - cost                                 # 重掷：后面一局的价值减去费用
+            t = min((x for x in range(1, n + 1) if x >= c), default=n + 1)
+            val = F(sum(max(F(x), c) for x in range(1, n + 1)), n)
+        v = val
+        out.append((n, t, val))
+    return list(reversed(out))
