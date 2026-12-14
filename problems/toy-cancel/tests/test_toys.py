@@ -31,9 +31,10 @@ def test_general():
     assert abs(m - 10) < 0.15 and abs(back - 0.6) < 0.015
 
 
-def test_cpp():
-    exe = cpprun.compile_cpp(ROOT / "cpp" / "toys.cpp")
-    out = subprocess.run([str(exe), "20", "200000", "3"], capture_output=True, text=True, check=True).stdout.split("\n")
-    assert abs(float(out[2].split()[1]) - 10) < 1e-9
-    assert abs(float(out[19].split()[1]) - float(T.total_time(20))) < 1e-3
-    assert abs(float(out[20]) - 10) < 0.06
+
+def test_exam_code():
+    out = subprocess.run([sys.executable, str(ROOT / "code" / "toy_cancel_exam.py")], capture_output=True, text=True, check=True).stdout.split()
+    assert float(out[0]) == 10.0 and abs(float(out[1]) - float(T.total_time(20)) / 2 ** 20) < 1e-12
+    exe = cpprun.compile_cpp(ROOT / "code" / "toy_cancel_exam.cpp")
+    out = subprocess.run([str(exe)], capture_output=True, text=True, check=True).stdout.split()
+    assert out == ["10.0", f"{float(T.total_time(20)) / 2 ** 20:.4f}"]
