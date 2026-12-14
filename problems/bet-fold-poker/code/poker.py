@@ -49,3 +49,49 @@ def b_call_ev(y, bluff_hi, value_lo):
 def best_b_threshold_vs_half():
     """A 在 x > 1/2 时下注：B 跟注当且仅当 800y − 500 > 0，即 y > 5/8。"""
     return F(5, 8)
+
+
+def general_equilibrium(r):
+    """底池 P、下注 s，r = s/P。三条无差异：B 在 c：(1 + r) b = r (1 − a)；A 在 b：c − r(1 − c) = b；A 在 a：a = (1 + c)/2。
+    返回 (b, a, c)（精确分数）。"""
+    r = F(r)
+    c = r * (3 + 2 * r) / (2 * (1 + r) ** 2 + r)
+    a = (1 + c) / 2
+    b = (1 + r) * c - r
+    return b, a, c
+
+
+def general_a_ev(r, P=1):
+    """均衡下 A 的期望（以底池 P 为单位），以及对每个门槛的最优反应核对。"""
+    r = F(r)
+    s = r * P
+    b, a, c = general_equilibrium(r)
+    check = P * (a * a - b * b) / 2                                   # ∫_b^a P x dx
+    bluff = b * (P * c - s * (1 - c))
+    # x > a：P c + (P + s)(x − c) − s(1 − x)，对 x 从 a 到 1 积分
+    value = (P * c - (P + s) * c - s) * (1 - a) + (P + 2 * s) * (1 - a * a) / 2
+    return check + bluff + value
+
+
+def best_response_gaps(r, grid=2001):
+    """给定均衡门槛，数值检查：A 在 [0,1] 上“下注 − 过牌”的符号是否和 (x < b 或 x > a) 一致；B 跟注期望的符号是否和 y > c 一致（无差异区间除外）。"""
+    b, a, c = (float(v) for v in general_equilibrium(r))
+    r = float(r)
+    okA = okB = True
+    for i in range(grid):
+        x = i / (grid - 1)
+        bet = c - r * (1 - c) if x <= c else c + (1 + r) * (x - c) - r * (1 - x)
+        diff = bet - x
+        if (x < b - 1e-9 or x > a + 1e-9) and diff < -1e-9:
+            okA = False
+        if b + 1e-9 < x < a - 1e-9 and diff > 1e-9:
+            okA = False
+        y = x
+        win = min(y, b) + max(0.0, y - a)
+        tot = b + 1 - a
+        callev = ((1 + r) * win - r * (tot - win)) / tot
+        if y < b - 1e-9 and callev > 1e-9:
+            okB = False
+        if y > a + 1e-9 and callev < -1e-9:
+            okB = False
+    return okA, okB
