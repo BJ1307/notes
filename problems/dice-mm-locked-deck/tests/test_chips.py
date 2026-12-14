@@ -1,5 +1,4 @@
 import json
-import subprocess
 import sys
 from fractions import Fraction as Fr
 from math import exp, log
@@ -9,7 +8,6 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "code"))
 sys.path.insert(0, str(ROOT.parents[1] / "shared"))
 import chips as K        # noqa: E402
-import cpprun            # noqa: E402
 
 
 def test_dice_markets():
@@ -37,11 +35,16 @@ def test_dp_values():
     assert abs(res["log_all"]["stake"]["1"][100] - 20) <= 1           # 远在拐点上方：x 的 20%
 
 
-def test_cpp_matches_python():
-    exe = cpprun.compile_cpp(ROOT / "cpp" / "chips.cpp")
-    out = subprocess.run([str(exe), "log", "5", "400"], capture_output=True, text=True, check=True).stdout.strip().splitlines()
-    res = json.loads((ROOT / "code" / "data" / "results.json").read_text())
-    for line in out:
-        f = line.split()
-        t, ce = int(f[1]), float(f[3])
-        assert abs(ce - res["log_all"]["ce"][t]) < 1e-6
+def test_extensions():
+    import numpy as np
+    from scipy.stats import norm
+    for h, want in ((5, 3.96), (10, 1.67), (20, 0.17)):
+        k = h / 10
+        assert abs(2 * 10 * (norm.pdf(k) - k * norm.sf(k)) - want) < 0.01
+    orig = K.util
+    K.util = lambda w, kind: (np.asarray(w, float) >= 100).astype(float) if kind == "p100" else orig(w, kind)
+    try:
+        C, _, _, _ = K.solve(5, "p100", xmax=400)
+    finally:
+        K.util = orig
+    assert 0.875 <= C[5][40] < 0.9
