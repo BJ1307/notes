@@ -12,7 +12,7 @@ using namespace std;
 struct trading_event { string ticker; int price; int volume; };
 
 vector<trading_event> get_top_trade_events_by_notional(const vector<trading_event>& ev, const size_t K) {
-    if (K == 0 || ev.empty()) return {};
+    if (K == 0 or ev.empty()) return {};
     auto val = [&](size_t i) { return static_cast<long long>(ev[i].price) * ev[i].volume; };   // 先转 64 位再乘
     unordered_map<string, size_t> best;                     // ticker → 成交额最大的那条事件的下标
     best.reserve(ev.size());

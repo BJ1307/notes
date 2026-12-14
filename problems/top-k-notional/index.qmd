@@ -1,7 +1,8 @@
 ---
 title: "编程题：按成交额取 top K，ticker 去重取最大"
-subtitle: '只留一个 $K$ 个座位的排行榜：`std::set` 按（成交额，ticker）排序，`begin()` 是门槛；`unordered_map` 记录谁在榜上。每条事件要么刷新自己的成绩，要么挑战门槛：$O(n\log K)$ 时间、$O(K)$ 内存。门槛只升不降，所以被挤下去又不够门槛的 ticker 永远进不了前 $K$。`price * volume` 先转 `long long`：$\text{INT\_MAX}^2\approx4.6\times10^{18}<9.2\times10^{18}$。'
+subtitle: '两遍做法：哈希表记每个 ticker 成交额最大的那条，再用大小为 K 的堆挑前 K 个，O(N + M log K)。只能扫一遍、内存只给 O(K) 时：std::set 当排行榜，begin() 是门槛，unordered_map 记谁在榜上，O(N log K)；门槛只升不降，所以被挤下去的 ticker 可以忘掉。price * volume 先转 long long 再乘。'
 categories: [Headlands, 第一轮]
+code-line-numbers: true
 ---
 
 ```{python}
@@ -11,6 +12,7 @@ sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
 import numpy as np
 import matplotlib.pyplot as plt
 import plotstyle as ps
+plt.rcParams["axes.axisbelow"] = True
 import nb
 import cpprun
 import topk as T
@@ -18,28 +20,232 @@ import topk as T
 EXE = cpprun.compile_cpp("code/topk.cpp")
 ```
 
-## 0 题目
+## 题目
 
 > You are given a `vector` of trading events: `struct trading_event { string ticker; int price; int volume; };`. Find the top K tickers, where “top” means the largest `price * volume`. Tickers can repeat; for a repeated ticker do **not** sum — take the **max** (e.g. `{a, 10, 10}` followed later by `{a, 100, 100}` gives `a` a value of 100 × 100 = 10000). Implement
 > `vector<trading_event> get_top_trade_events_by_notional(const vector<trading_event>& trade_events, const size_t K)`;
 > the returned events must not repeat a ticker.
 
-中文：给你一个 vector，内容是交易信息 `struct trading_event {string ticker; int price; int volume;}`。找出其中的 top K，top 的定义是 `price * volume` 最大的 ticker。ticker 会重复，重复时不是求和，而是取最大值。比如 `{a, 10, 10}` 后面有个 `{a, 100, 100}`，a 的值就是 100 × 100 = 10000。实现上面的 API，返回的 event 里 ticker 不能重复。
+**中文翻译**
+
+> 给你一个交易事件的 `vector`：`struct trading_event { string ticker; int price; int volume; };`。找出前 K 个 ticker，“前”的意思是 `price * volume` 最大。ticker 会重复；重复的 ticker **不要求和**，而是取**最大值**（例如先有 `{a, 10, 10}`，后面又有 `{a, 100, 100}`，a 的值就是 100 × 100 = 10000）。实现
+> `vector<trading_event> get_top_trade_events_by_notional(const vector<trading_event>& trade_events, const size_t K)`；
+> 返回的事件里 ticker 不能重复。
+
+### 先把题干拆清楚
+
+- **trading event**：一条成交，有股票代码、价格、数量。成交额（notional）是价格乘数量。
+- **top K tickers by price * volume**：给每个 ticker 一个分数，取分数最高的 K 个。
+- **do not sum — take the max**：一个 ticker 的分数是它所有成交里最大的那一笔的成交额。返回的是“那一笔事件”。
+- **must not repeat a ticker**：每个 ticker 最多出现一次。
+- **int price, int volume**：两个 `int` 相乘可能超出 `int` 的范围，这是面试官埋的坑。
+
+### 编号的问题
+
+1. 写出一个正确的实现（面经要求 O(N + M log K)，M 是不同 ticker 的个数）。
+2. 如果只能扫一遍、额外内存只给 O(K)，怎么做？为什么正确？
+3. 溢出和边界情况怎么处理？
+4. 两种做法怎么选，各自多快？
+
+### 读法和假设
 
 **面试给的提示**：存一个有序的 map，key 是 `price*volume`，value 是 ticker；不满 K 个就放进去，满了就看当前值是否大于最小值。同时要处理重复的 ticker：记录有序 map 里现在有哪些 ticker、对应的值是多少；不重复才放进去，重复就比较大小，更大的话先删掉旧的再插入新的。小细节：`price*volume` 可能溢出，要转成 `long long`。
 
-**答案：**
+排名规则（让答案唯一，需要和面试官确认）：成交额大的在前；成交额相同按 ticker 字典序小的在前；同一个 ticker 的最大值出现多次时，返回第一次出现的那条；输出按成交额从大到小。
 
-- **数据结构**：`std::set<(成交额, ticker)>` 存当前的前 K 名，`begin()` 是最差的那个（门槛）；`unordered_map<ticker, (成交额, 事件下标)>` 记录谁在榜上。
-- **每条事件**：已经在榜上 → 只有更大才删旧插新；榜没满 → 直接上榜；榜满了且比门槛好 → 挤掉门槛（同时从 map 里删掉它）；否则忽略。
-- **为什么可以忽略**：门槛只升不降。一个 ticker 被挤下去时，它的最大值不比当时的门槛好；以后它再来，只要不比当前门槛好，它的最大值就始终不比门槛好，不可能进前 K。
-- **复杂度**：时间 $O(n\log K)$，额外内存 $O(K)$。另一种做法是先用哈希表求每个 ticker 的最大值（$O(n)$，内存 $O(U)$），再用大小为 K 的堆挑前 K 个（$O(U\log K)$）。
-- **细节**：`static_cast<long long>(price) * volume`；成交额相同按 ticker 字典序打破平局，让答案唯一；同一个 ticker 的最大值出现多次时保留第一次的那条；K = 0、K 大于不同 ticker 的个数、空输入都要能处理。
+## 答案一览
 
-## 1 先看直觉
+| 问 | 答案 |
+|---|---|
+| 第 1 问 | 两遍：哈希表记每个 ticker 成交额最大的那条事件（严格更大才替换），再用大小为 K 的小顶堆从 M 个 ticker 里挑前 K 个；时间 O(N + M log K)，内存 O(M) |
+| 第 2 问 | 流式：std::set 存当前前 K 名的（成交额，ticker），begin() 是门槛；unordered_map 记谁在榜上。在榜上的只能刷新自己，榜外的挑战门槛；门槛只升不降，所以被挤下去的 ticker 可以忘掉。时间 O(N log K)，内存 O(K) |
+| 第 3 问 | 先把 price 转成 long long 再乘（两个 int 的乘积最大约 4.6 乘 10 的 18 次方，放得下 long long）；K 为 0 或空输入返回空；K 大于 ticker 数时全返回；并列按 ticker 打破 |
+| 第 4 问 | 内存够、不要求边来边算时用两遍（简单不易错）；要流式或内存只给 O(K) 时用有序集合。题目改成求和时只能用两遍 |
 
-::: {.callout-tip}
-## 一句话：维护一个只有 K 个座位的排行榜——每来一条成交，要么刷新自己的成绩，要么去挑战最后一名
+## 需要的背景
+
+### 背景 1：std::set，自动排好序的集合
+
+**它是什么。**
+
+底层是红黑树（一种平衡二叉搜索树）。插入、删除、查找都是 $O(\log n)$，元素始终按顺序排列：`begin()` 是最小的，`rbegin()` 是最大的。元素是什么顺序由比较函数决定。本题的比较函数让“最差的”排在最前面：
+
+```cpp
+struct Worse {                       // a 比 b 差就返回 true
+    bool operator()(const Key& a, const Key& b) const {
+        if (a.v != b.v) return a.v < b.v;   // 成交额小的差
+        return a.t > b.t;                   // 一样大时 ticker 字典序大的差
+    }
+};
+```
+
+比较函数必须是“严格弱序”：不能有 `a` 比 `a` 差，比较结果要能传递。用（成交额，ticker）两个字段比较，任意两个不同的 key 都能分出先后。
+
+**最小的手算例子。**依次插入 (150, b)、(100, a)、(120, c)：集合里的顺序是 (100, a)、(120, c)、(150, b)，`begin()` 是 (100, a)。再插入 (120, d)：成交额和 c 一样，ticker d 比 c 大，按比较函数 d 更差，顺序变成 (100, a)、(120, d)、(120, c)、(150, b)。
+
+**一般公式和推导。**红黑树的高度是 $O(\log n)$，插入、删除、查找沿着树走一条路径，所以都是 $O(\log n)$。
+
+**这一题里用在哪。**第 2 问。
+
+### 背景 2：std::unordered_map，哈希表
+
+**它是什么。**
+
+按 key（这里是 ticker 字符串）平均 $O(1)$ 地查找、插入、删除。本题用它回答“这个 ticker 现在在不在榜上、成绩是多少”。
+
+**最小的手算例子。**`best["a"] = 3;` 之后 `best.find("a")` 立刻找到下标 3，`best.find("z")` 返回 `end()` 表示没有。
+
+**一般公式和推导。**把 key 用哈希函数映射到一个桶，桶里的元素很少，所以平均 $O(1)$；最坏情况（所有 key 落进同一个桶）是 $O(n)$。
+
+**这一题里用在哪。**第 1 问、第 2 问。
+
+### 背景 3：堆，std::priority_queue
+
+**它是什么。**
+
+只关心最大（或最小）的那个元素时用堆：插入、弹出 $O(\log n)$，看堆顶 $O(1)$。不支持删除任意元素，所以“同一个 ticker 更新成绩”不方便，这也是流式做法用 `set` 而不用堆的原因。
+
+**最小的手算例子。**要从 5、9、2、7、4 里挑最大的 2 个：维护一个最多 2 个元素的小顶堆。5、9 进堆（堆顶 5）；2 不比堆顶大，丢掉；7 比 5 大，弹出 5、压入 7（堆顶 7）；4 不比 7 大，丢掉。剩下 9、7。
+
+**一般公式和推导。**堆里最多 K 个元素，每次操作 $O(\log K)$，处理 M 个元素共 $O(M\log K)$。
+
+**这一题里用在哪。**第 1 问。
+
+### 背景 4：整数溢出
+
+**它是什么。**
+
+`int` 是 32 位，最大
+
+$$
+2^{31}-1\approx2.147\times10^9.
+$$
+
+`price * volume` 两个 `int` 相乘，结果还是 `int`；超过范围在 C++ 里是**未定义行为**，实际中通常会“绕回”变成负数。`long long` 是 64 位，最大
+
+$$
+2^{63}-1\approx9.22\times10^{18},
+$$
+
+而两个 `int` 的乘积最大
+
+$$
+(2^{31}-1)^2<2^{62}\approx4.6\times10^{18},
+$$
+
+放得下。关键是**先转再乘**：`(long long)(price * volume)` 是先在 `int` 里乘（已经溢出了）再转，没用。
+
+**最小的手算例子。**价格 2,000,000,000、数量 2：乘积 4,000,000,000 超过
+
+$$
+2^{31} - 1\approx 2.147\times10^9,
+$$
+
+在 `int` 里常见的结果是
+
+$$
+4\times10^9 - 2^{32} = -294{,}967{,}296,
+$$
+
+一笔巨大的成交变成了负数。
+
+**一般公式和推导。**两个 `int` 的乘积最大是
+
+$$
+(2^{31}-1)^2 < 2^{62},
+$$
+
+小于 `long long` 的上限 $2^{63} - 1$，所以先转再乘一定放得下。
+
+**这一题里用在哪。**第 3 问。
+
+### 背景 5：Python 里对应的东西
+
+**它是什么。**
+
+Python 的整数不会溢出；`dict` 对应 `unordered_map`；`heapq` 是堆；标准库没有平衡树，本页用一个有序列表加 `bisect` 模拟 `std::set`（插入 $O(K)$，K 小时足够快）。
+
+**最小的手算例子。**`heapq.nsmallest(2, [5, 9, 2, 7, 4], key=lambda x: -x)` 返回 `[9, 7]`：用负数当 key，“最小”就变成“最大”。
+
+**一般公式和推导。**`nsmallest(K, ...)` 内部维护一个大小为 K 的堆，复杂度 $O(M\log K)$。
+
+**这一题里用在哪。**第 1 问的 Python 版。
+
+## 第 1 问：两遍做法（哈希表 + 堆）
+
+### 直觉
+
+先把每个 ticker 的“最好成绩”找出来（就像先把每个运动员的最好一跳记下来），再从这些最好成绩里挑前 K 名。第一步只要一张表，第二步只要一个 K 个座位的小顶堆：堆顶是当前第 K 名，新来的只和它比。
+
+### 推导
+
+**步骤 1：第一遍，每个 ticker 的最大值。**扫一遍事件，哈希表 `ticker → 成交额最大的那条事件的下标`。新事件严格更大才替换，并列保留第一次。$O(N)$。
+
+**步骤 2：第二遍，挑前 K 个。**对 M 个 ticker 维护大小为 K 的小顶堆（最差的在堆顶）：堆没满就压入；满了且新的比堆顶好，就弹出堆顶再压入。最后把堆里的倒出来、翻转成从大到小。$O(M\log K)$。
+
+**步骤 3：考场上的 C++。**
+
+```{python}
+#| echo: false
+#| output: asis
+nb.show_code("code/topk_exam.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `struct trading_event { string ticker; int price; int volume; };` | 题目给的结构体 |
+| `if (K == 0 or ev.empty()) return {};` | 边界：K 为 0 或没有事件，返回空的 `vector`（`{}` 是值初始化）；`or` 是逻辑或的另一种写法 |
+| `auto val = [&](size_t i) { return static_cast<long long>(ev[i].price) * ev[i].volume; };` | lambda：第 i 条事件的成交额；`[&]` 按引用捕获 `ev`；先把 price 转成 64 位再乘 |
+| `unordered_map<string, size_t> best;` | ticker → 最大成交额那条事件的下标（存下标而不是整个结构体，省复制） |
+| `best.reserve(ev.size());` | 预留足够的桶，避免插入过程中反复扩容、重新哈希 |
+| `auto [it, fresh] = best.try_emplace(ev[i].ticker, i);` | `try_emplace`：key 不存在就插入并返回 `fresh = true`；存在就什么也不做、`fresh = false`。结构化绑定一次拿到两个返回值 |
+| `if (!fresh && val(i) > val(it->second)) it->second = i;` | 已经有记录且新的严格更大：换成新下标 |
+| `auto worse = [&](size_t a, size_t b) { ... };` | 排名比较：成交额小的更差；一样大时 ticker 字典序大的更差 |
+| `auto cmp = [&](size_t a, size_t b) { return worse(b, a); };` | `priority_queue` 把“比较结果为 true 的排在下面”，所以要让最差的在堆顶，就要把 `worse` 的参数反过来 |
+| `priority_queue<size_t, vector<size_t>, decltype(cmp)> heap(cmp);` | 堆里存下标；第三个模板参数是比较器的类型，`decltype(cmp)` 取 lambda 的类型 |
+| `if (heap.size() < K) heap.push(kv.second);` | 堆没满：直接放 |
+| `else if (worse(heap.top(), kv.second)) { heap.pop(); heap.push(kv.second); }` | 满了且堆顶比新的差：换掉堆顶 |
+| `for (; !heap.empty(); heap.pop()) out.push_back(ev[heap.top()]);` | 从最差到最好依次倒出 |
+| `reverse(out.begin(), out.end());` | 翻转成从大到小 |
+
+**步骤 4：考场上的 Python。**
+
+```{python}
+#| echo: false
+#| output: asis
+nb.show_code("code/topk_exam.py")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `best = {}` | ticker → 最大的那条事件 |
+| `t, p, v = e` | 拆开一条事件 |
+| `if t not in best or p * v > best[t][1] * best[t][2]:` | 第一次见到，或者严格更大：记下来。Python 整数不会溢出 |
+| `heapq.nsmallest(K, best.values(), key=lambda e: (-e[1] * e[2], e[0]))` | 用 (负成交额, ticker) 当 key 取“最小”的 K 个，就是成交额最大、并列时 ticker 小的 K 个，已经按从好到差排好 |
+| `data = sys.stdin.read().split()` | 测试用：一次读入所有输入，按空白切开 |
+
+### 检查
+
+用第 2 问直觉里的 10 条成交手算（K 取 3）：每个 ticker 的最大值是 a 10000、b 150、c 155、d 135、e 160、f 120、g 155；前 3 名是 a 10000、e 160，第三名在 c 155 和 g 155 之间按 ticker 打破，选 c。两个程序的输出：
+
+```{python}
+#| echo: false
+import subprocess as _sp
+_inp = f"{len(T.EXAMPLE)} 3\n" + "".join(f"{e.ticker} {e.price} {e.volume}\n" for e in T.EXAMPLE)
+_E1 = cpprun.compile_cpp("code/topk_exam.cpp")
+print("$ ./topk_exam < 10 条成交，K = 3")
+print(cpprun.run(_E1, _inp))
+print("$ python3 topk_exam.py < 同样的输入")
+print(_sp.run([sys.executable, "code/topk_exam.py"], input=_inp, capture_output=True, text=True, check=True).stdout)
+```
+
+### 结论
+
+两遍做法：哈希表取每个 ticker 的最大值，大小为 K 的小顶堆挑前 K 个；$O(N + M\log K)$ 时间、$O(M)$ 内存，最不容易写错。
+
+## 第 2 问：只能扫一遍、内存只给 O(K)
+
+### 直觉
 
 **先想一个生活里的场景。** 一场跳远比赛，每个运动员可以跳很多次，成绩取**最好的一次**（不是加起来）。场边的大屏幕只显示前 3 名。裁判每收到一次试跳成绩：
 
@@ -51,7 +257,7 @@ EXE = cpprun.compile_cpp("code/topk.cpp")
 
 **为什么被换下来的人不用记？** 第 3 名的成绩（门槛）只会越来越高：每次换人，换上来的都比被换下去的好。一个人被换下去时，他的最好成绩不比当时的门槛好；以后门槛只会更高。所以只要他新的成绩不比当前门槛好，他就不可能回到屏幕上——他之前的成绩更是没用了。
 
-**用 10 条成交手算一遍（K = 3）。** 成交额 = price × volume：
+**用 10 条成交手算一遍（K 取 3）。** 成交额是价格乘数量：
 
 | 第几条 | 事件 | 成交额 | 发生了什么 | 之后的前 3 名 |
 |:---:|:---|---:|:---|:---|
@@ -67,13 +273,6 @@ EXE = cpprun.compile_cpp("code/topk.cpp")
 | 9 | f 12 × 10 | 120 | 不比门槛好：忽略 | 不变 |
 
 答案：a（10000）、e（160）、c（155）。注意第 3 条：a 是**取最大**，不是把 100 和 10000 加起来。
-
-**这和题目有什么关系？** 这就是面试官提示的做法：有序的 map（`std::set`）随时知道最小值，另一个 map 记录谁在榜上，以便处理重复的 ticker。
-
-**要小心的地方。** `int` 乘 `int` 还是 `int`：价格和数量都在 20 亿左右时乘积会溢出，必须先转 `long long` 再乘。成交额相同的情况要定一个规则，否则答案不唯一、测试没法写。
-
-**记住这一句：** 榜上的人刷新自己，榜外的人挑战门槛；门槛只升不降，被挤下去的人不用记。
-:::
 
 ```{python}
 #| fig-cap: "随机生成的 400 条成交（60 个 ticker，K = 5）。每个点是一条成交，横轴是第几条、纵轴是成交额。蓝点：进了榜（上榜、刷新自己或挤掉门槛）；灰点：被忽略。橙色阶梯线是榜单满了之后的门槛（第 5 名的成交额），它只升不降，越往后能进榜的成交越少。"
@@ -98,40 +297,14 @@ ax.legend(loc="lower right", frameon=True, facecolor=ps.BG, edgecolor="none", fr
 plt.show()
 ```
 
-## 2 工具箱：从零讲起
+### 推导
 
-### 2.1 `std::set`：自动排好序的集合
+**步骤 1：数据结构和每条事件的四种情况。**
 
-底层是红黑树（一种平衡二叉搜索树）。插入、删除、查找都是 $O(\log n)$，元素始终按顺序排列：`begin()` 是最小的，`rbegin()` 是最大的。元素是什么顺序由比较函数决定。本题的比较函数让“最差的”排在最前面：
+- **数据结构**：`std::set<(成交额, ticker)>` 存当前的前 K 名，`begin()` 是最差的那个（门槛）；`unordered_map<ticker, (成交额, 事件下标)>` 记录谁在榜上。
+- **每条事件**：已经在榜上，只有更大才删旧插新；榜没满，直接上榜；榜满了且比门槛好，挤掉门槛（同时从 map 里删掉它）；否则忽略。
 
-```cpp
-struct Worse {                       // a 比 b 差就返回 true
-    bool operator()(const Key& a, const Key& b) const {
-        if (a.v != b.v) return a.v < b.v;   // 成交额小的差
-        return a.t > b.t;                   // 一样大时 ticker 字典序大的差
-    }
-};
-```
-
-比较函数必须是“严格弱序”：不能有 `a` 比 `a` 差，比较结果要能传递。用（成交额，ticker）两个字段比较，任意两个不同的 key 都能分出先后。
-
-### 2.2 `std::unordered_map`：哈希表
-
-按 key（这里是 ticker 字符串）平均 $O(1)$ 地查找、插入、删除。本题用它回答“这个 ticker 现在在不在榜上、成绩是多少”。
-
-### 2.3 堆：`std::priority_queue`
-
-只关心最大（或最小）的那个元素时用堆：插入、弹出 $O(\log n)$，看堆顶 $O(1)$。不支持删除任意元素，所以“同一个 ticker 更新成绩”不方便，这也是流式做法用 `set` 而不用堆的原因。
-
-### 2.4 整数溢出
-
-`int` 是 32 位，最大 $2^{31}-1\approx2.147\times10^9$。`price * volume` 两个 `int` 相乘，结果还是 `int`；超过范围在 C++ 里是**未定义行为**，实际中通常会“绕回”变成负数。`long long` 是 64 位，最大 $2^{63}-1\approx9.22\times10^{18}$，而两个 `int` 的乘积最大 $(2^{31}-1)^2<2^{62}\approx4.6\times10^{18}$，放得下。关键是**先转再乘**：`(long long)(price * volume)` 是先在 `int` 里乘（已经溢出了）再转，没用。
-
-### 2.5 Python 里对应的东西
-
-Python 的整数不会溢出；`dict` 对应 `unordered_map`；`heapq` 是堆；标准库没有平衡树，本页用一个有序列表加 `bisect` 模拟 `std::set`（插入 $O(K)$，K 小时足够快）。
-
-## 3 正确性：为什么被挤下去的 ticker 可以忘掉
+**步骤 2：为什么被挤下去的 ticker 可以忘掉。**
 
 把排名的 key 写成 $(v, t)$，“更好”是一个全序：$v$ 大的好，$v$ 相同 $t$ 小的好。设处理完前 $i$ 条后，榜单 $S_i$ 的大小为 $\min(K, \text{已出现的 ticker 数})$，门槛 $\theta_i$ 是 $S_i$ 中最差的 key（榜满之后才有定义）。
 
@@ -147,9 +320,135 @@ Python 的整数不会溢出；`dict` 对应 `unordered_map`；`heapq` 是堆；
 
 **定理**：处理完所有事件后，榜单就是按最大值排名的前 K 个 ticker。由引理 2，榜外每个 ticker 的最大 key 都不比榜上最差的好，而榜上每个 ticker 记录的都是自己的最大值。$\blacksquare$
 
-**注意**：这个论证依赖“每个 ticker 的分数只会变大，并且新分数只由这条事件决定”。如果题目改成**求和**，被挤掉的 ticker 之后的分数是“旧的和 + 新的”，忘掉旧的和就错了；那时必须保存所有 ticker 的累计值（见第 9 节）。
+**注意**：这个论证依赖“每个 ticker 的分数只会变大，并且新分数只由这条事件决定”。如果题目改成**求和**，被挤掉的 ticker 之后的分数是“旧的和 + 新的”，忘掉旧的和就错了；那时必须保存所有 ticker 的累计值（见第 4 问）。
 
-## 4 两种做法和复杂度
+**步骤 3：考场上的 C++。**
+
+```{python}
+#| echo: false
+#| output: asis
+nb.show_code("code/topk_stream_exam.cpp")
+```
+
+| 代码 | 意思 |
+|---|---|
+| `using Key = pair<long long, string>;` | 类型别名：排名用的 key 是（成交额，ticker） |
+| `auto worse = [](const Key& a, const Key& b) { ... };` | 比较函数：a 比 b 差返回 true；不捕获任何变量 |
+| `set<Key, decltype(worse)> board(worse);` | 有序集合，按 `worse` 排序，所以 `begin()` 是最差的那个（门槛）；构造时把比较函数对象传进去 |
+| `unordered_map<string, pair<long long, size_t>> in;` | 在榜上的 ticker → (它的成交额, 事件下标)；用来判断“是不是已经在榜上”，并在更新时找到旧的 key |
+| `const long long v = static_cast<long long>(ev[i].price) * ev[i].volume;` | 先转再乘，避免溢出 |
+| `if (auto it = in.find(t); it != in.end()) {` | C++17 的带初始化的 `if`：先查找，再判断是否找到；`it` 只在这个 `if` 里有效 |
+| `board.erase(Key{it->second.first, t}); board.insert(Key{v, t});` | 已经在榜上且更大：按 key 删掉旧的，插入新的 |
+| `} else if (board.size() < K) {` | 榜没满：直接上榜 |
+| `} else if (worse(*board.begin(), Key{v, t})) {` | 榜满了：门槛比新的差，就挤掉门槛 |
+| `in.erase(board.begin()->second); board.erase(board.begin());` | 先从哈希表里删掉被挤掉的 ticker，再从集合里删掉门槛（顺序不能反：删了集合里的元素，迭代器就失效了） |
+| `for (auto it = board.rbegin(); it != board.rend(); ++it)` | 反向迭代器：从最好的到最差的 |
+| `out.push_back(ev[in[it->second].second]);` | 通过 ticker 找到事件下标，取出原始事件 |
+
+### 检查
+
+同样的 10 条成交，流式程序的输出和两遍做法一样；逐步的榜单变化见直觉里的表：
+
+```{python}
+#| echo: false
+_E2 = cpprun.compile_cpp("code/topk_stream_exam.cpp")
+print("$ ./topk_stream_exam < 10 条成交，K = 3")
+print(cpprun.run(_E2, _inp))
+```
+
+::: {.callout-note collapse="true"}
+## 随机测试：三个考场程序和暴力做法逐条对比
+
+```{python}
+#| echo: false
+for f in (T.topk_brute, T.topk_two_pass, T.topk_streaming):
+    print(f"{f.__name__:>15}:", [(e.ticker, T.notional(e)) for e in f(T.EXAMPLE, 3)])
+bad = 0
+for seed in range(300):
+    ev = T.random_events(150, 25, seed, 15, 8)
+    for K in (1, 2, 5, 25, 40):
+        ref = T.topk_brute(ev, K)
+        bad += (T.topk_two_pass(ev, K) != ref) + (T.topk_streaming(ev, K) != ref)
+print("随机测试 300 组 × 5 个 K（成交额故意取小范围，制造大量并列），和暴力做法不一致的次数:", bad)
+```
+
+```{python}
+#| echo: false
+_bad = 0
+for _seed in range(200):
+    _ev = T.random_events(150, 25, _seed, 15, 8)
+    _inp2 = f"{len(_ev)} 5\n" + "".join(f"{e.ticker} {e.price} {e.volume}\n" for e in _ev)
+    _ref = [f"{e.ticker} {e.price} {e.volume}" for e in T.topk_brute(_ev, 5)]
+    for _out in (cpprun.run(_E1, _inp2), cpprun.run(_E2, _inp2)):
+        _bad += _out.strip().split("\n") != _ref
+print("C++ 两遍、C++ 流式在 200 组随机数据（K = 5）上和暴力做法不一致的次数:", _bad)
+```
+:::
+
+### 结论
+
+有序集合当排行榜、哈希表记谁在榜上：在榜上的只能刷新自己，榜外的只挑战门槛；门槛只升不降，所以被挤下去的 ticker 可以忘掉。$O(N\log K)$ 时间、$O(K)$ 内存，可以边来边算。
+
+## 第 3 问：溢出和边界情况
+
+### 直觉
+
+**要小心的地方。** `int` 乘 `int` 还是 `int`：价格和数量都在 20 亿左右时乘积会溢出，必须先转 `long long` 再乘。成交额相同的情况要定一个规则，否则答案不唯一、测试没法写。
+
+### 推导
+
+**步骤 1：溢出。**
+
+```{python}
+#| echo: false
+#| output: asis
+cases = [(100, 100), (50_000, 50_000), (2_000_000_000, 2), (2_000_000_000, 2_000_000_000), (2_147_483_647, 2_147_483_647)]
+rows = [[f"{p:,}", f"{v:,}", f"{p * v:,}", f"{T.int32_product(p, v):,}", "✓" if p * v == T.int32_product(p, v) else "✗ 错了"] for p, v in cases]
+nb.table(["price", "volume", "正确的乘积（long long）", "int × int 常见的结果", ""], rows, ["r", "r", "r", "r", "l"])
+```
+
+溢出以后，一笔巨大的成交可能变成负数，直接被排到最后，答案完全错掉，而且不会报错。C++ 版本的运行结果里，`X 2000000000 2000000000` 的成交额正确地显示为 $4\times10^{18}$（本页最后的计算代码）。
+
+**步骤 2：边界情况。**
+
+| 情况 | 处理 |
+|:---|:---|
+| K = 0 | 直接返回空 |
+| K 大于不同 ticker 的个数 | 返回所有 ticker，按成交额排序 |
+| 输入为空 | 返回空 |
+| 成交额相同 | ticker 字典序小的在前（题目没规定时要和面试官确认规则） |
+| 同一个 ticker 的最大值出现多次 | 严格大于才更新，所以保留第一次出现的那条事件 |
+| 价格或数量为 0、负数 | 按题意通常是非法数据；可以在入口校验，或者照常参与比较 |
+| 返回顺序 | 题目没说时，按成交额从大到小返回最自然 |
+
+### 检查
+
+背景 4 的手算：
+
+$$
+4\times10^9 - 2^{32} = 4{,}000{,}000{,}000 - 4{,}294{,}967{,}296 = -294{,}967{,}296,
+$$
+
+和表里 `int × int` 那一列一致。两遍做法的 C++ 程序处理溢出的例子：
+
+```{python}
+#| echo: false
+_inp3 = "3 2\nBIG 2000000000 2000000000\nMID 50000 50000\nSMALL 1 1\n"
+print("$ ./topk_exam < BIG 的成交额 4e18 超过 int 范围")
+print(cpprun.run(_E1, _inp3))
+```
+
+### 结论
+
+先 `static_cast<long long>(price)` 再乘；K 为 0 或空输入返回空；K 大于 ticker 数时全部返回；并列按 ticker 打破；同一个 ticker 严格更大才替换。
+
+## 第 4 问：两种做法怎么选
+
+### 直觉
+
+两遍做法简单、不容易错，但要存下所有 ticker；流式做法省内存、能随时给出当前的前 K，但细节多。题目改成“求和”时，流式做法的正确性证明不再成立。
+
+### 推导
 
 | | 流式（有序集合 + 哈希表） | 两遍（哈希表求最大值 + 大小为 K 的堆） |
 |:---|:---|:---|
@@ -161,6 +460,7 @@ Python 的整数不会溢出；`dict` 对应 `unordered_map`；`heapq` 是堆；
 速度对比（随机生成 200 万条成交、20 万个不同的 ticker）：
 
 ```{python}
+#| echo: false
 #| output: asis
 rows = []
 for K in (10, 1000):
@@ -175,148 +475,114 @@ nb.table(["", "流式", "两遍", "结果"], rows)
 
 C++ 里流式反而更快：它的哈希表只有 K 个元素，一直待在 CPU 缓存里；两遍做法的哈希表有 20 万个元素，每次查找都可能缓存不命中。Python 里也是流式更快：大部分成交在“和门槛比”这一步就被丢掉了，只做一次比较；两遍做法每条成交都要读写一个有 5 万个键的字典，第二遍还要对 5 万个 ticker 各算一次排序用的 key。
 
-## 5 溢出：为什么一定要先转 long long
+### 检查
+
+复杂度的手算：$N = 2\times10^6$、$M = 2\times10^5$、$K = 10$ 时，两遍做法第一遍 $2\times10^6$ 次哈希操作，第二遍
+
+$$
+2\times10^5\times\log_2 10\approx 6.6\times10^5
+$$
+
+次比较；流式做法每条事件最多一次 $\log_2 10\approx 3.3$ 层的树操作，但大部分事件只和门槛比一次就丢掉。所以两者同一个量级，实际差别来自缓存（上面的解释）。
+
+### 结论
+
+内存够、不要求边来边算：两遍（简单）。要流式、内存只给 $O(K)$：有序集合。题目改成求和：只能两遍。
+
+::: {.callout-note collapse="true"}
+## 这一页用到的计算代码
 
 ```{python}
-#| output: asis
-cases = [(100, 100), (50_000, 50_000), (2_000_000_000, 2), (2_000_000_000, 2_000_000_000), (2_147_483_647, 2_147_483_647)]
-rows = [[f"{p:,}", f"{v:,}", f"{p * v:,}", f"{T.int32_product(p, v):,}", "✓" if p * v == T.int32_product(p, v) else "✗ 错了"] for p, v in cases]
-nb.table(["price", "volume", "正确的乘积（long long）", "int × int 常见的结果", ""], rows, ["r", "r", "r", "r", "l"])
-```
-
-溢出以后，一笔巨大的成交可能变成负数，直接被排到最后，答案完全错掉，而且不会报错。C++ 版本的运行结果里，`X 2000000000 2000000000` 的成交额正确地显示为 $4\times10^{18}$（第 8 节）。
-
-## 6 边界情况
-
-| 情况 | 处理 |
-|:---|:---|
-| K = 0 | 直接返回空 |
-| K 大于不同 ticker 的个数 | 返回所有 ticker，按成交额排序 |
-| 输入为空 | 返回空 |
-| 成交额相同 | ticker 字典序小的在前（题目没规定时要和面试官确认规则） |
-| 同一个 ticker 的最大值出现多次 | 严格大于才更新，所以保留第一次出现的那条事件 |
-| 价格或数量为 0、负数 | 按题意通常是非法数据；可以在入口校验，或者照常参与比较 |
-| 返回顺序 | 题目没说时，按成交额从大到小返回最自然 |
-
-## 7 Python 代码（逐行注释）
-
-```{python}
+#| echo: false
 #| output: asis
 nb.show_code("code/topk.py")
 ```
 
 ```{python}
-for f in (T.topk_brute, T.topk_two_pass, T.topk_streaming):
-    print(f"{f.__name__:>15}:", [(e.ticker, T.notional(e)) for e in f(T.EXAMPLE, 3)])
-bad = 0
-for seed in range(300):
-    ev = T.random_events(150, 25, seed, 15, 8)
-    for K in (1, 2, 5, 25, 40):
-        ref = T.topk_brute(ev, K)
-        bad += (T.topk_two_pass(ev, K) != ref) + (T.topk_streaming(ev, K) != ref)
-print("随机测试 300 组 × 5 个 K（成交额故意取小范围，制造大量并列），和暴力做法不一致的次数:", bad)
-```
-
-## 8 C++ 代码（逐行注释）
-
-```{python}
+#| echo: false
 #| output: asis
 nb.show_code("code/topk.cpp")
 ```
 
 ```{python}
+#| echo: false
 inp = f"solve {len(T.EXAMPLE)} 3\n" + "".join(f"{e.ticker} {e.price} {e.volume}\n" for e in T.EXAMPLE)
-print("$ ./topk < 第 1 节的 10 条成交，K = 3")
+print("$ ./topk < 第 2 问直觉里的 10 条成交，K = 3")
 print(cpprun.run(EXE, inp))
 print("$ ./topk < 溢出测试")
 print(cpprun.run(EXE, "solve 2 2\nX 2000000000 2000000000\nY 3 4\n"))
 ```
-
-## 9 考场上最简洁的写法
-
-**面经要求的复杂度是 $O(N + M\log K)$（$M$ 是不同 ticker 的个数）：**两遍做法——第一遍哈希表记每个 ticker 成交额最大的那条，第二遍用大小为 $K$ 的小顶堆挑前 $K$ 个。
-
-```{python}
-#| output: asis
-nb.show_code("code/exam.cpp")
-```
-
-```{python}
-import subprocess as _sp, tempfile as _tf
-from pathlib import Path as _P
-_exe = _P(_tf.mkdtemp()) / "exam"
-_sp.run(["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror", "code/exam.cpp", "-o", str(_exe)], check=True)
-_inp = "6 2\na 10 10\nb 30 5\nc 20 6\na 100 100\nb 1 1\nd 2000000000 2\n"
-print("$ ./exam   # K = 2：a 出现两次取大的，d 的成交额超过 int 范围")
-print(_sp.run([str(_exe)], input=_inp, capture_output=True, text=True, check=True).stdout)
-```
-
-**只能扫一遍、内存只给 $O(K)$ 时**：流式做法（第 3、4 节），$O(N\log K)$：
-
-```cpp
-struct trading_event { string ticker; int price; int volume; };
-
-vector<trading_event> get_top_trade_events_by_notional(const vector<trading_event>& ev, const size_t K) {
-    if (K == 0) return {};
-    using Key = pair<long long, string>;                          // (成交额, ticker)
-    auto worse = [](const Key& a, const Key& b) {                 // a 比 b 差
-        return a.first != b.first ? a.first < b.first : a.second > b.second;
-    };
-    set<Key, decltype(worse)> board(worse);                       // begin() = 门槛
-    unordered_map<string, pair<long long, size_t>> in;           // ticker → (成交额, 下标)
-    for (size_t i = 0; i < ev.size(); ++i) {
-        long long v = (long long)ev[i].price * ev[i].volume;      // 先转再乘
-        const string& t = ev[i].ticker;
-        if (auto it = in.find(t); it != in.end()) {
-            if (v > it->second.first) { board.erase({it->second.first, t}); board.insert({v, t}); it->second = {v, i}; }
-        } else if (board.size() < K) {
-            board.insert({v, t}); in[t] = {v, i};
-        } else if (worse(*board.begin(), {v, t})) {
-            in.erase(board.begin()->second); board.erase(board.begin());
-            board.insert({v, t}); in[t] = {v, i};
-        }
-    }
-    vector<trading_event> out;
-    for (auto it = board.rbegin(); it != board.rend(); ++it) out.push_back(ev[in[it->second].second]);
-    return out;
-}
-```
-
-Python（两遍做法，最不容易写错）：
-
-```python
-import heapq
-def top_k(events, K):
-    best = {}
-    for e in events:
-        if e.ticker not in best or e.price * e.volume > best[e.ticker].price * best[e.ticker].volume:
-            best[e.ticker] = e
-    return heapq.nsmallest(K, best.values(), key=lambda e: (-e.price * e.volume, e.ticker))
-```
-
-- **边界**：$K = 0$ 或空输入返回空；$K$ 大于不同 ticker 数时全部返回；`price * volume` 先转 `long long` 再乘；同一 ticker 的最大值出现多次时只在**严格更大**时替换（保留第一次）；成交额并列时按 ticker 字典序打破，答案唯一；输出按成交额从大到小。
-- **复杂度**：两遍做法时间 $O(N + M\log K)$（哈希表均摊 $O(1)$），内存 $O(M)$；流式做法时间 $O(N\log K)$，内存 $O(K)$。
-- **口头框架**：“先问要不要一遍扫完、内存够不够存所有 ticker；够就两遍：哈希取最大，小顶堆取前 K；不够就流式：有序集合当排行榜，门槛只升不降。”
-
-## 10 追问
-
-- **如果重复的 ticker 要求和而不是取最大？**流式做法不再成立（被挤掉的 ticker 之后可能累计超过门槛，但我们已经丢了它的旧和）。必须用哈希表保存所有 ticker 的累计值，最后用堆或 `nth_element` 挑前 K 个：$O(n + U\log K)$。
-- **事件会被撤销（分数可能变小）？**同理，需要保存所有 ticker 的当前值；要随时查询前 K 的话，用一个有序集合保存全部 ticker（$O(\log U)$ 更新），或者分桶。
-- **K 接近 U 时？**流式做法的优势消失；直接两遍，或者 `std::nth_element`（平均 $O(U)$）找到第 K 名，再对前 K 个排序 $O(K\log K)$。
-- **数据分布在多台机器上？**如果同一个 ticker 只会出现在一台机器上（按 ticker 分片），每台算自己的前 K，再合并 $mK$ 个候选取前 K；如果同一个 ticker 分散在多台机器上，各台的前 K 合并可能漏掉“在每台都不进前 K、但最大值其实很大”的情况吗？取最大值时不会：一个 ticker 的最大值来自某一台机器，在那台机器上它的分数就是这个最大值，若它属于全局前 K，那么在那台机器上也一定属于前 K（那台机器上比它好的 ticker 在全局也比它好）。求和时就会漏，需要先按 ticker 汇总。
-- **为什么不用 `std::map<long long, string>`（提示里的写法）？**成交额可能相同，`map` 的 key 不能重复（或者要用 `multimap`），删除时还要找到对应的 ticker。用（成交额，ticker）作 key 的 `set` 一次解决了重复和并列。
-- **`priority_queue` 能不能做流式？**不能直接删除任意元素。可以用“懒删除”：更新时直接压入新值，弹出时检查是不是该 ticker 的最新值，不是就丢掉；堆的大小可能超过 K。
-- **复杂度能不能更好？**每条事件至少要看一次，$O(n)$ 是下界；流式的 $\log K$ 来自有序集合，K 很小时可以用长度为 K 的数组线性扫描，常数更小。
-
-## 11 面试时一分钟
-
-::: {.oneliner}
-我会维护一个只有 K 个座位的排行榜。用 std::set 存当前前 K 名的（成交额，ticker），比较函数让最差的排在 begin()，也就是门槛；再用一个 unordered_map 记录哪些 ticker 在榜上、成交额是多少、对应哪条事件。每来一条事件，先把 price 转成 long long 再乘 volume，避免 int 溢出。如果这个 ticker 已经在榜上，只有新的成交额更大才从 set 里删掉旧的、插入新的；如果榜还没满，直接上榜；如果榜满了，就和门槛比，比门槛好就挤掉门槛，同时从 map 里删掉被挤掉的 ticker；否则忽略。可以忽略的原因是门槛只升不降：一个 ticker 被挤下去时它的最大值不比门槛好，以后它再来、只要不比当前门槛好，就永远进不了前 K。成交额相同时按 ticker 字典序打破平局，同一个 ticker 的最大值出现多次时保留第一次的那条。复杂度是 O(n log K) 时间、O(K) 额外内存。另一种写法是先用哈希表求每个 ticker 的最大值，再用大小为 K 的堆挑出前 K 个，O(n + U log K)，内存 O(U)，更简单；如果题目改成求和，就只能用这种做法。
 :::
 
-**English version:** “I'd keep a leaderboard with K seats. A std::set holds (notional, ticker) for the current top K, with a comparator that puts the worst entry at begin() — that's the threshold — and an unordered_map records which tickers are on the board, their notional and which event it came from. For each event I cast price to long long before multiplying by volume to avoid int overflow. If the ticker is already on the board, I only update when the new notional is larger: erase the old key, insert the new one. If the board isn't full, it goes straight in. If it's full, I compare with the threshold: if it's better, it evicts the threshold, and I also remove the evicted ticker from the map; otherwise I ignore it. Ignoring is safe because the threshold only rises: when a ticker is evicted its max isn't better than the threshold, so if it later comes back no better than the current threshold, it can never make the top K. Ties in notional are broken by ticker, and if a ticker hits its max more than once I keep the first event. That's O(n log K) time and O(K) extra memory. The alternative is a hash map of each ticker's max followed by a size-K heap — O(n + U log K) time and O(U) memory, simpler to get right — and it's the only option if the question changes to summing instead of max.”
+## 考官的多种问法
 
-## 参考资料
+- **“口头说一下思路。”**
+
+  > 先问要不要一遍扫完、内存够不够存所有 ticker。够就两遍：哈希表取每个 ticker 的最大值，小顶堆取前 K；不够就流式：有序集合当排行榜，门槛只升不降。price 先转 long long 再乘。
+
+- **“如果重复的 ticker 要求和呢？”**
+
+  见下面第一条追问：流式做法失效，只能先用哈希表求每个 ticker 的和，再挑前 K。
+
+- **“K 取 2，事件是 a 10 10、b 30 5、a 1 1、c 20 6，答案是什么？”**
+
+  最大值：a 100、b 150、c 120。前 2 名：b 150、c 120。注意 a 的值是 100（取最大），不是 101（求和）。
+
+- **“如果重复的 ticker 要求和而不是取最大？”**流式做法不再成立（被挤掉的 ticker 之后可能累计超过门槛，但我们已经丢了它的旧和）。必须用哈希表保存所有 ticker 的累计值，最后用堆或 `nth_element` 挑前 K 个：$O(n + U\log K)$。
+- **“事件会被撤销（分数可能变小）？”**同理，需要保存所有 ticker 的当前值；要随时查询前 K 的话，用一个有序集合保存全部 ticker（$O(\log U)$ 更新），或者分桶。
+- **“K 接近 U 时？”**流式做法的优势消失；直接两遍，或者 `std::nth_element`（平均 $O(U)$）找到第 K 名，再对前 K 个排序 $O(K\log K)$。
+- **“数据分布在多台机器上？”**如果同一个 ticker 只会出现在一台机器上（按 ticker 分片），每台算自己的前 K，再合并 $mK$ 个候选取前 K；如果同一个 ticker 分散在多台机器上，各台的前 K 合并可能漏掉“在每台都不进前 K、但最大值其实很大”的情况吗？取最大值时不会：一个 ticker 的最大值来自某一台机器，在那台机器上它的分数就是这个最大值，若它属于全局前 K，那么在那台机器上也一定属于前 K（那台机器上比它好的 ticker 在全局也比它好）。求和时就会漏，需要先按 ticker 汇总。
+- **“为什么不用 `std::map<long long, string>`（提示里的写法）？”**成交额可能相同，`map` 的 key 不能重复（或者要用 `multimap`），删除时还要找到对应的 ticker。用（成交额，ticker）作 key 的 `set` 一次解决了重复和并列。
+- **“`priority_queue` 能不能做流式？”**不能直接删除任意元素。可以用“懒删除”：更新时直接压入新值，弹出时检查是不是该 ticker 的最新值，不是就丢掉；堆的大小可能超过 K。
+- **“复杂度能不能更好？”**每条事件至少要看一次，$O(n)$ 是下界；流式的 $\log K$ 来自有序集合，K 很小时可以用长度为 K 的数组线性扫描，常数更小。
+- **“两分钟讲一下。”**
+
+  ::: {.oneliner}
+  我会维护一个只有 K 个座位的排行榜。用 std::set 存当前前 K 名的（成交额，ticker），比较函数让最差的排在 begin()，也就是门槛；再用一个 unordered_map 记录哪些 ticker 在榜上、成交额是多少、对应哪条事件。每来一条事件，先把 price 转成 long long 再乘 volume，避免 int 溢出。如果这个 ticker 已经在榜上，只有新的成交额更大才从 set 里删掉旧的、插入新的；如果榜还没满，直接上榜；如果榜满了，就和门槛比，比门槛好就挤掉门槛，同时从 map 里删掉被挤掉的 ticker；否则忽略。可以忽略的原因是门槛只升不降：一个 ticker 被挤下去时它的最大值不比门槛好，以后它再来、只要不比当前门槛好，就永远进不了前 K。成交额相同时按 ticker 字典序打破平局，同一个 ticker 的最大值出现多次时保留第一次的那条。复杂度是 O(n log K) 时间、O(K) 额外内存。另一种写法是先用哈希表求每个 ticker 的最大值，再用大小为 K 的堆挑出前 K 个，O(n + U log K)，内存 O(U)，更简单；如果题目改成求和，就只能用这种做法。
+  :::
+
+## 拓展
+
+### 拓展 1：分布在多台机器上
+
+**推导。**事件分在 m 台机器上。按 ticker 分片时（同一个 ticker 只在一台机器上），每台算自己的前 K，再在 $mK$ 个候选里取前 K，显然正确。同一个 ticker 分散在多台机器上时，取最大值的版本仍然可以“每台取前 K 再合并”：设 ticker x 的全局最大值来自机器 j，如果 x 属于全局前 K，那么在机器 j 上比 x 好的 ticker，它们的全局最大值也比 x 好，个数少于 K，所以 x 在机器 j 上也进前 K。合并时同一个 ticker 可能从几台机器各来一个候选，取最大的那个即可。求和的版本不行：一个 ticker 在每台机器上都不进前 K，加起来却可能进前 K，必须先按 ticker 汇总。
+
+**检查。**把随机事件随机分到 4 台机器上，每台取前 K 再合并，和全局的结果比较：
+
+```{python}
+#| echo: false
+_rng = np.random.default_rng(65); _bad = 0
+for _seed in range(300):
+    _ev = T.random_events(300, 40, _seed, 15, 8)
+    _part = _rng.integers(0, 4, len(_ev))
+    _cand = []
+    for _m in range(4):
+        _cand += T.topk_brute([e for e, p in zip(_ev, _part) if p == _m], 5)
+    _merged = T.topk_brute(_cand, 5)
+    _glob = T.topk_brute(_ev, 5)
+    _bad += [(e.ticker, T.notional(e)) for e in _merged] != [(e.ticker, T.notional(e)) for e in _glob]
+print("300 组随机数据、4 台机器、K = 5：合并结果的（ticker, 成交额）和全局不一致的次数:", _bad)
+```
+
+### 拓展 2：K 很大时用 nth_element
+
+**推导。**当 K 接近 M 时，堆的 $\log K$ 不再小，可以用 `std::nth_element`：它把第 K 名放到正确的位置，左边都不比它差、右边都不比它好，平均 $O(M)$（快速选择）；再只对前 K 个排序，$O(K\log K)$。总共 $O(N + M + K\log K)$。
+
+**检查。**同一份数据，按“对所有 ticker 全排序再取前 K”和“先选出前 K 再排序”两种方式比较结果（Python 里用 `heapq.nsmallest` 和 `sorted` 对照，C++ 的 `nth_element` 是同一个思路）：
+
+```{python}
+#| echo: false
+import heapq
+_ev = T.random_events(20000, 3000, 9, 1000, 100)
+_best = {}
+for e in _ev:
+    if e.ticker not in _best or T.notional(e) > T.notional(_best[e.ticker]):
+        _best[e.ticker] = e
+_key = lambda e: (-T.notional(e), e.ticker)
+_full = sorted(_best.values(), key=_key)[:2500]
+_sel = heapq.nsmallest(2500, _best.values(), key=_key)
+print(f"M = {len(_best)} 个 ticker，K = 2500：两种方式结果相同：{_full == _sel}")
+```
 
 - cppreference, *std::set*（有序关联容器，插入、删除、查找对数复杂度）. <https://en.cppreference.com/w/cpp/container/set>
 - cppreference, *std::priority_queue*. <https://en.cppreference.com/w/cpp/container/priority_queue>
