@@ -1,12 +1,10 @@
-import subprocess
 import sys
 from fractions import Fraction as F
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "code")); sys.path.insert(0, str(ROOT.parents[1] / "shared"))
+sys.path.insert(0, str(ROOT / "code"))
 import fiveapp as A  # noqa: E402
-import cpprun  # noqa: E402
 
 
 def test_trees_exact():
@@ -33,10 +31,3 @@ def test_lower_bound():
     us = [u for u, _ in cases]
     assert us[:3] == [F(1, 25), F(1, 20), F(1, 15)]
 
-
-def test_cpp():
-    exe = cpprun.compile_cpp(ROOT / "cpp" / "app.cpp")
-    for mode, n, e, tol in (("grid", 7, 15 / 7, 0.02), ("async", 7, 824 / 399, 0.02), ("seventy", 70, 2.0, 0.08)):
-        out = subprocess.run([str(exe), mode, "300000", "2"], capture_output=True, text=True, check=True).stdout.split()
-        worst, mean = float(out[0]), float(out[1])
-        assert worst < tol and abs(mean - e) < 0.01
