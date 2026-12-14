@@ -1,14 +1,31 @@
 """讲义页面里用的小工具：把表格和代码文件输出成 Markdown（配合 #| output: asis 使用）。"""
+import re
 from pathlib import Path
 
 
+def _cell(x):
+    """表格单元格里的竖线会被当成分列符，所以要转义：普通文字里写成 \\|，公式里换成 \\vert（\\| 换成 \\Vert）。"""
+    s = str(x)
+    if "|" not in s:
+        return s
+    out = []
+    for part in re.split(r"(`[^`]*`|\$[^$]*\$)", s):
+        if part.startswith("`"):
+            out.append(part)
+        elif len(part) > 1 and part.startswith("$") and part.endswith("$"):
+            out.append(part.replace("\\|", "\\Vert ").replace("|", "\\vert "))
+        else:
+            out.append(part.replace("|", "\\|"))
+    return "".join(out)
+
+
 def table(header, rows, align=None):
-    """打印一张 Markdown 表格。align 是每列的 'l' / 'r' / 'c'，默认第一列左对齐、其余右对齐。"""
+    """打印一张 Markdown 表格。align 是每列的 'l' / 'r' / 'c'，默认第一列左对齐、其余右对齐。单元格里的竖线会自动转义。"""
     align = align or ["l"] + ["r"] * (len(header) - 1)
     sep = {"l": ":---", "r": "---:", "c": ":---:"}
-    lines = ["| " + " | ".join(map(str, header)) + " |",
+    lines = ["| " + " | ".join(map(_cell, header)) + " |",
              "| " + " | ".join(sep[a] for a in align) + " |"]
-    lines += ["| " + " | ".join(map(str, r)) + " |" for r in rows]
+    lines += ["| " + " | ".join(map(_cell, r)) + " |" for r in rows]
     print("\n".join(lines) + "\n")
 
 
