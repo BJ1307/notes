@@ -83,3 +83,85 @@ def path():
         out.append((r, exp_vol, exp_play))
         dist = new
     return out
+
+
+# ---------- 拓展 ----------
+
+def path_n(n):
+    """拓展 1：n 个人时按均衡往前推，返回每轮 (轮次, 报名概率（第一种状态）, 平均报名人数, 平均上场人数) 和每人胜率。"""
+    dist = {(n, 0): 1.0}
+    out = []
+    for r in range(1, ROUNDS + 1):
+        new, exp_vol, exp_play, vs = {}, 0.0, 0.0, []
+        for (m, d), p in dist.items():
+            v = state(r, m, d)[0]
+            vs.append((p, v))
+            s = SEATS - d
+            for x, px in enumerate(pmf(m, v)):
+                sel = min(x, s)
+                exp_vol += p * px * x
+                exp_play += p * px * (sel + d)
+                key = (m - sel, 1 if sel + d > 0 else 0)
+                new[key] = new.get(key, 0.0) + p * px
+        main_v = max(vs)[1]
+        out.append((r, main_v, exp_vol, exp_play))
+        dist = new
+    return out, state(1, n, 0)[1]
+
+
+@lru_cache(maxsize=None)
+def br_pool(r, mo, d, s):
+    """拓展 2：你在池子里，另外还有 mo 个人在池子里，d 表示有（别人当）卫冕者。
+    别人都按“人人一样强”的均衡做；你每场赢的概率是 s/(s + k − 1)（k 是这一场人数）。
+    返回 (你的最优胜率, 你是否报名)。"""
+    if r > ROUNDS:
+        return 0.0, False
+    v = state(r, mo + 1, d)[0]
+    seats = SEATS - d
+    vol = wait = 0.0
+    for x, px in enumerate(pmf(mo, v)):
+        V = x + 1
+        p = min(1.0, seats / V)
+        sel = min(V, seats)
+        k = sel + d
+        win = s / (s + k - 1)
+        vol += px * p * win * br_def(r + 1, mo - (sel - 1), s)
+        if p < 1:
+            vol += px * (1 - p) * br_pool(r + 1, mo - seats, 1, s)[0]
+        sel0 = min(x, seats)
+        wait += px * br_pool(r + 1, mo - sel0, 1 if sel0 + d > 0 else 0, s)[0]
+    return (vol, True) if vol > wait else (wait, False)
+
+
+def br_both(r, mo, d, s):
+    """同 br_pool，但返回 (报名的胜率, 不报名的胜率)。"""
+    v = state(r, mo + 1, d)[0]
+    seats = SEATS - d
+    vol = wait = 0.0
+    for x, px in enumerate(pmf(mo, v)):
+        V = x + 1
+        p = min(1.0, seats / V)
+        sel = min(V, seats)
+        win = s / (s + sel + d - 1)
+        vol += px * p * win * br_def(r + 1, mo - (sel - 1), s)
+        if p < 1:
+            vol += px * (1 - p) * br_pool(r + 1, mo - seats, 1, s)[0]
+        sel0 = min(x, seats)
+        wait += px * br_pool(r + 1, mo - sel0, 1 if sel0 + d > 0 else 0, s)[0]
+    return vol, wait
+
+
+@lru_cache(maxsize=None)
+def br_def(r, mo, s):
+    """你是卫冕者，池子里还有 mo 个别人。"""
+    if r > ROUNDS:
+        return 1.0
+    v = state(r, mo, 1)[0]
+    tot = 0.0
+    for x, px in enumerate(pmf(mo, v)):
+        sel = min(x, SEATS - 1)
+        k = sel + 1
+        tot += px * s / (s + k - 1) * br_def(r + 1, mo - sel, s)
+    return tot
+
+
