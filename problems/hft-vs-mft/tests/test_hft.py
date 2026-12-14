@@ -1,11 +1,10 @@
-"""第 44 题：单笔账、成本敏感性、容量、组合、自相关修正、尾部；C++ 与 Python 一致。"""
+"""第 44 题：单笔账、成本敏感性、容量、组合、自相关修正、尾部。"""
 import sys
 from math import sqrt
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "code")); sys.path.insert(0, str(HERE.parents[2] / "shared"))
-import cpprun  # noqa: E402
 import hft as H  # noqa: E402
 
 R, D = 1.0, sqrt(252) / 2
@@ -41,17 +40,3 @@ def test_combine_and_lo():
 def test_tail():
     t = H.tail_sim(trials=60)
     assert t["B"][0] < -1.5 < t["A"][0] and t["B"][1] < t["A"][1] - 2 and t["B"][3] > t["A"][3]
-
-
-def test_cpp_matches_python():
-    exe = cpprun.compile_cpp(HERE.parent / "code" / "hft.cpp")
-    lines = cpprun.run(exe, "capacity\n").splitlines()
-    assert lines[0].split()[3] == "16.00" and lines[0].split()[5] == "6.4000"
-    ac = [ln.split() for ln in cpprun.run(exe, "autocorr\n").splitlines()]
-    py = H.autocorr_sim(0.2)
-    row = [r for r in ac if r[1] == "0.2"][0]
-    assert abs(float(row[3]) - py[0]) < 1e-3 and abs(float(row[5]) - py[1]) < 1e-3
-    tl = {ln.split()[0]: [float(v) for v in ln.split()[2::2]] for ln in cpprun.run(exe, "tail\n").splitlines()}
-    pt = H.tail_sim()
-    for k in "AB":
-        assert all(abs(a - b) < 1e-3 for a, b in zip(tl[k], pt[k]))

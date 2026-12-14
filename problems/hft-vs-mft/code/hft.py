@@ -18,7 +18,7 @@ N_HFT, N_MFT = 2000, 200
 
 
 def splitmix64(seed, n):
-    """splitmix64 的前 n 个输出（和 C++ 版本逐位相同）。"""
+    """splitmix64 的前 n 个输出。"""
     with np.errstate(over="ignore"):
         z = np.uint64(seed) + np.arange(1, n + 1, dtype=np.uint64) * GOLDEN
         z = (z ^ (z >> np.uint64(30))) * C1
