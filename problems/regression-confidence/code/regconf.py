@@ -1,6 +1,6 @@
 """第 45 题：用什么指标描述对回归的 confidence；样本越多越好吗；多少才够。
 
-一元回归 y = a + b·x + e。几个模拟（随机数用 splitmix64 + Box–Muller，和 C++ 版本逐位相同）：
+一元回归 y = a + b·x + e。几个模拟（随机数用 splitmix64 + Box–Muller）：
   demo        R² 很小但 t 很大，和 R² 很大但 t 很小
   overlap     重叠的多日收益：普通标准误低估，Newey–West 修正
   power       要检测相关系数 r，需要多少样本（公式 + 模拟核对）
