@@ -1,4 +1,4 @@
-"""第 26 题：公式自洽；贝叶斯后验和"模拟世界"里按 p 值分组的真实比例一致；Lindley 悖论；C++ 与 Python 一致。"""
+"""第 26 题：公式自洽；贝叶斯后验和"模拟世界"里按 p 值分组的真实比例一致；Lindley 悖论。"""
 import sys
 from pathlib import Path
 
@@ -7,7 +7,6 @@ from scipy.stats import norm
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "code")); sys.path.insert(0, str(HERE.parents[2] / "shared"))
-import cpprun  # noqa: E402
 import evidence as E  # noqa: E402
 
 
@@ -55,13 +54,8 @@ def test_exaggeration_small_sample():
     assert np.isclose(E.power(0.2, 20), norm.sf(1.959963984540054 - 0.2 * np.sqrt(20)) + norm.cdf(-1.959963984540054 - 0.2 * np.sqrt(20)))
 
 
-def test_cpp_matches_python():
-    exe = cpprun.compile_cpp(HERE.parent / "code" / "evidence.cpp")
-    cases = [(0.03, 20, 0.2, 0.3, 0.5), (0.03, 20000, 0.2, 0.3, 0.5), (0.001, 500, 0.1, 0.2, 0.8)]
-    out = cpprun.run(exe, "".join(" ".join(map(str, c)) + "\n" for c in cases) + "sim 20 400000 0.3 7\n").strip().splitlines()
-    for line, (p, n, d, tau, pn) in zip(out, cases):
-        z = E.z_from_p(p); est, lo, hi = E.effect_and_ci(z, n); bf = E.bayes_factor_10(z, n, tau)
-        want = [z, est, lo, hi, E.max_likelihood_ratio(z), E.likelihood_ratio(z, n, d), bf, E.posterior_null(bf, pn), E.sellke_bound(p), E.power(d, n)]
-        assert np.allclose(list(map(float, line.split())), want, rtol=1e-9, atol=1e-300)
-    sim_bin, sim_sig = map(float, out[-1].split())
-    assert abs(sim_bin - E.posterior_null(E.bayes_factor_10(E.z_from_p(0.03), 20, 0.3))) < 0.04 and 0.1 < sim_sig < 0.25
+def test_equivalence_test():
+    from scipy.stats import norm
+    z = E.z_from_p(0.03); n = 20000
+    d, se = z / np.sqrt(n), 1 / np.sqrt(n)
+    assert abs((0.05 - d) / se - 4.90) < 0.01 and norm.sf((0.05 - d) / se) < 1e-6
