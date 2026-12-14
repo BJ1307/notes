@@ -118,6 +118,42 @@ def fixed_coef_r2(n=250, seed=4):
     return r2(a, 1.2 * b), r2(a, ols_fit(b, a)[1])
 
 
+
+def adj_r2_null(n=20, k=5, reps=20000, seed=3):
+    """纯噪声：y 和 k 个特征都无关，带截距的 OLS。返回 (R² 的平均, 理论 k/(n−1), 调整 R² 的平均, 调整 R² 为负的比例)。"""
+    rng = np.random.default_rng(seed)
+    r2s = np.empty(reps)
+    for t in range(reps):
+        X, y = rng.standard_normal((n, k)), rng.standard_normal(n)
+        r2s[t] = r2(y, ols_fit(X, y)[1])
+    adj = 1 - (1 - r2s) * (n - 1) / (n - k - 1)
+    return float(r2s.mean()), k / (n - 1), float(adj.mean()), float(np.mean(adj < 0))
+
+
+def oos_noise(n, p, reps=2000, seed=0, n_test=5000):
+    """纯噪声（σ = 1）上带截距的 OLS，样本外 R²（分母用真实方差 1）的平均，和近似公式 −(1/n + p/(n−p−2))。"""
+    rng = np.random.default_rng(seed)
+    v = np.empty(reps)
+    for t in range(reps):
+        X, y = rng.standard_normal((n, p)), rng.standard_normal(n)
+        b, _ = ols_fit(X, y)
+        Xt, yt = rng.standard_normal((n_test, p)), rng.standard_normal(n_test)
+        v[t] = 1 - np.mean((yt - b[0] - Xt @ b[1:]) ** 2)
+    return float(v.mean()), float(np.median(v)), -(1 / n + p / (n - p - 2))
+
+
+def lasso_r2(X, y, alphas):
+    """Lasso 的样本内 R²：截距不惩罚（fit_intercept=True）对比“自己加一列 1、fit_intercept=False”（截距被惩罚）。"""
+    from sklearn.linear_model import Lasso
+    X = np.atleast_2d(X.T).T
+    A = np.c_[np.ones(len(y)), X]
+    rows = []
+    for al in alphas:
+        m1 = Lasso(alpha=al, fit_intercept=True, max_iter=100000, tol=1e-10).fit(X, y)
+        m2 = Lasso(alpha=al, fit_intercept=False, max_iter=100000, tol=1e-10).fit(A, y)
+        rows.append((al, r2(y, m1.predict(X)), r2(y, m2.predict(A)), float(m2.coef_[0])))
+    return rows
+
 if __name__ == "__main__":
     x, y = make_offset_data()
     print("OLS 有截距", r2(y, ols_fit(x, y)[1]), "无截距", r2(y, ols_fit(x, y, False)[1]))

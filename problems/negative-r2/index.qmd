@@ -1,6 +1,6 @@
 ---
 title: "R² 能是负的吗"
-subtitle: "样本内带截距的 OLS 不会；样本外和岭回归可以。"
+subtitle: "OLS 和岭回归在什么情况下 R² 会小于 0。"
 categories: [Headlands, 第一轮]
 ---
 
@@ -11,59 +11,399 @@ sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
 import numpy as np
 import matplotlib.pyplot as plt
 import plotstyle as ps
+plt.rcParams["axes.axisbelow"] = True
 import nb
-import cpprun
 import negr2 as N
 
-EXE = cpprun.compile_cpp("code/negr2.cpp")
 XO, YO = N.make_offset_data()
 ```
 
-## 0 题目
+## 题目
 
 > 1. Can R squared ever be negative for OLS?
 > 2. Can R squared ever be negative for ridge regression?
 
-中文：（1）OLS 的 $R^2$ 能不能是负的？（2）岭回归的 $R^2$ 能不能是负的？
+**中文翻译**
 
-**答案。**先说定义：$R^2 = 1 - \mathrm{SSE}/\mathrm{SST}$，$\mathrm{SST} = \sum(y_i - \bar y)^2$。它是在和“不管 $x$ 是多少，都猜 $\bar y$”这个最简单的模型比。
+> 1. OLS 的 $R^2$ 有可能是负的吗？
+> 2. 岭回归的 $R^2$ 有可能是负的吗？
+
+### 先把题干拆清楚
+
+- **$R^2$** 这里按最常见的定义：
+
+  $$
+  R^2 = 1 - \frac{\mathrm{SSE}}{\mathrm{SST}}, \qquad \mathrm{SST} = \sum(y_i - \bar y)^2
+  $$
+
+  它是在和“不管 $x$ 是多少都猜 $\bar y$”这个最简单的模型比。$R^2 < 0$ 就是 $\mathrm{SSE} > \mathrm{SST}$：比猜均值还差。
+- **OLS**：普通最小二乘，最小化残差平方和。
+- **岭回归（ridge regression）**：最小化残差平方和加上 $\lambda$ 乘以系数平方和。
+- 题目没说是样本内还是样本外、带不带截距、截距惩不惩罚。答案正取决于这几件事，所以要分情况说。
+
+### 编号的问题
+
+1. OLS 的 $R^2$ 能不能是负的？
+2. 岭回归的 $R^2$ 能不能是负的？
+
+### 读法和假设
+
+如果把 $R^2$ 定义成 $\mathrm{corr}(y, \hat y)^2$，它永远不是负的，问题就没有意义了，所以按 $1 - \mathrm{SSE}/\mathrm{SST}$ 回答，最后再提另外几种定义。
+
+## 答案一览
 
 | 情况 | OLS | 岭回归 |
 |:---|:---|:---|
-| 样本内、带截距（截距不惩罚） | **不会**，$0 \le R^2 \le 1$ | **不会**，$0 \le R^2 \le R^2_{\text{OLS}}$，随 $\lambda$ 单调下降，$\lambda \to \infty$ 时趋于 0 |
-| 样本内、不带截距（过原点） | **会**：$y$ 的均值离 0 越远越负 | **会** |
-| 样本内、截距也被惩罚 | 不适用 | **会**：$\lambda \to \infty$ 时 $R^2 \to -n\bar y^2/\mathrm{SST}$ |
-| 样本外 | **会**：预测比“猜均值”还差 | **会**；但选对 $\lambda$ 通常比 OLS 好 |
-| 系数不是估出来的（按理论固定、从别的时期拿来） | **会** | **会** |
+| 样本内、带截距（截距不惩罚） | 不会，在 0 和 1 之间 | 不会，在 0 和 OLS 的 R² 之间，随 λ 单调下降到 0 |
+| 样本内、不带截距（过原点） | 会：y 的均值离 0 越远越负 | 会 |
+| 样本内、截距也被惩罚 | 不适用 | 会：λ 很大时趋于 −n 乘 ȳ² 除以 SST |
+| 样本外 | 会：预测比猜均值还差 | 会；选对 λ 通常比 OLS 好 |
+| 系数是固定的（按理论定、从别的时期拿来） | 会 | 会 |
 
-还有两点：有的软件在不带截距时报告的是“未中心化的 $R^2$” $1 - \mathrm{SSE}/\sum y_i^2$，它不会是负的，但不能和通常的 $R^2$ 比较；把 $R^2$ 定义成 $\mathrm{corr}(y, \hat y)^2$ 时永远不是负的，但那就不是 $1 - \mathrm{SSE}/\mathrm{SST}$ 了。Lasso 和弹性网的结论和岭回归一样。
+## 需要的背景
 
-## 1 先看直觉
+### 背景 1：三个平方和
 
-::: {.callout-tip}
-## 一句话：$R^2$ 是在和“永远猜平均数”比；只要模型还能退回到“猜平均数”，它就不会比这更差，$R^2 \ge 0$；一旦这条退路被堵死（没有截距、截距被往 0 拉、在新数据上、系数被固定），$R^2$ 就可以是负的
+**它是什么。**
 
-**先想一个生活里的场景。** 一个天气预报员，最笨的办法是每天都报“历史平均气温”。$R^2$ 衡量的是：你的预报比这个笨办法好多少。$R^2 = 0$ 是“一样好”，$R^2 < 0$ 是“比每天报平均气温还差”。如果规定预报员可以选择“就报平均气温”（模型里有截距、斜率可以是 0），那他至少能做到 $R^2 = 0$，所以在用来练习的那段历史数据上，$R^2$ 不会是负的。
+$$
+\mathrm{SST} = \sum(y_i - \bar y)^2
+$$
 
-**用三个点手算。** $x = -1, 0, 1$，$y = 4, 5, 6$，$\bar y = 5$，$\mathrm{SST} = 1 + 0 + 1 = 2$。
+是用 $\bar y$ 预测时的误差平方和；
 
-- **带截距**：直线 $y = 5 + x$ 正好穿过三个点，$\mathrm{SSE} = 0$，$R^2 = 1$。
-- **过原点**（不带截距）：斜率 $= \sum xy / \sum x^2 = (-4 + 0 + 6)/2 = 1$，预测是 $-1, 0, 1$，残差 $5, 5, 5$，$\mathrm{SSE} = 75$，$R^2 = 1 - 75/2 = -36.5$。直线被钉在原点，而数据在 5 附近，它连“猜 5”都做不到。
-- **岭回归、截距不惩罚**，$\lambda = 3$：因为 $\bar x = 0$，截距仍是 $\bar y = 5$；斜率 $= \sum xy/(\sum x^2 + \lambda) = 2/5 = 0.4$。预测 $4.6, 5, 5.4$，残差 $-0.6, 0, 0.6$，$\mathrm{SSE} = 0.72$，$R^2 = 1 - 0.72/2 = 0.64$。惩罚把斜率往 0 拉，也就是往“猜平均数”拉，最多拉到 $R^2 = 0$，不会更低。
-- **岭回归、截距也惩罚**，$\lambda = 3$：截距变成 $\sum y/(n + \lambda) = 15/6 = 2.5$，斜率仍是 0.4。预测 $2.1, 2.5, 2.9$，残差 $1.9, 2.5, 3.1$，$\mathrm{SSE} = 19.47$，$R^2 = 1 - 19.47/2 \approx -8.7$。惩罚把截距往 0 拉，就是往“猜 0”拉——“猜 0”比“猜 5”差得多。
+$$
+\mathrm{SSE} = \sum(y_i - \hat y_i)^2
+$$
 
-**为什么样本外可以是负的？** 在练习数据上，模型是专门挑来让误差最小的；换到新数据上，它挑中的那些“规律”有一部分只是噪声，预测就可能比“猜平均数”还差。特征多、样本少时尤其如此（第 3 节：40 个特征、60 个样本，OLS 的样本外 $R^2$ 是 −1.9）。
+是用模型预测时的误差平方和。
 
-**这和题目有什么关系？** 面试官问“能不能为负”，想听的就是“取决于有没有截距、是不是样本内、截距有没有被惩罚”，再加一个证明：带截距的 OLS 可以退回到“猜均值”，不带惩罚截距的岭回归满足 $\mathrm{SSE} + \lambda\lVert\beta\rVert^2 \le \mathrm{SST}$。
+**最小的手算例子。**
 
-**要小心的地方。**
+$y = 4, 5, 6$，$\bar y = 5$，
 
-- 用 `sklearn` 时：`Ridge(fit_intercept=True)` 不惩罚截距；如果自己先加了一列 1、再设 `fit_intercept=False`，这一列的系数就会被惩罚。
-- 样本外 $R^2$ 的分母用测试集自己的均值还是训练集的均值，结论会不一样（第 3 节）。金融里的样本外 $R^2$ 通常和“历史均值”比。
-- 负的 $R^2$ 本身不是 bug：它是在告诉你，这个模型（或者这个设定）连常数预测都不如。
+$$
+\mathrm{SST} = 1 + 0 + 1 = 2.
+$$
 
-**记住这一句：** 带截距、样本内、截距不惩罚——OLS 和岭回归的 $R^2$ 都不会是负的；拿掉截距、惩罚截距、换到样本外、或者固定系数，都可以是负的。
-:::
+如果模型预测 $5, 5, 5$，$\mathrm{SSE} = 2$，$R^2 = 0$；预测 $0, 0, 0$，
+
+$$
+\mathrm{SSE} = 16 + 25 + 36 = 77,
+$$
+
+$$
+R^2 = 1 - 77/2 = -37.5.
+$$
+
+**一般公式和推导。**
+
+$$
+\sum y_i^2 = \mathrm{SST} + n\bar y^2:
+$$
+
+总是猜 0 的误差，比猜均值多出 $n\bar y^2$。
+
+**这一题里用在哪。**判断一个模型的 $R^2$ 能不能为负，就是看它的 SSE 能不能超过“猜均值”的 SST。
+
+### 背景 2：截距是“退回到猜均值”的退路
+
+**它是什么。**
+
+带截距的模型 $\hat y = a + x^\top\beta$ 里，取 $\beta = 0$、$a = \bar y$ 就是“猜均值”。不带截距的模型 $\hat y = x^\top\beta$ 里，$\beta = 0$ 对应的是“猜 0”，“猜均值”这个选项不在模型里。
+
+**最小的手算例子。**
+
+$y = 4, 5, 6$：带截距时“斜率 0、截距 5”是一个候选，它的 SSE 是 2；不带截距时，斜率 0 的 SSE 是 77。
+
+**一般公式和推导。**一个最小化 SSE 的方法，只要候选里包含“猜均值”，它找到的 SSE 就不超过 SST。
+
+**这一题里用在哪。**第 1、2 问的所有证明都在问“这条退路还在不在”。
+
+### 背景 3：岭回归的两种写法
+
+**它是什么。**
+
+岭回归最小化
+
+$$
+\sum(y_i - a - x_i^\top\beta)^2 + \lambda\lVert\beta\rVert^2
+$$
+
+通常的做法是不惩罚截距：先把 $X$ 和 $y$ 都减去均值，在中心化的数据上求
+
+$$
+\hat\beta = (X_c^\top X_c + \lambda I)^{-1}X_c^\top y_c, \qquad \hat a = \bar y - \bar x^\top\hat\beta
+$$
+
+如果把全 1 的一列当普通特征一起惩罚，截距也会被拉向 0。
+
+**最小的手算例子。**
+
+一个特征，$x = -1, 0, 1$，$y = 4, 5, 6$，$\lambda = 3$。不惩罚截距：$\bar x = 0$，截距仍是 5，斜率
+
+$$
+\frac{\sum xy}{\sum x^2 + \lambda} = \frac{2}{2 + 3} = 0.4.
+$$
+
+惩罚截距：全 1 列和 $x$ 正交，截距单独是
+
+$$
+\frac{\sum y}{n + \lambda} = \frac{15}{6} = 2.5.
+$$
+
+**一般公式和推导。**`sklearn` 的 `Ridge(fit_intercept=True)` 不惩罚截距；自己先加一列 1 再设 `fit_intercept=False`，这一列的系数就被惩罚了。
+
+**这一题里用在哪。**第 2 问。
+
+### 背景 4：样本外 $R^2$ 的两种分母
+
+**它是什么。**
+
+$$
+R^2_{\text{OOS}} = 1 - \frac{\sum_{\text{测试}}(y - \hat y)^2}{\sum_{\text{测试}}(y - \bar y_\star)^2}
+$$
+
+$\bar y_\star$ 可以是测试集自己的均值（`sklearn.metrics.r2_score`），也可以是训练集的均值（Campbell–Thompson 的样本外 $R^2$，和“历史均值”比）。
+
+**最小的手算例子。**
+
+测试集 $y = 1, 3$，模型预测 $2, 2$。测试集均值是 2，分母 2，
+
+$$
+R^2 = 1 - 2/2 = 0;
+$$
+
+训练集均值是 0，分母 $1 + 9 = 10$，
+
+$$
+R^2 = 1 - 2/10 = 0.8.
+$$
+
+同一个预测，分母不同，结论差很多。
+
+**一般公式和推导。**用测试集自己的均值等于偷看了测试期的信息，训练集均值才是事先能用的基准。
+
+**这一题里用在哪。**第 1 问的样本外部分。
+
+## 第 1 问：OLS
+
+### 直觉
+
+一个天气预报员，最笨的办法是每天都报“历史平均气温”。$R^2$ 衡量的是比这个笨办法好多少。如果允许预报员“就报平均气温”（模型里有截距），他在用来练习的那段数据上至少能做到 $R^2 = 0$。退路被堵死——不许报平均、只能报 0 附近的数（没有截距），或者换到没练习过的日子（样本外）——就可能比笨办法还差。
+
+### 推导
+
+**步骤 1：带截距、样本内不会负。**OLS 在所有 $(a, \beta)$ 里最小化 SSE。$(a, \beta) = (\bar y, 0)$ 是其中一个候选，它的 SSE 就是 SST。所以
+
+$$
+\mathrm{SSE}_{\text{OLS}} \le \mathrm{SST} \quad\Rightarrow\quad R^2 \ge 0
+$$
+
+SSE 非负，所以 $R^2 \le 1$。更强的结论：残差和 $\hat y - \bar y$ 正交，$\mathrm{SST} = \mathrm{SSR} + \mathrm{SSE}$。
+
+**步骤 2：三个点手算。**$x = -1, 0, 1$，$y = 4, 5, 6$，$\mathrm{SST} = 2$。带截距：直线 $y = 5 + x$ 正好穿过三个点，$R^2 = 1$。过原点：斜率
+
+$$
+\frac{\sum xy}{\sum x^2} = \frac{-4 + 0 + 6}{2} = 1,
+$$
+
+预测 $-1, 0, 1$，残差 $5, 5, 5$：
+
+$$
+\mathrm{SSE} = 75, \qquad R^2 = 1 - \frac{75}{2} = -36.5
+$$
+
+直线被钉在原点，而数据在 5 附近，它连“猜 5”都做不到。
+
+**步骤 3：不带截距可以任意负。**取 $y_i = c + \varepsilon_i$，$x$ 和 $y$ 无关，$\hat\beta \approx 0$，
+
+$$
+\mathrm{SSE} \approx \sum y_i^2 = \mathrm{SST} + n\bar y^2,
+$$
+
+于是
+
+$$
+R^2 \approx -\frac{n\bar y^2}{\mathrm{SST}}
+$$
+
+$c$ 越大越负。有的软件对过原点回归改报“未中心化的 $R^2$”：$1 - \mathrm{SSE}/\sum y_i^2$，和“猜 0”比。$\hat y$ 是 $y$ 在 $X$ 列空间上的投影，$\sum y^2 = \sum\hat y^2 + \mathrm{SSE}$，所以它在 0 和 1 之间；但它通常虚高，不能和带截距模型的 $R^2$ 比。
+
+**步骤 4：样本外没有任何保证。**测试数据没有参与拟合，“$\hat\beta$ 让 SSE 最小”这个论证不再成立。特征多、样本少时，OLS 挑中的“规律”大多是噪声；纯噪声时样本外 $R^2$ 的期望大约是 $-\big(\frac1n + \frac{p}{n - p - 2}\big)$（拓展 2）。
+
+**步骤 5：系数是固定的。**系数不是在这段数据上估出来的（按理论定、从别的时期拿来），也没有“退回到猜均值”的保证。A 对 B 的真实斜率是 0.5，有人沿用了 1.2，多出来的 0.7 倍 $x$ 全是误差。
+
+### 检查
+
+三个点，四种拟合（后两种是第 2 问的岭回归）：
+
+```{python}
+#| echo: false
+#| output: asis
+x3, y3 = np.array([-1, 0, 1.0]), np.array([4, 5, 6.0])
+fits = {"带截距的 OLS": N.ols_fit(x3, y3)[1], "过原点的 OLS": N.ols_fit(x3, y3, False)[1],
+        "岭回归 λ=3，截距不惩罚": N.ridge_centered(x3, y3, 3.0)[2], "岭回归 λ=3，截距也惩罚": N.ridge_all(x3, y3, 3.0)[1]}
+nb.table(["拟合", "预测 ŷ", "残差", "SSE", "R² = 1 − SSE/2"],
+         [[k, " ".join(f"{v:.2f}" for v in yh), " ".join(f"{v:+.2f}" for v in y3 - yh), f"{np.sum((y3 - yh) ** 2):.2f}", f"{N.r2(y3, yh):.2f}"] for k, yh in fits.items()])
+```
+
+均值离 0 很远的数据，$y = 5 + 0.3x + \varepsilon$，40 个点：
+
+```{python}
+#| echo: false
+#| output: asis
+nb.table(["x", "y"], [[f"{a:+.3f}", f"{b:.3f}"] for a, b in zip(XO[:5], YO[:5])])
+rows = []
+sst, sy2 = np.sum((YO - YO.mean()) ** 2), np.sum(YO ** 2)
+for name, intercept in [("带截距", True), ("过原点", False)]:
+    b, yh = N.ols_fit(XO, YO, intercept)
+    sse = np.sum((YO - yh) ** 2)
+    rows.append([name, " ".join(f"{v:.4f}" for v in b), f"{sse:.2f}", f"{sst:.2f}", f"{1 - sse / sst:.4f}", f"{1 - sse / sy2:.4f}"])
+print()
+nb.table(["OLS", "系数", "SSE", "SST", "R² = 1 − SSE/SST", "未中心化 R² = 1 − SSE/Σy²"], rows)
+print(f"\nȳ = {YO.mean():.3f}，n·ȳ² = {len(YO) * YO.mean() ** 2:.1f}，比 SST 大得多：过原点的直线要“解释”的主要是这个均值，而它解释不了。\n")
+```
+
+随机找反例：2 万个随机数据集（10 个样本、3 个特征，$y$ 的均值和尺度随机），带截距的 OLS 样本内 $R^2$ 的最小值：
+
+```{python}
+#| echo: false
+print(f"最小的样本内 R² = {N.random_ols_min_r2():.6f}（不会小于 0）")
+```
+
+样本外：真实模型里 5 个特征有用、35 个是噪声，训练集只有 60 个样本，测试集 2000 个（$\lambda$ 接近 0 时就是 OLS）：
+
+```{python}
+#| echo: false
+#| output: asis
+oos = N.oos_experiment()
+nb.table(["λ", "样本内 R²", "样本外 R²（测试集均值）", "样本外 R²（训练集均值）"],
+         [[f"{lam:g}", f"{a:.3f}", f"{b:.3f}", f"{c:.3f}"] for lam, a, b, c in oos[::5]])
+best = max(oos, key=lambda r: r[3])
+print(f"\n样本外最好的是 λ ≈ {best[0]:.0f}，R² = {best[3]:.3f}。λ 很小时（接近 OLS）样本内 0.83、样本外 −1.9：40 个系数里大多是在拟合噪声。λ 很大时模型退化成常数：分母用训练集均值时趋于 0，用测试集均值时略小于 0（训练集和测试集的均值不同）。\n")
+```
+
+```{python}
+#| fig-cap: "60 个样本、40 个特征的岭回归。灰线：样本内 R²，λ 越小越高。蓝线和橙线：样本外 R²（分母分别用训练集均值和测试集均值），λ 小时远低于 0，在中间某个 λ 达到最高，λ 很大时回到 0 附近。"
+fig, ax = plt.subplots(figsize=(7.4, 3.0), layout="constrained")
+oo = N.oos_experiment(lams=np.logspace(-3, 4, 60))
+L = [r[0] for r in oo]
+ax.plot(L, [r[1] for r in oo], color=ps.MUTED, lw=1.8, label="样本内")
+ax.plot(L, [r[3] for r in oo], color=ps.BLUE, lw=1.8, label="样本外（训练集均值）")
+ax.plot(L, [r[2] for r in oo], color=ps.ORANGE, lw=1.4, ls="--", label="样本外（测试集均值）")
+ax.axhline(0, color=ps.TEXT2, lw=0.8)
+ax.set_xscale("log"); ax.set_xlabel("λ"); ax.set_ylabel("R²"); ax.legend(frameon=False, fontsize=8)
+plt.show()
+```
+
+固定系数：
+
+```{python}
+#| echo: false
+#| output: asis
+fixed, est = N.fixed_coef_r2()
+nb.table(["怎么得到系数", "R²"], [["固定为 1.2", f"{fixed:.3f}"], ["在这段数据上用 OLS 估计", f"{est:.3f}"]])
+```
+
+### 结论
+
+样本内带截距的 OLS 不会负；不带截距、样本外、固定系数都可以负。
+
+## 第 2 问：岭回归
+
+### 直觉
+
+岭回归的惩罚把系数往 0 拉。截距不惩罚时，“系数为 0”就是“猜均值”，惩罚只是把模型往退路上拉，最多拉到 $R^2 = 0$。截距也惩罚时，“全部为 0”变成“猜 0”，惩罚把模型往一个比猜均值差得多的地方拉。
+
+### 推导
+
+**步骤 1：截距不惩罚时
+
+$$
+0 \le R^2 \le R^2_{\text{OLS}}.
+$$
+
+**对任意固定的 $\beta$，最优截距是 $\bar y - \bar x^\top\beta$，代入后目标函数是
+
+$$
+J(\beta) = \mathrm{SSE}(\beta) + \lambda\lVert\beta\rVert^2
+$$
+
+（SSE 在中心化的数据上算）。$\hat\beta$ 是 $J$ 的最小点，$\beta = 0$ 是一个候选，$J(0) = \mathrm{SST}$。所以
+
+$$
+\mathrm{SSE}(\hat\beta) \le \mathrm{SSE}(\hat\beta) + \lambda\lVert\hat\beta\rVert^2 = J(\hat\beta) \le J(0) = \mathrm{SST}
+$$
+
+$R^2 \ge 0$。又 OLS 的 SSE 是所有 $\beta$ 里最小的，所以 $R^2 \le R^2_{\text{OLS}}$。
+
+**步骤 2：它随 $\lambda$ 单调下降。**设 $\lambda_1 < \lambda_2$，最优解分别是 $\beta_1, \beta_2$。由最优性：
+
+$$
+\mathrm{SSE}(\beta_1) + \lambda_1\lVert\beta_1\rVert^2 \le \mathrm{SSE}(\beta_2) + \lambda_1\lVert\beta_2\rVert^2
+$$
+
+$$
+\mathrm{SSE}(\beta_2) + \lambda_2\lVert\beta_2\rVert^2 \le \mathrm{SSE}(\beta_1) + \lambda_2\lVert\beta_1\rVert^2
+$$
+
+两式相加得
+
+$$
+(\lambda_2 - \lambda_1)(\lVert\beta_2\rVert^2 - \lVert\beta_1\rVert^2) \le 0,
+$$
+
+即 $\lVert\beta_2\rVert \le \lVert\beta_1\rVert$。代回第一式，
+
+$$
+\mathrm{SSE}(\beta_1) \le \mathrm{SSE}(\beta_2).
+$$
+
+所以 SSE 随 $\lambda$ 不减，$R^2$ 不增；$\lambda \to \infty$ 时 $\hat\beta \to 0$，$R^2 \to 0$。
+
+**步骤 3：手算 $\lambda = 3$（截距不惩罚）。**三个点，截距 5，斜率 0.4，预测 $4.6, 5, 5.4$，残差 $-0.6, 0, 0.6$：
+
+$$
+\mathrm{SSE} = 0.72, \qquad R^2 = 1 - \frac{0.72}{2} = 0.64
+$$
+
+验证不等式：
+
+$$
+0.72 + 3 \times 0.4^2 = 1.2 \le 2.
+$$
+
+**步骤 4：截距也惩罚时可以负。**$\lambda = 3$：截距 2.5，斜率 0.4，预测 $2.1, 2.5, 2.9$，残差 $1.9, 2.5, 3.1$：
+
+$$
+\mathrm{SSE} = 3.61 + 6.25 + 9.61 = 19.47, \qquad R^2 = 1 - \frac{19.47}{2} \approx -8.7
+$$
+
+一般地，$\lambda \to \infty$ 时所有系数（包括截距）$\to 0$，$\hat y \to 0$，
+
+$$
+\mathrm{SSE} \to \sum y_i^2 = \mathrm{SST} + n\bar y^2, \qquad R^2 \to -\frac{n\bar y^2}{\mathrm{SST}}
+$$
+
+只要 $\bar y \ne 0$，足够大的 $\lambda$ 就让 $R^2 < 0$。没有截距的岭回归也一样。
+
+**步骤 5：样本外。**两种都可能是负的。但岭回归把系数收缩，减少了拟合噪声的部分，选对 $\lambda$ 时样本外 $R^2$ 通常比 OLS 高（第 1 问检查里的曲线在中间某个 $\lambda$ 最高）。
+
+### 检查
+
+两种岭回归，$\lambda$ 从 0 到 $10^5$，最后一列检验步骤 1 的不等式：
+
+```{python}
+#| echo: false
+#| output: asis
+rows = []
+for r in N.ridge_path(XO, YO, [0, 1, 10, 100, 1000, 1e5]):
+    a_c = r["a_c"]; b_c = r["beta_c"][0]
+    rows.append([f"{r['lam']:g}", f"{a_c:.3f}", f"{b_c:.4f}", f"{r['r2_c']:.5f}", f"{r['a_all']:.3f}", f"{r['beta_all'][0]:.4f}", f"{r['r2_all']:.3f}", "成立" if r["ok"] else "不成立"])
+nb.table(["λ", "截距（不惩罚）", "斜率", "R²", "截距（惩罚）", "斜率", "R²", "SSE + λβ² ≤ SST"], rows)
+print(f"\nλ → ∞ 时“截距也惩罚”的 R² 的极限 −n·ȳ²/SST = {-len(YO) * YO.mean() ** 2 / sst:.3f}。\n")
+```
 
 ```{python}
 #| fig-cap: "左：均值约为 5 的数据（40 个点）。蓝线是带截距的 OLS（R² = 0.023），橙线是过原点的 OLS（R² = −24.4），它被钉在原点，离数据很远。中：截距不惩罚的岭回归，R² 从 OLS 的 0.023 单调下降到 0，始终不是负的。右：截距也惩罚的岭回归，λ 越大截距越被拉向 0，R² 一路降到 −n·ȳ²/SST ≈ −27（虚线）。"
@@ -90,223 +430,169 @@ ax.set_xscale("log"); ax.set_xlabel("λ"); ax.set_title("截距也惩罚", fonts
 plt.show()
 ```
 
-## 2 工具箱：从零讲起
+### 结论
 
-### 2.1 三个平方和
+截距不惩罚的岭回归，样本内 $R^2$ 在 0 和 OLS 的 $R^2$ 之间、随 $\lambda$ 单调降到 0；截距被惩罚或没有截距时可以负；样本外两种都可能负。
 
-$\mathrm{SST} = \sum(y_i - \bar y)^2$：用 $\bar y$ 预测时的误差平方和。$\mathrm{SSE} = \sum(y_i - \hat y_i)^2$：用模型预测时的误差平方和。$R^2 = 1 - \mathrm{SSE}/\mathrm{SST}$。所以 $R^2 < 0$ 等价于 $\mathrm{SSE} > \mathrm{SST}$：模型比“猜均值”差。
+## 考官的多种问法
 
-### 2.2 截距的作用
+- **“调整 $R^2$ 能不能是负的？”**
 
-带截距的模型 $\hat y = a + x^\top\beta$ 里，取 $\beta = 0$、$a = \bar y$ 就是“猜均值”。不带截距的模型 $\hat y = x^\top\beta$ 里，$\beta = 0$ 对应的是“猜 0”，“猜均值”这个选项不在模型里。
+  能，而且带截距的 OLS 样本内也能（拓展 1）。
 
-### 2.3 岭回归和它的两种写法
+- **“Lasso、弹性网呢？”**
 
-岭回归最小化 $\sum(y_i - a - x_i^\top\beta)^2 + \lambda\lVert\beta\rVert^2$。$\lambda \ge 0$ 是惩罚强度：$\lambda = 0$ 就是 OLS，$\lambda \to \infty$ 时 $\beta \to 0$。通常的做法是**不惩罚截距**：先把 $X$ 和 $y$ 都减去均值，在中心化的数据上求 $\hat\beta = (X_c^\top X_c + \lambda I)^{-1}X_c^\top y_c$，再令 $\hat a = \bar y - \bar x^\top\hat\beta$。如果把全 1 的一列当成普通特征一起惩罚，就是**惩罚截距**的写法，截距也会被拉向 0。
+  和岭回归一样：第 2 问步骤 1 的论证只用到“惩罚在 $\beta = 0$ 处为 0、截距不惩罚”（拓展 3）。
 
-### 2.4 未中心化的 $R^2$
+- **“加权最小二乘、广义最小二乘呢？”**
 
-$R^2_{\text{u}} = 1 - \mathrm{SSE}/\sum y_i^2$，和“猜 0”比。过原点的 OLS 满足 $\sum y_i^2 = \sum\hat y_i^2 + \mathrm{SSE}$，所以 $R^2_{\text{u}} \in [0, 1]$。一些统计软件对不带截距的模型报告这个数，它通常很大，但和带截距模型的 $R^2$ 没法比。
+  $R^2$ 用加权的 SSE 和加权的 SST（围绕加权均值）算，同样的论证成立；混用加权的拟合和不加权的 $R^2$，就可能是负的。
 
-### 2.5 样本外 $R^2$ 的两种分母
+- **“两阶段最小二乘（工具变量）呢？”**
 
-$R^2_{\text{OOS}} = 1 - \frac{\sum_{\text{测试}}(y - \hat y)^2}{\sum_{\text{测试}}(y - \bar y_\star)^2}$，$\bar y_\star$ 可以是测试集自己的均值（`sklearn.metrics.r2_score`），也可以是训练集的均值（Campbell–Thompson 的样本外 $R^2$，和“历史均值预测”比）。前者用到了测试期的信息，后者才是真正能实施的基准。
+  第二阶段的系数不是在原始 $x$ 上最小化 SSE 得到的，用原始 $x$ 算的 $R^2$ 可以是负的，这在计量里很常见，也没有什么意义。
 
-## 3 一步一步
+- **“树、神经网络呢？”**
 
-**第一步：第 1 节的三个点，四种拟合。**
+  样本内只要模型能表示常数、训练又真的找到了最优，就不会负；但很多模型没训练到最优（早停、正则化、随机梯度），样本内也可能为负。
+
+- **“用 $\mathrm{corr}(y, \hat y)^2$ 当 $R^2$ 不就永远非负了？”**
+
+  它只看线性相关，不惩罚偏差和尺度错误：预测整体偏高 10 倍，相关系数照样可以是 1。评估预测时 $1 - \mathrm{SSE}/\mathrm{SST}$ 更诚实。
+
+- **“为什么岭回归一般不惩罚截距？”**
+
+  截距只反映 $y$ 的整体水平；惩罚它会让结果随 $y$ 平移而改变（把 $y$ 都加 100，模型就变了），这没有道理。
+
+- **“在量化研究里会碰到吗？”**
+
+  - 收益预测的 $R^2$ 本来就只有百分之零点几到一，样本外经常是负的。负的意思是“直接用历史平均收益都比这个模型好”，模型应该被拒绝或大幅收缩。
+  - 基准的选择：日内收益预测常把基准设为 0（期望收益为 0），这时 $1 - \mathrm{SSE}/\sum y^2$ 是“和猜 0 比”，结论和用均值不同，报告时要写清楚。
+  - 实现细节：特征没有中心化、又用了 `fit_intercept=False`，截距（或者一个近似常数的特征）会被惩罚，模型会系统性地低估平均水平。
+  - 固定系数：对冲比例、因子暴露常沿用上个季度的估计值；用它们解释这个季度的收益，$R^2$ 为负就说明这些系数已经过时，比不对冲还差。
+  - 调参：用验证集上的样本外 $R^2$ 选 $\lambda$，而不是样本内的。
+
+- **“两分钟讲一下。”**
+
+  ::: {.oneliner}
+  R 方 等于 1 减 SSE 除以 SST，SST 用的是 y 自己的均值，所以它是在和“永远猜均值”比，负的就是比猜均值还差。带截距的 OLS 在样本内不会负：斜率取零、截距取均值本身就是一个候选，OLS 的 SSE 只能更小，所以 R 方 在 0 到 1 之间。但不带截距、过原点回归时，y 的均值离零越远，直线越拟合不了，R 方 可以是很大的负数；样本外、或者系数是固定的、从别的时期拿来的，也都可以是负的。岭回归要看截距有没有被惩罚：标准做法是中心化以后只惩罚斜率，这时目标函数在 β 等于零处等于 SST，所以最优解的 SSE 不超过 SST，R 方 非负，而且可以证明它随 λ 单调下降，从 OLS 的 R 方 降到零。如果截距也被惩罚，或者没有截距，λ 很大时所有系数都被拉到零，预测变成零，R 方 趋于负的 n 乘 y 均值的平方除以 SST，可以很负。样本外两种都可能是负的，特征多、样本少时 OLS 的样本外 R 方 常常是负的，选对 λ 的岭回归会好一些。另外，调整 R 方 即使带截距、在样本内也可以是负的。
+  :::
+
+## 拓展
+
+### 拓展 1：调整 $R^2$ 带截距、样本内也能负
+
+**推导。**$k$ 个特征加截距，
+
+$$
+\bar R^2 = 1 - (1 - R^2)\frac{n - 1}{n - k - 1}
+$$
+
+它小于 0 等价于 $R^2 < \frac{k}{n - 1}$。手算：$n = 10$、$k = 3$、$R^2 = 0.2$，
+
+$$
+\bar R^2 = 1 - 0.8 \times \frac96 = -0.2.
+$$
+
+纯噪声时（$y$ 和所有特征无关），$R^2$ 服从 $\mathrm{Beta}\big(\frac k2, \frac{n - k - 1}{2}\big)$，期望正好是 $\frac{k}{n - 1}$，所以调整 $R^2$ 的期望是 0，大约一半的时候是负的。调整 $R^2$ 的设计就是让“纯噪声”平均得 0，代价是允许负值。
+
+**检查。**$n = 20$、$k = 5$ 的纯噪声，重复 2 万次：
 
 ```{python}
+#| echo: false
+#| output: asis
+m, th, adj, neg = N.adj_r2_null()
+nb.table(["量", "模拟", "理论"], [["R² 的平均", f"{m:.4f}", f"k/(n − 1) = {th:.4f}"], ["调整 R² 的平均", f"{adj:.4f}", "0"], ["调整 R² 为负的比例", f"{neg:.3f}", "约一半"]])
+```
+
+### 拓展 2：纯噪声上 OLS 的样本外 $R^2$ 有多负
+
+**推导。**$y$ 是方差 $\sigma^2$ 的纯噪声，$p$ 个特征是独立的标准正态，带截距的 OLS。新样本上的预测误差是 $\bar\varepsilon + (x - \bar x)^\top\hat\beta$ 加上新的噪声。截距的误差方差是 $\sigma^2/n$；
+
+$$
+\hat\beta = (X_c^\top X_c)^{-1}X_c^\top\varepsilon,
+$$
+
+$X_c^\top X_c$ 是自由度 $n - 1$ 的 Wishart 矩阵，它的逆的期望是 $\frac{I}{n - 1 - p - 1}$，所以
+
+$$
+\mathbb E\lVert\hat\beta\rVert^2 = \frac{p\,\sigma^2}{n - p - 2}.
+$$
+
+合起来，测试集上的均方误差约为
+
+$$
+\sigma^2\Big(1 + \frac1n + \frac{p}{n - p - 2}\Big)
+$$
+
+和猜真实均值比（分母 $\sigma^2$），
+
+$$
+\mathbb E\big[R^2_{\text{OOS}}\big] \approx -\Big(\frac1n + \frac{p}{n - p - 2}\Big)
+$$
+
+手算：$n = 60$、$p = 10$，
+
+$$
+\frac{1}{60} + \frac{10}{48} = 0.017 + 0.208 = 0.225;
+$$
+
+$p = 40$，
+
+$$
+0.017 + \frac{40}{18} = 2.24.
+$$
+
+$p$ 接近 $n$ 时分母趋于 0，样本外 $R^2$ 趋于负无穷。
+
+**检查。**
+
+```{python}
+#| echo: false
+#| output: asis
+rows = []
+for n_, p_ in [(60, 10), (100, 20), (30, 10), (60, 40)]:
+    mean_, med_, th_ = N.oos_noise(n_, p_, reps=1000)
+    rows.append([n_, p_, f"{mean_:.3f}", f"{med_:.3f}", f"{th_:.3f}"])
+nb.table(["n", "p", "样本外 R² 的平均（1000 次）", "中位数", "公式"], rows)
+```
+
+平均值和公式吻合。$p$ 接近 $n$ 时单次的结果波动很大（中位数明显高于平均），所以第 1 问检查里那一次的 −1.9 并不奇怪。
+
+### 拓展 3：Lasso 也一样
+
+**推导。**Lasso 最小化 $\frac12\mathrm{SSE} + \lambda\lVert\beta\rVert_1$。惩罚在 $\beta = 0$ 处为 0，截距不惩罚时第 2 问步骤 1 的论证原样成立。手算三个点：中心化后一个特征，Lasso 的斜率是软阈值
+
+$$
+\hat b = \frac{\operatorname{sign}(S)\max(\lvert S\rvert - \lambda, 0)}{\sum x^2}, \qquad S = \sum xy = 2
+$$
+
+$\lambda = 1$ 时 $\hat b = 0.5$，预测 $4.5, 5, 5.5$：
+
+$$
+\mathrm{SSE} = 0.25 + 0 + 0.25 = 0.5, \qquad R^2 = 1 - \frac{0.5}{2} = 0.75
+$$
+
+$\lambda \ge 2$ 时 $\hat b = 0$，$R^2 = 0$，不会更低。和岭回归不同，Lasso 在有限的 $\lambda$ 就把系数压到正好为 0。`sklearn` 的 `Lasso` 最小化的是
+
+$$
+\frac{1}{2n}\mathrm{SSE} + \alpha\lVert\beta\rVert_1
+$$
+
+所以 $\alpha = \lambda/n$。
+
+**检查。**三个点和均值约为 5 的 40 个点，截距不惩罚对比“自己加一列 1、`fit_intercept=False`”：
+
+```{python}
+#| echo: false
 #| output: asis
 x3, y3 = np.array([-1, 0, 1.0]), np.array([4, 5, 6.0])
-fits = {"带截距的 OLS": N.ols_fit(x3, y3)[1], "过原点的 OLS": N.ols_fit(x3, y3, False)[1],
-        "岭回归 λ=3，截距不惩罚": N.ridge_centered(x3, y3, 3.0)[2], "岭回归 λ=3，截距也惩罚": N.ridge_all(x3, y3, 3.0)[1]}
-nb.table(["拟合", "预测 ŷ", "残差", "SSE", "R² = 1 − SSE/2"],
-         [[k, " ".join(f"{v:.2f}" for v in yh), " ".join(f"{v:+.2f}" for v in y3 - yh), f"{np.sum((y3 - yh) ** 2):.2f}", f"{N.r2(y3, yh):.2f}"] for k, yh in fits.items()])
+rows = [["三个点", f"{al:.3f}", f"{a:.3f}", f"{b:.3f}", f"{c:.3f}"] for al, a, b, c in N.lasso_r2(x3, y3, [1 / 3, 2 / 3, 1])]
+rows += [["40 个点", f"{al:g}", f"{a:.4f}", f"{b:.3f}", f"{c:.3f}"] for al, a, b, c in N.lasso_r2(XO, YO, [0.01, 0.1, 1, 3, 10])]
+nb.table(["数据", "sklearn 的 α", "R²（截距不惩罚）", "R²（截距被惩罚）", "被惩罚的截距"], rows)
 ```
 
-**第二步：均值离 0 很远的数据。**$y = 5 + 0.3x + \varepsilon$，40 个点，前 5 行：
-
-```{python}
-#| output: asis
-nb.table(["x", "y"], [[f"{a:+.3f}", f"{b:.3f}"] for a, b in zip(XO[:5], YO[:5])])
-rows = []
-sst, sy2 = np.sum((YO - YO.mean()) ** 2), np.sum(YO ** 2)
-for name, intercept in [("带截距", True), ("过原点", False)]:
-    b, yh = N.ols_fit(XO, YO, intercept)
-    sse = np.sum((YO - yh) ** 2)
-    rows.append([name, " ".join(f"{v:.4f}" for v in b), f"{sse:.2f}", f"{sst:.2f}", f"{1 - sse / sst:.4f}", f"{1 - sse / sy2:.4f}"])
-print()
-nb.table(["OLS", "系数", "SSE", "SST", "R² = 1 − SSE/SST", "未中心化 R² = 1 − SSE/Σy²"], rows)
-print(f"\nȳ = {YO.mean():.3f}，n·ȳ² = {len(YO) * YO.mean() ** 2:.1f}，比 SST 大得多：过原点的直线要“解释”的主要是这个均值，而它解释不了。\n")
-```
-
-**第三步：两种岭回归，$\lambda$ 从 0 到 1000。**最后一列检验第 4 节证明的不等式：
-
-```{python}
-#| output: asis
-rows = []
-for r in N.ridge_path(XO, YO, [0, 1, 10, 100, 1000, 1e5]):
-    a_c = r["a_c"]; b_c = r["beta_c"][0]
-    rows.append([f"{r['lam']:g}", f"{a_c:.3f}", f"{b_c:.4f}", f"{r['r2_c']:.5f}", f"{r['a_all']:.3f}", f"{r['beta_all'][0]:.4f}", f"{r['r2_all']:.3f}", "成立" if r["ok"] else "不成立"])
-nb.table(["λ", "截距（不惩罚）", "斜率", "R²", "截距（惩罚）", "斜率", "R²", "SSE + λβ² ≤ SST"], rows)
-print(f"\nλ → ∞ 时“截距也惩罚”的 R² 的极限 −n·ȳ²/SST = {-len(YO) * YO.mean() ** 2 / sst:.3f}。\n")
-```
-
-**第四步：随机找反例——带截距的 OLS。**2 万个随机数据集（10 个样本、3 个特征，$y$ 的均值和尺度随机），样本内 $R^2$ 的最小值：
-
-```{python}
-print(f"最小的样本内 R² = {N.random_ols_min_r2():.6f}（不会小于 0）")
-```
-
-**第五步：样本外。**真实模型里 5 个特征有用、35 个是噪声，训练集只有 60 个样本，测试集 2000 个：
-
-```{python}
-#| output: asis
-oos = N.oos_experiment()
-nb.table(["λ", "样本内 R²", "样本外 R²（测试集均值）", "样本外 R²（训练集均值）"],
-         [[f"{lam:g}", f"{a:.3f}", f"{b:.3f}", f"{c:.3f}"] for lam, a, b, c in oos[::5]])
-best = max(oos, key=lambda r: r[3])
-print(f"\n样本外最好的是 λ ≈ {best[0]:.0f}，R² = {best[3]:.3f}。λ 很小时（接近 OLS）样本内 0.83、样本外 −1.9：40 个系数里大多是在拟合噪声。λ 很大时模型退化成常数：分母用训练集均值时趋于 0，用测试集均值时略小于 0（训练集和测试集的均值不同）。\n")
-```
-
-```{python}
-#| fig-cap: "60 个样本、40 个特征的岭回归。灰线：样本内 R²，λ 越小越高。蓝线和橙线：样本外 R²（分母分别用训练集均值和测试集均值），λ 小时远低于 0，在中间某个 λ 达到最高，λ 很大时回到 0 附近。"
-fig, ax = plt.subplots(figsize=(7.4, 3.0), layout="constrained")
-oo = N.oos_experiment(lams=np.logspace(-3, 4, 60))
-L = [r[0] for r in oo]
-ax.plot(L, [r[1] for r in oo], color=ps.MUTED, lw=1.8, label="样本内")
-ax.plot(L, [r[3] for r in oo], color=ps.BLUE, lw=1.8, label="样本外（训练集均值）")
-ax.plot(L, [r[2] for r in oo], color=ps.ORANGE, lw=1.4, ls="--", label="样本外（测试集均值）")
-ax.axhline(0, color=ps.TEXT2, lw=0.8)
-ax.set_xscale("log"); ax.set_xlabel("λ"); ax.set_ylabel("R²"); ax.legend(frameon=False, fontsize=8)
-plt.show()
-```
-
-**第六步：系数是固定的。**A 对 B 的真实斜率是 0.5，有人沿用了别的时期的 1.2：
-
-```{python}
-#| output: asis
-fixed, est = N.fixed_coef_r2()
-nb.table(["怎么得到系数", "R²"], [["固定为 1.2", f"{fixed:.3f}"], ["在这段数据上用 OLS 估计", f"{est:.3f}"]])
-```
-
-## 4 推导和证明
-
-**带截距的 OLS：$0 \le R^2 \le 1$。**OLS 在所有 $(a, \beta)$ 里最小化 SSE。$(a, \beta) = (\bar y, 0)$ 是其中一个候选，它的 SSE 就是 SST。所以 $\mathrm{SSE}_{\text{OLS}} \le \mathrm{SST}$，$R^2 \ge 0$；SSE 非负，所以 $R^2 \le 1$。$\blacksquare$
-
-（更强的结论：有截距时残差和 $\hat y - \bar y$ 正交，$\mathrm{SST} = \mathrm{SSR} + \mathrm{SSE}$，$R^2 = \mathrm{SSR}/\mathrm{SST}$。）
-
-**不带截距：$R^2$ 可以任意负。**过原点的 OLS 只能在 $\{\hat y = x^\top\beta\}$ 里选。取 $y_i = c + \varepsilon_i$、$x$ 和 $y$ 无关，$\hat\beta \approx 0$，$\mathrm{SSE} \approx \sum y_i^2 = \mathrm{SST} + n\bar y^2$，于是 $R^2 \approx -n\bar y^2/\mathrm{SST}$，$c$ 越大越负。但未中心化的 $R^2_{\text{u}}$ 不会负：$\hat y$ 是 $y$ 在 $X$ 列空间上的投影，$\sum y^2 = \sum\hat y^2 + \mathrm{SSE}$。$\blacksquare$
-
-**截距不惩罚的岭回归：$0 \le R^2 \le R^2_{\text{OLS}}$。**对任意固定的 $\beta$，最优截距是 $\bar y - \bar x^\top\beta$，代入后目标函数是 $J(\beta) = \mathrm{SSE}(\beta) + \lambda\lVert\beta\rVert^2$（SSE 在中心化数据上算）。$\hat\beta$ 是 $J$ 的最小点，$\beta = 0$ 是一个候选，$J(0) = \mathrm{SST}$。所以
-$$\mathrm{SSE}(\hat\beta) \le \mathrm{SSE}(\hat\beta) + \lambda\lVert\hat\beta\rVert^2 = J(\hat\beta) \le J(0) = \mathrm{SST},$$
-$R^2 \ge 0$。又 OLS 的 SSE 是所有 $\beta$ 里最小的，$\mathrm{SSE}(\hat\beta) \ge \mathrm{SSE}_{\text{OLS}}$，所以 $R^2 \le R^2_{\text{OLS}}$。$\blacksquare$
-
-**它随 $\lambda$ 单调下降。**设 $\lambda_1 < \lambda_2$，最优解分别是 $\beta_1, \beta_2$。由最优性，$\mathrm{SSE}(\beta_1) + \lambda_1\lVert\beta_1\rVert^2 \le \mathrm{SSE}(\beta_2) + \lambda_1\lVert\beta_2\rVert^2$，以及 $\mathrm{SSE}(\beta_2) + \lambda_2\lVert\beta_2\rVert^2 \le \mathrm{SSE}(\beta_1) + \lambda_2\lVert\beta_1\rVert^2$。两式相加得 $(\lambda_2 - \lambda_1)(\lVert\beta_2\rVert^2 - \lVert\beta_1\rVert^2) \le 0$，即 $\lVert\beta_2\rVert \le \lVert\beta_1\rVert$。代回第一式：$\mathrm{SSE}(\beta_1) \le \mathrm{SSE}(\beta_2) + \lambda_1(\lVert\beta_2\rVert^2 - \lVert\beta_1\rVert^2) \le \mathrm{SSE}(\beta_2)$。所以 SSE 随 $\lambda$ 不减，$R^2$ 不增。$\lambda \to \infty$ 时 $\hat\beta \to 0$，$R^2 \to 0$。$\blacksquare$
-
-同样的论证对 Lasso、弹性网成立，只要惩罚项在 $\beta = 0$ 处为 0、截距不惩罚。
-
-**截距也惩罚：$R^2$ 可以是负的。**$\lambda \to \infty$ 时所有系数（包括截距）$\to 0$，$\hat y \to 0$，$\mathrm{SSE} \to \sum y_i^2 = \mathrm{SST} + n\bar y^2$，所以 $R^2 \to -n\bar y^2/\mathrm{SST}$。只要 $\bar y \ne 0$，足够大的 $\lambda$ 就让 $R^2 < 0$。第 3 节的数据里这个极限约是 −27。$\blacksquare$
-
-**样本外：没有任何保证。**测试数据没有参与拟合，“$\hat\beta$ 是最优的”这个论证不再成立；第 3 节第五步给出了 −1.9 的例子。
-
-## 5 文献和博客里的说法
-
-- **软件的定义**：`scikit-learn` 的 `r2_score` 文档明确写着，最好的分数是 1.0，而且分数可以是负的，因为模型可以任意地差；一个总是预测 $y$ 均值的常数模型得分是 0。
-- **过原点回归的 $R^2$**：Eisenhauer（2003）讨论过过原点回归里 $R^2$ 的两种定义——用中心化的 SST 时可能为负，很多软件因此改报未中心化的版本，而后者通常虚高，不能和带截距的模型比较。
-- **样本外 $R^2$**：Campbell 和 Thompson（2008）、Welch 和 Goyal（2008）都用“和历史均值比”的样本外 $R^2$ 评估股票收益的预测变量；Welch 和 Goyal 发现，大量文献里的预测变量样本外 $R^2$ 是负的，也就是不如历史均值。
-- **岭回归不惩罚截距**：Hastie、Tibshirani 和 Friedman 的《统计学习基础》第 3.4 节指出，惩罚截距会让结果依赖于 $y$ 的原点，这通常是不希望的，所以标准做法是中心化后只惩罚斜率。
-
-## 6 在高频交易和量化研究里的应用
-
-- **收益预测几乎都在 0 附近**：日收益的 $R^2$ 本来就只有百分之零点几到一（第 24 题），样本外经常是负的。负的样本外 $R^2$ 的含义是“直接用历史平均收益都比这个模型好”，模型应该被拒绝或者被大幅收缩。
-- **基准的选择**：评估日内收益预测时，常把基准设为 0（假设期望收益为 0），而不是历史均值；这时 $1 - \mathrm{SSE}/\sum y^2$ 相当于“和猜 0 比”，结论和用均值时不同，报告时要写清楚。
-- **岭回归的实现细节**：在因子模型、信号组合里用岭回归时，如果特征没有中心化、又用了 `fit_intercept=False`，截距（或者一个近似常数的特征）会被惩罚，模型会系统性地低估平均水平。
-- **固定系数的模型**：对冲比例、因子暴露经常沿用上个季度的估计值。用它们去“解释”这个季度的收益，$R^2$ 是负的就说明这些系数已经过时，比不对冲还差（第 93 题）。
-- **调参**：第 3 节的曲线就是选 $\lambda$ 的依据——用验证集上的样本外 $R^2$，而不是样本内的（第 94 题讨论怎么让这个选择更稳健）。
-
-## 7 Python 代码（逐行注释）
-
-```{python}
-#| output: asis
-nb.show_code("code/negr2.py")
-```
-
-| 代码 | 意思 |
-|---|---|
-| `z = np.uint64(seed) + np.arange(1, n + 1, dtype=np.uint64) * GOLDEN` | splitmix64 的第 i 个状态 = 种子 + i·常数，向量化一次算 n 个 |
-| `with np.errstate(over="ignore"):` | 64 位无符号乘法溢出是故意的（就是模 2⁶⁴），关掉 numpy 的警告 |
-| `u1 = ((o[0::2] >> np.uint64(11)).astype(np.float64) + 1.0) * 2.0 ** -53` | 偶数位的随机数做 (0, 1] 的均匀数 |
-| `return x, mean + slope * x + z[n:]` | 均值为 5 的数据：前 n 个正态数当 x，后 n 个当噪声 |
-| `1.0 - np.sum((y - yhat) ** 2) / np.sum((y - np.mean(y)) ** 2)` | R² 的定义，分母用 y 自己的均值 |
-| `A = np.c_[np.ones(len(y)), X] if intercept else X` | 带截距时在最前面加一列 1 |
-| `xm, ym = X.mean(0), y.mean()` `Xc, yc = X - xm, y - ym` | 不惩罚截距的岭回归：先中心化 |
-| `beta = np.linalg.solve(Xc.T @ Xc + lam * np.eye(X.shape[1]), Xc.T @ yc)` | 岭回归的闭式解（只对斜率） |
-| `a = ym - xm @ beta` | 截距由均值反推，不受惩罚 |
-| `b = np.linalg.solve(A.T @ A + lam * np.eye(A.shape[1]), A.T @ y)` | 惩罚截距的版本：全 1 列也加 λ |
-| `ok=sse + lam * beta @ beta <= sst + 1e-9` | 检验第 4 节的不等式，留一点浮点误差的余地 |
-| `X = rng.standard_normal((n, p)) * rng.exponential(1, p)` | 随机反例：每个特征的尺度随机 |
-| `y = rng.standard_normal(n) * 3 + rng.normal(0, 10)` | y 的均值随机、离 0 可能很远 |
-| `ytr = 0.2 + Xtr @ beta + rng.standard_normal(n_train)` | 样本外实验：40 个特征里 5 个有用 |
-| `1 - sse / np.sum((yte - yte.mean()) ** 2)` | 样本外 R²，分母用测试集均值 |
-| `1 - sse / np.sum((yte - ytr.mean()) ** 2)` | 分母用训练集均值（真正能实施的基准） |
-| `return r2(a, 1.2 * b), r2(a, ols_fit(b, a)[1])` | 固定系数 1.2 和现估的系数分别算 R² |
-
-## 8 C++ 代码（逐行注释）
-
-```{python}
-#| output: asis
-nb.show_code("code/negr2.cpp")
-```
-
-| 代码 | 意思 |
-|---|---|
-| `mix(seed + (2 * k + 1) * 0x9E3779B97F4A7C15ULL)` | 和 numpy 向量化版本相同的第 2k+1 个随机整数；无符号溢出在 C++ 里有定义，就是模 2⁶⁴ |
-| `const double b = sxy / (sxx + lam);` | 一元、截距不惩罚的岭回归：斜率 = S_xy/(S_xx + λ) |
-| `return {my - mx * b, b};` | 截距 = ȳ − x̄·b |
-| `const double a11 = n + lam, a12 = sx, a22 = sxx + lam` | 截距也惩罚：2×2 正规方程 (AᵀA + λI)[a, b] = Aᵀy，对角线都加 λ |
-| `(a22 * sy - a12 * sxy) / det` | 克拉默法则解 2×2 方程组 |
-| `Fit{0.0, sxy / sxx}` | 过原点的 OLS：斜率 = Σxy/Σx²，截距固定为 0 |
-| `sst += (y[i] - my) * (y[i] - my);` | 分母始终是中心化的 SST |
-
-```{python}
-print("$ ./negr2  （输入：n seed mean slope 和 5 个 λ）")
-print(cpprun.run(EXE, "40 1 5.0 0.3 0 1 10 100 1000\n"))
-```
-
-和第 3 节 Python 的结果逐位一致。
-
-## 9 考场上最简洁的写法
-
-```python
-import numpy as np
-r2 = lambda y, yh: 1 - np.sum((y - yh) ** 2) / np.sum((y - y.mean()) ** 2)
-x = np.array([-1, 0, 1.]); y = np.array([4, 5, 6.])
-b0 = (x @ y) / (x @ x)                     # 过原点
-print(r2(y, b0 * x))                       # -36.5
-# 岭回归（截距不惩罚）：中心化后 β = (XcᵀXc + λI)⁻¹Xcᵀyc，a = ȳ − x̄ᵀβ
-# 证明：SSE(β̂) ≤ SSE(β̂) + λ‖β̂‖² ≤ SSE(0) = SST
-```
-
-口头框架：“$R^2$ 是和‘猜均值’比；带截距的 OLS 能退回到猜均值，所以样本内非负；没截距、样本外、固定系数就可能负。岭回归不惩罚截距时 $\mathrm{SSE} + \lambda\lVert\beta\rVert^2 \le \mathrm{SST}$，非负且随 $\lambda$ 降到 0；惩罚截距时趋于 $-n\bar y^2/\mathrm{SST}$。”
-
-## 10 追问
-
-- **调整 $R^2$ 能不能是负的？**能，而且带截距的 OLS 样本内也能：$\bar R^2 = 1 - (1 - R^2)\frac{n-1}{n-p}$，$R^2$ 很小、变量很多时就是负的（第 73 题）。
-- **加权最小二乘、广义最小二乘呢？**如果 $R^2$ 用加权的 SSE 和加权的 SST（围绕加权均值）算，同样的论证成立；如果混用加权的拟合和不加权的 $R^2$，就可能是负的。
-- **两阶段最小二乘（工具变量）呢？**第二阶段的系数不是在原始 $x$ 上最小化 SSE 得到的，用原始 $x$ 算的 $R^2$ 可以是负的，这在计量里很常见，也没有意义。
-- **非线性模型（树、神经网络）呢？**样本内只要模型能表示常数，并且训练过程真的找到了最优解，就不会负；但很多模型没有训练到最优（早停、正则化、随机梯度），样本内也可能为负。
-- **$R^2 = \mathrm{corr}(y, \hat y)^2$ 不会负，用它不行吗？**它衡量的是线性相关，不惩罚偏差和尺度错误：预测值整体偏高 10 倍，相关系数照样可以是 1。评估预测时 $1 - \mathrm{SSE}/\mathrm{SST}$ 更诚实。
-- **为什么岭回归的截距通常不惩罚？**因为截距只反映 $y$ 的整体水平；惩罚它会让结果随着 $y$ 平移而改变（把 $y$ 都加 100，模型就变了），这没有道理。
-
-## 11 面试时一分钟
-
-::: {.oneliner}
-R² 等于 1 减 SSE 除以 SST，SST 用的是 y 自己的均值，所以它是在和“永远猜均值”这个模型比，负的就是比猜均值还差。带截距的 OLS 在样本内不会负：斜率取零、截距取均值本身就是一个候选，OLS 的 SSE 只能更小，所以 R² 在 0 到 1 之间。但不带截距、过原点回归时，y 的均值离零越远，直线越拟合不了，R² 可以是很大的负数；样本外、或者系数是固定的、从别的时期拿来的，也都可以是负的。岭回归要看截距有没有被惩罚：标准做法是中心化以后只惩罚斜率，这时目标函数 SSE 加 λ 乘 β 的平方和，在 β 等于零处等于 SST，所以最优解的 SSE 不超过 SST，R² 非负，而且可以证明它随 λ 单调下降，从 OLS 的 R² 降到零。如果截距也被惩罚，或者没有截距，λ 很大时所有系数都被拉到零，预测变成零，R² 趋于负的 n 乘 ȳ 平方除以 SST，可以很负。样本外两种都可能是负的，特征多、样本少时 OLS 的样本外 R² 常常是负的，选对 λ 的岭回归会好一些。
-:::
-
-**English version:** “R² is one minus SSE over SST, with SST centered at y's own mean, so it compares the model to always predicting the mean; negative means worse than that. In-sample OLS with an intercept can't be negative: zero slope with the mean as intercept is one of the candidates, so the OLS SSE is no larger than SST and R² is between zero and one. Without an intercept — regression through the origin — the further the mean of y is from zero, the worse the fit, and R² can be very negative; out of sample, or with coefficients fixed from some other period, it can also be negative. For ridge, it depends on whether the intercept is penalized. The standard approach centers the data and penalizes only the slopes; then the objective, SSE plus lambda times the squared norm of beta, equals SST at beta equal zero, so the optimal SSE is at most SST, R² is non-negative, and one can show it decreases monotonically in lambda from the OLS R² to zero. If the intercept is penalized too, or omitted, a large lambda pulls everything to zero, predictions go to zero, and R² tends to minus n times ȳ squared over SST, which can be very negative. Out of sample both can be negative; with many features and few samples OLS often is, and ridge with a well-chosen lambda does better.”
+截距不惩罚时 $R^2$ 一直在 0 和 OLS 的值之间，$\alpha$ 够大就正好是 0；截距被惩罚时，截距被一点点压向 0，$R^2$ 一路降到 −27 左右，和岭回归的极限 $-n\bar y^2/\mathrm{SST}$ 相同。
 
 ## 参考资料
 
@@ -314,5 +600,5 @@ R² 等于 1 减 SSE 除以 SST，SST 用的是 y 自己的均值，所以它是
 - J. G. Eisenhauer (2003), *Regression through the Origin*, Teaching Statistics 25(3). <https://doi.org/10.1111/1467-9639.00136>
 - J. Y. Campbell, S. B. Thompson (2008), *Predicting Excess Stock Returns Out of Sample*, Review of Financial Studies 21(4). <https://doi.org/10.1093/rfs/hhm055>
 - I. Welch, A. Goyal (2008), *A Comprehensive Look at the Empirical Performance of Equity Premium Prediction*, Review of Financial Studies 21(4). <https://doi.org/10.1093/rfs/hhm014>
-- T. Hastie, R. Tibshirani, J. Friedman, *The Elements of Statistical Learning*, 2nd ed., §3.4.1（岭回归不惩罚截距）. <https://hastie.su.domains/ElemStatLearn/>
-- 相关的题：第 24 题（R² 和赚钱）、第 59 题（正则化）、第 73 题（R² 当准则的问题）、第 91 题（R² 怎么求）、第 93 题（对冲比例）。
+- T. Hastie, R. Tibshirani, J. Friedman, *The Elements of Statistical Learning*, 2nd ed., §3.4（岭回归不惩罚截距、Lasso）. <https://hastie.su.domains/ElemStatLearn/>
+- 相关的题：[第 91 题](../regression-h0-mle/index.qmd)（$R^2$ 怎么求）、[第 93 题](../hedge-ratio/index.qmd)（对冲比例）。

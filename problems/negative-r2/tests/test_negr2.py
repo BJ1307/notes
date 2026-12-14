@@ -26,13 +26,12 @@ def test_ridge_unpenalized_intercept_in_zero_to_ols():
     assert rows[-1]["r2_all"] < -20
 
 
-def test_cpp_matches(tmp_path):
-    exe = tmp_path / "negr2"
-    subprocess.run(["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror",
-                    str(HERE.parent / "code" / "negr2.cpp"), "-o", str(exe)], check=True)
-    out = subprocess.run([str(exe)], input="40 1 5.0 0.3 0 1 10 100 1000\n", capture_output=True, text=True, check=True).stdout.splitlines()
-    x, y = N.make_offset_data()
-    assert abs(float(out[0].split()[3]) - N.r2(y, N.ols_fit(x, y, False)[1])) < 1e-8
-    for line, r in zip(out[1:], N.ridge_path(x, y, [0, 1, 10, 100, 1000])):
-        p = line.split()
-        assert abs(float(p[3]) - r["r2_c"]) < 1e-8 and abs(float(p[5]) - r["r2_all"]) < 1e-8
+def test_extensions():
+    m, th, adj, neg = N.adj_r2_null(reps=4000)
+    assert abs(m - th) < 0.01 and 0.4 < neg < 0.7
+    mean_, med_, th_ = N.oos_noise(60, 10, reps=300)
+    assert abs(mean_ - th_) < 0.05
+    XO, YO = N.make_offset_data()
+    for al, a, b, c in N.lasso_r2(XO, YO, [0.01, 1, 10]):
+        assert -1e-9 <= a <= 0.0232
+    assert N.lasso_r2(XO, YO, [10])[0][2] < -20
