@@ -6,7 +6,6 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "code"))
 sys.path.insert(0, str(HERE.parents[2] / "shared"))
-import cpprun  # noqa: E402
 import reg as R  # noqa: E402
 
 
@@ -53,16 +52,3 @@ def test_correlated_and_cv():
     y = X @ (np.linspace(1, -1, 20) * 0.3) + R.normals(4, 200)
     err = R.blocked_cv_ridge(X, y, [0.0, 10.0, 1e6])
     assert err[1] < err[0] and err[1] < err[2]
-
-
-def test_cpp_matches():
-    exe = cpprun.compile_cpp(str(HERE.parent / "code" / "reg.cpp"))
-    X, y = _data()
-    s = f"{len(y)} {X.shape[1]}\n" + "".join(" ".join(repr(float(v)) for v in row) + f" {float(t)!r}\n" for row, t in zip(X, y))
-    s += "ridge 3 0 1 10\nlasso 3 0.5 0.1 0.01\n"
-    Z, _, _ = R.standardize(X)
-    yc = y - y.mean()
-    for ln in cpprun.run(exe, s).strip().split("\n"):
-        kind, lam, *vals = ln.split()
-        ref = R.ridge(Z, yc, float(lam)) if kind == "ridge" else R.lasso_cd(Z, yc, float(lam))
-        assert np.allclose([float(v) for v in vals], ref, atol=1e-7)

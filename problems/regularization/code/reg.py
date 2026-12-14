@@ -4,7 +4,7 @@
   Ridge：‖y − Xβ‖² + λ‖β‖²             闭式解 β = (XᵀX + λI)⁻¹Xᵀy
   Lasso：(1/2n)‖y − Xβ‖² + λ‖β‖₁       没有闭式解，用坐标下降 + 软阈值
 两种都先把 X 的每一列标准化（均值 0、(1/n)Σx² = 1），y 去均值，截距不惩罚（等于 ȳ）。
-随机数用 splitmix64 + Box–Muller，和 C++ 版本逐位相同。
+随机数用 splitmix64 + Box–Muller，固定种子，结果可复现。
 """
 import numpy as np
 
