@@ -6,9 +6,10 @@
                     查询：哈希找到这个键的列表，二分找最后一个 ts ≤ t0：O(log n)
                     插入：对每个已经建好的索引，把新行放进对应键的列表（时间递增到达时是 O(1) 追加）
   asof_join_sweep   离线批量：把行和查询一起按时间排序扫一遍，维护"每个键最新的一行"，O((n + q) log(n + q))
+  asof_lookup       在一条排好序的时间线上找：往前（backward）、往后（forward）、最近（nearest），可加容忍度
 随机数据用 splitmix64，和 C++ 版本逐行相同。
 """
-from bisect import bisect_right, insort
+from bisect import bisect_left, bisect_right, insort
 
 import numpy as np
 
@@ -93,6 +94,31 @@ def asof_join_sweep(rows, queries, by):
             out[k] = latest.get(tuple(queries[k][1]))
     return out
 
+
+
+def asof_lookup(lst, t0, direction="backward", tol=None, exact=True):
+    """lst 是按 (ts, 行号) 排好的时间线。
+    backward：最后一个 ts ≤ t0（exact=False 时要求 ts < t0），时间相同取后插入的；
+    forward：第一个 ts ≥ t0（exact=False 时要求 ts > t0），时间相同取先插入的；
+    nearest：两者里离 t0 近的那个，一样近取 backward 的；
+    tol：找到的行和 t0 相差超过 tol 就当作没有。"""
+    inf = float("inf")
+    def back():
+        p = (bisect_right(lst, (t0, inf)) if exact else bisect_left(lst, (t0, -inf))) - 1
+        return lst[p] if p >= 0 else None
+    def fwd():
+        p = bisect_left(lst, (t0, -inf)) if exact else bisect_right(lst, (t0, inf))
+        return lst[p] if p < len(lst) else None
+    if direction == "backward":
+        e = back()
+    elif direction == "forward":
+        e = fwd()
+    else:
+        b, f = back(), fwd()
+        e = b if f is None or (b is not None and t0 - b[0] <= f[0] - t0) else f
+    if e is None or (tol is not None and abs(e[0] - t0) > tol):
+        return None
+    return e[1]
 
 SYMBOLS = ["AAPL", "MSFT", "NVDA", "AMZN", "META"]
 VENUES = ["NYSE", "NASDAQ", "BATS", "IEX"]

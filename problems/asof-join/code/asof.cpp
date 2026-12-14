@@ -37,7 +37,7 @@ public:
         for (auto& [colset, index] : indices_) {               // 结构化绑定（C++17）：更新每个已建好的索引
             auto& lst = index[key(row.cols, colset)];
             const Entry e{row.ts, i};
-            if (lst.empty() || lst.back().first <= row.ts)
+            if (lst.empty() or lst.back().first <= row.ts)
                 lst.push_back(e);                              // 时间递增到达：O(1) 追加
             else
                 lst.insert(std::upper_bound(lst.begin(), lst.end(), e), e);   // 乱序：插到正确位置
@@ -100,8 +100,8 @@ std::optional<size_t> brute(const std::vector<Row>& rows, int64_t t0, const Cond
     for (size_t i = 0; i < rows.size(); ++i) {
         if (rows[i].ts > t0) continue;
         bool ok = true;
-        for (const auto& [c, v] : eq) ok = ok && rows[i].cols[static_cast<size_t>(c)] == v;
-        if (ok && (!best || rows[i].ts >= rows[*best].ts)) best = i;
+        for (const auto& [c, v] : eq) ok = ok and rows[i].cols[static_cast<size_t>(c)] == v;
+        if (ok and (!best or rows[i].ts >= rows[*best].ts)) best = i;
     }
     return best;
 }

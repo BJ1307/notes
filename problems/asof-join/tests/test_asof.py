@@ -46,3 +46,24 @@ def test_cpp_matches():
     res = A.run(R, Q, A.AsofTable)
     b = cpprun.run(exe, "BENCH 3000 2000 1 0.1\n").split()
     assert int(b[1]) == int(b[3]) == sum(x + 1 for x in res if x is not None)
+
+
+def test_lookup_matches_pandas():
+    import numpy as np
+    import pandas as pd
+    R = A.random_rows(1500, 21)
+    rng = np.random.default_rng(3)
+    Q = [(int(rng.integers(0, R[-1][0] + 50)), A.SYMBOLS[rng.integers(5)], A.VENUES[rng.integers(4)]) for _ in range(1500)]
+    right = pd.DataFrame({"ts": [r[0] for r in R], "sym": [r[1][0] for r in R], "venue": [r[1][1] for r in R], "row": range(len(R))})
+    left = pd.DataFrame({"ts": [q[0] for q in Q], "sym": [q[1] for q in Q], "venue": [q[2] for q in Q], "qid": range(len(Q))})
+    idx = {}
+    for i, (ts, c) in enumerate(R):
+        idx.setdefault((c[0], c[1]), []).append((ts, i))
+    for d in ("backward", "forward", "nearest"):
+        for tol, ex in ((None, True), (5, False)):
+            kw = dict(on="ts", by=["sym", "venue"], direction=d, allow_exact_matches=ex)
+            if tol is not None:
+                kw["tolerance"] = tol
+            m = pd.merge_asof(left.sort_values("ts"), right, **kw).sort_values("qid")
+            want = [None if np.isnan(x) else int(x) for x in m["row"]]
+            assert [A.asof_lookup(idx.get((s, v), []), t0, d, tol, ex) for t0, s, v in Q] == want
