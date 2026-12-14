@@ -175,6 +175,49 @@ def mle_s2_bias(n=20, p=3, reps=20000, seed=11, sigma=1.0):
     return float(np.mean(sse / n)), float(np.mean(sse / (n - p))), sigma ** 2 * (n - p) / n
 
 
+
+def trinity(X, y, drop):
+    """H0：列 drop 的系数都是 0。线性回归里三种检验都只用两个残差平方和：
+    W = n(SSE0 − SSE1)/SSE1，LR = n·log(SSE0/SSE1)，LM = n(SSE0 − SSE1)/SSE0。"""
+    keep = [j for j in range(X.shape[1]) if j not in drop]
+    s1, s0, n = fit(X, y)["sse"], fit(X[:, keep], y)["sse"], len(y)
+    return n * (s0 - s1) / s1, n * log(s0 / s1), n * (s0 - s1) / s0
+
+
+def lad(X, y):
+    """最小绝对偏差：min Σ|y − Xβ|，写成线性规划。变量 [β, u, v]，y − Xβ = u − v，u, v ≥ 0，最小化 Σ(u + v)。"""
+    from scipy.optimize import linprog
+    n, p = X.shape
+    c = np.r_[np.zeros(p), np.ones(2 * n)]
+    A = np.c_[X, np.eye(n), -np.eye(n)]
+    bounds = [(None, None)] * p + [(0, None)] * (2 * n)
+    return linprog(c, A_eq=A, b_eq=y, bounds=bounds, method="highs").x[:p]
+
+
+def lad_vs_ols(n=100, reps=1000, seed=5, errors="laplace"):
+    """斜率的抽样方差：最小二乘（正态误差下的 MLE）对最小绝对偏差（拉普拉斯误差下的 MLE）。
+    两种误差都标准化成方差 1。返回 (OLS 方差, LAD 方差)。"""
+    rng = np.random.default_rng(seed)
+    x = rng.standard_normal(n)
+    X = np.c_[np.ones(n), x]
+    bo, bl = [], []
+    for _ in range(reps):
+        if errors == "laplace":
+            e = rng.laplace(0.0, 1 / np.sqrt(2), n)          # 尺度 b，方差 2b² = 1
+        else:
+            e = rng.standard_normal(n)
+        y = 1.0 + 0.5 * x + e
+        bo.append(np.linalg.lstsq(X, y, rcond=None)[0][1])
+        bl.append(lad(X, y)[1])
+    return float(np.var(bo)), float(np.var(bl))
+
+
+def tost(est, se, delta, df):
+    """等价性检验（两个单侧检验）：H0 是 |β| ≥ delta。两个单侧 p 值取较大的那个。"""
+    p_low = stats.t.sf((est + delta) / se, df)                # H0: β ≤ −delta
+    p_high = stats.t.cdf((est - delta) / se, df)              # H0: β ≥ +delta
+    return float(max(p_low, p_high))
+
 if __name__ == "__main__":
     X, y = make_data(200, [0.5, 1.0, 0.0], 2.0, 3)
     f = fit(X, y)

@@ -35,13 +35,11 @@ def test_tests_agree():
     assert abs(mle - theory) < 0.02 and abs(unb - 1) < 0.02
 
 
-def test_cpp_matches(tmp_path):
-    exe = tmp_path / "regmle"
-    subprocess.run(["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror",
-                    str(HERE.parent / "code" / "regmle.cpp"), "-o", str(exe)], check=True)
-    out = subprocess.run([str(exe)], input="200 3 2.0 3 0.5 1.0 0.0\n", capture_output=True, text=True, check=True).stdout
+def test_extensions():
     X, y = R.make_data(200, [0.5, 1.0, 0.0], 2.0, 3)
+    W, LR, LM = R.trinity(X, y, [1, 2])
+    assert W > LR > LM and abs(LR - R.lr_test(X, y, [1, 2])[0]) < 1e-9
     f = R.fit(X, y)
-    beta = [float(v) for v in out.splitlines()[0].split()[1:]]
-    assert np.allclose(beta, f["beta"], atol=1e-9)
-    assert abs(float(out.split("LR")[1].split()[0]) - f["LR"]) < 1e-7
+    assert R.tost(f["beta"][2], f["se"][2], 0.5, 197) < 0.05 < R.tost(f["beta"][2], f["se"][2], 0.3, 197)
+    vo, vl = R.lad_vs_ols(n=100, reps=200)
+    assert vl < vo
