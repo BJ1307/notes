@@ -87,3 +87,21 @@ def five_with_cost(cost=0.01, games=1, nmax=2000):
             deck[1] -= extra
             best = (total, N, c, {v: n for v, n in deck.items() if n > 0})
     return best
+
+
+# ---------- 拓展 ----------
+
+def hidden_random_deck(K):
+    """拓展 1：对方看不到卡片。每张卡独立地按 P(v) ∝ 1/v（v = 1..K）抽一个数写上。
+    最上面那张写 v 的概率就是 P(v)，所以对方猜 v 的期望是 v·P(v) = 1/H_K，猜什么都一样。"""
+    from fractions import Fraction as Fr
+    H = sum(Fr(1, v) for v in range(1, K + 1))
+    return 1 / H
+
+
+def capped_c(m, N=100):
+    """拓展 2：只能写 1 到 m。最小的上限 c 使 Σ_{v ≤ m} ⌊c/v⌋ ≥ N；对方的最小期望是 c/N。"""
+    c = 1
+    while sum(c // v for v in range(1, m + 1)) < N:
+        c += 1
+    return c
