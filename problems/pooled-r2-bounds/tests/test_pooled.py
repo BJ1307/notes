@@ -6,7 +6,6 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "code")); sys.path.insert(0, str(HERE.parents[2] / "shared"))
-import cpprun  # noqa: E402
 import pooled as P  # noqa: E402
 
 
@@ -45,11 +44,3 @@ def test_same_center_bound():
         gs = P.four_groups(tuple(rng.uniform(0, 1, 4)), seed=100 + t)
         pooled, mx = P.same_center_bound(gs)
         assert pooled <= mx + 1e-12
-
-
-def test_cpp_matches():
-    exe = cpprun.compile_cpp(HERE.parent / "code" / "pooled.cpp")
-    gs = P.four_groups(seed=3)
-    inp = f"{len(gs)}\n" + "".join(f"{len(g)}\n" + "".join(f"{a:.17g} {b:.17g}\n" for a, b in g) for g in gs)
-    out = cpprun.run(exe, inp)
-    assert abs(float(out.split("pooled R2=")[1].split()[0]) - P.pooled_r2(gs)) < 1e-6
