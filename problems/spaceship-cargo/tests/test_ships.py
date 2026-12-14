@@ -8,7 +8,7 @@ import pandas as pd
 import pytest
 
 CODE = Path(__file__).resolve().parent.parent / "code"
-sys.path.insert(0, str(CODE))
+sys.path.insert(0, str(CODE)); sys.path.insert(0, str(CODE.parents[2] / "shared"))
 import ships as S  # noqa: E402
 
 
@@ -106,3 +106,25 @@ def test_simple_version_breakevens():
     r = dict(S2.simple_sensitivity("junk", [0.05, 0.06]))
     assert r[0.05]["hp"] == 21 and r[0.06]["hp"] == 33                  # 打平在 12/225.6 ≈ 5.3%
     assert S2.SIMPLE["asteroid"][1] == 0.03 and S2.SIMPLE["junk"][1] == 0.1   # 改完要恢复
+
+
+def test_part1_exam_python_and_cpp_agree():
+    import cpprun
+    py = subprocess.run([sys.executable, "ships1_exam.py"], cwd=CODE, capture_output=True, text=True, check=True).stdout
+    exe = cpprun.compile_cpp(CODE / "ships1_exam.cpp")
+    cpp = subprocess.run([str(exe), "data/survivors.csv"], cwd=CODE, capture_output=True, text=True, check=True).stdout
+    for v in ("34.5", "34.2", "29.2", "60.7", "38.8", "22.5", "0.320", "0.132"):
+        assert v in py and v in cpp
+
+
+def test_extensions():
+    import numpy as np
+    s, full = S.survivors_csv(S.SEED_CSV)
+    mu1 = float(s[(s.pirates == 0) & (s.junk == 1)].eval("100 - hp").mean())
+    bhat, _ = S.fit_pirate_rate(s, S.q_survive_given_k(S.TRUE))
+    lam, L, ll = S.fit_junk_rate(s.junk, S.q_survive_given_m(dict(S.TRUE, mu_j=mu1, sd_j=7.2, b=bhat)))
+    ci = L[ll > ll.max() - 1.92]
+    assert ci.min() < 1.5 < ci.max() and lam > s.junk.mean() + 0.3
+    sim = np.random.default_rng(7).uniform(20, 100, (20000, 21))
+    mn, mx = sim.min(1), sim.max(1)
+    assert abs((mn - (mx - mn) / 20).mean() - 20) < 0.2 and abs((mx + (mx - mn) / 20).mean() - 100) < 0.2

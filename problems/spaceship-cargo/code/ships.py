@@ -293,3 +293,31 @@ def wilson(k, n, z=1.96):
     c = (p + z * z / (2 * n)) / (1 + z * z / n)
     h = z * ((p * (1 - p) / n + z * z / (4 * n * n)) ** 0.5) / (1 + z * z / n)
     return c - h, c + h
+
+
+# ---------- 拓展 ----------
+
+def q_survive_given_m(par, mmax=4, n=200000, seed=5):
+    """拓展 1：给定遇到 m 次碎片，HP 100、货量 0–200 均匀的船（只看伤害）活下来的概率。
+    海盗次数是 Poisson(b × 货量)，每次伤害 U(p_lo, p_hi)。"""
+    rng = np.random.default_rng(seed)
+    cargo = rng.uniform(0, 200, n)
+    k = rng.poisson(par["b"] * cargo)
+    pdm = np.zeros(n)
+    for i in range(1, k.max() + 1):
+        pdm[k >= i] += rng.uniform(par["p_lo"], par["p_hi"], (k >= i).sum())
+    out = []
+    for m in range(mmax + 1):
+        jd = rng.normal(par["mu_j"], par["sd_j"], (n, m)).clip(0).sum(1) if m else 0
+        out.append(float(np.mean(jd + pdm < 100)))
+    return np.array(out)
+
+
+def fit_junk_rate(m, q):
+    """回来的船里碎片次数 ∝ Poisson(m; λ) · q_m，对 λ 做极大似然（网格）。"""
+    from scipy.stats import poisson
+    cnt = np.bincount(np.clip(np.asarray(m), 0, len(q) - 1), minlength=len(q))
+    lam = np.linspace(0.05, 4.0, 3951)
+    pk = poisson.pmf(np.arange(len(q))[None, :], lam[:, None]) * q[None, :]
+    ll = (np.log(pk / pk.sum(1, keepdims=True)) * cnt[None, :]).sum(1)
+    return float(lam[np.argmax(ll)]), lam, ll
