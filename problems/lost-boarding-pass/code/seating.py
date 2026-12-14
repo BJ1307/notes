@@ -6,6 +6,7 @@ formula(n, k)           闭式解：第 1 位 1/n，第 k 位（k >= 2）(n-k+1)
 recursion(n)            按"第 1 位坐在哪"递推 P_n，验证 P_n = 1/2
 simulate(n, trials, rng) 直接模拟，返回最后一位坐对的比例
 brute_probs(n, k_lost)  小 n 时把所有分支完整展开（前 k_lost 位都随便坐），用来验证推广公式
+last_ok_smallest_rule(n) 变体：被挤掉的人总挑号码最小的空座
 """
 import random
 from fractions import Fraction
@@ -59,6 +60,17 @@ def brute_probs(n, k_lost=1):
             go(i + 1, free - {s}, prob / len(free), ok + ([i] if s == i else []))
     go(1, frozenset(range(1, n + 1)), Fraction(1), [])
     return probs
+
+
+def last_ok_smallest_rule(n):
+    """变体：被挤掉的人总挑号码最小的空座。枚举第 1 位坐哪，返回最后一位坐对的精确概率。"""
+    ok = Fraction(0)
+    for first in range(1, n + 1):
+        free = set(range(1, n + 1)) - {first}
+        for i in range(2, n):
+            free.discard(i) if i in free else free.discard(min(free))
+        ok += Fraction(1, n) * (free == {n})
+    return ok
 
 
 def simulate(n, trials, rng=None, first_avoids_own=False, k_lost=1):

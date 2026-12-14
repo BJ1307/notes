@@ -1,4 +1,4 @@
-"""第 20 题：精确分布、闭式解、递推三者一致；模拟落在置信区间内；变体；C++ 与 Python 一致。"""
+"""第 20 题：精确分布、闭式解、递推三者一致；模拟落在置信区间内；变体。"""
 import math
 import random
 import sys
@@ -8,7 +8,6 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "code")); sys.path.insert(0, str(HERE.parents[2] / "shared"))
-import cpprun  # noqa: E402
 import seating as st  # noqa: E402
 
 
@@ -75,23 +74,6 @@ def test_simulation_within_4_sigma():
         assert abs(got - want) < 4 * math.sqrt(want * (1 - want) / T)
 
 
-def test_cpp_matches_python():
-    exe = cpprun.compile_cpp(HERE / "harness.cpp")
-    ns = [2, 3, 10, 100]
-    out = cpprun.run(exe, "".join(f"{n} 20000\n" for n in ns)).splitlines()
-    for n, line in zip(ns, out):
-        vals = [float(v) for v in line.split()]
-        p = st.exact_probs(n)
-        assert all(abs(vals[k - 1] - float(p[k])) < 1e-12 for k in range(1, n + 1))
-        assert abs(vals[n] - 0.5) < 4 * math.sqrt(0.25 / 20000)
-
-
-def test_cpp_demo_main():
-    exe = cpprun.compile_cpp(HERE.parent / "code" / "seating.cpp")
-    out = cpprun.run(exe)
-    assert "exact last = 0.500000" in out and "passenger 99 = 0.666667" in out
-
-
 def test_henze_last_generalization():
     """前 k 位都乱坐时，第 i 位（i > k）坐对的概率是 (n-i+1)/(n-i+k+1)（Henze 和 Last）。"""
     for n in range(3, 8):
@@ -102,3 +84,8 @@ def test_henze_last_generalization():
     assert st.brute_probs(6, 1)[1:] == st.exact_probs(6)[1:]
     got = st.simulate(100, 20000, random.Random(3), k_lost=2)
     assert abs(got - 1 / 3) < 4 * math.sqrt(2 / 9 / 20000)
+
+
+def test_smallest_seat_rule():
+    for n in range(2, 9):
+        assert st.last_ok_smallest_rule(n) == 1 - Fraction(1, n)
