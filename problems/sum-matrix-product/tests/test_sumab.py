@@ -1,4 +1,4 @@
-"""第 50 题：恒等式、各种写法一致、返回 Python float；C++ 一致。"""
+"""第 50 题：恒等式、各种写法一致、返回 Python float；考场版 Python 与 C++ 一致。"""
 import sys
 from pathlib import Path
 
@@ -37,3 +37,17 @@ def test_cpp():
         assert abs(on - o1) < 1e-8
         if v[9] != "nan":
             assert abs(float(v[9]) - on) < 1e-7
+
+
+def test_exam_python_and_cpp():
+    import sumab_exam as E
+    exe = cpprun.compile_cpp(HERE.parent / "code" / "sumab_exam.cpp")
+    rng = np.random.default_rng(5)
+    for n in (1, 2, 3, 10, 40):
+        A = rng.integers(-9, 10, (n, n)).astype(float); B = rng.integers(-9, 10, (n, n)).astype(float)
+        truth = float((A @ B).sum())                                  # 整数，没有舍入
+        got = E.sum_matrix_product(A, B)
+        assert type(got) is float and got == truth
+        inp = f"{n}\n" + " ".join(map(str, A.ravel())) + "\n" + " ".join(map(str, B.ravel())) + "\n"
+        assert float(cpprun.run(exe, inp)) == truth
+
