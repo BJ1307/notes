@@ -41,14 +41,18 @@ def mc_fixed_x(alpha=3.0, beta=1.0, mu=2.0, sd=1.0, n=50, reps=20000, seed=0):
                 formula=float(beta + bias_given_x(x, alpha)))
 
 
-def large_n(alpha=3.0, beta=1.0, mu=2.0, sd=1.0, ns=(20, 200, 2000, 20000), seed=1):
-    """样本量变大，不带截距的斜率收敛到 β + α μ/(μ² + σ²)，不是 β（不一致）。"""
+def large_n(alpha=3.0, beta=1.0, mu=2.0, sd=1.0, ns=(20, 200, 2000, 20000), reps=200, seed=1):
+    """样本量变大：每个样本量重复 reps 次（每次重新抽 x 和噪声），记两种斜率的平均和标准差。
+    不带截距的斜率的平均收敛到 β + α μ/(μ² + σ²)，不是 β（不一致）；带截距的平均一直在 β 附近。"""
     rng = np.random.default_rng(seed)
     out = {}
     for n in ns:
-        x = rng.normal(mu, sd, n)
-        y = alpha + beta * x + rng.normal(0, 1, n)
-        out[n] = (float(fit_origin(x, y)), float(fit_ols(x, y)))
+        o, w = [], []
+        for _ in range(reps):
+            x = rng.normal(mu, sd, n)
+            y = alpha + beta * x + rng.normal(0, 1, n)
+            o.append(fit_origin(x, y)); w.append(fit_ols(x, y))
+        out[n] = (float(np.mean(o)), float(np.std(o)), float(np.mean(w)), float(np.std(w)))
     return out, beta + bias_population(alpha, mu, sd)
 
 
