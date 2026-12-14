@@ -101,3 +101,40 @@ def free_last_constant():
         lo, hi = (mid, hi) if s > 1 else (lo, mid)
     C = (lo + hi) / 2
     return C, [k / (C + k) for k in range(1, 6)]
+
+
+# ---------- 拓展 ----------
+
+def general_value(f, n=5):
+    """拓展 1：claim k 时每轮付 f(k)，数字 1..n。按 p_k ∝ f(k) 拉平，对手付 Σ f(k)。返回 (比例, 对手付)。"""
+    w = [F(f(k)) for k in range(1, n + 1)]
+    s = sum(w)
+    p = [x / s for x in w]
+    return p, min(w[k] / p[k] for k in range(n))
+
+
+def reverse_cost(counts):
+    """拓展 2：猜对就继续、猜错就结束。对手 claim k 平均玩 1/(1 − p_k) 轮，付 k/(1 − p_k)。
+    牌堆里没有的数：第一轮就猜错，只付 k。"""
+    n = sum(counts.values())
+    out = {}
+    for k, c in counts.items():
+        q = 1 - F(c, n)
+        out[k] = F(k) / q if q > 0 else None
+    return out
+
+
+def reverse_value(counts):
+    vals = [v for v in reverse_cost(counts).values() if v is not None]
+    return min(vals)
+
+
+def best_reverse(n):
+    """n 张牌时穷举，拓展 2 的最优牌堆。"""
+    best, arg = None, None
+    for comp in _compositions(n):
+        cnt = {k + 1: comp[k] for k in range(5)}
+        v = reverse_value(cnt)
+        if best is None or v > best:
+            best, arg = v, comp
+    return best, arg
