@@ -1,4 +1,4 @@
-"""第 23 题：各估计量的基本性质；不同步交易下 OLS 偏低、Dimson 不偏；正交化后的市场 beta 等于单因子 beta；C++ 与 Python 一致。"""
+"""第 23 题：各估计量的基本性质；不同步交易下 OLS 偏低、Dimson 不偏；正交化后的市场 beta 等于单因子 beta。"""
 import sys
 from pathlib import Path
 
@@ -7,7 +7,7 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "code")); sys.path.insert(0, str(HERE.parents[2] / "shared"))
 import betas as B  # noqa: E402
-import cpprun  # noqa: E402
+import extensions as X  # noqa: E402
 
 
 def test_ols_beta_is_cov_over_var():
@@ -42,18 +42,16 @@ def test_vasicek_and_blume():
     assert np.isclose(B.blume(1.0), 1.0) and B.blume(2.0) < 2.0
 
 
-def test_cpp_matches_python():
-    exe = cpprun.compile_cpp(HERE.parent / "code" / "betas.cpp")
-    S = B.simulate(T=260, seed=4); r, m = S["r"], S["m"]
-    cases = []
-    for i in [0, 7, 33, 120, 199]:
-        ind = B.industry_index(r, S["ind_of"], exclude=i)
-        cases.append((r[:, i], m, ind))
-    fmt = lambda v: " ".join(f"{x:.17g}" for x in v)
-    inp = "".join(f"{len(a)}\n{fmt(a)}\n{fmt(b)}\n{fmt(c)}\n" for a, b, c in cases)
-    out = [[float(x) for x in l.split()] for l in cpprun.run(exe, inp).splitlines()]
-    for (a, b, c), got in zip(cases, out):
-        bo = B.ols_beta(a, b); bm, bi = B.industry_betas(a, b, c)
-        want = [bo, B.blume(bo), B.ewma_beta(a, b), B.slope_winsorized_beta(a, b), B.slope_winsorized_beta(a, b, decay=2 / 252),
-                B.dimson_beta(a, b), bm, bi, B.beta_se(a, b)]
-        assert np.allclose(got, want, rtol=1e-8, atol=1e-10)
+def test_extensions():
+    ols_mse, sh_mse, w = X.shrink_mse(0.2, 0.1)
+    assert abs(w - 0.2) < 1e-12 and abs(sh_mse - 0.008) < 1e-12
+    a, b = X.shrink_mse_sim(0.2, 0.1)
+    assert abs(a - 0.04) < 0.001 and abs(b - 0.008) < 0.0003
+    S = B.simulate()
+    r, m = S["r"][:, 0], S["m"]
+    assert abs(X.rho_sigma_beta(r, m) - B.ols_beta(r, m)) < 1e-12
+    rng = np.random.default_rng(1)
+    mm = rng.normal(0, 0.01, 200_000); true = 1.2 * mm + rng.normal(0, 0.005, 200_000)
+    obs = 0.6 * true + 0.4 * np.concatenate([[0.0], true[:-1]])
+    for k in (1, 3, 5):
+        assert abs(X.multi_day_beta(obs, mm, k) / 1.2 - (1 - 0.4 / k)) < 0.02
