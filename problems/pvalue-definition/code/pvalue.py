@@ -5,7 +5,7 @@
   simulate         模拟很多次 z 检验，看 p 值的分布：原假设成立时是均匀分布，有效应时挤向 0
   hacking          试 m 个毫无用处的信号，至少一个 p < 0.05 的概率
   false_discovery  "p < 0.05 的结果里有多少是假的"：取决于先验和检验力
-随机数用 splitmix64 + Box–Muller，和 C++ 逐位一致。
+随机数用 splitmix64 + Box–Muller，固定种子，结果可复现。
 """
 from math import comb, erf, erfc, sqrt
 
