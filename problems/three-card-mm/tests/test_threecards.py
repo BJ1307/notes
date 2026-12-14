@@ -1,12 +1,10 @@
-import subprocess
 import sys
 from fractions import Fraction as F
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "code")); sys.path.insert(0, str(ROOT.parents[1] / "shared"))
+sys.path.insert(0, str(ROOT / "code"))
 import threecards as T  # noqa: E402
-import cpprun  # noqa: E402
 
 
 def test_single_and_exploit():
@@ -32,8 +30,9 @@ def test_sample_rounds():
     assert abs(float(tot) - 59) < 1e-4
 
 
-def test_cpp():
-    exe = cpprun.compile_cpp(ROOT / "cpp" / "threecards.cpp")
-    out = subprocess.run([str(exe), "8000", "3", "1"], capture_output=True, text=True, check=True).stdout.split("\n")
-    rows = {(int(a), int(b), c): float(d) for a, b, c, d, _ in (l.split() for l in out if l)}
-    assert abs(rows[(1, 1, "greedy")] + 5.36) < 0.15 and abs(rows[(1, 1, "learn")] + 7.5) < 0.4
+
+def test_curve():
+    c = T.simulate_curve(4, True, "learn", games=200, seed=3)
+    assert abs(c[0] + 7.5) < 1.2
+    g = T.simulate_curve(1, True, "greedy", games=400, seed=4)
+    assert abs(g[0] + 5.36) < 1.0

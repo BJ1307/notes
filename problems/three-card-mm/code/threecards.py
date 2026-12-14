@@ -256,3 +256,21 @@ def simulate(rounds, real, strategy, games=2000, seed=0):
     mu = sum(xs) / len(xs)
     sd = (sum((x - mu) ** 2 for x in xs) / (len(xs) - 1)) ** 0.5
     return mu, sd
+
+
+def simulate_curve(rounds, real, strategy, games=3000, seed=0):
+    """随机发牌玩很多局，每局 rounds 轮；三种做法都不看总轮数，所以前 K 轮的盈亏就是"一局 K 轮"的盈亏。
+    返回 [K = 1..rounds 时的平均盈亏]。"""
+    rng = random.Random(seed)
+    acc = [0.0] * rounds
+    for _ in range(games):
+        cards = [rng.randint(1, 10) for _ in range(3)]
+        _, log = play(cards, rounds, real, strategy, rng)
+        run = 0.0
+        per = [0.0] * rounds
+        for r, _i, _m, _a, p in log:
+            per[r - 1] += float(p)
+        for k in range(rounds):
+            run += per[k]
+            acc[k] += run
+    return [a / games for a in acc]
