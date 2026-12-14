@@ -1,5 +1,5 @@
 ---
-title: "R² 是什么、加自变量会不会变小、上下界；y 对 x 和 x 对 y 为什么不一样；旋转坐标轴以后谁不变；PCA 怎么实现"
+title: "R² 是什么、加自变量会不会变小、上下界；y 对 x 和 x 对 y 为什么不一样；旋转坐标轴以后谁不变；PCA 怎么实现；重构误差和方差两种表述为什么等价"
 subtitle: "R² 和“永远猜平均数”比；OLS 只最小化竖直方向的距离，所以反过来回归、旋转坐标都会变；两个方向的斜率之积是 r²，在 [0, 1] 里；最小化垂直距离的直线和坐标无关，它就是第一主成分；实现 PCA：中心化、对数据矩阵做 SVD、按方差占比选几个。"
 categories: [GQS, onsite]
 ---
@@ -56,6 +56,19 @@ Citadel Securities 的 QR 三面也问了这一问（“y 对 x、x 对 y 的回
 
 9. PCA 具体怎么实现？（中心化、要不要标准化、用特征分解还是 SVD、选几个主成分、新数据怎么变换、只要前几个时怎么算。）
 
+第三份面经（Citadel QR 实习 onsite，第一轮）有一组同样的追问：
+
+> Regression / Geometry / PCA
+> 5. Suppose you regress Y on X, and then regress X on Y. What is the relationship between the two regression slopes?
+> 6. Why are the two regression slopes different? Give a geometric interpretation.
+> 7. What happens if instead of minimizing vertical residuals, we minimize perpendicular distances?
+> 8. How is minimizing perpendicular distance related to PCA?
+> 9. Why are the minimum reconstruction error formulation and maximum variance formulation of PCA equivalent?
+
+其中 5、6 是本页第 5 问和第 8 问（两个斜率之积是 $r^2$；一个最小化竖直距离、一个最小化水平距离），7、8 是第 7 问（垂直距离最小的直线就是第一主成分）。新的一问：
+
+10. 为什么 PCA 的"重构误差最小"和"投影方差最大"两种表述是等价的？（推广到 $k$ 维。）
+
 ## 答案一览
 
 | 问 | 答案 |
@@ -69,6 +82,7 @@ Citadel Securities 的 QR 三面也问了这一问（“y 对 x、x 对 y 的回
 | 第 7 问 | 最小化垂直距离的直线，方向是协方差矩阵最大特征值的特征向量 |
 | 第 8 问（GQ29） | 乘积 $r^2\in[0,1]$；等于 0 当且仅当样本协方差为 0（两个斜率都是 0），等于 1 当且仅当所有点在一条斜率非零的直线上；$1/\hat\beta_{x\mid y}=\hat\beta_{y\mid x}/r^2$，比 $\hat\beta_{y\mid x}$ 陡；过原点时乘积是未中心化的 $\cos^2\theta=\frac{(\sum x_iy_i)^2}{\sum x_i^2\sum y_i^2}$，同样在 $[0,1]$；某个方差为 0 时，以它为自变量的回归不可识别，另一个方向的斜率是 0 |
 | 第 9 问 | 中心化（单位不同时再标准化）；对数据矩阵做 SVD，$X_c=USV^\top$：$V$ 的列是主成分方向，$s_k^2/(n-1)$ 是方差，$US$ 是得分；按累计方差占比（或交叉验证）选前 $K$ 个；不先算 $X^\top X$，避免条件数平方；新数据用训练集的平均、标准差和同一个 $V$；只要前几个时用幂迭代或随机化 SVD |
+| 第 10 问 | 中心化后，每个点到 $k$ 维子空间的投影和残差互相垂直，勾股定理给出 总平方和 = 投影平方和 + 重构误差；总平方和是常数，所以让一个最小等于让另一个最大。投影平方和是 $(n-1)\operatorname{tr}(U^\top CU)$，最大值是前 $k$ 个特征值之和，在前 $k$ 个特征向量处取到；子空间也应当过数据的中心 |
 
 ## 需要的背景
 
@@ -794,6 +808,99 @@ print("股票 1 改用基点，标准化后：", PE.pca(Xb, 1, standardize=True)
 ### 结论
 
 实现 PCA 四步：中心化（必要时标准化）；对数据矩阵做 SVD，$X_c=USV^\top$；$V$ 的列是主成分方向，$s_k^2/(n-1)$ 是各方向的方差，$US$ 是得分；按累计方差占比或交叉验证选前 $K$ 个。用 SVD 而不是先算 $X^\top X$，是为了不把条件数平方。新数据用训练集的平均、标准差和同一个 $V$ 变换；只要前几个方向时用幂迭代或随机化 SVD。
+
+## 第 10 问：重构误差最小和投影方差最大为什么等价
+
+### 直觉
+
+把一个点投影到一条直线（或一个子空间）上，点、投影、原点构成一个直角三角形：斜边是点到中心的距离，一条直角边是投影的长度，另一条是重构误差（点到投影的距离）。斜边是固定的，所以一条直角边越长，另一条越短。"让投影散得最开"和"让点离子空间最近"是同一件事的两种说法。第 7 问的一维情形（背景 4）正是这个直角三角形。
+
+### 推导
+
+**步骤 1：设定。** 数据已经中心化，第 $i$ 个点记为 $z_i\in\mathbb R^p$。$k$ 维子空间用一组标准正交基表示：
+
+$$
+U=(u_1,\dots,u_k)\in\mathbb R^{p\times k},\qquad U^\top U=I_k
+$$
+
+$z_i$ 在子空间里的投影（也就是用 $k$ 个坐标 $U^\top z_i$ 重构出来的点）是
+
+$$
+\hat z_i=UU^\top z_i
+$$
+
+**步骤 2：投影和残差垂直。** 残差 $z_i-\hat z_i$ 和子空间里任何向量垂直，因为
+
+$$
+U^\top(z_i-UU^\top z_i)=U^\top z_i-(U^\top U)U^\top z_i=0
+$$
+
+**步骤 3：勾股定理。** 于是
+
+$$
+\lVert z_i\rVert^2=\lVert\hat z_i\rVert^2+\lVert z_i-\hat z_i\rVert^2,\qquad \lVert\hat z_i\rVert^2=\lVert U^\top z_i\rVert^2
+$$
+
+对所有点求和：
+
+$$
+\underbrace{\sum_i\lVert z_i\rVert^2}_{\text{总平方和，和 }U\text{ 无关}}=\underbrace{\sum_i\lVert U^\top z_i\rVert^2}_{\text{投影的平方和}}+\underbrace{\sum_i\lVert z_i-UU^\top z_i\rVert^2}_{\text{重构误差}}
+$$
+
+左边固定，所以最小化重构误差等价于最大化投影的平方和。数据中心化以后，投影的平方和除以 $n-1$ 就是投影坐标的总方差：
+
+$$
+\frac1{n-1}\sum_i\lVert U^\top z_i\rVert^2=\operatorname{tr}\big(U^\top CU\big),\qquad C=\frac1{n-1}\sum_iz_iz_i^\top
+$$
+
+**步骤 4：最大值是多少、在哪里取到。** 把 $C$ 写成特征分解，特征值 $\lambda_1\ge\dots\ge\lambda_p$、特征向量 $v_1,\dots,v_p$：
+
+$$
+\operatorname{tr}\big(U^\top CU\big)=\sum_{j=1}^p\lambda_j\,\lVert U^\top v_j\rVert^2=\sum_j\lambda_jw_j
+$$
+
+权重 $w_j=\lVert U^\top v_j\rVert^2$ 是 $v_j$ 投影到子空间后的长度平方，所以每个 $w_j$ 在 0 和 1 之间；而且
+
+$$
+\sum_jw_j=\lVert U^\top V\rVert_F^2=\operatorname{tr}(U^\top VV^\top U)=\operatorname{tr}(U^\top U)=k
+$$
+
+一共 $k$ 份权重、每个特征值最多分到 1 份，要让加权和最大，就把权重全给最大的 $k$ 个特征值：
+
+$$
+\max_U\ \operatorname{tr}\big(U^\top CU\big)=\lambda_1+\dots+\lambda_k
+$$
+
+在 $U$ 取前 $k$ 个特征向量时达到。对应的最小重构误差是剩下的特征值之和乘以 $n-1$。
+
+**步骤 5：为什么子空间要过中心。** 如果允许子空间不过原点（仿射子空间 $\mu+\operatorname{span}(U)$），对固定的 $U$，最优的 $\mu$ 是数据的平均（和"平均数是最小二乘解"同一个道理，第 7 问步骤 1）。所以先中心化不失一般性。不中心化时勾股定理照样成立，但"投影的平方和"不再是方差，第一个方向会被数据中心离原点的距离拉过去（第 9 问步骤 1）。
+
+### 检查
+
+用第 9 问的 5 只股票数据：
+
+```{python}
+#| output: asis
+Zc = XF - XF.mean(0)
+w_, V_ = np.linalg.eigh(np.cov(Zc.T)); w_, V_ = w_[::-1], V_[:, ::-1]
+tot = (Zc ** 2).sum()
+def split(U):
+    proj = ((Zc @ U) ** 2).sum()
+    return proj, ((Zc - Zc @ U @ U.T) ** 2).sum()
+rows = []
+for k in (1, 2, 3):
+    pr, re = split(V_[:, :k])
+    rnd = np.linalg.qr(np.random.default_rng(k).normal(size=(5, k)))[0]
+    pr2, re2 = split(rnd)
+    rows.append([str(k), f"{pr:.1f}", f"{re:.1f}", f"{(len(Zc) - 1) * w_[:k].sum():.1f}", f"{pr2:.1f}", f"{re2:.1f}", f"{tot:.1f}"])
+nb.table(["k", "前 k 个主成分：投影平方和", "重构误差", "(n − 1) × 前 k 个特征值之和", "随机子空间：投影平方和", "重构误差", "总平方和"], rows, ["r"] * 7)
+```
+
+每一行里"投影平方和 + 重构误差"都等于总平方和；主成分子空间的投影平方和正好是 $(n-1)$ 乘前 $k$ 个特征值之和，比随机子空间大，重构误差相应地更小。
+
+### 结论
+
+中心化后，投影和残差互相垂直，勾股定理给出"总平方和 = 投影平方和 + 重构误差"，总平方和固定，所以最小化重构误差和最大化投影方差是同一个问题。投影方差是 $\operatorname{tr}(U^\top CU)$，它是特征值的加权和、权重在 0 和 1 之间且总和为 $k$，最大值是前 $k$ 个特征值之和，在前 $k$ 个特征向量处取到。
 
 ## 代码核对
 

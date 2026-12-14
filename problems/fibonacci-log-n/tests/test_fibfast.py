@@ -27,3 +27,10 @@ def test_binet_and_counts():
     assert FF.mul_count(10) == 6
     assert FF.phi_power_trace(10)[-1][3] == (34, 55)
     assert FF.fib_mod(10 ** 5, 10 ** 9 + 7) == FF.fib_loop(10 ** 5) % (10 ** 9 + 7)
+
+
+def test_naive_recursion_and_binet_limits():
+    import fibrec as RC
+    assert all(RC.naive_calls(n) == RC.naive_calls_direct(n)[1] == 2 * RC.fib(n + 1) - 1 for n in range(18))
+    assert all(2 ** (n // 2) <= RC.naive_calls(n) <= 2 ** (n + 1) - 1 for n in range(60))
+    assert RC.binet_overflow_n() == 1475 and RC.bits_needed(78) == 53

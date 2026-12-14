@@ -332,7 +332,7 @@ problems/
   dice-nondecreasing/   第 215 题：骰子掷 10 次不降：C(15, 5)/6¹⁰（index，code/，tests/）
   ols-vector-ridge/     第 216 题：OLS 向量形式、MLE 假设、共线性与岭回归；各假设保证什么、VIF（index，code/，tests/）
   r2-reverse-pca/       第 217 题：R²、y 对 x 与 x 对 y、旋转与主成分；PCA 怎么实现（index，code/，tests/）
-  fibonacci-log-n/      第 218 题：第 n 个 Fibonacci 数：O(log n)（index，code/，tests/）
+  fibonacci-log-n/      第 218 题：第 n 个 Fibonacci 数：O(log n)；朴素递归的上下界（index，code/，tests/）
   dice-reroll-k/        第 219 题：重掷一次 4.25；掷过 1、2、3 无关；无限次 6（index，code/，tests/）
   equal-correlation/    第 220 题：两两等相关：ρ ≥ −1/(n − 1)（index，code/，tests/）
   permutations-dup/     第 221 题：全排列：回溯 O(n · n!)，有重复按值分支（index，code/，tests/）
@@ -342,7 +342,7 @@ problems/
   pattern-reverse-tail/ 第 248 题：反转模式同分布；尾部求和公式（index，code/，tests/）
   adjacent-color-changes/ 第 298 题：相邻异色对的期望；模拟与显著性（index，code/，tests/）
   two-halfspace-events/ 第 299 题：X + Y > 0 且 X + 2Y > 0 的概率（index，code/，tests/）
-  xtx-rank-condition/  第 300 题：XᵀX 的秩、OLS、岭与 Lasso、条件数（index，code/，tests/）
+  xtx-rank-condition/  第 300 题：XᵀX 的秩、OLS、岭与 Lasso、条件数；Lasso 写成 QP（index，code/，tests/）
   negative-r2-debug/   第 301 题：测试集 R² 很负怎么排查（index，code/，tests/）
   smallest-missing-positive/ 第 302 题：有序含重复数组的最小缺失正整数（index，code/，tests/）
   sparse-dot-product/  第 323 题：稀疏向量的内积、哈希表、完美哈希与生日问题（index，code/，tests/）
@@ -352,6 +352,14 @@ problems/
   residual-connections/ 第 327 题：残差连接为什么有效（index，code/，tests/）
   lasso-select-refit/  第 328 题：高相关数据上诊断共线性、Lasso 选变量、重新拟合（index，code/，tests/）
   segment-intersection/ 第 329 题：两条线段是否相交（index，code/，tests/）
+  egg-drop/ 第 342 题：扔鸡蛋：1 个、2 个、无限个蛋；k 个蛋的一般情形（index，code/，tests/）
+  cnn-basics/ 第 343 题：卷积神经网络：卷积层、权重共享、感受野、反向传播（index，code/，tests/）
+  monte-carlo-pi/ 第 344 题：随机点估计 π：均值、标准差、要多少点、减小方差（index，code/，tests/）
+  chocolate-nim/ 第 345 题：两盒巧克力轮流吃：两堆 Nim；多盒异或；吃最后一块输（index，code/，tests/）
+  normal-mixture-coin/ 第 346 题：抛硬币选 N(0, 1) 或 N(0, 4)：密度、分布函数、不是正态（index，code/，tests/）
+  broken-stick-longer/ 第 347 题：折断木棍再折较长的一段：三角形概率 2 ln 2 − 1（index，code/，tests/）
+  svm-vs-logistic/ 第 348 题：SVM 和逻辑回归、分类指标、ROC 的复杂度、离群点（index，code/，tests/）
+  tick-data-pipeline/ 第 349 题：逐笔行情：接入、对齐、重采样、特征、清洗、标准化、耗时、加速（index，code/，tests/）
   cs-group-cards/      第 330 题（citsec onsite）：1–100 卡牌群体做市：弃牌、边池、宽度拍卖（index，code/，tests/）
   cs-ols-case/         第 331 题（citsec onsite）：数据题：只用 numpy、pandas 建回归（index，code/，tests/）
   cs-grid-product/     第 332 题（citsec onsite）：3×3 牌阵取乘积：对手每轮压低你选的线（index，code/，tests/）
@@ -385,7 +393,7 @@ _freeze/               代码块的运行结果缓存（不要手改）
 | Jane Street · onsite | 106 d9 做市、对冲与重掷，107 Zany dice，108 体育预测，109 Monopoly 加倍，110 筹码投资组合，111 太空飞船运货（三页），112 3×3 格子游戏做市（两页），113 在线销售，114 卡牌游戏与做市，115 Excel 抽奖，116 骰子找 60，117 硬币对冲与借钱，118 骰子做市和特殊筹码，119 三色骰子乘积，120 蛇梯棋做市（两页），121 世界杯做市（两页），122 基础做市（两页），123 面包店可颂，129 硬币选择游戏，130 暗牌比差值，131 投球比赛 |
 | Jane Street · r1–r3 | 124 购买卡牌与石头剪刀布，125 100 人换队，126 红蓝翻牌最优停止，127 沙漏煮蛋，128 六按钮两轮决策，135 随机放球取球，136 随机奖品密封报价，137 骰子加价拍卖，138 平方数出局停止，139 老鼠和奶酪，142 建塔招募摧毁，143 抢 1 号位，144 一百张卡片，145 重掷骰子比大小，148 电梯停几次，149 巧克力网格断开，150 选数分代币，151 带硬币的石头剪刀布，152 绿红蓝摸球，153 三个盒子扔球，154 掷到 4 的最大值，155 麦片盒玩具，156 减 10 选数，157 面包店蛋糕，158 未知偏差硬币，159 先到 4 次，160 画点骰子，178 硬币重抛券，179 锦标赛报名，180 绿皮书掷骰子，181 老虎机试探，182 claim 牌堆，183 4×4 马步，184 连 k 子 coding，185 互质取数，194 骰子平方与中位数，195 面数递减的骰子，196 掷骰子抢钱，197 两个公交站，198 均匀数的中位数，199 随机翻号的正态，207 好球坏球随时停，208 吃蛋糕判断口味，209 抽屉里的袜子，210 三人抢礼物，211 面条打结，212 围圈传牌，213 六个球单调序列，图片题1–2 原图存档，222 红绿灯，223 三条腿圆桌，224 二手车，225 花钱重来三题，226 报数最高者付钱，227 多人选箱子，228 盖楼招人拆楼，229 买画验货权 |
 | Flow Traders | 200 三颗骰子之和，201 两颗骰子取较小，202 骰子和做市与 Kelly，203 二元赌局的 Kelly，204 位数做市，205 标签全错的盒子，206 行为题三问 |
-| GQS · onsite | 214 不同点数个数，215 不降序列，216 OLS 与岭回归，217 R² 与主成分，218 Fibonacci 快速幂，219 重掷骰子，220 等相关的范围，221 全排列，245 二维游走的相关，246 模式的等待与次数方差，247 重叠公式，248 反转与尾部求和，298 相邻异色对，299 两个半平面事件，300 XᵀX 与条件数，301 测试 R² 排查，302 最小缺失正整数，323 稀疏内积与哈希，324 岭回归 λ 的尺度，325 黑箱凸优化，326 分析师目标价信号，327 残差连接，328 Lasso 选变量与重新拟合，329 线段相交 |
+| GQS · onsite | 214 不同点数个数，215 不降序列，216 OLS 与岭回归，217 R² 与主成分，218 Fibonacci 快速幂，219 重掷骰子，220 等相关的范围，221 全排列，245 二维游走的相关，246 模式的等待与次数方差，247 重叠公式，248 反转与尾部求和，298 相邻异色对，299 两个半平面事件，300 XᵀX 与条件数，301 测试 R² 排查，302 最小缺失正整数，323 稀疏内积与哈希，324 岭回归 λ 的尺度，325 黑箱凸优化，326 分析师目标价信号，327 残差连接，328 Lasso 选变量与重新拟合，329 线段相交，342 扔鸡蛋，343 卷积神经网络，344 蒙特卡洛估计 π，345 两盒巧克力，346 正态混合，347 折木棍，348 SVM 与逻辑回归，349 逐笔数据流程 |
 | 杂题 | 82 多项式 p(n) = 1/n 求 p(101) |
 
 第 10–13 题的 Python 以练习 notebook 里的代码为金标准（原样保留函数体），C++ 一一对应；测试会编译 C++，在随机输入上和 Python、以及独立的暴力解逐项比较。

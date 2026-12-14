@@ -46,6 +46,15 @@ def scatter_groups(ax, groups, title):
 - **中间的值都能取到**：合并 $R^2$ 能取到 $[0,1)$ 里的每一个值（四个都为 1 时是 $[0,1]$）。所以只知道组内 $R^2$，对合并 $R^2$ **没有任何约束**。
 - **原因**：一元带截距回归的 $R^2$ 就是相关系数的平方，平移一组数据不改变它；而合并后的方差、协方差 = 组内部分 + 组间部分，组间部分只取决于各组中心放在哪里，可以随意调。
 
+另一份面经（Citadel QR 实习 onsite，第一轮第 13 题）里这道题的原始问法：
+
+> 13. Suppose X, Y, and Z are three datasets, each with sample size 1000, and each group has R-squared = 0.5. If we stack the three datasets together, what is the possible range of the combined R-squared?
+
+这是同一道题，只是组数变成 3、每组的 $R^2$ 都是 0.5、样本量相同（样本量只影响下面公式里的权重 $w_g$，不影响结论）。按本页的结论：
+
+- 不限制各组的位置：合并 $R^2$ 的范围是 $[0,1)$。0 能取到（第 3 节的抵消构造），1 只能无限接近（各组沿一条斜线拉远），因为各组的 $R^2=0.5<1$。
+- 三组的均值相同（比如各自都中心化过）：范围是 $[0,0.5]$。上界由第 6 节的柯西–施瓦茨论证给出，三份完全相同的数据叠在一起就取到 0.5；下界 0 也能取到：让某些组的斜率符号相反、合并后的交叉和正好抵消。
+
 ## 1 先看直觉
 
 ::: {.callout-tip}
@@ -126,7 +135,19 @@ $G$ 组，第 $g$ 组 $n_g$ 个点，权重 $w_g = n_g/N$，组均值 $(\bar x_g
 
 $$\operatorname{Cov}_{\text{合并}}(x,y) = \underbrace{\sum_g w_g\operatorname{Cov}_g(x,y)}_{\text{组内 } W_{xy}} + \underbrace{\sum_g w_g(\bar x_g - \bar x)(\bar y_g - \bar y)}_{\text{组间 } B_{xy}} .$$
 
-**推导**：每个点的偏差 $x_i - \bar x = (x_i - \bar x_g) + (\bar x_g - \bar x)$，$y$ 同理。展开乘积求和，交叉项 $\sum_{i\in g}(x_i - \bar x_g)(\bar y_g - \bar y) = 0$，因为组内偏差的和是 0。剩下的就是组内项和组间项。这就是方差分析（ANOVA）里“总平方和 = 组内 + 组间”的协方差版本。
+**推导**：每个点的偏差拆成"到本组中心"和"本组中心到总中心"两段，$y$ 同理：
+
+$$
+x_i - \bar x = (x_i - \bar x_g) + (\bar x_g - \bar x)
+$$
+
+展开乘积求和，交叉项是 0，因为组内偏差的和是 0：
+
+$$
+\sum_{i\in g}(x_i - \bar x_g)(\bar y_g - \bar y) = (\bar y_g - \bar y)\sum_{i\in g}(x_i - \bar x_g) = 0
+$$
+
+剩下的就是组内项和组间项。这就是方差分析（ANOVA）里“总平方和 = 组内 + 组间”的协方差版本。
 
 关键：**组内部分只取决于各组的形状（由组内 $R^2$ 等决定），组间部分只取决于各组中心放在哪里。**题目只告诉我们组内 $R^2$，组间部分完全自由。
 
@@ -158,7 +179,24 @@ print(f"原样合并：合并 R² = **{P.pooled_r2(GS):.4f}**。分解：Var(x) 
 
 现在只移动各组的位置（每组的 $R^2$ 不变），看合并后的 $R^2$ 能变成多少。
 
-**第 1 步：让合并 $R^2 = 0$。**组内协方差 $W_{xy}$ 是固定的。把四组的中心挪到 $(s a_g,\ -\operatorname{sign}(W_{xy})\, s a_g)$，$a = (1,-1,1,-1)$ 再做加权中心化。组间协方差就变成 $-\operatorname{sign}(W_{xy})\, s^2\sum_g w_ga_g^2$，取 $s = \sqrt{|W_{xy}|/\sum w_ga_g^2}$ 正好抵消：
+**第 1 步：让合并 $R^2 = 0$。**组内协方差 $W_{xy}$ 是固定的。取 $a = (1,-1,1,-1)$ 再做加权中心化，把第 $g$ 组的中心挪到
+
+$$
+\big(s a_g,\ -\operatorname{sign}(W_{xy})\, s a_g\big)
+$$
+
+组间协方差就变成
+
+$$
+B_{xy} = -\operatorname{sign}(W_{xy})\, s^2\sum_g w_ga_g^2
+$$
+
+取下面的 $s$，正好抵消：
+
+$$
+s = \sqrt{\frac{|W_{xy}|}{\sum_g w_ga_g^2}}
+$$
+
 
 ```{python}
 #| output: asis
@@ -203,7 +241,19 @@ plt.show()
 
 ## 4 证明
 
-设第 $g$ 组的 $R^2$ 为 $r_g$，$\operatorname{Var}_g(x) > 0$、$\operatorname{Var}_g(y) > 0$。记合并后的 $R^2$ 为 $R^2_{\text{pool}}$，它是合并数据相关系数的平方，所以 $0 \le R^2_{\text{pool}} \le 1$ 总成立。问题是这两个界能不能取到、是不是最紧的。
+设第 $g$ 组的 $R^2$ 为 $r_g$，并且每组 $x$、$y$ 的方差都大于 0：
+
+$$
+\operatorname{Var}_g(x) > 0,\qquad \operatorname{Var}_g(y) > 0
+$$
+
+记合并后的 $R^2$ 为 $R^2_{\text{pool}}$。它是合并数据相关系数的平方，所以总有
+
+$$
+0 \le R^2_{\text{pool}} \le 1
+$$
+
+问题是这两个界能不能取到、是不是最紧的。
 
 **定理**：给定任意 $r_1,\dots,r_G \in [0,1]$（$G \ge 2$）：
 
@@ -212,7 +262,37 @@ plt.show()
 3. $R^2_{\text{pool}} = 1$ 当且仅当所有点在同一条直线上，这要求所有 $r_g = 1$；
 4. $[0,1)$ 里的每个值都能取到。
 
-**证明 1（取到 0）**：任取满足 $r_g$ 的各组数据，先都平移到中心在原点。这时组间部分为 0，合并协方差 $= W_{xy} = \sum w_g\operatorname{Cov}_g$。若 $W_{xy} = 0$，已经得到 $R^2_{\text{pool}} = 0$。否则取一组不全相同的数 $a_g$ 并加权中心化（$\sum w_ga_g = 0$，比如第 3 节的 $a$），把第 $g$ 组平移到中心 $(s a_g,\ \sigma s a_g)$，$\sigma = -\operatorname{sign}(W_{xy})$。总均值仍在原点，组间协方差 $B_{xy} = \sigma s^2\sum w_ga_g^2$。取 $s^2 = |W_{xy}|/\sum w_ga_g^2$，则 $W_{xy} + B_{xy} = 0$。平移不改变 $r_g$，而合并方差 $\ge$ 组内方差 $> 0$，所以 $R^2_{\text{pool}} = 0^2/(\cdots) = 0$。∎
+**证明 1（取到 0）**：任取满足 $r_g$ 的各组数据，先都平移到中心在原点。这时组间部分为 0，合并协方差就是组内协方差：
+
+$$
+W_{xy} = \sum_g w_g\operatorname{Cov}_g
+$$
+
+若 $W_{xy} = 0$，已经得到 $R^2_{\text{pool}} = 0$。否则取一组不全相同、加权中心化过的数 $a_g$（比如第 3 节的 $a$），即
+
+$$
+\sum_g w_ga_g = 0
+$$
+
+再记 $\sigma = -\operatorname{sign}(W_{xy})$，把第 $g$ 组平移到中心
+
+$$
+(s a_g,\ \sigma s a_g)
+$$
+
+总均值仍在原点，组间协方差是
+
+$$
+B_{xy} = \sigma s^2\sum_g w_ga_g^2
+$$
+
+取下面的 $s$，就有 $W_{xy} + B_{xy} = 0$：
+
+$$
+s^2 = \frac{|W_{xy}|}{\sum_g w_ga_g^2}
+$$
+
+平移不改变 $r_g$；合并方差不小于组内方差，而组内方差大于 0，所以合并相关系数的分子是 0、分母不是 0，$R^2_{\text{pool}} = 0$。∎
 
 （另一种做法：利用第 2.2 节，可以把某几组的 $y$ 翻转，让组内协方差自己相互抵消。但如果只有一组的 $r_g > 0$，翻转抵消不了，平移的做法总能成功。）
 
@@ -224,7 +304,9 @@ $$\operatorname{Var}_{\text{pool}}(x) = W_{xx} + \beta_x(t),\quad \operatorname{
 
 $$R^2_{\text{pool}}(t) = \frac{(Dt^2 + O(t))^2}{(Dt^2 + O(t))(Dt^2 + O(t))} \to 1\quad (t\to\infty).$$ ∎
 
-**证明 3（何时等于 1）**：$R^2_{\text{pool}} = 1$ 等价于残差全为 0，即所有点都在拟合直线 $y = a + bx$ 上。那么每一组的点也都在这条直线上，组内回归的残差为 0，$r_g = 1$（组内 $\operatorname{Var}_g(x) > 0$ 保证这条线就是组内回归线）。反过来，若所有 $r_g = 1$，每组的点各在一条直线上；把各组平移、并且（翻转符号、伸缩后）让各条线重合，就得到 $R^2_{\text{pool}} = 1$。所以只要有一组 $r_g < 1$，1 就取不到。∎
+**证明 3（何时等于 1）**：$R^2_{\text{pool}} = 1$ 等价于残差全为 0，即所有点都在拟合直线 $y = a + bx$ 上。那么每一组的点也都在这条直线上，组内回归的残差为 0，所以 $r_g = 1$。这里组内 $x$ 的方差大于 0，保证这条线就是组内回归线。
+
+反过来，若所有 $r_g = 1$，每组的点各在一条直线上；把各组平移、并且（翻转符号、伸缩后）让各条线重合，就得到 $R^2_{\text{pool}} = 1$。所以只要有一组 $r_g < 1$，1 就取不到。∎
 
 **证明 4（中间值）**：把证明 1 的摆放作为 $t=0$，证明 2 的平移连续地加上去，$R^2_{\text{pool}}(t)$ 是 $t$ 的连续函数（分母始终大于 0），$R^2_{\text{pool}}(0) = 0$，$t\to\infty$ 时趋于 1。由介值定理，$[0,1)$ 里的每个值都能取到。∎
 
@@ -247,7 +329,19 @@ $$R^2_{\text{pool}}(t) = \frac{(Dt^2 + O(t))^2}{(Dt^2 + O(t))(Dt^2 + O(t))} \to 
 
 $$\rho_{\text{pool}} = \frac{\sum_g w_g\rho_g\sigma_{xg}\sigma_{yg}}{\sqrt{\sum_g w_g\sigma_{xg}^2}\sqrt{\sum_g w_g\sigma_{yg}^2}},$$
 
-$\rho_g$、$\sigma_{xg}$、$\sigma_{yg}$ 是第 $g$ 组的相关系数和标准差。分子的绝对值 $\le \max_g|\rho_g|\sum_g w_g\sigma_{xg}\sigma_{yg} \le \max_g|\rho_g|\sqrt{\sum w_g\sigma_{xg}^2}\sqrt{\sum w_g\sigma_{yg}^2}$（第二步是柯西–施瓦茨，取 $a_g = \sqrt{w_g}\sigma_{xg}$、$b_g = \sqrt{w_g}\sigma_{yg}$）。所以 $|\rho_{\text{pool}}| \le \max|\rho_g|$，平方即得。∎
+$\rho_g$、$\sigma_{xg}$、$\sigma_{yg}$ 是第 $g$ 组的相关系数和标准差。分子的绝对值满足
+
+$$
+\Big|\sum_g w_g\rho_g\sigma_{xg}\sigma_{yg}\Big| \le \max_g|\rho_g|\sum_g w_g\sigma_{xg}\sigma_{yg} \le \max_g|\rho_g|\sqrt{\sum_g w_g\sigma_{xg}^2}\sqrt{\sum_g w_g\sigma_{yg}^2}
+$$
+
+第二步是柯西–施瓦茨不等式，取
+
+$$
+a_g = \sqrt{w_g}\,\sigma_{xg},\qquad b_g = \sqrt{w_g}\,\sigma_{yg}
+$$
+
+所以 $|\rho_{\text{pool}}| \le \max_g|\rho_g|$，平方即得。∎
 
 下界仍然是 0（翻转某些组的方向让分子抵消，前提是至少有两组的 $r_g > 0$）。用 100 组随机数据验证上界：
 

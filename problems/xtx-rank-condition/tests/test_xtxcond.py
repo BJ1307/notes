@@ -42,3 +42,17 @@ def test_condition_squares_and_errors():
     for eps, kX, kG, ene, eqr, esv, fails in rows:
         assert abs(np.log10(kG) - 2 * np.log10(kX)) < 0.1
     assert rows[-1][3] > 100 * rows[-1][4]
+
+
+def test_lasso_as_qp():
+    import lassoqp as Q
+    rng = np.random.default_rng(0)
+    X = rng.normal(size=(60, 6))
+    X[:, 5] = X[:, 0] + 0.1 * rng.normal(size=60)
+    y = X @ np.array([1.5, 0, -2, 0, 0.5, 0]) + rng.normal(size=60)
+    for a in (0.05, 0.3):
+        b, u, v = Q.lasso_split_qp(X, y, a)
+        bc, _ = T.lasso_cd(X, y, a)
+        assert np.abs(b - bc).max() < 1e-7 and Q.kkt_gap(X, y, b, a) < 1e-6 and np.minimum(u, v).max() < 1e-8
+    gain, expect = Q.both_positive_improvement(np.array([1.0, 0.3]), np.array([0.2, 0.0]), X[:, :2], y, 0.3)
+    assert abs(gain - expect) < 1e-12

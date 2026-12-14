@@ -1,0 +1,325 @@
+---
+title: "分类：SVM 和逻辑回归有什么不同、用什么指标评价、算 ROC 曲线要多少时间、谁对离群点更敏感"
+subtitle: '两者都是线性分类器 $\operatorname{sign}(w^\top x+b)$，区别只在损失：逻辑回归用 $\log(1+e^{-m})$（伯努利似然），SVM 用 $\max(0,1-m)$（最大间隔），$m=y(w^\top x+b)$。所以逻辑回归给概率、每个点都有影响；SVM 只由支持向量决定。ROC 曲线排序一次再扫一遍，$O(n\log n)$。两种损失对分错的点都是线性增长，离群点的影响都有界，但敏感的地方不同。'
+categories: [GQS, onsite]
+code-line-numbers: true
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+plt.rcParams["axes.axisbelow"] = True
+import nb
+import svmlr as S
+import roc_exam as E
+```
+
+## 题目
+
+第三份面经（Citadel QR 实习 onsite，第一轮"机器学习 / 分类"部分）的原文：
+
+> Machine Learning / Classification
+> 1. What is the difference between SVM and logistic regression for a classification problem?
+> 2. What metrics would you use to evaluate a classification model?
+> 3. What is the runtime complexity of calculating the ROC curve?
+> 4. How do SVM and logistic regression differ in their sensitivity to outliers?
+
+四件事：
+
+1. 用于分类时，支持向量机（SVM）和逻辑回归有什么区别？
+2. 评价一个分类模型用哪些指标？
+3. 计算 ROC 曲线的时间复杂度是多少？
+4. SVM 和逻辑回归对离群点的敏感程度有什么不同？
+
+## 答案一览
+
+| 问 | 答案 |
+|---|---|
+| 第 1 问 | 都是线性分类器，都可以写成"$L_2$ 惩罚 + 每个点的损失"，区别只在损失：逻辑回归是对数损失（伯努利最大似然），输出概率，每个点都影响解；SVM 是合页损失（最大间隔），输出分数不是概率，解只由支持向量决定、对偶形式天然支持核函数。数据可分时，不加惩罚的逻辑回归系数发散，SVM 给出最大间隔 |
+| 第 2 问 | 先看混淆矩阵。依赖阈值的：准确率（类别不平衡时没用）、精确率、召回率、F1。不依赖阈值的：ROC 曲线和 AUC（随机一个正类排在随机一个负类前面的概率）、PR 曲线和平均精确率（不平衡时更有用）。概率质量：对数损失、Brier 分数、校准曲线。最后看业务上的代价或收益 |
+| 第 3 问 | 按分数排序 $O(n\log n)$，再从高到低扫一遍累加 TP、FP，$O(n)$，总共 $O(n\log n)$；相同分数要合并成一个点。笨办法是对每个阈值重新数一遍，$O(n^2)$。AUC 也可以用秩直接算，$O(n\log n)$ |
+| 第 4 问 | 两种损失对分错的点都随间隔线性增长（梯度有界），都比平方损失稳健。不同在于：离边界很远、分对的点对 SVM 完全没有影响，对逻辑回归有一点；标错且离得很远的高杠杆点，逻辑回归被拉得更多（每个点都参与平衡），SVM 每个点的权重被 $C$ 封顶；落在间隔附近的标错点，SVM 更敏感，因为它直接成了支持向量。硬间隔 SVM 最敏感，一个点就可能让问题无解 |
+
+## 需要的背景
+
+### 背景 1：线性分类器和间隔
+
+标签记为 $y\in\{-1,+1\}$。线性分类器算一个分数
+
+$$
+f(x)=w^\top x+b
+$$
+
+分数为正判为 $+1$，为负判为 $-1$。把分数乘上真实标签，得到**间隔**
+
+$$
+m=y\,f(x)
+$$
+
+$m>0$ 表示分对了，$m$ 越大越"有把握"；$m<0$ 表示分错了，越负错得越离谱。几乎所有线性分类器都可以写成
+
+$$
+\min_{w,b}\ \frac12\lVert w\rVert^2+C\sum_i\ell(m_i)
+$$
+
+不同的方法只是选了不同的损失函数 $\ell$。
+
+### 背景 2：逻辑回归是最大似然
+
+逻辑回归假设
+
+$$
+P(y=+1\mid x)=\sigma\big(f(x)\big),\qquad \sigma(t)=\frac1{1+e^{-t}}
+$$
+
+因为 $1-\sigma(t)=\sigma(-t)$，两种标签可以合写成
+
+$$
+P(y\mid x)=\sigma\big(y\,f(x)\big)=\sigma(m)
+$$
+
+负对数似然是
+
+$$
+-\log\sigma(m)=\log\big(1+e^{-m}\big)
+$$
+
+这就是逻辑回归的损失（对数损失）。
+
+### 背景 3：SVM 是最大间隔
+
+数据可分时，可以要求所有点满足
+
+$$
+y_i(w^\top x_i+b)\ge1
+$$
+
+满足它的超平面里，两类之间的空白带宽度是 $2/\lVert w\rVert$。让空白带最宽，等价于最小化 $\tfrac12\lVert w\rVert^2$。
+
+数据不可分时（软间隔），给每个点一个松弛量 $\xi_i\ge0$，把要求放宽成 $m_i\ge1-\xi_i$，同时在目标里加上 $C\sum_i\xi_i$。最优时每个松弛量取能取的最小值：
+
+$$
+\xi_i=\max(0,\ 1-m_i)
+$$
+
+所以 SVM 也是背景 1 的形式，损失是**合页损失**
+
+$$
+\ell(m)=\max(0,\ 1-m)
+$$
+
+## 第 1 问：SVM 和逻辑回归的区别
+
+### 直觉
+
+两者画出来的都是一条直线（或超平面），区别在于"怎么给每个点打分"：逻辑回归认为每个点都有一个"属于正类的概率"，要让观测到的标签尽量可能；SVM 只关心边界附近的点，要让两类之间的空白带尽量宽，已经离得很远、分得很对的点它就不管了。
+
+### 推导
+
+**步骤 1：只有损失不同。** 由背景 2、3，两者都是"$\tfrac12\lVert w\rVert^2+C\sum\ell(m_i)$"，损失分别是
+
+$$
+\ell_{\text{LR}}(m)=\log(1+e^{-m}),\qquad \ell_{\text{SVM}}(m)=\max(0,\ 1-m)
+$$
+
+```{python}
+#| fig-cap: "不同损失作为间隔 m = y f(x) 的函数。灰色阶梯是真正想最小化的 0-1 损失（分错记 1）；橙色是 SVM 的合页损失，m ≥ 1 时正好是 0；蓝色是逻辑回归的对数损失（除以 ln 2，使 m = 0 处等于 1），处处为正、光滑；青色是平方损失 (1 − m)²，分得太对（m > 1）也会被罚，分错时按平方增长。合页损失和对数损失在 m 很负时都是斜率约为 1 的直线。"
+mm = np.linspace(-3, 3, 400)
+fig, ax = plt.subplots(figsize=(6.4, 3.1), layout="constrained")
+ax.plot(mm, (mm < 0).astype(float), color=ps.MUTED, lw=1.6, label="0-1 损失")
+ax.plot(mm, np.maximum(0, 1 - mm), color=ps.ORANGE, lw=1.8, label="合页（SVM）")
+ax.plot(mm, np.log1p(np.exp(-mm)) / np.log(2), color=ps.BLUE, lw=1.8, label="对数（逻辑回归）")
+ax.plot(mm, (1 - mm) ** 2, color=ps.AQUA, lw=1.4, label="平方")
+ax.set_ylim(-0.1, 4.2); ax.axvline(0, color=ps.EDGE, lw=0.7)
+ax.set_xlabel("间隔 m = y f(x)"); ax.set_ylabel("损失"); ax.legend(fontsize=8)
+plt.show()
+```
+
+**步骤 2：输出的含义。** 逻辑回归的 $\sigma(f(x))$ 就是模型给出的"属于正类的概率"，在模型设定大致正确时是校准的。SVM 的 $f(x)$ 只是一个分数，要得到概率还得再拟合一个映射（Platt 缩放：在验证集上对 $f(x)$ 再做一次一维的逻辑回归）。
+
+**步骤 3：哪些点影响解。** SVM 的最优性条件（KKT）给出
+
+$$
+w=\sum_i\alpha_iy_ix_i,\qquad 0\le\alpha_i\le C
+$$
+
+而且 $m_i>1$ 的点 $\alpha_i=0$。所以 $w$ 只由 $m_i\le1$ 的点（支持向量）决定，其余的点怎么移动都不影响解（只要不跨进间隔）。逻辑回归令梯度为 0：
+
+$$
+w=C\sum_i\big(1-\sigma(m_i)\big)y_ix_i
+$$
+
+$1-\sigma(m_i)$ 对任何点都大于 0，每个点都有影响，离边界越远影响越小但不为 0。
+
+**步骤 4：数据可分时。** 如果存在把两类完全分开的超平面，逻辑回归不加惩罚时没有有限的最大似然解：把 $w$ 放大任何倍数，所有 $m_i$ 都变大，似然继续上升，系数发散到无穷。SVM 在这种情况下照样给出最大间隔的超平面。（加了 $L_2$ 惩罚的逻辑回归系数有限；惩罚趋于 0 时，它的方向趋于最大间隔的方向。）
+
+**步骤 5：核函数和规模。** SVM 的对偶问题只用到内积 $x_i^\top x_j$，换成核函数 $k(x_i,x_j)$ 就得到非线性的分类器，而且解是稀疏的（只有支持向量）。逻辑回归也能核化，但解不稀疏。另一方面，线性逻辑回归是光滑的凸问题，可以用牛顿法或随机梯度处理上亿个样本；核 SVM 的计算量随样本数大约按平方到立方增长。多分类时逻辑回归自然推广成 softmax，SVM 通常用一对多。
+
+### 结论
+
+两者都是线性分类器，都是"$L_2$ 惩罚 + 损失"，区别全在损失：对数损失（概率模型、输出概率、每个点都有影响、光滑好优化）对合页损失（最大间隔、只由支持向量决定、对偶形式适合核函数、输出不是概率）。可分数据上不加惩罚的逻辑回归发散，SVM 给出最大间隔。
+
+## 第 2 问：评价指标
+
+### 直觉
+
+先问清楚"模型要用来做什么"：是要一个是/否的决定（需要一个阈值），还是要一个排序（谁更可能是正类），还是要一个概率（下注多少）。不同的用途对应不同的指标。类别很不平衡时，准确率几乎没有信息。
+
+### 推导
+
+**步骤 1：混淆矩阵和依赖阈值的指标。** 选定阈值后，数出真正类 TP、假正类 FP、真负类 TN、假负类 FN。
+
+$$
+\text{准确率}=\frac{TP+TN}{n},\qquad \text{精确率}=\frac{TP}{TP+FP},\qquad \text{召回率}=\frac{TP}{TP+FN},\qquad F_1=\frac{2\cdot\text{精确率}\cdot\text{召回率}}{\text{精确率}+\text{召回率}}
+$$
+
+**步骤 2：不依赖阈值的指标。** 把阈值从高扫到低，每个阈值得到一对
+
+$$
+\text{TPR}=\frac{TP}{TP+FN},\qquad \text{FPR}=\frac{FP}{FP+TN}
+$$
+
+连起来就是 ROC 曲线，曲线下面积 AUC。AUC 有一个直接的解释：随机挑一个正类和一个负类，模型给正类的分数更高的概率（分数相同算一半）。原因：把负类按分数从高到低排，每遇到一个负类，FPR 右移 $1/N$，此时的 TPR 正好是"分数比它高的正类的比例"；面积是这些比例的平均。PR 曲线（精确率对召回率）和它下面的平均精确率，在正类很少时更能反映模型在"头部"的表现。
+
+**步骤 3：概率的质量。** 对数损失 $-\tfrac1n\sum[y\log p+(1-y)\log(1-p)]$、Brier 分数 $\tfrac1n\sum(p-y)^2$，以及校准曲线（把预测概率分组，看每组实际的正类比例是否等于预测）。
+
+**步骤 4：一个不平衡的例子。** 10 万个样本、正类约 1%，分数在正类里平均高 2 个标准差，用校准好的概率、阈值 0.5：
+
+```{python}
+#| output: asis
+im = S.imbalanced_metrics()
+nb.table(["指标", "数值"], [[k, f"{v:.4f}"] for k, v in im.items()], ["l", "r"])
+```
+
+"全猜负类"的准确率就有 99%，分类器的准确率几乎一样，说明不了什么；召回率只有 10%（阈值 0.5 太高）；AUC 0.92 说明排序能力不错；平均精确率 0.26 要和"随机排序"的基准 0.01 比，是它的 26 倍。
+
+**步骤 5：业务指标。** 最终要看错误的代价：漏掉一个欺诈和误报一个欺诈的代价不同，交易信号要看扣掉成本后的收益。用代价矩阵选阈值，比单纯追求某个统计指标更合理。
+
+### 结论
+
+先看混淆矩阵；依赖阈值的有准确率（不平衡时无用）、精确率、召回率、F1；不依赖阈值的有 ROC 和 AUC（排序能力，等于"正类分数高于负类"的概率）、PR 曲线和平均精确率（不平衡时更有用）；概率质量看对数损失、Brier 分数和校准；最后按业务代价选阈值。
+
+## 第 3 问：计算 ROC 曲线的复杂度
+
+### 直觉
+
+ROC 曲线上的每个点对应一个阈值；把阈值从高往低降，每降过一个样本的分数，这个样本就从"判负"变成"判正"，TP 或 FP 加 1。所以只要按分数排好序，从前往后扫一遍、边扫边累加，就得到了所有的点。
+
+### 推导
+
+**步骤 1：排序。** 按分数从高到低排序，$O(n\log n)$。
+
+**步骤 2：扫一遍。** 第 $k$ 个位置以前的正类个数和负类个数就是阈值取第 $k$ 个分数时的 TP 和 FP，用累加和得到，$O(n)$。分数相同的样本要一起越过阈值，所以只在"分数改变"的位置取点（否则结果依赖于同分样本的排列顺序）。
+
+**步骤 3：总共 $O(n\log n)$。** 如果分数已经排好序，或者是范围很小的整数（可以计数排序），就是 $O(n)$；这时也可以先把分数分到 $B$ 个格子里，得到近似的曲线，$O(n+B)$。笨办法是对 $n$ 个不同的阈值各自重新数一遍 TP、FP，$O(n^2)$。
+
+**步骤 4：AUC 也是 $O(n\log n)$。** 由第 2 问步骤 2 的解释，AUC 是 Mann–Whitney 统计量：把所有分数排出秩（同分取平均秩），正类的秩和是 $R_+$，正类 $P$ 个、负类 $N$ 个，
+
+$$
+\text{AUC}=\frac{R_+-P(P+1)/2}{PN}
+$$
+
+直接数所有正负对是 $O(PN)$。
+
+### 代码
+
+```{python}
+#| output: asis
+nb.show_code("code/roc_exam.py")
+```
+
+| 行 | 代码 | 做什么 |
+|---|---|---|
+| 5 | `order = np.argsort(-scores, kind="mergesort")` | 步骤 1：按分数从高到低排序。`mergesort` 是稳定排序（同分时保持原顺序，结果可复现）。 |
+| 6 | `s, y = scores[order], labels[order]` | 排好序的分数和标签（1 为正类，0 为负类）。 |
+| 7 | `tp, fp = np.cumsum(y), np.cumsum(1 - y)` | 步骤 2：前 $k$ 个里有几个正类、几个负类。 |
+| 8 | `last = np.r_[s[1:] != s[:-1], True]` | 标记每组同分样本的最后一个：只有在这些位置取点，同分的样本一起越过阈值。 |
+| 9–10 | `tpr = np.r_[0, tp[last]] / tp[-1]` 等 | 在开头补上 (0, 0)（阈值高于所有分数），再除以正类、负类的总数。 |
+| 14–16 | `def auc(...)` … 梯形面积 | 相邻两点之间按梯形算面积，同分造成的斜线段正好对应"同分算一半"。 |
+
+### 检查
+
+```{python}
+#| output: asis
+tm = S.timing()
+nb.table(["样本数 n", "排序 + 扫描（毫秒）", "每个阈值重新数（毫秒）", "笨办法 / 排序法"], [[f"{n:,}", f"{a * 1e3:.2f}", f"{b * 1e3:.1f}", f"{b / a:.0f}"] for n, a, b in tm], ["r", "r", "r", "r"])
+rng = np.random.default_rng(1); sc = rng.normal(size=500).round(1); lb = (rng.random(500) < 0.4).astype(int)
+from sklearn.metrics import roc_auc_score
+print(f"\n有大量同分（分数取一位小数）时 AUC：梯形 {E.auc(sc, lb):.6f}，秩公式 {S.auc_rank(sc, lb):.6f}，数所有正负对 {S.auc_pairs(sc, lb):.6f}，sklearn {roc_auc_score(lb, sc):.6f}")
+```
+
+样本数每翻一倍，笨办法的时间变成原来的 2.5 到 3.3 倍，越来越接近平方增长的 4 倍；排序法在这个规模下主要是固定开销，几乎看不出增长。
+
+### 结论
+
+排序 $O(n\log n)$ 加一次扫描 $O(n)$，总共 $O(n\log n)$；同分要合并成一个点。已排序或可计数排序时 $O(n)$。AUC 用秩公式也是 $O(n\log n)$。
+
+## 第 4 问：对离群点的敏感程度
+
+### 直觉
+
+"离群点"有两种：一种是标签错了、而且离边界很远的点（站在对方阵营深处）；另一种是标签对、但在特征空间里离得很远的点。看损失函数的形状（第 1 问的图）：两种损失对分错的点都是线性增长，不像平方损失那样按平方增长，所以一个点能施加的"拉力"都是有限的。区别在于谁来抵消这个拉力：SVM 只有边界附近的支持向量在"顶住"，逻辑回归是所有点一起。
+
+### 推导
+
+**步骤 1：每个点的拉力。** 对 $w$ 求梯度，第 $i$ 个点贡献 $\ell'(m_i)\,y_ix_i$。两种损失的导数都有界：
+
+$$
+\ell_{\text{SVM}}'(m)\in[-1,0],\qquad \ell_{\text{LR}}'(m)=-\big(1-\sigma(m)\big)\in(-1,0)
+$$
+
+所以一个点的拉力最多是 $\lVert x_i\rVert$ 量级：离得越远（杠杆越大），拉力越大，这对两者都一样。平方损失的导数是 $-2(1-m)$，分得越错拉力越大，没有上界，最不稳健。
+
+**步骤 2：分对、离得很远的点。** SVM 的合页损失在 $m\ge1$ 时导数为 0，这些点完全不影响解；逻辑回归里它们仍有微小的拉力。所以"一侧多了很多离边界很远的点"会让逻辑回归的边界稍微移动，SVM 纹丝不动。
+
+**步骤 3：标错、离得很远的点。** 它对两者的拉力都接近 $\lVert x\rVert$。SVM 里它的对偶权重 $\alpha_i$ 被 $C$ 封顶，而边界由附近的支持向量决定；逻辑回归的边界由所有点的拉力平衡决定，靠近边界的点每个只能提供很小的反向拉力（$1-\sigma(m)$ 小），于是边界被拉偏得更多。实验里这种点让逻辑回归的方向偏转得更多。
+
+**步骤 4：标错、落在间隔附近的点。** 它会直接变成 SVM 的支持向量，而支持向量本来就不多，每一个都对边界有很大影响；逻辑回归里它只是许多"略有误差"的点之一，影响很小。实验里这种点让 SVM 偏转得更多。
+
+**步骤 5：硬间隔最敏感。** 不允许违反（$C\to\infty$）的 SVM，一个标错的点就可能让数据不可分、问题无解；即使可分，间隔也可能被一个点压得很窄。软间隔的 $C$ 越小，单个点的影响越小。
+
+### 检查
+
+两类二维正态（每类 100 个点），在不同位置加一个标成负类的点，20 份随机数据上决策边界方向平均改变多少度（$C=1$）：
+
+```{python}
+#| output: asis
+st = S.outlier_study()
+names = {(12.0, 6.0): "正类那边很远处 (12, 6)", (6.0, 3.0): "正类那边较远处 (6, 3)", (0.5, 0.5): "边界附近 (0.5, 0.5)"}
+nb.table(["标错的点在哪里", "逻辑回归（度）", "线性 SVM（度）"], [[names[k], f"{v['逻辑回归']:.2f}", f"{v['线性 SVM']:.2f}"] for k, v in st.items()], ["l", "r", "r"])
+fe = S.far_points_effect()
+print(f"\n在正类那边离边界很远处加 50 个分对的点：逻辑回归系数最多改变 {fe['逻辑回归']:.4f}，线性 SVM 改变 {fe['线性 SVM']:.1e}（支持向量 {fe['SVM 支持向量个数']} 个，新加的点都不在里面）")
+```
+
+```{python}
+#| fig-cap: "一份数据加一个标错的远点（红叉，标成负类却在正类深处）之前（虚线）和之后（实线）的决策边界。蓝、橙是两类样本。逻辑回归（左）被拉偏得更多；线性 SVM（右）的边界由空白带附近的支持向量（白圈）决定，变化较小。"
+X, y = S.blobs(seed=0); Xo, yo = S.add_outlier(X, y, (12.0, 6.0), 0, 1)
+lr0, sv0 = S.fit_both(X, y); lr1, sv1 = S.fit_both(Xo, yo)
+fig, axes = plt.subplots(1, 2, figsize=(7.8, 3.2), sharey=True, layout="constrained")
+xx = np.linspace(-5, 13, 50)
+for ax, m0, m1, ttl in [(axes[0], lr0, lr1, "逻辑回归"), (axes[1], sv0, sv1, "线性 SVM")]:
+    ax.plot(X[y == 0, 0], X[y == 0, 1], ".", color=ps.ORANGE, ms=3); ax.plot(X[y == 1, 0], X[y == 1, 1], ".", color=ps.BLUE, ms=3)
+    ax.plot([12], [6], "x", color="#ff4d4d", ms=9, mew=2)
+    for m, ls in [(m0, "--"), (m1, "-")]:
+        w = m.coef_.ravel(); b = float(np.ravel(m.intercept_)[0])
+        ax.plot(xx, -(w[0] * xx + b) / w[1], ls, color=ps.TEXT, lw=1.3)
+    if ttl == "线性 SVM":
+        sv = m1.support_vectors_; ax.plot(sv[:, 0], sv[:, 1], "o", mfc="none", mec=ps.TEXT, ms=6, mew=0.8)
+    ax.set_xlim(-5, 13); ax.set_ylim(-4, 7); ax.set_title(ttl, fontsize=10)
+plt.show()
+```
+
+### 结论
+
+两种损失对分错的点都只是线性增长，单个点的影响都有界，都比平方损失稳健。区别：离边界很远、分对的点对 SVM 没有影响，对逻辑回归有一点；标错的高杠杆远点对逻辑回归影响更大（所有点一起平衡，边界附近的点顶不住），SVM 每个点的权重被 $C$ 封顶；落在间隔附近的标错点对 SVM 影响更大（直接成为支持向量）。硬间隔 SVM 最敏感，减小 $C$ 能降低单个点的影响。
+
+## 参考资料
+
+- Trevor Hastie, Robert Tibshirani, Jerome Friedman, *The Elements of Statistical Learning*，第 4.4 节（逻辑回归）、第 12 章（SVM）、第 12.3.2 节（损失函数的比较）。
+- John Platt, "Probabilistic Outputs for Support Vector Machines and Comparisons to Regularized Likelihood Methods"（1999）。
+- Tom Fawcett, "An Introduction to ROC Analysis", *Pattern Recognition Letters* 27（2006）：ROC 曲线的排序算法和同分处理。
+- Saharon Rosset, Ji Zhu, Trevor Hastie, "Margin Maximizing Loss Functions", *NeurIPS*（2003）：惩罚趋于 0 时逻辑回归趋于最大间隔。

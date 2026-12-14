@@ -1,0 +1,288 @@
+---
+title: "用随机点估计 π：方法、估计值的均值和标准差、要多少个点，以及怎样用更少的点"
+subtitle: '在单位正方形里均匀撒 $n$ 个点，落进四分之一圆的比例 $\hat p$ 估计 $\pi/4$，所以 $\hat\pi=4\hat p$。命中个数是二项分布，$E[\hat\pi]=\pi$，$\operatorname{sd}(\hat\pi)=4\sqrt{p(1-p)/n}=\sqrt{\pi(4-\pi)/n}\approx1.64/\sqrt n$；实际计算时用 $\hat p$ 代替 $p$。要精确到 $10^{-3}$（95% 把握）需要约 1000 万个点。'
+categories: [GQS, onsite]
+code-line-numbers: true
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import math
+import numpy as np
+import matplotlib.pyplot as plt
+from matplotlib.patches import Arc
+import plotstyle as ps
+plt.rcParams["axes.axisbelow"] = True
+import nb
+import mcpi as M
+import mcpi_exam as E
+```
+
+## 题目
+
+另一份面经（第二轮）的原文：
+
+> Monte Carlo Simulation of Pi: Explain the method (generating random points in a square and checking if they fall within an inscribed quadrant). How do you calculate the mean and standard deviation of the estimate?
+
+在正方形里随机撒点，看点是否落在内接的四分之一圆里，用来估计 $\pi$。四件事：
+
+1. 方法是什么，为什么它能估计 $\pi$？
+2. 估计值的均值和标准差怎么算？
+3. 要达到给定的精度，需要多少个点？
+4. 追问：怎样用更少的点达到同样的精度？
+
+## 答案一览
+
+| 问 | 答案 |
+|---|---|
+| 第 1 问 | $(X,Y)$ 在 $[0,1]^2$ 上均匀，$P(X^2+Y^2\le1)$ 等于四分之一圆的面积 $\pi/4$。撒 $n$ 个点，命中比例 $\hat p$，估计 $\hat\pi=4\hat p$ |
+| 第 2 问 | 命中个数服从 $\text{Binomial}(n,\pi/4)$。$E[\hat\pi]=\pi$（无偏），$\operatorname{Var}(\hat\pi)=16p(1-p)/n$，$\operatorname{sd}=\sqrt{\pi(4-\pi)/n}\approx1.642/\sqrt n$。$\pi$ 未知时用 $\hat p$ 代入得到标准误；或者重复多批取样本标准差 |
+| 第 3 问 | 要 95% 把握误差不超过 $\varepsilon$：$n\approx(1.96\times1.642/\varepsilon)^2$。$\varepsilon=0.01$ 约 10 万个点，$\varepsilon=0.001$ 约 1000 万个；多一位精度要 100 倍的点 |
+| 第 4 问 | 用 $\pi/4=\int_0^1\sqrt{1-x^2}\,dx$，对 $4\sqrt{1-U^2}$ 取平均，按同样多的随机数计方差约小 6.8 倍；再用对偶变量（$U$ 和 $1-U$ 配对）约小 25 倍；分层抽样、拟随机数（Sobol）误差能降到接近 $1/n$ |
+
+## 需要的背景
+
+### 背景 1：伯努利变量和二项分布
+
+一次试验成功的概率是 $p$，记成功为 1、失败为 0，这个变量 $B$ 的均值和方差是
+
+$$
+E[B]=p,\qquad \operatorname{Var}(B)=E[B^2]-p^2=p-p^2=p(1-p)
+$$
+
+$n$ 次独立试验的成功次数 $H=B_1+\dots+B_n$ 服从二项分布，均值和方差都是单次的 $n$ 倍：
+
+$$
+E[H]=np,\qquad \operatorname{Var}(H)=np(1-p)
+$$
+
+### 背景 2：平均数的标准差和中心极限定理
+
+$n$ 个独立同分布的变量，每个标准差 $\sigma$，它们的平均数的标准差是 $\sigma/\sqrt n$。$n$ 大时平均数近似正态，所以"真值落在估计值 $\pm1.96$ 倍标准差之内"的概率约是 95%。
+
+## 第 1 问：方法
+
+### 直觉
+
+把 $[0,1]\times[0,1]$ 的正方形当靶子，以原点为圆心、半径为 1 的四分之一圆正好内接在里面，面积是 $\pi/4$，正方形面积是 1。往正方形里均匀地随机扔飞镖，落进四分之一圆的比例应该接近面积之比 $\pi/4$。
+
+### 推导
+
+**步骤 1：一个点命中的概率。** $X,Y$ 独立、都在 $[0,1]$ 上均匀，点 $(X,Y)$ 在正方形里均匀分布，落在一个区域里的概率等于这个区域的面积：
+
+$$
+p=P(X^2+Y^2\le1)=\frac{\pi\cdot1^2}{4}=\frac\pi4\approx0.785
+$$
+
+**步骤 2：估计量。** 撒 $n$ 个点，记命中的个数为 $H$，命中比例 $\hat p=H/n$ 估计 $p$，于是
+
+$$
+\hat\pi=4\hat p=\frac{4H}n
+$$
+
+### 检查
+
+```{python}
+#| fig-cap: "1000 个随机点：落在四分之一圆里的（蓝）和外面的（灰）。命中比例乘 4 就是 π 的估计。"
+rng0 = np.random.default_rng(3)
+xs, ys = rng0.random(1000), rng0.random(1000)
+inside = xs ** 2 + ys ** 2 <= 1
+fig, ax = plt.subplots(figsize=(3.6, 3.6), layout="constrained")
+ax.plot(xs[inside], ys[inside], ".", ms=3, color=ps.BLUE)
+ax.plot(xs[~inside], ys[~inside], ".", ms=3, color=ps.MUTED)
+ax.add_patch(Arc((0, 0), 2, 2, theta1=0, theta2=90, color=ps.TEXT, lw=1.4))
+ax.set_aspect("equal"); ax.set_xlim(0, 1); ax.set_ylim(0, 1)
+ax.set_title(f"命中 {inside.sum()} / 1000，估计 4 × {inside.mean():.3f} = {4 * inside.mean():.3f}", fontsize=9)
+plt.show()
+```
+
+### 结论
+
+在单位正方形里均匀撒点，命中四分之一圆 $x^2+y^2\le1$ 的概率是 $\pi/4$；命中比例乘 4 就是 $\pi$ 的估计。
+
+## 第 2 问：估计值的均值和标准差
+
+### 直觉
+
+每个点是一次伯努利试验（命中记 1），$\hat\pi$ 是 $n$ 个"4 倍命中指示"的平均数。平均数的均值等于单次的均值，标准差是单次的除以 $\sqrt n$（背景 2）。所以只要算出单个点的均值和标准差。
+
+### 推导
+
+**步骤 1：均值。** 由背景 1，$E[H]=np$，所以
+
+$$
+E[\hat\pi]=\frac4nE[H]=4p=\pi
+$$
+
+估计是无偏的。
+
+**步骤 2：方差和标准差。** 由背景 1，$\operatorname{Var}(H)=np(1-p)$，常数 $4/n$ 平方以后提出来：
+
+$$
+\operatorname{Var}(\hat\pi)=\frac{16}{n^2}\cdot np(1-p)=\frac{16p(1-p)}n
+$$
+
+代入 $p=\pi/4$：
+
+$$
+16p(1-p)=16\cdot\frac\pi4\Big(1-\frac\pi4\Big)=\pi(4-\pi)\approx2.697
+$$
+
+所以
+
+$$
+\operatorname{sd}(\hat\pi)=\sqrt{\frac{\pi(4-\pi)}n}\approx\frac{1.642}{\sqrt n}
+$$
+
+**步骤 3：实际计算时 $\pi$ 是未知的。** 用样本的命中比例代替 $p$，得到标准误
+
+$$
+\widehat{\operatorname{se}}=4\sqrt{\frac{\hat p(1-\hat p)}n}
+$$
+
+报告结果写成 $\hat\pi\pm1.96\,\widehat{\operatorname{se}}$（约 95% 的置信区间）。另一种不用公式的办法：把 $n$ 个点分成 $B$ 批，每批算一个估计，用这 $B$ 个估计的样本标准差除以 $\sqrt B$ 当最终平均数的标准误；这种"分批"的办法对任何模拟都适用。
+
+### 代码
+
+```{python}
+#| output: asis
+nb.show_code("code/mcpi_exam.py")
+```
+
+| 行 | 代码 | 做什么 |
+|---|---|---|
+| 4–5 | `def estimate_pi(n, seed=0):`、`rng = np.random.default_rng(seed)` | 固定随机种子，结果可以复现。 |
+| 6 | `x, y = rng.random(n), rng.random(n)` | $n$ 个点的横、纵坐标，都在 $[0,1)$ 上均匀。一次生成一整个数组，不写循环。 |
+| 7 | `hit = (x * x + y * y <= 1.0)` | 每个点是否命中，得到布尔数组。 |
+| 8 | `p = hit.mean()` | 布尔数组的平均数就是命中比例 $\hat p$（True 当 1）。 |
+| 9 | `return 4 * p, 4 * np.sqrt(p * (1 - p) / n)` | 估计值 $4\hat p$ 和步骤 3 的标准误。 |
+
+### 检查
+
+```{python}
+#| output: asis
+rows = []
+for n in (100, 1000, 10_000, 100_000, 1_000_000):
+    est, se = E.estimate_pi(n, seed=3)
+    rows.append([f"{n:,}", f"{est:.5f}", f"{est - math.pi:+.5f}", f"{se:.5f}", f"{M.SD1 / math.sqrt(n):.5f}"])
+nb.table(["点数 n", "估计", "误差", "标准误（用 p̂ 算）", "理论标准差 1.642/√n"], rows, ["r"] * 5)
+```
+
+```{python}
+#| fig-cap: "左：同一串随机点，用前 n 个点得到的估计（蓝线），以及 π ± 1.96 × 1.642/√n 的带子（灰）。估计在带子里来回游走，带子每往右 100 倍窄 10 倍。右：每次用 10000 个点、重复 2000 次的估计值的直方图，和均值 π、标准差 0.0164 的正态密度（白线）。"
+run = M.running(200_000, seed=3)
+ks = np.unique(np.logspace(1, np.log10(200_000), 400).astype(int))
+reps = M.repeat(10_000, R=2000, seed=4)
+fig, (a1, a2) = plt.subplots(1, 2, figsize=(7.8, 3.0), layout="constrained")
+a1.fill_between(ks, math.pi - 1.96 * M.SD1 / np.sqrt(ks), math.pi + 1.96 * M.SD1 / np.sqrt(ks), color=ps.MUTED, alpha=0.4)
+a1.plot(ks, run[ks - 1], color=ps.BLUE, lw=1.2); a1.axhline(math.pi, color=ps.TEXT, lw=0.8)
+a1.set_xscale("log"); a1.set_ylim(2.5, 3.8); a1.set_xlabel("点数 n"); a1.set_ylabel("估计")
+a2.hist(reps, bins=40, density=True, color=ps.BLUE, edgecolor=ps.BG)
+g = np.linspace(reps.min(), reps.max(), 200); s = M.SD1 / 100
+a2.plot(g, np.exp(-(g - math.pi) ** 2 / (2 * s * s)) / (s * math.sqrt(2 * math.pi)), color=ps.TEXT, lw=1.4)
+a2.set_xlabel("估计（每次 10000 个点）"); a2.set_ylabel("密度")
+a2.set_title(f"2000 次的均值 {reps.mean():.4f}，标准差 {reps.std():.4f}", fontsize=9)
+plt.show()
+```
+
+### 结论
+
+$\hat\pi=4H/n$，$H\sim\text{Binomial}(n,\pi/4)$。均值 $E[\hat\pi]=\pi$，标准差
+
+$$
+\operatorname{sd}(\hat\pi)=4\sqrt{\frac{p(1-p)}n}=\sqrt{\frac{\pi(4-\pi)}n}\approx\frac{1.642}{\sqrt n}
+$$
+
+实际报告时用 $\hat p$ 代替 $p$ 得到标准误，或者分批重复、用各批估计的样本标准差。
+
+## 第 3 问：要多少个点
+
+### 直觉
+
+标准差按 $1/\sqrt n$ 缩小：要把误差缩小 10 倍（多一位有效数字），点数要多 100 倍。这是蒙特卡洛方法的普遍规律。
+
+### 推导
+
+**步骤 1：从精度反解 $n$。** 要求以约 95% 的把握误差不超过 $\varepsilon$：
+
+$$
+1.96\cdot\frac{1.642}{\sqrt n}\le\varepsilon\quad\Longrightarrow\quad n\ge\Big(\frac{1.96\times1.642}{\varepsilon}\Big)^2
+$$
+
+**步骤 2：数值。**
+
+```{python}
+#| output: asis
+nb.table(["误差上限 ε", "需要的点数"], [[f"{e:g}", f"{M.n_needed(e):,}"] for e in (0.1, 0.01, 0.001, 0.0001)], ["r", "r"])
+```
+
+### 结论
+
+$n\approx(3.22/\varepsilon)^2$：精确到 0.01 约要 10 万个点，到 0.001 约要 1000 万个点，每多一位要 100 倍。
+
+## 第 4 问：怎样用更少的点
+
+### 直觉
+
+估计量的标准差是"单次的标准差 $/\sqrt n$"。点数 $n$ 不变时，想要更准，就要换一个均值仍然是 $\pi$、但单次波动更小的东西去平均。命中指示只取 0 和 4 两个值，波动很大；如果能用一个连续、变化平缓的量代替它，波动就会小很多。
+
+### 推导
+
+为了公平，下面都按"用掉的均匀随机数个数 $N$"比较。撒点法每个点用 2 个随机数，所以 $N$ 个随机数只有 $N/2$ 个点：
+
+$$
+\operatorname{sd}=\frac{1.642}{\sqrt{N/2}}=\frac{2.322}{\sqrt N}
+$$
+
+**步骤 1：对曲线下的面积取平均。** 四分之一圆的面积也可以写成积分：
+
+$$
+\frac\pi4=\int_0^1\sqrt{1-x^2}\,dx=E\big[\sqrt{1-U^2}\big],\qquad U\sim\text{Uniform}(0,1)
+$$
+
+所以对 $4\sqrt{1-U_i^2}$ 取平均也是无偏估计，每个只用 1 个随机数。它的方差是
+
+$$
+\operatorname{Var}\big(4\sqrt{1-U^2}\big)=16E[1-U^2]-\pi^2=16\cdot\frac23-\pi^2\approx0.797
+$$
+
+标准差约 0.893，$N$ 个随机数的标准差是 $0.893/\sqrt N$。和撒点法相比，方差小了
+
+$$
+\Big(\frac{2.322}{0.893}\Big)^2\approx6.8
+$$
+
+倍。原因：撒点法里"纵坐标 $Y$ 落在曲线下方的概率"这一步，被直接换成了它的期望值 $\sqrt{1-U^2}$，去掉了一层随机性（这叫条件期望法或 Rao–Blackwell 化）。
+
+**步骤 2：对偶变量。** $\sqrt{1-u^2}$ 随 $u$ 单调递减，所以 $f(U)$ 和 $f(1-U)$ 负相关：一个偏大时另一个往往偏小。把它们配成一对取平均，误差会部分抵消。模拟得到按每个随机数折算的标准差约 0.469，比撒点法的方差小约 25 倍。
+
+**步骤 3：其他办法。** 分层抽样：把 $[0,1]$ 等分成 $m$ 段，每段里各取一个点，强迫样本均匀覆盖，误差下降得比 $1/\sqrt N$ 快。拟随机数（Sobol、Halton 序列）也是同样的思路，对这种光滑的一维积分误差接近 $1/N$。当然，真要算 $\pi$，用确定性的数值积分或者级数会快得多；这道题考的是蒙特卡洛的误差分析。
+
+### 检查
+
+```{python}
+#| output: asis
+N = 200_000
+rngc = np.random.default_rng(5)
+xs_, ys_ = rngc.random(N // 2), rngc.random(N // 2)
+hit_est = 4 * np.mean(xs_ ** 2 + ys_ ** 2 <= 1)
+c_est, c_se = M.curve_estimator(N, seed=6)
+a_est, a_se = M.curve_estimator(N, seed=7, antithetic=True)
+nb.table(["方法（都用 20 万个均匀随机数）", "估计", "误差", "标准误", "按每个随机数折算的标准差", "方差比撒点法小几倍"],
+         [["撒点（10 万个点）", f"{hit_est:.5f}", f"{hit_est - math.pi:+.5f}", f"{2.322 / math.sqrt(N):.5f}", "2.322", "1"],
+          ["对 4√(1 − U²) 取平均", f"{c_est:.5f}", f"{c_est - math.pi:+.5f}", f"{c_se:.5f}", f"{M.SD_CURVE:.3f}", f"{(2.322 / M.SD_CURVE) ** 2:.1f}"],
+          ["再加对偶变量", f"{a_est:.5f}", f"{a_est - math.pi:+.5f}", f"{a_se:.5f}", f"{M.antithetic_sd_per_point():.3f}", f"{(2.322 / M.antithetic_sd_per_point()) ** 2:.1f}"]],
+         ["l", "r", "r", "r", "r", "r"])
+```
+
+### 结论
+
+换一个均值相同、波动更小的量去平均：对 $4\sqrt{1-U^2}$ 取平均（条件期望法），方差约小 6.8 倍；再用对偶变量，约小 25 倍；分层抽样和拟随机数能让误差下降得比 $1/\sqrt N$ 更快。
+
+## 参考资料
+
+- Paul Glasserman, *Monte Carlo Methods in Financial Engineering*（2003），第 4 章：对偶变量、控制变量、分层抽样。
+- Christiane Lemieux, *Monte Carlo and Quasi-Monte Carlo Sampling*（2009）。
+- 本站第 298 题（同样是"模拟验证 + 需要模拟多少次"）。

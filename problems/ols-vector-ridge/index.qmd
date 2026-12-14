@@ -1,5 +1,5 @@
 ---
-title: "OLS 的向量写法、闭式解、什么时候是最大似然、X 的列线性相关怎么办、岭回归的闭式解；OLS 的假设各保证什么；列高度相关时系数为什么不稳定"
+title: "OLS 的向量写法、闭式解、什么时候是最大似然、X 的列线性相关怎么办、岭回归的闭式解；OLS 的假设各保证什么；列高度相关时系数为什么不稳定；异方差怎么处理"
 subtitle: '残差要和 $X$ 的每一列垂直，这就是闭式解；正态误差下平方误差就是负对数似然；列线性相关时加一个 $\lambda I$ 让矩阵可逆。外生换来无偏，同方差换来 $\sigma^2(X^\top X)^{-1}$ 和高斯–马尔可夫；列高度相关时方差放大 $1/(1-R_j^2)$ 倍，岭回归按 $d_k^2/(d_k^2+\lambda)$ 收缩不准的方向。'
 categories: [GQS, onsite]
 ---
@@ -43,6 +43,17 @@ GQS onsite 第一位面试官的第 3 题，前半部分（面经原文；后半
 
 （同一份面经接下来问了"PCA 怎么实现"，见第 217 题第 9 问；最后给一份自变量高度相关的数据，用 Lasso 选变量再重新拟合，见第 328 题。）
 
+第三份面经（Citadel QR 实习 onsite，第一轮）有一组关于异方差的追问：
+
+> OLS / Heteroscedasticity
+> 10. How would you deal with heteroscedasticity in a regression model?
+> 11. If the error terms are heteroscedastic, is the OLS beta still unbiased?
+> 12. What is the potential problem with using standard OLS inference under heteroscedasticity?
+
+第 11、12 问的答案在第 6 问（无偏只要外生，和方差无关；经典标准误错了，区间覆盖不足）。新的一问：
+
+8. 怎么发现异方差？发现以后怎么处理？
+
 ## 答案一览
 
 | 问 | 答案 |
@@ -54,6 +65,7 @@ GQS onsite 第一位面试官的第 3 题，前半部分（面经原文；后半
 | 第 5 问 | $\hat\beta_{\text{ridge}} = (X^\top X + \lambda I)^{-1} X^\top y$ |
 | 第 6 问 | A1 线性、A2 列满秩：解唯一。加 A3 外生：无偏。加 A4 同方差不相关：方差 $\sigma^2(X^\top X)^{-1}$，高斯–马尔可夫定理说它是线性无偏估计里方差最小的（BLUE）。加 A5 正态：$t$、$F$ 检验精确，也是 MLE。大样本里只要 $x$ 和误差不相关就一致，不要正态；异方差时用稳健标准误；外生不成立（遗漏变量）时有偏，样本再大也不消失 |
 | 第 7 问 | 不违反假设，仍然无偏，但第 $j$ 个系数的方差放大 $1/(1-R_j^2)$ 倍（VIF）。数据只能确定系数的某些组合（如两列系数之和），确定不了怎么分（之差）：系数大、变号、换样本就变，预测在类似数据上仍可靠。岭回归在 $X^\top X$ 的每个特征方向上把 OLS 乘以 $d_k^2/(d_k^2+\lambda)$，主要收缩不准的方向，用偏差换方差 |
+| 第 8 问 | 残差图、Breusch–Pagan / White 检验（辅助回归要放对变量，比如 $x^2$）。最常用：系数不变，用稳健（White / Newey–West）标准误；方差已知或能建模时用加权最小二乘（权重 $1/\sigma_i^2$，等价于每个方程除以 $\sigma_i$，是 BLUE）或先估计方差的 FGLS，系数更准；或者对 $y$ 做变换、按预测的波动率标准化 |
 
 ## 需要的背景
 
@@ -875,6 +887,80 @@ $$
 
 几乎只收缩不准的方向，用一点偏差换来大幅降低的方差。另外的办法：删掉或合并高度相关的列、主成分回归（第 217 题第 9 问）、用 Lasso 选列（第 328 题）。
 
+## 第 8 问：异方差怎么发现、怎么处理
+
+```{python}
+#| include: false
+HR = OP.het_remedies()
+rngh = np.random.default_rng(1)
+xh, yh, sdh = OP.het_sample(200, rngh)
+Xh = np.column_stack([np.ones(200), xh])
+```
+
+### 直觉
+
+异方差是说误差的大小随样本变：有的样本很吵，有的很安静。第 6 问已经说明，OLS 的系数仍然无偏，但两件事出了问题：常用的标准误公式错了（检验和置信区间不可信），而且 OLS 平等对待每个样本，安静的样本信息量更大却没有被多用，所以 OLS 不再是方差最小的。处理办法对应这两件事：要么只修标准误（最常用、最稳妥），要么连估计一起改，给安静的样本更大的权重。
+
+### 推导
+
+**步骤 1：先发现。** 画残差对拟合值（或对每个自变量）的散点图，看残差的散开程度是否随之变化（喇叭形）。正式的检验：把 OLS 残差的平方对自变量回归，如果能解释它，说明误差的方差和自变量有关。Breusch–Pagan 检验用
+
+$$
+nR^2_{\text{辅助}}\ \sim\ \chi^2_{q}
+$$
+
+（$q$ 是辅助回归里除截距外的变量个数）。辅助回归里要放对变量：方差如果只和 $\lvert x\rvert$ 有关（两边都吵、中间安静），只放 $x$ 的线性项是检测不到的，要加上 $x^2$（White 检验的思路）：
+
+```{python}
+s1, p1 = OP.breusch_pagan(Xh, yh)
+s2, p2 = OP.breusch_pagan(Xh, yh, np.column_stack([Xh, xh ** 2]))
+print(f"例子：误差标准差 0.3 + |x|。辅助回归只用 x：统计量 {s1:.2f}，p = {p1:.2f}（没发现）；加上 x²：统计量 {s2:.1f}，p = {p2:.1e}（发现了）")
+```
+
+**步骤 2：办法一，系数不变，换稳健标准误。** 由第 6 问步骤 6，异方差时系数的方差是"三明治"
+
+$$
+\operatorname{Var}(\hat\beta\mid X)=(X^\top X)^{-1}\Big(\sum_i\sigma_i^2x_ix_i^\top\Big)(X^\top X)^{-1}
+$$
+
+用残差平方 $e_i^2$ 代替未知的 $\sigma_i^2$ 就是 White 标准误（及其小样本修正 HC1–HC3）。时间序列里误差还自相关时，用同样思路的 Newey–West 标准误。优点是不需要知道方差长什么样；缺点是系数本身没有变得更准。
+
+**步骤 3：办法二，加权最小二乘（WLS）。** 如果知道（或者能建模）每个样本误差的方差 $\sigma_i^2$，把第 $i$ 个方程两边同时除以 $\sigma_i$：
+
+$$
+\frac{y_i}{\sigma_i}=\Big(\frac{x_i}{\sigma_i}\Big)^\top\beta+\frac{\varepsilon_i}{\sigma_i}
+$$
+
+新的误差 $\varepsilon_i/\sigma_i$ 方差都是 1，满足第 6 问的 A4，所以对变换后的数据做 OLS 就是最好的线性无偏估计（高斯–马尔可夫）。写回原来的变量，就是最小化加权的平方和：
+
+$$
+\min_\beta\ \sum_i\frac{(y_i-x_i^\top\beta)^2}{\sigma_i^2}\quad\Longrightarrow\quad \hat\beta_{\text{WLS}}=(X^\top WX)^{-1}X^\top Wy,\qquad W=\operatorname{diag}\Big(\frac1{\sigma_i^2}\Big)
+$$
+
+吵的样本权重小，安静的样本权重大。
+
+**步骤 4：方差不知道时，先估计再加权（FGLS）。** 先做 OLS 得到残差，对 $\log e_i^2$ 建一个方差模型（比如对 $\lvert x\rvert$ 回归），用拟合出来的方差当 $\sigma_i^2$ 再做 WLS。方差模型错了也不会让系数有偏，只是效率没那么高；保险起见，FGLS 之后仍然报告稳健标准误。
+
+**步骤 5：办法三，变换或者直接建模方差。** 误差和水平成比例时（比如价格、成交量），对 $y$ 取对数常常能让方差稳定。金融收益率的方差随时间变（波动率聚集），常见做法是先用 GARCH 或滚动波动率把收益率标准化（除以预测的波动率），再做回归，这本质上就是 WLS。
+
+### 检查
+
+$n=200$，$y=1+x+\varepsilon$，误差标准差 $0.3+\lvert x\rvert$，模拟 3000 次：
+
+```{python}
+#| output: asis
+nb.table(["方法", "斜率的平均", "斜率的真实标准差", "报告的标准误的平均", "95% 区间覆盖率"],
+         [[k, f"{v['mean']:.3f}", f"{v['sd']:.3f}", f"{v['se']:.3f}", f"{v['cover']:.1%}"] for k, v in HR.items()], ["l", "r", "r", "r", "r"])
+```
+
+- 四种方法都无偏（平均都约等于 1）。
+- OLS 的经典标准误只有真实标准差的六成多，区间只盖住约 78%；换成稳健标准误，覆盖率回到 93% 左右。
+- WLS 的斜率标准差约 0.104，比 OLS 的 0.141 小了约四分之一：同样的数据，估得更准。方差是估计出来的（FGLS）时，几乎一样好。
+
+### 结论
+
+先用残差图或 Breusch–Pagan / White 检验发现异方差（辅助回归里要放对变量）。处理：最常用的是系数不变、改用稳健（White，时间序列用 Newey–West）标准误，修好检验和区间；如果方差结构已知或能建模，用加权最小二乘（权重 $1/\sigma_i^2$，等价于把每个方程除以 $\sigma_i$）或 FGLS，系数也更准；也可以对 $y$ 做变换，或先按预测的波动率标准化。OLS 系数在异方差下仍然无偏，问题在于经典标准误错了、而且不再有效。
+
 ## 代码核对
 
 ::: {.callout-note collapse="true"}
@@ -906,5 +992,7 @@ for lam in (0.01, 10, 40):
 - Arthur E. Hoerl, Robert W. Kennard, “Ridge Regression: Biased Estimation for Nonorthogonal Problems”, *Technometrics*（1970）。
 - Trevor Hastie, Robert Tibshirani, Jerome Friedman, *The Elements of Statistical Learning*, 第 3 章。
 - Ragnar Frisch, Frederick V. Waugh, "Partial Time Regressions as Compared with Individual Trends", *Econometrica*（1933）；Michael C. Lovell, "Seasonal Adjustment of Economic Time Series and Multiple Regression Analysis", *JASA*（1963）。
+- Trevor S. Breusch, Adrian R. Pagan, "A Simple Test for Heteroscedasticity and Random Coefficient Variation", *Econometrica*（1979）。
+- Whitney K. Newey, Kenneth D. West, "A Simple, Positive Semi-Definite, Heteroskedasticity and Autocorrelation Consistent Covariance Matrix", *Econometrica*（1987）。
 - Halbert White, "A Heteroskedasticity-Consistent Covariance Matrix Estimator and a Direct Test for Heteroskedasticity", *Econometrica*（1980）。
 - 本站第 27 题（用 OLS 求解器做岭回归）、第 54 题（OLS 的假设）、第 91 题（最大似然的解析解）、第 300 题（条件数、岭回归和 Lasso）。

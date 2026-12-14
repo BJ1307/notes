@@ -1,5 +1,5 @@
 ---
-title: "第 n 个 Fibonacci 数：从闭式解到 O(log n) 的精确算法"
+title: "第 n 个 Fibonacci 数：从闭式解到 O(log n) 的精确算法；朴素递归的上下界；黄金比例方法的缺点"
 subtitle: "闭式解只是把问题变成算 φⁿ；按二进制反复平方只要 O(log n) 次乘法；把 φ 写成满足 φ² = φ + 1 的符号，用整数对来算，就没有浮点误差。"
 categories: [GQS, onsite]
 code-line-numbers: true
@@ -33,6 +33,15 @@ GQS onsite 第一位面试官的第 4 题（面经原文，是候选人的回忆
 3. 面试官说：算 $\varphi^n$ 也要 $O(n)$ 吧？真的是吗？
 4. 用这个想法写出 $O(\log n)$ 的代码。
 
+另一份面经（第一轮）问了同一道题的另一组追问：
+
+> Fibonacci Sequence: Explain recursive, iterative, and golden-ratio methods. What is the Big-O complexity of the recursive solution (upper/lower bound)? What is a disadvantage of the golden-ratio method?
+
+迭代（第 1 步）和黄金比例方法（第 2、3 步）上面已经讲了。新的两步：
+
+5. 朴素递归的时间复杂度是多少？给出上界和下界。
+6. 黄金比例方法（Binet 公式）有什么缺点？
+
 ## 答案一览
 
 | 步 | 答案 |
@@ -41,6 +50,8 @@ GQS onsite 第一位面试官的第 4 题（面经原文，是候选人的回忆
 | 第 2 步 | $F(n) = \dfrac{\varphi^n - \psi^n}{\sqrt5}$，$\varphi = \tfrac{1 + \sqrt5}{2}$，$\psi = \tfrac{1 - \sqrt5}{2}$ |
 | 第 3 步 | 不是：二进制快速幂只要 $O(\log n)$ 次乘法；但浮点数在 $n = 71$ 就算错 |
 | 第 4 步 | 用 $\varphi^n = F(n-1) + F(n)\varphi$，对整数对做快速幂 |
+| 第 5 步 | 调用次数恰好是 $2F(n+1)-1=\Theta(\varphi^n)$，$\varphi\approx1.618$；简单的界：上界 $O(2^n)$（每次至多两个分支、深度 $n$），下界 $\Omega(2^{n/2})$（每两层至少翻倍）；栈深 $O(n)$ |
+| 第 6 步 | 浮点只有 53 位有效数字，$F(n)$ 约有 $0.694n$ 位，$n=71$ 起四舍五入就错；$n\ge1475$ 时 $\varphi^n$ 超出双精度范围；要精确就得用约 $0.7n$ 位的高精度数，乘法不再是 $O(1)$；也不能直接做取模运算 |
 
 ## 需要的背景
 
@@ -353,6 +364,111 @@ nb.show_code("code/fib_doubling.py")
 | 7–8 | `if n & 1: return (d, c + d)` | $n$ 是奇数时 $n = 2k + 1$，要返回 $(F(2k+1), F(2k+2))$，而 $F(2k+2) = F(2k) + F(2k+1)$。 |
 | 9 | `return (c, d)` | $n$ 是偶数时 $n = 2k$，直接返回 $(F(2k), F(2k+1))$。 |
 | 12–13 | `def fib(n): return fib_pair(n)[0]` | 取第一个数 $F(n)$。 |
+
+## 第 5 步：朴素递归的复杂度，上界和下界
+
+### 直觉
+
+朴素递归
+
+```python
+def fib(n):
+    return n if n < 2 else fib(n - 1) + fib(n - 2)
+```
+
+每次调用分出两个子调用，但两个子问题大小不同（$n-1$ 和 $n-2$）。如果两边都是 $n-1$，调用次数是 $2^n$；如果两边都是 $n-2$，是 $2^{n/2}$。真实情况夹在中间。而且调用次数本身也满足 Fibonacci 那样的递推，所以它的增长率就是 $\varphi$。
+
+### 推导
+
+**步骤 1：调用次数的递推。** 记 $T(n)$ 为算 `fib(n)` 一共发生的调用次数（含最外层）。$n<2$ 时只有自己一次；否则是自己一次加上两个子调用：
+
+$$
+T(0)=T(1)=1,\qquad T(n)=T(n-1)+T(n-2)+1
+$$
+
+**步骤 2：解出来。** 令 $U(n)=T(n)+1$，代入：
+
+$$
+U(n)=T(n-1)+1+T(n-2)+1=U(n-1)+U(n-2),\qquad U(0)=U(1)=2
+$$
+
+$U$ 满足 Fibonacci 递推，初值是 $F(1),F(2)$ 的两倍，所以 $U(n)=2F(n+1)$：
+
+$$
+T(n)=2F(n+1)-1
+$$
+
+例子：$T(5)=2F(6)-1=2\cdot8-1=15$，手数一遍 `fib(5)` 的调用树也是 15 次。由 Binet 公式（第 2 步），
+
+$$
+T(n)\approx\frac{2}{\sqrt5}\varphi^{n+1}=\Theta(\varphi^n),\qquad \varphi\approx1.618
+$$
+
+**步骤 3：不用 Binet 的上下界。** 面试时更常问的是简单的上界和下界。$T$ 随 $n$ 递增，所以
+
+$$
+T(n)\le2T(n-1)+1\quad\Longrightarrow\quad T(n)\le2^{n+1}-1=O(2^n)
+$$
+
+$$
+T(n)\ge2T(n-2)\quad\Longrightarrow\quad T(n)\ge2^{\lfloor n/2\rfloor}=\Omega(2^{n/2})=\Omega(1.414^n)
+$$
+
+两个界都对，但都不紧；紧的增长率 $\varphi\approx1.618$ 在 $\sqrt2\approx1.414$ 和 2 之间。
+
+**步骤 4：空间。** 递归同一时刻只沿一条路径往下走，最深 $n$ 层，栈空间 $O(n)$。加上记忆化（算过的 $F(k)$ 存起来），每个 $k$ 只算一次，时间降到 $O(n)$。
+
+### 检查
+
+```{python}
+#| fig-cap: "朴素递归的调用次数（白点，按公式 2F(n + 1) − 1 算）和三条参考曲线：上界 2ⁿ⁺¹ − 1（橙），下界 2^⌊n/2⌋（蓝），以及 φⁿ（虚线）。对数纵轴上调用次数和 φⁿ 平行，夹在上下界之间。"
+import fibrec as RC
+ns = np.arange(0, 41)
+fig, ax = plt.subplots(figsize=(6.4, 3.0), layout="constrained")
+ax.semilogy(ns, [RC.naive_calls(int(n)) for n in ns], "o", ms=3, color=ps.TEXT, label="调用次数 T(n)")
+ax.semilogy(ns, 2.0 ** (ns + 1) - 1, color=ps.ORANGE, lw=1.4, label="上界 2ⁿ⁺¹ − 1")
+ax.semilogy(ns, 2.0 ** (ns // 2), color=ps.BLUE, lw=1.4, label="下界 2^⌊n/2⌋")
+ax.semilogy(ns, ((1 + 5 ** 0.5) / 2) ** ns, "--", color=ps.MUTED, lw=1.2, label="φⁿ")
+ax.set_xlabel("n"); ax.set_ylabel("次数"); ax.legend(fontsize=8)
+plt.show()
+print("真的递归数出来的调用次数（n = 0..10）：", [RC.naive_calls_direct(k)[1] for k in range(11)])
+print("公式 2F(n + 1) − 1：", [2 * RC.fib(k + 1) - 1 for k in range(11)])
+```
+
+### 结论
+
+朴素递归的调用次数恰好是 $2F(n+1)-1=\Theta(\varphi^n)$。简单的上界 $O(2^n)$、下界 $\Omega(2^{n/2})$ 都成立但不紧。栈空间 $O(n)$；记忆化后时间 $O(n)$。
+
+## 第 6 步：黄金比例方法的缺点
+
+### 直觉
+
+Binet 公式把整数问题变成了无理数的问题：答案是整数，却要经过 $\varphi=\tfrac{1+\sqrt5}{2}$ 这样的无理数，算完再四舍五入回整数。只要中间的精度不够，四舍五入就会错；而 $F(n)$ 的位数随 $n$ 线性增长，固定精度的浮点数迟早不够。
+
+### 推导
+
+**步骤 1：精度。** $F(n)$ 的二进制位数大约是
+
+$$
+\log_2F(n)\approx n\log_2\varphi-\log_2\sqrt5\approx0.694n-1.16
+$$
+
+双精度浮点只有 53 位有效数字。要让四舍五入得到正确的整数，算出来的 $\varphi^n/\sqrt5$ 的绝对误差必须小于 0.5，也就是相对误差小于 $1/(2F(n))$；而 $\varphi^n$ 是经过很多次运算得到的，相对误差至少是几个机器精度 $2^{-53}$。所以 $F(n)$ 接近 $2^{50}$ 量级时就开始出错。实测 $n\le70$ 都对，$n=71$ 第一次错（第 3 步）。作为参照，$F(78)$ 已经用满 53 位：
+
+```{python}
+print("F(70)、F(71)、F(78)、F(79) 的二进制位数：", [RC.bits_needed(k) for k in (70, 71, 78, 79)], "；双精度有效位 53")
+print("φⁿ 超出双精度范围（约 1.8 × 10³⁰⁸）的最小 n：", RC.binet_overflow_n())
+```
+
+**步骤 2：溢出。** 即使不在乎精度，$\varphi^n$ 在 $n\ge1475$ 时超过双精度能表示的最大数，直接变成无穷大。
+
+**步骤 3：要精确，就要高精度数，复杂度也变了。** 要用 Binet 公式精确算 $F(n)$，$\sqrt5$ 和 $\varphi^n$ 都要算到约 $0.7n$ 位二进制精度。这时一次乘法不是 $O(1)$，而是两个 $O(n)$ 位的大数相乘。"$O(\log n)$ 次乘法"并不等于 $O(\log n)$ 时间；精确的整数方法（第 4 步）也有同样的大数代价，但至少不需要处理无理数和舍入。
+
+**步骤 4：不能直接取模。** 实际问题常常要 $F(n)\bmod p$（$n$ 可以是 $10^{18}$）。整数对或矩阵的快速幂每一步都可以对 $p$ 取模（代码核对里算了 $F(10^{18})\bmod(10^9+7)$）；浮点的 $\varphi^n$ 没法这样做（在模 $p$ 的世界里要先找 $\sqrt5$ 是否存在，那是另一套方法）。
+
+### 结论
+
+黄金比例方法的缺点：浮点精度只够到 $n=70$（$F(n)$ 有约 $0.694n$ 位，双精度只有 53 位）；$n\ge1475$ 时直接溢出；要精确就得用约 $0.7n$ 位的高精度运算，乘法不再是常数时间；而且不能像整数方法那样一边算一边取模。
 
 ## 代码核对
 

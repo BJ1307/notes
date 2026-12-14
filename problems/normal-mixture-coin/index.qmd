@@ -1,0 +1,245 @@
+---
+title: "抛硬币决定取 N(0, 1) 还是 N(0, 4)：Z 的密度和分布函数；它不是正态，也不是 X/2 + Y/2"
+subtitle: '按硬币的结果分情况，用全概率公式：$f_Z(z)=\tfrac12\varphi(z)+\tfrac12\cdot\tfrac12\varphi(z/2)$，$F_Z(z)=\tfrac12\Phi(z)+\tfrac12\Phi(z/2)$。均值 0、方差 2.5，但尾巴比同方差的正态更厚（峰度 4.08）。看到 $Z=z$ 以后，是正面的概率随 $\lvert z\rvert$ 变小：$z=0$ 时 2/3，$z=3$ 时约 6%。'
+categories: [GQS, onsite]
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import math
+import numpy as np
+import matplotlib.pyplot as plt
+import plotstyle as ps
+plt.rcParams["axes.axisbelow"] = True
+import nb
+import mixcoin as M
+```
+
+## 题目
+
+另一份面经（第四轮）的原文：
+
+> Probability: Let X be from a Normal(0, 1) distribution and Y from a Normal(0, 4) distribution. Flip a fair coin. If it's heads, set Z = X; otherwise, set Z = Y. What are the PDF and CDF of Z?
+
+$X\sim N(0,1)$，$Y\sim N(0,4)$（方差 4，标准差 2），抛一枚公平硬币（和 $X,Y$ 独立）：正面令 $Z=X$，反面令 $Z=Y$。四件事：
+
+1. $Z$ 的分布函数（CDF）是什么？
+2. $Z$ 的密度（PDF）是什么？
+3. $Z$ 是正态分布吗？它和 $\tfrac12X+\tfrac12Y$ 有什么区别？（常见的混淆）
+4. 追问：$Z$ 的均值、方差、峰度；看到 $Z=z$ 以后，硬币是正面的概率是多少？
+
+## 答案一览
+
+| 问 | 答案 |
+|---|---|
+| 第 1 问 | 全概率公式：$F_Z(z)=\tfrac12P(X\le z)+\tfrac12P(Y\le z)=\tfrac12\Phi(z)+\tfrac12\Phi(z/2)$ |
+| 第 2 问 | 对 CDF 求导：$f_Z(z)=\tfrac12\varphi(z)+\tfrac14\varphi(z/2)=\dfrac{1}{2\sqrt{2\pi}}e^{-z^2/2}+\dfrac{1}{4\sqrt{2\pi}}e^{-z^2/8}$ |
+| 第 3 问 | 不是正态：它是两个正态密度的加权平均（混合分布），峰度 4.08 大于正态的 3。$\tfrac12X+\tfrac12Y$ 是把两个随机变量加起来，独立时是正态 $N(0,1.25)$；混合是把两个**密度**加起来 |
+| 第 4 问 | 均值 0，方差 $\tfrac12\cdot1+\tfrac12\cdot4=2.5$，$E[Z^4]=25.5$，峰度 4.08。贝叶斯公式：$P(\text{正面}\mid Z=z)=\dfrac{\varphi(z)}{\varphi(z)+\tfrac12\varphi(z/2)}$，$z=0$ 时 2/3，$\lvert z\rvert$ 越大越小 |
+
+## 需要的背景
+
+### 背景 1：全概率公式
+
+事件 $H$（正面）和 $T$（反面）把所有可能分成两块，对任意事件 $A$：
+
+$$
+P(A)=P(H)P(A\mid H)+P(T)P(A\mid T)
+$$
+
+最简单的例子：一半的人身高服从一个分布、另一半服从另一个，随便挑一个人身高不超过 170 的概率，就是两组各自的概率的平均。
+
+### 背景 2：正态分布的缩放
+
+$Y\sim N(0,\sigma^2)$ 可以写成 $Y=\sigma W$，$W\sim N(0,1)$。所以
+
+$$
+P(Y\le z)=P\Big(W\le\frac z\sigma\Big)=\Phi\Big(\frac z\sigma\Big),\qquad f_Y(z)=\frac1\sigma\varphi\Big(\frac z\sigma\Big)
+$$
+
+其中 $\Phi$、$\varphi$ 是标准正态的分布函数和密度，$\varphi(x)=\tfrac1{\sqrt{2\pi}}e^{-x^2/2}$。密度前面的 $1/\sigma$ 来自对 $\Phi(z/\sigma)$ 求导时的链式法则。本题 $N(0,4)$ 的 $\sigma=2$（"4"是方差）。
+
+## 第 1 问：分布函数
+
+### 直觉
+
+$Z$ 一半时候是 $X$、一半时候是 $Y$。"$Z\le z$"的概率，就是"在 $X$ 的世界里 $\le z$"和"在 $Y$ 的世界里 $\le z$"两个概率的平均。
+
+### 推导
+
+**步骤 1：按硬币分情况。** 由背景 1，
+
+$$
+F_Z(z)=P(Z\le z)=P(H)\,P(Z\le z\mid H)+P(T)\,P(Z\le z\mid T)
+$$
+
+**步骤 2：代入。** 正面时 $Z=X$，而且硬币和 $X$ 独立，所以 $P(Z\le z\mid H)=P(X\le z)=\Phi(z)$；反面时由背景 2，$P(Y\le z)=\Phi(z/2)$。于是
+
+$$
+F_Z(z)=\frac12\Phi(z)+\frac12\Phi\Big(\frac z2\Big)
+$$
+
+**步骤 3：检查几个点。** $z\to-\infty$ 时趋于 0，$z\to\infty$ 时趋于 1，$z=0$ 时是 $\tfrac12\cdot\tfrac12+\tfrac12\cdot\tfrac12=\tfrac12$（对称）。$z=1$ 时
+
+$$
+F_Z(1)=\frac12(0.8413)+\frac12(0.6915)\approx0.7664
+$$
+
+### 结论
+
+$$
+F_Z(z)=\frac12\Phi(z)+\frac12\Phi\Big(\frac z2\Big)
+$$
+
+## 第 2 问：密度
+
+### 直觉
+
+密度是分布函数的导数；分布函数是两项的平均，密度也是两个密度的平均：一个窄而高的钟（$N(0,1)$），一个宽而矮的钟（$N(0,4)$），各占一半。
+
+### 推导
+
+**步骤 1：求导。** 对第 1 问的结果逐项求导，第二项用链式法则（背景 2）：
+
+$$
+f_Z(z)=\frac12\varphi(z)+\frac12\cdot\frac12\varphi\Big(\frac z2\Big)
+$$
+
+**步骤 2：写开。**
+
+$$
+f_Z(z)=\frac{1}{2\sqrt{2\pi}}e^{-z^2/2}+\frac{1}{4\sqrt{2\pi}}e^{-z^2/8}
+$$
+
+**步骤 3：检查。** 积分是 $\tfrac12\cdot1+\tfrac12\cdot1=1$。$z=0$ 处
+
+$$
+f_Z(0)=\frac{1}{2\sqrt{2\pi}}+\frac{1}{4\sqrt{2\pi}}=\frac{3}{4\sqrt{2\pi}}\approx0.299
+$$
+
+```{python}
+#| fig-cap: "Z 的密度（白），以及它的两个组成部分（各乘 ½）：½ · N(0, 1) 的密度（蓝，窄而高）和 ½ · N(0, 4) 的密度（橙，宽而矮）。虚线是方差同为 2.5 的正态密度：Z 在中间更尖、两边尾巴更厚，中间的肩部更低。"
+zs = np.linspace(-7, 7, 600)
+fig, ax = plt.subplots(figsize=(6.6, 3.0), layout="constrained")
+ax.plot(zs, [M.pdf(v) for v in zs], color=ps.TEXT, lw=2, label="Z 的密度")
+ax.plot(zs, [0.5 * M.phi(v) for v in zs], color=ps.BLUE, lw=1.2, label="½ φ(z)")
+ax.plot(zs, [0.25 * M.phi(v / 2) for v in zs], color=ps.ORANGE, lw=1.2, label="½ · ½ φ(z/2)")
+s = math.sqrt(2.5)
+ax.plot(zs, [M.phi(v / s) / s for v in zs], "--", color=ps.MUTED, lw=1.2, label="N(0, 2.5)")
+ax.set_xlabel("z"); ax.set_ylabel("密度"); ax.legend(fontsize=8)
+plt.show()
+```
+
+### 结论
+
+$$
+f_Z(z)=\frac12\varphi(z)+\frac14\varphi\Big(\frac z2\Big)=\frac{1}{2\sqrt{2\pi}}e^{-z^2/2}+\frac{1}{4\sqrt{2\pi}}e^{-z^2/8}
+$$
+
+## 第 3 问：它是正态吗；和 $\tfrac12X+\tfrac12Y$ 的区别
+
+### 直觉
+
+"一半时候取 $X$、一半时候取 $Y$"是**混合**：把两个密度按权重加起来。"$\tfrac12X+\tfrac12Y$"是**线性组合**：每次都同时取 $X$ 和 $Y$，把两个数加起来。前者把两个钟形叠在一起，后者把两个随机变量平均，结果完全不同。
+
+### 推导
+
+**步骤 1：混合不是正态。** 如果 $Z$ 是正态，它的方差是 2.5（第 4 问），密度应该是 $N(0,2.5)$ 的密度。但在 $z=0$：
+
+$$
+f_Z(0)\approx0.299,\qquad \frac{1}{\sqrt{2\pi\cdot2.5}}\approx0.252
+$$
+
+不相等。更本质的区别是峰度（第 4 问）：正态是 3，$Z$ 是 4.08。
+
+**步骤 2：线性组合是正态。** $X,Y$ 独立时，$\tfrac12X+\tfrac12Y$ 是正态，方差
+
+$$
+\frac14\cdot1+\frac14\cdot4=1.25
+$$
+
+和 $Z$ 的方差 2.5 也不一样。
+
+**步骤 3：$X,Y$ 是否独立对 $Z$ 的分布没有影响。** $Z$ 每次只用到 $X$ 和 $Y$ 中的一个，所以只要硬币和它们独立，$Z$ 的分布只取决于 $X$ 和 $Y$ 各自的分布。（如果硬币和 $X$ 有关，比如"$X>0$ 时更容易正面"，结论就变了。）
+
+### 结论
+
+$Z$ 是两个正态的混合，不是正态（峰度 4.08，尖峰厚尾）。$\tfrac12X+\tfrac12Y$ 是把两个随机变量相加，独立时是 $N(0,1.25)$；混合是把两个密度相加。
+
+## 第 4 问：矩；看到 $z$ 以后是正面的概率
+
+### 直觉
+
+混合分布的矩也是各组矩的加权平均（全期望公式）。均值都是 0，所以方差是两个方差的平均；四阶矩也是平均，但四阶矩对大的那个方差更敏感（按方差的平方增长），所以峰度变大。至于"看到 $z$ 猜硬币"：$z$ 离 0 越远，越像是宽的那个分布产生的。
+
+### 推导
+
+**步骤 1：均值和方差。** 由全期望公式，$E[Z]=\tfrac12E[X]+\tfrac12E[Y]=0$，
+
+$$
+\operatorname{Var}(Z)=E[Z^2]=\frac12E[X^2]+\frac12E[Y^2]=\frac12\cdot1+\frac12\cdot4=2.5
+$$
+
+**步骤 2：四阶矩和峰度。** 正态 $N(0,\sigma^2)$ 的四阶矩是 $3\sigma^4$：
+
+$$
+E[Z^4]=\frac12\cdot3\cdot1^2+\frac12\cdot3\cdot4^2=1.5+24=25.5
+$$
+
+峰度
+
+$$
+\frac{E[Z^4]}{\operatorname{Var}(Z)^2}=\frac{25.5}{6.25}=4.08>3
+$$
+
+**步骤 3：尾部概率。** 由第 1 问，
+
+$$
+P(\lvert Z\rvert>3)=\frac12\cdot2\big(1-\Phi(3)\big)+\frac12\cdot2\big(1-\Phi(1.5)\big)\approx0.0013+0.0668=0.068
+$$
+
+而方差同为 2.5 的正态是
+
+$$
+2\Big(1-\Phi\Big(\frac3{\sqrt{2.5}}\Big)\Big)\approx0.058
+$$
+
+混合的尾部更厚。金融收益率的"厚尾"有一部分就是这样来的：平静期和动荡期的波动率不同，混在一起看就是厚尾。
+
+**步骤 4：看到 $z$ 以后是正面的概率。** 贝叶斯公式，把"概率"换成"密度"：
+
+$$
+P(H\mid Z=z)=\frac{\tfrac12\varphi(z)}{\tfrac12\varphi(z)+\tfrac12\cdot\tfrac12\varphi(z/2)}=\frac{\varphi(z)}{\varphi(z)+\tfrac12\varphi(z/2)}
+$$
+
+$z=0$ 时
+
+$$
+\frac{\varphi(0)}{\varphi(0)+\tfrac12\varphi(0)}=\frac23
+$$
+
+$\lvert z\rvert$ 越大，$\varphi(z)$ 比 $\varphi(z/2)$ 衰减得快得多，正面的概率趋于 0。
+
+### 检查
+
+```{python}
+#| output: asis
+zs_ = M.simulate(1_000_000, seed=0)
+w_ = M.wrong_sum()
+rows = [["方差", "2.5", f"{zs_.var():.4f}"], ["E[Z⁴]", "25.5", f"{np.mean(zs_ ** 4):.3f}"], ["峰度", "4.08", f"{np.mean(zs_ ** 4) / zs_.var() ** 2:.3f}"],
+        ["P(Z ≤ 1)", f"{M.cdf(1):.4f}", f"{np.mean(zs_ <= 1):.4f}"], ["P(|Z| > 3)", f"{M.tail_prob(3):.4f}", f"{np.mean(np.abs(zs_) > 3):.4f}"],
+        ["½X + ½Y 的方差（对照）", "1.25", f"{w_.var():.4f}"]]
+nb.table(["量", "公式", "模拟 100 万次"], rows, ["l", "r", "r"])
+print("\n看到 z 以后是正面的概率：", {z: round(M.posterior_heads(z), 3) for z in (0, 1, 2, 3)})
+```
+
+### 结论
+
+均值 0、方差 2.5、峰度 4.08（尖峰厚尾）；$P(\lvert Z\rvert>3)\approx6.8\%$，比同方差的正态大。看到 $Z=z$ 后是正面的概率 $\varphi(z)/[\varphi(z)+\tfrac12\varphi(z/2)]$，$z=0$ 时 2/3，$z=3$ 时约 6%。
+
+## 参考资料
+
+- Geoffrey McLachlan, David Peel, *Finite Mixture Models*（2000），第 1 章。
+- 本站第 198 题（Y = XZβ + e：随机翻号以后还是正态吗）也讨论了"随机选择"得到的分布。

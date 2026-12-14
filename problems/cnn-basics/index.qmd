@@ -1,0 +1,300 @@
+---
+title: "卷积神经网络（CNN）是什么：卷积层怎么算、为什么比全连接好、池化和感受野、怎么训练"
+subtitle: '卷积层用一个小的权重窗口（卷积核）在输入上滑动，每个位置算一次加权和：同一组权重在所有位置共用（权重共享），每个输出只看一小块输入（局部连接）。所以参数少得多，而且输入平移、输出跟着平移（平移等变）。堆叠卷积、非线性和池化，每个位置能"看到"的输入范围（感受野）一层层变大，从边缘到纹理到物体。反向传播时，对权重的梯度是上游梯度和输入的相关，对输入的梯度是上游梯度和翻转的核的卷积。'
+categories: [GQS, onsite]
+code-line-numbers: true
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import matplotlib.pyplot as plt
+from matplotlib.patches import Rectangle
+import plotstyle as ps
+plt.rcParams["axes.axisbelow"] = True
+import nb
+import conv_exam as E
+import cnnbasics as C
+```
+
+## 题目
+
+另一份面经（第二轮）里，在问简历上的博士项目时，面试官让候选人描述卷积神经网络（原文）：
+
+> CV Questions: About my PhD projects and a description of convolutional neural networks.
+
+把"描述 CNN"拆成五问：
+
+1. 卷积层具体怎么计算？（从最简单的例子开始）
+2. 为什么图像上用卷积层而不是全连接层？
+3. CNN 里还有哪些组成部分（非线性、池化、步长和补零、通道），输出尺寸和感受野怎么算？
+4. CNN 怎么训练？卷积层的反向传播是什么？
+5. 典型的结构，以及在图像以外（比如时间序列、订单簿）的用法。
+
+## 答案一览
+
+| 问 | 答案 |
+|---|---|
+| 第 1 问 | 一个 $k\times k$ 的权重窗口在输入上滑动，每个位置算窗口内元素和权重的乘积之和（再加偏置）。多通道时窗口是 $k\times k\times C_{\text{入}}$，每个输出通道一个窗口 |
+| 第 2 问 | 局部连接（每个输出只看一小块）+ 权重共享（同一个核用在所有位置）：参数从全连接的几千亿个降到几千个；平移等变：物体移动，特征图跟着移动；先验符合图像的结构（相邻像素相关，同一种图案可以出现在任何位置） |
+| 第 3 问 | 卷积后接非线性（ReLU）；池化（取 $2\times2$ 窗口的最大值）降低分辨率、带来小范围的平移不变；输出尺寸 $\lfloor(n+2p-k)/s\rfloor+1$；感受野按 $r\leftarrow r+(k-1)j$、$j\leftarrow js$ 逐层增长，5 层 $3\times3$ 卷积看到 $11\times11$；通道数一般随深度增加 |
+| 第 4 问 | 和普通网络一样用反向传播和随机梯度下降。卷积层里，对权重的梯度是上游梯度和输入做相关，对输入的梯度是上游梯度和翻转的卷积核做"全"卷积；还常用批归一化、残差连接（第 327 题）、数据增强 |
+| 第 5 问 | LeNet → AlexNet → VGG → ResNet；一维卷积用于时间序列（因果卷积、空洞卷积），订单簿上有 DeepLOB 这类结构；卷积的本质是"局部、平移不变的特征提取器"，数据有这种结构时都适用 |
+
+## 需要的背景
+
+### 背景 1：全连接层
+
+全连接层把输入向量 $x\in\mathbb R^{d}$ 变成
+
+$$
+y=\sigma(Wx+b),\qquad W\in\mathbb R^{d'\times d}
+$$
+
+每个输出和每个输入都有一个独立的权重，参数个数是 $d'(d+1)$。$\sigma$ 是逐元素的非线性函数，比如 $\operatorname{ReLU}(t)=\max(t,0)$。
+
+### 背景 2：互相关和卷积
+
+一维时，长度为 $k$ 的核 $w$ 和输入 $x$ 的**互相关**是
+
+$$
+y[i]=\sum_{a=0}^{k-1}w[a]\,x[i+a]
+$$
+
+数学上的**卷积**要先把核翻转：$\sum_aw[a]\,x[i-a]$。深度学习库里叫"卷积"的其实是互相关；因为核是学出来的，翻不翻转没有区别。下面沿用深度学习的叫法。
+
+## 第 1 问：卷积层怎么算
+
+### 直觉
+
+想象拿一个 $3\times3$ 的小模板在图上一格一格地滑过去，每到一个位置，就把模板下面的 9 个像素和模板上的 9 个数对应相乘再加起来，得到一个数。所有位置的结果排成一张新的图，叫特征图。模板长得像什么，特征图就在图上"像它"的地方数值大：模板是"左暗右亮"，特征图就在竖直边缘处亮。
+
+### 推导
+
+**步骤 1：最简单的例子。** 输入 $4\times4$、核 $2\times2$，不补零、步长 1，输出 $3\times3$。左上角的输出是
+
+$$
+y[0,0]=x[0,0]w[0,0]+x[0,1]w[0,1]+x[1,0]w[1,0]+x[1,1]w[1,1]
+$$
+
+```{python}
+#| fig-cap: "卷积的计算：4×4 的输入（左）和 2×2 的核（中），核放在输入左上角的 2×2 区域（蓝框），对应相乘相加得到输出（右）左上角的值：1·1 + 2·0 + 5·0 + 6·(−1) = −5。核往右滑一格，得到下一个输出。"
+x0 = np.arange(1, 17, dtype=float).reshape(4, 4); w0 = np.array([[1, 0], [0, -1]], float); y0 = E.conv2d(x0, w0)
+fig, axes = plt.subplots(1, 3, figsize=(7.4, 2.6), layout="constrained", gridspec_kw={"width_ratios": [4, 2, 3]})
+for ax, M, ttl in [(axes[0], x0, "输入 x"), (axes[1], w0, "核 w"), (axes[2], y0, "输出 y")]:
+    for (i, j), v in np.ndenumerate(M):
+        ax.add_patch(Rectangle((j, M.shape[0] - 1 - i), 1, 1, facecolor=ps.NODE, edgecolor=ps.EDGE, lw=1))
+        ax.text(j + 0.5, M.shape[0] - 0.5 - i, f"{v:g}", ha="center", va="center", fontsize=10, color=ps.TEXT)
+    ax.set_xlim(-0.1, M.shape[1] + 0.1); ax.set_ylim(-0.1, M.shape[0] + 0.1); ax.set_aspect("equal"); ax.axis("off"); ax.set_title(ttl, fontsize=10)
+axes[0].add_patch(Rectangle((0, 2), 2, 2, fill=False, edgecolor=ps.BLUE, lw=2.5))
+axes[2].add_patch(Rectangle((0, 2), 1, 1, fill=False, edgecolor=ps.BLUE, lw=2.5))
+plt.show()
+```
+
+**步骤 2：一般公式。** 输入 $x$（$H\times W$），核 $w$（$k\times k$），偏置 $b$：
+
+$$
+y[i,j]=b+\sum_{a=0}^{k-1}\sum_{c=0}^{k-1}w[a,c]\;x[i+a,\ j+c]
+$$
+
+**步骤 3：多通道。** 彩色图有 3 个通道（红绿蓝）。一个输出通道的核是 $k\times k\times C_{\text{入}}$，在所有输入通道上一起求和；有 $C_{\text{出}}$ 个这样的核，就得到 $C_{\text{出}}$ 张特征图：
+
+$$
+y[o,i,j]=b[o]+\sum_{c=1}^{C_{\text{入}}}\sum_{a,c'}w[o,c,a,c']\;x[c,\ i+a,\ j+c']
+$$
+
+**步骤 4：一个看得见的例子。** 用检测竖直边缘的 Sobel 核
+
+$$
+w=\begin{pmatrix}-1&0&1\\-2&0&2\\-1&0&1\end{pmatrix}
+$$
+
+它在"左暗右亮"的地方给出大的正数，"左亮右暗"给出负数，平坦的地方给出 0：
+
+```{python}
+#| fig-cap: "左：一张 32×32 的合成图（一个亮方块和一条斜线）。中：和竖直边缘核卷积后的特征图，方块左右两条竖边分别是正（蓝）和负（红），上下两条横边几乎为 0。右：和水平边缘核卷积，结果反过来。斜线在两张图里都有响应。"
+img = C.demo_image()
+fx, fy = E.conv2d(img, C.SOBEL_X, pad=1), E.conv2d(img, C.SOBEL_Y, pad=1)
+fig, axes = plt.subplots(1, 3, figsize=(7.6, 2.7), layout="constrained")
+axes[0].imshow(img, cmap="gray"); axes[0].set_title("输入", fontsize=9)
+for ax, F, ttl in [(axes[1], fx, "竖直边缘核"), (axes[2], fy, "水平边缘核")]:
+    ax.imshow(F, cmap="coolwarm_r", vmin=-4, vmax=4); ax.set_title(ttl, fontsize=9)
+for ax in axes:
+    ax.set_xticks([]); ax.set_yticks([]); ax.grid(False)
+plt.show()
+```
+
+真正的 CNN 不手工设计核，而是从数据里把这些权重学出来；第一层学到的核常常就像这样的边缘、颜色检测器。
+
+### 代码
+
+考场上的实现（单通道，用于说明；实际库会把窗口展开成矩阵乘法来加速）：
+
+```{python}
+#| output: asis
+nb.show_code("code/conv_exam.py")
+```
+
+| 行 | 代码 | 做什么 |
+|---|---|---|
+| 4–5 | `def conv2d(x, w, stride=1, pad=0):`、`x = np.pad(x, pad)` | 四周补 `pad` 圈 0。 |
+| 6–8 | `k = w.shape[0]`、`h = (x.shape[0] - k) // stride + 1` 等 | 输出尺寸（第 3 问的公式，补零已经算进 `x` 里了）。 |
+| 10–13 | 两重循环、`patch = x[...]`、`out[i, j] = np.sum(patch * w)` | 取出窗口，对应相乘再相加。 |
+| 17–19 | `def maxpool(x, k=2):` … `reshape(h, k, v, k).max(axis=(1, 3))` | 第 3 问的最大池化：把图切成 $k\times k$ 的小块，每块取最大值。`reshape` 把每个小块变成单独的两个轴，再沿这两个轴取最大。 |
+
+### 结论
+
+卷积层用一个小的权重窗口在输入上滑动，每个位置算一次加权和；多通道时窗口跨越所有输入通道，每个输出通道一个窗口。核学成什么样，特征图就在图上"像它"的位置响应。
+
+## 第 2 问：为什么不用全连接
+
+### 直觉
+
+图像有两个特点：一是相邻的像素关系密切，远处的像素关系弱；二是同一种图案（一条边、一只眼睛）可以出现在图的任何位置。全连接层两点都不利用：它让每个输出看全部像素，还要在每个位置分别学一遍同样的图案。卷积层把这两个特点直接写进结构：只看局部，同一个核到处用。
+
+### 推导
+
+**步骤 1：参数个数。** $224\times224$ 的彩色图，要输出同样大小、64 个通道的特征图。全连接（背景 1）：
+
+$$
+d=224\cdot224\cdot3=150{,}528,\qquad d'=224\cdot224\cdot64\approx3.2\times10^6
+$$
+
+参数约 $d'\cdot d\approx4.8\times10^{11}$ 个。卷积层用 $3\times3$ 的核：
+
+$$
+64\times(3\cdot3\cdot3+1)=1{,}792
+$$
+
+个参数，少了约 $2.7\times10^8$ 倍。参数少，需要的数据少、不容易过拟合、计算也快。
+
+**步骤 2：平移等变。** 把输入平移一下，卷积的输出也平移同样多（边界附近除外）：
+
+$$
+x'[i,j]=x[i-u,\ j-v]\quad\Longrightarrow\quad y'[i,j]=y[i-u,\ j-v]
+$$
+
+因为每个位置用的是同一组权重。所以网络在一个位置学会识别的图案，在其他位置自动也能识别。
+
+```{python}
+print("输入平移 (2, 3) 格以后，输出也平移 (2, 3) 格（远离边界的部分逐元素相同）：", C.equivariance())
+print("考场代码和 scipy.signal.correlate2d 一致：", C.check_against_scipy())
+```
+
+### 结论
+
+卷积层 = 局部连接 + 权重共享。参数从几千亿个降到几千个，而且平移等变；这两点正好对应图像"相邻相关、图案可出现在任何位置"的结构。
+
+## 第 3 问：其他组成部分，输出尺寸和感受野
+
+### 直觉
+
+一层卷积只能看到 $3\times3$ 这么小的范围，认出边缘可以，认出一张脸不行。办法是一层层叠上去：第二层的每个位置看第一层的 $3\times3$，而第一层的每个位置又看输入的 $3\times3$，所以第二层能看到输入的 $5\times5$。再加上池化（缩小分辨率），能看到的范围增长得更快。
+
+### 推导
+
+**步骤 1：非线性。** 每层卷积后接 ReLU。没有非线性，多层卷积叠起来还是一个（更大的）线性卷积，等于一层。
+
+**步骤 2：池化。** 最大池化把每个 $2\times2$ 的小块换成其中的最大值，分辨率减半。它让特征对一两个像素的移动不敏感（小范围的平移不变），也减少后面的计算量。也可以用步长为 2 的卷积代替。
+
+**步骤 3：步长和补零，输出尺寸。** 输入边长 $n$、核大小 $k$、四周补 $p$ 圈 0、每次滑动 $s$ 格，核的左上角能放的位置从 0 到 $n+2p-k$，每隔 $s$ 一个：
+
+$$
+n_{\text{出}}=\Big\lfloor\frac{n+2p-k}{s}\Big\rfloor+1
+$$
+
+例：$n=224$、$k=3$、$p=1$、$s=1$ 时输出还是 224（"same"卷积）；$k=7$、$p=3$、$s=2$ 时输出 112。
+
+**步骤 4：感受野。** 记 $r$ 为当前层一个位置在输入上能看到的边长，$j$ 为当前层相邻两个位置在输入上相隔多远。开始时 $r=1$、$j=1$。经过一层核 $k$、步长 $s$：新位置看到 $k$ 个相邻的旧位置，它们首尾相隔 $(k-1)j$，所以
+
+$$
+r\leftarrow r+(k-1)\,j,\qquad j\leftarrow j\,s
+$$
+
+```{python}
+#| output: asis
+plain = C.receptive_field([(3, 1)] * 5)
+mixed = C.receptive_field([(3, 1), (2, 2), (3, 1), (2, 2), (3, 1)])
+nb.table(["层", "5 层 3×3 卷积：感受野", "卷积、池化交替：层的类型", "感受野", "相邻位置的间距"],
+         [[str(i + 1), str(plain[i][0]), ["3×3 卷积", "2×2 池化", "3×3 卷积", "2×2 池化", "3×3 卷积"][i], str(mixed[i][0]), str(mixed[i][1])] for i in range(5)],
+         ["r", "r", "l", "r", "r"])
+```
+
+只叠卷积，感受野每层只加 2；中间插入池化，间距翻倍，后面每层加得更多。
+
+**步骤 5：通道和整体结构。** 越往深处，分辨率越低、通道越多（比如 64 → 128 → 256 → 512），每个位置用更多的数描述更大范围里更抽象的图案。最后用全局平均池化或者全连接层把特征图变成类别的分数。
+
+### 结论
+
+卷积后接 ReLU；池化降低分辨率、带来小范围的平移不变；输出尺寸 $\lfloor(n+2p-k)/s\rfloor+1$；感受野按 $r\leftarrow r+(k-1)j$、$j\leftarrow js$ 逐层增长；通道随深度增加，最后接分类层。
+
+## 第 4 问：怎么训练，卷积层的反向传播
+
+### 直觉
+
+CNN 也是一个可微的函数，训练方法和任何神经网络一样：前向算损失，反向传播求梯度，随机梯度下降更新。卷积层的特别之处只在于"同一个权重在很多位置用过"，所以它的梯度要把所有位置的贡献加起来。
+
+### 推导
+
+**步骤 1：对权重的梯度。** 一维的情形（背景 2）：
+
+$$
+y[i]=\sum_aw[a]\,x[i+a],\qquad g[i]=\frac{\partial L}{\partial y[i]}
+$$
+
+$g$ 是从上一层传回来的梯度。$w[a]$ 出现在每一个 $y[i]$ 里，系数是 $x[i+a]$：
+
+$$
+\frac{\partial L}{\partial w[a]}=\sum_ig[i]\,x[i+a]
+$$
+
+这正是上游梯度 $g$ 和输入 $x$ 的互相关：权重共享，梯度就把所有位置加起来。
+
+**步骤 2：对输入的梯度。** $x[t]$ 出现在所有满足 $i+a=t$ 的 $y[i]$ 里，系数是 $w[a]=w[t-i]$：
+
+$$
+\frac{\partial L}{\partial x[t]}=\sum_ag[t-a]\,w[a]
+$$
+
+这是 $g$ 和 $w$ 的（数学意义上的、翻转了核的）卷积，而且要把 $g$ 的两端补零（"全"卷积），输出长度回到 $x$ 的长度。
+
+```{python}
+ew, ex = C.grad_check()
+print(f"一维卷积的两个梯度公式和数值差分的最大误差：对权重 {ew:.1e}，对输入 {ex:.1e}")
+```
+
+**步骤 3：训练中的常用做法。** 批归一化（把每层的输出标准化，训练更稳定）、残差连接（让很深的网络也能训练，第 327 题）、数据增强（随机裁剪、翻转，相当于告诉网络"这些变换不改变类别"）、权重衰减和 dropout。
+
+### 结论
+
+和普通网络一样用反向传播。卷积层里，对权重的梯度是上游梯度和输入的互相关（所有位置求和，因为权重共享），对输入的梯度是上游梯度和翻转的核做"全"卷积。
+
+## 第 5 问：典型结构和其他用途
+
+### 直觉
+
+只要数据有"局部相关、同一种图案可以出现在不同位置"的结构，卷积就适用：图像是二维的，声音和时间序列是一维的，视频是三维的。
+
+### 推导
+
+**步骤 1：图像上的发展。** LeNet（1998，手写数字）；AlexNet（2012，ImageNet 上大幅领先，ReLU、dropout、GPU 训练）；VGG（2014，全部用 $3\times3$ 小核堆深）；ResNet（2015，残差连接，上百层，第 327 题）。
+
+**步骤 2：一维卷积和时间序列。** 时间序列上用一维卷积提取局部的模式。为了不用到未来，用**因果卷积**（输出只依赖当前和过去的输入）；为了在不增加参数的情况下看得更远，用**空洞卷积**（核的元素之间隔开若干步，感受野指数增长，WaveNet 的做法）。
+
+**步骤 3：金融数据上的例子。** 订单簿的每个时刻可以看成"价格档位 × 买卖方向 × 价量"的小图，按时间排起来。DeepLOB（2019）用卷积层在档位方向上提取局部的价量模式，再用循环网络在时间方向上建模，预测短期的中间价变动方向。
+
+### 结论
+
+图像上从 LeNet、AlexNet、VGG 发展到 ResNet；一维（因果、空洞）卷积用于时间序列；订单簿数据上也有 DeepLOB 这样的结构。卷积的本质是一个局部、平移等变的特征提取器，数据具有这种结构时就适用。
+
+## 参考资料
+
+- Yann LeCun, Léon Bottou, Yoshua Bengio, Patrick Haffner, "Gradient-Based Learning Applied to Document Recognition", *Proceedings of the IEEE*（1998）：LeNet。
+- Alex Krizhevsky, Ilya Sutskever, Geoffrey E. Hinton, "ImageNet Classification with Deep Convolutional Neural Networks", *NeurIPS*（2012）。
+- Karen Simonyan, Andrew Zisserman, "Very Deep Convolutional Networks for Large-Scale Image Recognition"（2014）：VGG。
+- Ian Goodfellow, Yoshua Bengio, Aaron Courville, *Deep Learning*（2016），第 9 章：卷积网络。
+- Aäron van den Oord 等, "WaveNet: A Generative Model for Raw Audio"（2016）：因果和空洞卷积。
+- Zihao Zhang, Stefan Zohren, Stephen Roberts, "DeepLOB: Deep Convolutional Neural Networks for Limit Order Books", *IEEE Transactions on Signal Processing*（2019）。
+- 本站第 327 题（残差连接）。

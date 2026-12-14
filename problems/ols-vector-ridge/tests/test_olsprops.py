@@ -43,3 +43,14 @@ def test_vif_and_fwl():
         assert abs(P.fwl_coef(X, y, j) - full[j]) < 1e-10
     v = P.vif(X)
     assert v[1] < 1.3 and v[0] > 10 and v[2] > 10
+
+
+def test_heteroskedasticity_remedies():
+    r = P.het_remedies(reps=1500)
+    ols_c, ols_r, w = r["OLS，经典标准误"], r["OLS，稳健标准误"], r["WLS（已知方差）"]
+    assert abs(ols_c["mean"] - 1) < 0.02 and ols_c["cover"] < 0.85 and ols_r["cover"] > 0.9
+    assert w["sd"] < 0.85 * ols_c["sd"] and abs(w["cover"] - 0.95) < 0.025
+    rng = np.random.default_rng(1)
+    x, y, _ = P.het_sample(200, rng)
+    X = np.column_stack([np.ones(200), x])
+    assert P.breusch_pagan(X, y, np.column_stack([X, x ** 2]))[1] < 1e-4

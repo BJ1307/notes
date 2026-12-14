@@ -111,3 +111,61 @@ def fwl_coef(X, y, j):
     g = np.linalg.lstsq(Z, X[:, j], rcond=None)[0]
     xt = X[:, j] - Z @ g
     return (xt @ y) / (xt @ xt)
+
+
+def het_sample(n, rng):
+    """异方差的例子：y = 1 + x + ε，ε 的标准差 σ(x) = 0.3 + |x|（x 越远离 0 越吵）。"""
+    x = rng.normal(0, 1, n)
+    sd = 0.3 + np.abs(x)
+    return x, 1.0 + x + sd * rng.normal(0, 1, n), sd
+
+
+def wls(X, y, w):
+    """加权最小二乘：最小化 Σ w_i (y_i − x_iᵀβ)²，等价于对 √w_i 缩放后的数据做 OLS。"""
+    sw = np.sqrt(w)
+    Xt, yt = X * sw[:, None], y * sw
+    inv = np.linalg.inv(Xt.T @ Xt)
+    b = inv @ Xt.T @ yt
+    e = yt - Xt @ b
+    s2 = e @ e / (len(y) - X.shape[1])
+    return b, np.sqrt(np.diag(inv) * s2)
+
+
+def het_remedies(n=200, reps=3000, seed=0):
+    """比较：OLS + 经典标准误、OLS + 稳健标准误、WLS（知道真实方差）、FGLS（先用 log e² 对 |x| 回归估计方差）。
+    返回每种方法斜率的平均、真实标准差、报告的标准误的平均、95% 区间的覆盖率。"""
+    rng = np.random.default_rng(seed)
+    t = 1.97
+    acc = {k: [] for k in ["OLS，经典标准误", "OLS，稳健标准误", "WLS（已知方差）", "FGLS（估计方差）"]}
+    for _ in range(reps):
+        x, y, sd = het_sample(n, rng)
+        X = np.column_stack([np.ones(n), x])
+        b, se, ser = ols_fit(X, y)
+        acc["OLS，经典标准误"].append((b[1], se[1]))
+        acc["OLS，稳健标准误"].append((b[1], ser[1]))
+        bw, sew = wls(X, y, 1 / sd ** 2)
+        acc["WLS（已知方差）"].append((bw[1], sew[1]))
+        e = y - X @ b
+        Z = np.column_stack([np.ones(n), np.abs(x)])
+        g = np.linalg.lstsq(Z, np.log(e ** 2 + 1e-12), rcond=None)[0]
+        bf, sef = wls(X, y, 1 / np.exp(Z @ g))
+        acc["FGLS（估计方差）"].append((bf[1], sef[1]))
+    out = {}
+    for k, v in acc.items():
+        v = np.array(v)
+        out[k] = {"mean": v[:, 0].mean(), "sd": v[:, 0].std(ddof=1), "se": v[:, 1].mean(),
+                  "cover": np.mean(np.abs(v[:, 0] - 1) <= t * v[:, 1])}
+    return out
+
+
+def breusch_pagan(X, y, Z=None):
+    """Breusch–Pagan（Koenker 版）：OLS 残差的平方对辅助变量 Z（含截距）回归，n·R² 近似服从自由度 Z 的列数 − 1 的卡方分布。
+    Z 默认就是 X；把平方项也放进 Z 就是 White 检验的简化版。"""
+    from scipy import stats
+    Z = X if Z is None else Z
+    b = np.linalg.lstsq(X, y, rcond=None)[0]
+    e2 = (y - X @ b) ** 2
+    g = np.linalg.lstsq(Z, e2, rcond=None)[0]
+    r2 = 1 - np.sum((e2 - Z @ g) ** 2) / np.sum((e2 - e2.mean()) ** 2)
+    stat = len(y) * r2
+    return stat, stats.chi2.sf(stat, Z.shape[1] - 1)

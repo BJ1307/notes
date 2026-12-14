@@ -1,5 +1,5 @@
 ---
-title: "XᵀX 什么时候可逆、最小二乘为什么是全局最小、岭回归和 Lasso 怎么选、条件数和奇异值"
+title: "XᵀX 什么时候可逆、最小二乘为什么是全局最小、岭回归和 Lasso 怎么选、条件数和奇异值；Lasso 怎么写成二次规划"
 subtitle: '$m<n$ 时 $\operatorname{rank}(X^\top X)=\operatorname{rank}(X)\le m<n$，一定奇异；$\lVert y-X\beta\rVert^2=\lVert y-X\hat\beta\rVert^2+\lVert X(\beta-\hat\beta)\rVert^2$ 说明梯度为 0 的点就是全局最小；岭回归有闭式解、不稀疏、把特征值抬高 $\lambda$，Lasso 没有闭式解、会给出 0、用坐标下降求；$X^\top X$ 的特征值是 $X$ 奇异值的平方，所以 $\kappa(X^\top X)=\kappa(X)^2$，解正规方程会丢掉两倍的有效数字。'
 categories: [GQS, onsite]
 ---
@@ -39,6 +39,16 @@ GQS onsite 的一组线性代数和回归的追问（面经原文）：
 3. $X^\top X$ 奇异或者病态时怎么办？比较岭回归和 Lasso：闭式解、稀疏性、数值稳定性，以及实际中 Lasso 怎么求。
 4. 条件数很大意味着什么？$X$ 的奇异值和 $X^\top X$ 的特征值是什么关系？为什么 $\kappa(X^\top X)=\kappa(X)^2$ 对回归很重要？
 
+另外两份面经里问到了同一组内容：
+
+> Statistics: Explain Ordinary Least Squares (OLS), Ridge regression, and Lasso regression.（Citadel GQS QR 实习 onsite，2025 年 10 月，第一轮）
+
+> Linear Regression: Discuss Lasso and Ridge regularization. What are the underlying assumptions of linear regression? Why use mean squared error? (Answer relates to maximizing the likelihood under a normality assumption). How can you transform a Lasso problem into a quadratic programming problem?（另一份面经的第三轮）
+
+OLS 的推导和闭式解见第 216 题第 1、2 问；线性回归的假设见第 216 题第 6 问；为什么用均方误差（正态误差下的最大似然）见第 216 题第 3 问；岭回归和 Lasso 的比较见本页第 3 问。新的一问：
+
+5. 怎样把 Lasso 问题变成一个二次规划（QP）问题？
+
 ## 答案一览
 
 | 问 | 答案 |
@@ -47,6 +57,7 @@ GQS onsite 的一组线性代数和回归的追问（面经原文）：
 | 第 2 问 | 梯度 $-2X^\top(y-X\beta)=0$ 给出正规方程 $X^\top X\beta=X^\top y$。全局最小：海森矩阵 $2X^\top X$ 半正定，函数是凸的；更直接地，$f(\beta)=f(\hat\beta)+\lVert X(\beta-\hat\beta)\rVert^2$ |
 | 第 3 问 | 删掉或合并冗余特征、用伪逆取最小范数解、主成分回归、岭回归、Lasso。岭：闭式解 $(X^\top X+\lambda I)^{-1}X^\top y$，不稀疏，特征值至少是 $\lambda$，相关特征平分系数。Lasso：一般没有闭式解，有精确的 0，相关特征里挑一个，选择可能不稳定；用坐标下降（每次一个软阈值），也可以用 LARS、近端梯度、ADMM |
 | 第 4 问 | $\kappa=\sigma_{\max}/\sigma_{\min}$：输入的相对误差最多放大 $\kappa$ 倍，大约丢掉 $\log_{10}\kappa$ 位有效数字；统计上，系数在 $\sigma_{\min}$ 方向的方差是 $\sigma^2/\sigma_{\min}^2$。$X=U\Sigma V^\top$ 推出 $X^\top X=V\Sigma^2V^\top$，特征值是 $\sigma_i^2$，所以 $\kappa(X^\top X)=\kappa(X)^2$：解正规方程的误差约 $\kappa^2\varepsilon$，用 QR 或 SVD 只有约 $\kappa\varepsilon$ |
+| 第 5 问 | 把系数拆成正负两部分：$\beta=u-v$，$u,v\ge0$。最优解里每个 $j$ 至多一个非零（否则同时减小两者，目标下降），所以 $\lVert\beta\rVert_1=\mathbf 1^\top(u+v)$，目标变成 $u,v$ 的凸二次函数，约束只有非负，是标准的二次规划；也可以加辅助变量 $t\ge\lvert\beta\rvert$（$-t\le\beta\le t$）。它的 KKT 条件就是软阈值的最优性条件 |
 
 ## 需要的背景
 
@@ -634,10 +645,147 @@ $$
 
 条件数大，意味着有一个方向几乎看不见：输入的相对误差最多放大 $\kappa$ 倍，约丢掉 $\log_{10}\kappa$ 位有效数字；统计上，系数在这个方向的方差是 $\sigma^2/\sigma_{\min}^2$。解正规方程会把条件数平方，丢掉两倍的有效数字，所以实际中用 QR 或 SVD（`lstsq`）解最小二乘；病态是数据本身的问题时，再用岭回归之类的惩罚。
 
+## 第 5 问：怎样把 Lasso 变成二次规划
+
+```{python}
+#| include: false
+import lassoqp as QP
+rngq = np.random.default_rng(0)
+Xq = rngq.normal(size=(60, 6)); Xq[:, 5] = Xq[:, 0] + 0.1 * rngq.normal(size=60)
+yq = Xq @ np.array([1.5, 0, -2, 0, 0.5, 0]) + rngq.normal(size=60)
+```
+
+### 直觉
+
+二次规划（QP）指的是：目标是变量的二次函数（凸的），约束都是线性的等式或不等式。Lasso 的目标
+
+$$
+\frac1{2m}\lVert y-X\beta\rVert^2+\alpha\lVert\beta\rVert_1
+$$
+
+前一项已经是二次的，麻烦在 $\lVert\beta\rVert_1=\sum_j\lvert\beta_j\rvert$：绝对值在 0 处有个折角，不是二次函数。办法是把折角"搬进约束里"：用非负的新变量表示绝对值，绝对值就变成了线性函数加线性约束。
+
+### 推导
+
+**步骤 1：最简单的情形，一个数的绝对值。** 任何实数 $b$ 都能写成两个非负数之差：
+
+$$
+b=u-v,\qquad u\ge0,\ v\ge0
+$$
+
+写法不唯一（$3=3-0=5-2$），但总有
+
+$$
+u+v\ge\lvert u-v\rvert=\lvert b\rvert
+$$
+
+而且等号成立当且仅当 $u,v$ 至少一个是 0（$3=3-0$ 时 $u+v=3$；$3=5-2$ 时 $u+v=7$）。
+
+**步骤 2：拆开每个系数。** 令
+
+$$
+\beta=u-v,\qquad u,v\in\mathbb R^n,\ u\ge0,\ v\ge0
+$$
+
+把 Lasso 换成
+
+$$
+\min_{u\ge0,\ v\ge0}\ \frac1{2m}\lVert y-X(u-v)\rVert^2+\alpha\,\mathbf 1^\top(u+v)
+$$
+
+**步骤 3：两个问题的最优值相同。** 一方面，任何 $\beta$ 都能取正部和负部
+
+$$
+u=\max(\beta,0),\qquad v=\max(-\beta,0)
+$$
+
+此时 $u+v$ 的各分量之和正好是 $\lVert\beta\rVert_1$，所以新问题的最小值不超过 Lasso 的最小值。另一方面，若某个 $j$ 上 $u_j$、$v_j$ 都大于 0，把两者同时减去它们中较小的那个 $d$：$\beta_j$ 不变，误差项不变，惩罚减少 $2\alpha d$。所以新问题的最优解里每个 $j$ 至多一个非零，此时惩罚正好是 $\alpha\lVert\beta\rVert_1$。两个问题等价，从新问题的解得到 $\beta=u-v$。
+
+**步骤 4：写成标准形式。** 记
+
+$$
+z=\begin{pmatrix}u\\v\end{pmatrix}\in\mathbb R^{2n},\qquad G=\frac1mX^\top X,\qquad g=\frac1mX^\top y
+$$
+
+展开平方：
+
+$$
+\frac1{2m}\lVert y-X(u-v)\rVert^2=\frac12(u-v)^\top G(u-v)-g^\top(u-v)+\frac{\lVert y\rVert^2}{2m}
+$$
+
+于是新问题是
+
+$$
+\min_{z\ge0}\ \frac12z^\top Qz+c^\top z,\qquad Q=\begin{pmatrix}G&-G\\-G&G\end{pmatrix},\qquad c=\begin{pmatrix}\alpha\mathbf 1-g\\\alpha\mathbf 1+g\end{pmatrix}
+$$
+
+$Q$ 是半正定的，因为
+
+$$
+z^\top Qz=(u-v)^\top G(u-v)=\frac1m\lVert X(u-v)\rVert^2\ge0
+$$
+
+所以这是一个凸二次规划：二次目标、$2n$ 个变量、只有非负约束。
+
+**步骤 5：另一种写法，辅助变量。** 引入 $t\in\mathbb R^n$ 表示绝对值的上界：
+
+$$
+\min_{\beta,\ t}\ \frac1{2m}\lVert y-X\beta\rVert^2+\alpha\,\mathbf 1^\top t\qquad\text{s.t.}\quad-t\le\beta\le t
+$$
+
+约束等价于 $t_j\ge\lvert\beta_j\rvert$；最优时 $t_j=\lvert\beta_j\rvert$（否则把 $t_j$ 减小，目标下降）。变量是 $2n$ 个，约束是 $2n$ 个线性不等式。Tibshirani 最初提出 Lasso 时用的是约束形式
+
+$$
+\min_\beta\ \lVert y-X\beta\rVert^2\quad\text{s.t.}\quad\lVert\beta\rVert_1\le s
+$$
+
+它同样可以用拆分变量写成 QP（约束变成一条 $\mathbf 1^\top(u+v)\le s$）。
+
+**步骤 6：QP 的最优性条件就是软阈值。** 对 $u_j$ 的 KKT 条件：梯度分量 $\alpha-x_j^\top r/m$（$r=y-X\beta$ 是残差）非负，且 $u_j>0$ 时等于 0；对 $v_j$ 同理是 $\alpha+x_j^\top r/m$。合起来：
+
+$$
+\frac1mx_j^\top r=\alpha\operatorname{sign}(\beta_j)\quad(\beta_j\ne0),\qquad \Big\lvert\frac1mx_j^\top r\Big\rvert\le\alpha\quad(\beta_j=0)
+$$
+
+这正是坐标下降每一步软阈值所满足的条件：一个特征和残差的相关性不超过 $\alpha$，它的系数就是 0。
+
+**步骤 7：实际中用不用 QP 求解器。** 写成 QP 的好处是可以直接交给通用的求解器（内点法、有效集法），而且说明了 Lasso 是凸问题、局部最优就是全局最优。但通用 QP 每步要处理 $2n\times2n$ 的矩阵，$n$ 大时远不如专用算法：坐标下降（第 3 问）、近端梯度（ISTA/FISTA）、或者算整条路径的 LARS。
+
+### 检查
+
+用一个 60 行、6 列的例子（第 6 列和第 1 列高度相关），把拆分后的 QP 交给只支持边界约束的通用优化器（L-BFGS-B，约束就是 $z\ge0$），和第 3 问自己写的坐标下降、sklearn 比较：
+
+```{python}
+#| output: asis
+from sklearn.linear_model import Lasso as SkLasso
+rows = []
+for a in (0.05, 0.3):
+    b_qp, u, v = QP.lasso_split_qp(Xq, yq, a)
+    b_cd, _ = T.lasso_cd(Xq, yq, a)
+    b_sk = SkLasso(alpha=a, fit_intercept=False, tol=1e-12, max_iter=100000).fit(Xq, yq).coef_
+    rows.append([str(a), ", ".join(f"{x:+.4f}" for x in b_qp), f"{np.abs(b_qp - b_cd).max():.1e}", f"{np.abs(b_sk - b_cd).max():.1e}",
+                 f"{QP.kkt_gap(Xq, yq, b_qp, a):.1e}", f"{np.minimum(u, v).max():.1e}"])
+nb.table(["α", "QP 的解 β = u − v", "和坐标下降的最大差", "sklearn 和坐标下降的最大差", "KKT 条件的最大违反", "max min(uⱼ, vⱼ)"], rows, ["r", "l", "r", "r", "r", "r"])
+```
+
+三种方法一致；最后一列说明 QP 的解里每个 $j$ 上 $u_j$、$v_j$ 确实至多一个非零（步骤 3）。
+
+### 结论
+
+把每个系数拆成两个非负数之差 $\beta=u-v$，最优时每个 $j$ 至多一个非零，所以 $\lVert\beta\rVert_1=\mathbf 1^\top(u+v)$，Lasso 变成
+
+$$
+\min_{z\ge0}\ \frac12z^\top Qz+c^\top z
+$$
+
+这样一个凸二次规划；或者加辅助变量 $t$ 和约束 $-t\le\beta\le t$。它的 KKT 条件就是软阈值的最优性条件。写成 QP 说明了 Lasso 是凸的、能交给通用求解器；实际计算用坐标下降、近端梯度或 LARS 更快。
+
 ## 参考资料
 
 - Gilbert Strang, *Introduction to Linear Algebra*，第 4 章（零空间、秩）和第 7 章（SVD）。
 - Lloyd N. Trefethen, David Bau III, *Numerical Linear Algebra*（1997），第 11–12、18–19 讲：条件数，最小二乘的正规方程、QR 和 SVD 的稳定性。
 - Trevor Hastie, Robert Tibshirani, Jerome Friedman, *The Elements of Statistical Learning*，第 3.4 节：岭回归、Lasso 和它们的几何。
 - Jerome Friedman, Trevor Hastie, Robert Tibshirani, "Regularization Paths for Generalized Linear Models via Coordinate Descent", *Journal of Statistical Software*（2010）。
+- Robert Tibshirani, "Regression Shrinkage and Selection via the Lasso", *JRSS B*（1996）：约束形式和二次规划。
+- Stephen Boyd, Lieven Vandenberghe, *Convex Optimization*（2004），第 4.4 节：二次规划；第 5.5 节：KKT 条件。
 - Amir Beck, Marc Teboulle, "A Fast Iterative Shrinkage-Thresholding Algorithm for Linear Inverse Problems", *SIAM Journal on Imaging Sciences*（2009）：ISTA 和 FISTA。
