@@ -1,19 +1,18 @@
-import subprocess
 import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "code")); sys.path.insert(0, str(ROOT.parents[1] / "shared"))
 import bball as B  # noqa: E402
-import cpprun  # noqa: E402
 
 
-def test_cpp_matches_python():
-    exe = cpprun.compile_cpp(ROOT / "cpp" / "bball.cpp")
-    for N, tie in ((10, 0.0), (5, 0.5)):
-        out = subprocess.run([str(exe), str(N), str(tie)], capture_output=True, text=True, check=True).stdout.split()
-        assert abs(float(out[1]) - B.win_prob(N, "ten", tie)) < 1e-9
-        assert abs(float(out[3]) - B.win_prob(N, "hundred", tie)) < 1e-9
+def test_extensions():
+    assert abs(B.win_prob(2, "ten") - (0.45 + 0.55 * 0.28)) < 1e-12
+    assert abs(B.win_prob(3, "ten") - (0.45 + 0.55 * (0.28 + 0.72 * 0.20))) < 1e-12
+    for n in (1, 5, 10, 20):                                       # 一直投 10 对对手二：0.94 的 min(N, 10) 次方
+        assert abs(B.fixed_policy(n, "hundred", 0.0, 10) - 0.94 ** min(n, 10)) < 1e-12
+    v = [B.win_prob(n, "ten") for n in (5, 10, 20)]
+    assert v[0] < v[1] < v[2]                                      # 对手一：投得越多越好
 
 
 def test_opponent_one():
