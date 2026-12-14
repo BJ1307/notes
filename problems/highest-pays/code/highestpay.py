@@ -52,3 +52,28 @@ def simulate(x, trials=400000, seed=1):
     y = sample_G(rng, trials); z = rng.uniform(0, 100, trials)
     top = (x > y) & (x > z)
     return float(np.where(top, -(y + z), x).mean())
+
+
+# ---------- 核对和拓展 ----------
+
+def pure_best_response(y):
+    """对手报纯策略 y、随机玩家 U[0, 100] 时：略低于 y 得 y；跳到 (100 − y)/3（若比 y 高）得 (100 − y)²/600。返回 (最优报数, 价值)。"""
+    jump = (100 - y) / 3
+    if jump > y and (100 - y) ** 2 / 600 > y:
+        return jump, (100 - y) ** 2 / 600
+    return y, y                                          # 实际上是“略低于 y”，价值趋于 y
+
+
+def k_random(k, M=100.0):
+    """拓展 2：k 个 U[0, M] 的随机对手。U(x) = x − (x/M)^k · x · (1 + k/2)。
+    返回 (最优报数, 价值)：x* = M·[(k + 1)(1 + k/2)]^(−1/k)，价值 x*·k/(k + 1)。"""
+    x = M * ((k + 1) * (1 + k / 2)) ** (-1 / k)
+    return x, x * k / (k + 1)
+
+
+def k_random_sim(k, x, trials=400000, seed=2, M=100.0):
+    """拓展 2 的模拟：你报 x，k 个随机对手。"""
+    rng = np.random.default_rng(seed)
+    Z = rng.uniform(0, M, size=(trials, k))
+    top = (Z < x).all(axis=1)
+    return float(np.where(top, -Z.sum(axis=1), x).mean())
