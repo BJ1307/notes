@@ -33,3 +33,12 @@ def test_cpp_matches():
     assert abs(float(out[2]) - pnl) < 1e-5 and int(out[4]) == trades
     out = cpprun.run(exe, "sum 1000000\n").split()
     assert int(out[1]) == B.sum_loop(1_000_000)
+
+
+def test_cache_demo_sums_agree():
+    exe = cpprun.compile_cpp(str(HERE.parent / "code" / "cache_demo.cpp"))
+    out = cpprun.run(exe, "").split()
+    sums = [out[i + 4] for i in range(0, len(out), 5)]
+    times = [float(out[i + 1]) for i in range(0, len(out), 5)]
+    assert sums == ["7999998000000"] * 3
+    assert times[1] > 2 * times[0]                       # 打乱的指针明显慢于连续数组
