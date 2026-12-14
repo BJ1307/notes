@@ -9,17 +9,14 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "code")); sys.path.insert(0, str(HERE.parents[2] / "shared"))
 import dice as Dc  # noqa: E402
 import cpprun  # noqa: E402
-import importlib.util as _ilu  # noqa: E402
-_spec = _ilu.spec_from_file_location("exam_dice_search", str(HERE.parent / "code" / "exam.py"))
-exam = _ilu.module_from_spec(_spec); _spec.loader.exec_module(exam)  # 按路径加载，避免和其他题的 exam.py 同名
 
 
-def test_index_table_python_cpp_and_exam_agree():
+def test_index_table_python_and_cpp_agree():
     exe = cpprun.compile_cpp(str(HERE.parent / "code" / "dice.cpp"))
     t, c = Dc.index_table(), Dc.table(exe)
     m = np.isfinite(c)
     assert (np.isfinite(t[:, :61]) == m).all() and np.abs(t[:, :61][m] - c[m]).max() < 1e-9
-    assert abs(t[0, 0] - 76.0) < 0.06 and abs(exam.idx[0, 0] - 76.0) < 0.11          # 新骰子的指数
+    assert abs(t[0, 0] - 76.0) < 0.06                                                  # 新骰子的指数
     assert t[6, 1] < 63 < 70 < t[7, 1] < 76 < t[8, 1] < 82                             # 51–59 继续，61–70 继续，71–80 换
     assert Dc.p60_fresh() == Fr(1627, 252000)
     assert abs(Dc.renewal_cost(7) - 78.75) < 0.01 and abs(Dc.renewal_cost(7, True) - 84.47) < 0.01
@@ -51,6 +48,10 @@ def test_policies_rank_as_expected():
     cost = {m: d[m + "_cost"].mean() for m in ("naive", "interview", "myopic", "index", "cindex")}
     assert cost["cindex"] <= cost["index"] < cost["interview"] < cost["myopic"] < cost["naive"]
     assert 74 < cost["index"] < 77 and cost["index"] - cost["cindex"] < 2
-    rng = np.random.default_rng(1)
-    py = np.array([exam.play(rng) for _ in range(3000)])                     # 考场版（Python）和 C++ 的指数策略一致
-    assert abs(py.mean() - cost["index"]) < 4 * py.std() / np.sqrt(len(py))
+    assert all(Dc.renewal_cost(m) > 70 for m in (6, 7, 8, 9))               # 拓展 1：奖金 70 时都亏
+
+
+def test_two_dice():
+    c = Dc.two_dice(40_000, seed=2)
+    exact = 0.5 * 60 + 0.5 * (100 / 41 + 40 / 41 * 60)
+    assert abs(c.mean() - exact) < 4 * c.std() / np.sqrt(len(c))

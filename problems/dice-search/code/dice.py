@@ -157,3 +157,25 @@ def trace(exe, mode, seed, g0=0):
         j, n, x = line.split()
         out.append((int(j), int(n), x if x == "E" else int(x)))
     return out
+
+
+# ---------- 拓展 ----------
+
+def two_dice(games=200_000, seed=0):
+    """拓展 2：只有 d60 和 d100 两个骰子，看不出哪个是哪个。策略：一直掷第一个，
+    掷出 61 以上就知道它是 d100，换另一个（d60）掷到出 60。返回每局的总花费。"""
+    rng = np.random.default_rng(seed)
+    first = rng.choice([60, 100], games)
+    cost = np.zeros(games)
+    for g in range(games):
+        n, c = first[g], 0
+        while True:
+            c += 1
+            x = rng.integers(1, n + 1)
+            if x == 60:
+                break
+            if x > 60:                                     # 第一个是 d100：换 d60
+                c += rng.geometric(1 / 60)
+                break
+        cost[g] = c
+    return cost
