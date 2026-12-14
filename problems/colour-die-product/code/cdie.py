@@ -165,3 +165,32 @@ if __name__ == "__main__":
     for plan in PLANS:
         m, sd, _ = simulate(plan, 50_000)
         print(f"{PLANS[plan]:<28} 期望 {m:6.2f}  标准差 {sd:5.2f}")
+
+
+# ---------- 拓展 ----------
+
+def mean_product_exact(n=N, p=(Fr(1, 3),) * 3):
+    """拓展 1：不公平骰子时，枚举所有 (a, b, c) 算 E[abc]（精确分数）。"""
+    return sum(pr * a * b * c for (a, b, c), pr in multinomial_pmf(n, p).items())
+
+
+def mean_product_k_colors(n, k):
+    """拓展 2：k 种颜色、公平的 k 面骰子掷 n 次，枚举所有个数组合算 E[各个数的乘积]（精确分数）。"""
+    from itertools import combinations_with_replacement
+    from collections import Counter
+    total = Fr(0)
+    def parts(rem, slots):                      # 把 rem 分成 slots 个非负整数（有顺序）
+        if slots == 1:
+            yield (rem,)
+            return
+        for first in range(rem + 1):
+            for rest in parts(rem - first, slots - 1):
+                yield (first,) + rest
+    for cnt in parts(n, k):
+        coef = factorial(n)
+        prod = 1
+        for c in cnt:
+            coef //= factorial(c)
+            prod *= c
+        total += Fr(coef * prod, k ** n)
+    return total

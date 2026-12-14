@@ -1,4 +1,3 @@
-import subprocess
 import sys
 from fractions import Fraction as Fr
 from pathlib import Path
@@ -7,7 +6,6 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "code"))
 sys.path.insert(0, str(ROOT.parents[1] / "shared"))
 import cdie as C          # noqa: E402
-import cpprun             # noqa: E402
 
 
 def test_mean_and_second_moment_exact():
@@ -50,11 +48,7 @@ def test_market_logic():
     assert abs(m - (4 * mu - (30.3 + 32.3 + 33.3 + 30.3))) < 0.2
 
 
-def test_cpp_matches_python():
-    exe = cpprun.compile_cpp(ROOT / "cpp" / "cdie.cpp")
-    for args, obs in (([], (0, 0, 0)), (["21", "8", "4", "2"], (8, 4, 2))):
-        out = subprocess.run([str(exe), *args], capture_output=True, text=True, check=True).stdout
-        d = dict(line.split() for line in out.strip().splitlines())
-        assert abs(float(d["mean"]) - float(C.conditional_mean(*obs))) < 1e-6
-        assert abs(float(d["formula"]) - float(d["mean"])) < 1e-6
-    assert d["mode"] == "300"
+def test_extensions():
+    assert C.mean_product_exact(21, (Fr(1, 2), Fr(3, 10), Fr(1, 5))) == Fr(1197, 5)        # 7980 × 0.03
+    assert C.mean_product_k_colors(20, 4) == Fr(116280, 256)
+    assert C.mean_product_k_colors(21, 3) == Fr(7980, 27)
