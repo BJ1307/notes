@@ -51,3 +51,21 @@ def simulate(m, a=5, cost=1, games=200000, seed=0):
                 break
             paid += cost
     return tot / games
+
+
+def free_replays(k, a=5):
+    """可以免费重玩 k 次（最后一局必须收）：V_0 = a，V_{i+1} = E[max(aX, V_i)]。返回 [V_0, ..., V_k]（精确分数）。"""
+    vals = [F(a)]
+    for _ in range(k):
+        v = vals[-1]
+        m = 0
+        while a * m < v:              # 收下当且仅当 aX ≥ v，门槛 m 是满足 a m ≥ v 的最小整数
+            m += 1
+        tail = F(1, 2 ** m)           # P(X ≥ m)
+        vals.append((1 - tail) * v + tail * a * (m + 1))
+    return vals
+
+
+def reservation_check(r, a=5):
+    """保留价 r 处“再玩一局的期望改善” E[(aX − r)^+]，精确分数。最优时等于重玩费。"""
+    return sum((a * j - r) * p_heads(j) for j in range(0, 400) if a * j > r)
