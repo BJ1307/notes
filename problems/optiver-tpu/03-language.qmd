@@ -12,61 +12,193 @@ import matplotlib.pyplot as plt
 import figs, show
 ```
 
-## 1 先看直觉
+## 题目
 
-::: {.callout-tip}
-## 一句话：TPU 程序不是“从头跑到尾就结束”的脚本，而是一段**每个时钟都被重新执行一次**的小程序。它记不住任何东西，除非你用 `put` 把东西写进一个“记事本”，下一个时钟再用 `get` 读出来。
+题目 `LANGUAGE.md`（TPU 语言说明）的全文要点：
+
+> **The clock.** Every clock tick, the TPU: reads the next data value on the input line, if there is one; runs your program once; registers an output data value if your program instructs to do so. A registered data value is sent on the output line the **following** clock.
+>
+> **Programs.** A program is a file of expressions. Each expression produces a value. The last value of a program gets registered to the output line, and so must be either `data(value)` or `idle`.
+>
+> **Values.** Numbers (`42`, `-3`, `100.5`), strings (`"bid"`), booleans (`true`, `false`), and lists. `idle` and `data(value)` are values too. Conditions must be booleans. There is no `None`.
+>
+> | Category | Operation | Meaning |
+> |---|---|---|
+> | Input line | `fieldname()` | returns the input line field name, like `"bid_price"`, or `"idle"` |
+> | | `fieldvalue()` | returns the input line field value, like `6` or `"quote"`; an error on an idle clock |
+> | | `fieldoffset()` | returns the field's position in the quote: 0 for `seq` up to 7 for `symbol`, -1 on an idle |
+> | | `inputframe()` | returns this clock's input as a value, `idle` or `data(value)` |
+> | | `value(data(val))` | returns `val`; `value` unwraps a `data` |
+> | | `clock()` | returns the current clock number, from 0 |
+> | Output line | `data(value)` | registers `value`, if this is the last value of the program |
+> | | `idle` | registers an `idle`, if this is the last value of the program |
+> | Memory | `put(key, value)` | stores a value to memory, like `put("trade_decision", "buy")` |
+> | | `get(key)`, `get(key, default)` | fetches a value from memory, or `default` if nothing is stored |
+> | Lists | `[6, "quote", true]`, `list(a, b)` | makes a list |
+> | | `lst[i]`, `nth(lst, i)`, `nth(lst, i, default)` | returns element `i`, from 0; negative counts from the end |
+> | | `len(lst)` | returns the length of a list |
+> | | `pop(lst)` | returns a copy without the first element |
+> | | `push(lst, value)` | returns a copy with `value` appended |
+> | Control | `if`, `elif`, `else` | blocks; a block's value is that of its last expression |
+> | | `and`, `or`, `not` | combine conditions |
+> | Arithmetic | `+ - * / %` | arithmetic; `/` gives an integer when the division is exact |
+> | | `== !=` | compare any two values |
+> | | `< > <= >=` | compare numbers |
+> | | `min(a, ...)`, `max(a, ...)`, `abs(a)` | returns the smallest, the largest, the absolute value |
+> | Trading | `theo(symbol)` | returns the symbol's fair value now |
+> | Logging | `log(a, b, ...)` | records its arguments, separated by spaces; **Logs** prints them |
+> | | `str(a, b, ...)` | joins values into one string: `str("A", ",", 1)` is `"A,1"` |
+>
+> **Blocks.** An `if` block's value is that of its last statement. Without an `else`, an `if` whose test is false produces no value: fine for a statement whose value is not used, an error as the program's last value.
+
+**中文翻译**
+
+> **时钟。**每个时钟，TPU：读入输入线上的下一个值（如果有）；把程序跑一次；如果程序这样要求，就登记一个输出值——登记的值**在下一个时钟**被送上输出线。
+>
+> **程序。**程序是一串表达式，每个表达式产生一个值。**程序最后一个值**被登记到输出线，所以它必须是 `data(值)` 或 `idle`。
+>
+> **值。**数字（`42`、`-3`、`100.5`）、字符串（`"bid"`）、布尔（`true`、`false`）、列表；`idle` 和 `data(值)` 也是值。条件必须是布尔。没有 `None`。
+>
+> | 类别 | 操作 | 意思 |
+> |---|---|---|
+> | 输入线 | `fieldname()` | 这一拍字段的名字，比如 `"bid_price"`；空闲时是 `"idle"` |
+> | | `fieldvalue()` | 这一拍字段的值，比如 `422` 或 `"quote"`；空闲时调用会报错 |
+> | | `fieldoffset()` | 这一拍字段在报价里的位置：`seq` 是 0 … `symbol` 是 7；空闲是 −1 |
+> | | `inputframe()` | 这一拍的输入本身，`idle` 或 `data(值)` |
+> | | `value(data(v))` | 拆开 `data`，得到 `v` |
+> | | `clock()` | 当前时钟编号，从 0 开始 |
+> | 输出线 | `data(v)` | 如果是程序最后一个值，就登记 `v` |
+> | | `idle` | 如果是程序最后一个值，就登记空闲 |
+> | 内存 | `put(键, 值)` | 写进内存，比如 `put("trade_decision", "buy")` |
+> | | `get(键)`、`get(键, 默认值)` | 读内存；没写过就返回默认值 |
+> | 列表 | `[6, "quote", true]`、`list(a, b)` | 造列表 |
+> | | `lst[i]`、`nth(lst, i)`、`nth(lst, i, 默认)` | 取第 i 个，从 0 数；负数从尾部数 |
+> | | `len(lst)` | 长度 |
+> | | `pop(lst)` | 返回**去掉第一个元素**后的副本（注意：不是返回被去掉的那个） |
+> | | `push(lst, v)` | 返回末尾加上 `v` 的副本 |
+> | 控制 | `if`、`elif`、`else` | 块；块的值是它最后一个表达式的值 |
+> | | `and`、`or`、`not` | 组合条件 |
+> | 算术 | `+ - * / %` | `/` 整除时给整数 |
+> | | `== !=`、`< > <= >=` | 比较 |
+> | | `min`、`max`、`abs` | 最小、最大、绝对值 |
+> | 交易 | `theo(symbol)` | 这个品种此刻的公允价 |
+> | 日志 | `log(a, b, ...)`、`str(a, b, ...)` | 记日志；把值拼成字符串 |
+>
+> **块。**`if` 块的值是它最后一条语句的值。没有 `else` 的 `if` 在条件为假时不产生值：如果这个值没被用到，没关系；如果它是程序的最后一个值，就会报错。
+
+### 先把题干拆清楚
+
+- **程序每拍从头跑一遍**：不是“跑完就结束”的脚本，而是每个时钟都被重新执行一次。
+- **只有一个键值内存**：`put` 写、`get` 读，所有要跨时钟记住的东西都得放在这里。
+- **没有循环、没有函数**：对 4 个品种做同一件事，只能把代码复制 4 遍。
+- **最后一个值决定输出**：必须是 `data(值)` 或 `idle`，所以程序结尾总是一个完整的 `if … else: idle`。
+- **题目给了一个示例程序 `take.tpu`**：能跑，但亏钱。读懂它为什么亏，是这一页的终点。
+
+### 编号的问题
+
+1. TPU 程序是怎么执行的，状态存在哪里？
+2. 这门语言有哪些操作，有哪些容易踩的坑？
+3. 示例程序 `take.tpu` 的每一段在做什么？
+4. 跟着一条报价逐拍走一遍，示例程序的订单什么时候完成？
+5. 示例程序为什么亏 54,239 美元？
+
+### 读法和假设
+
+本页的“轨迹”都是题目自带模拟器的真实输出（`code/derived/trace_*.txt`）。
+
+## 答案一览
+
+| 问 | 答案 |
+|:---|:---|
+| 1 | 每个时钟把整个程序从头跑一遍；跨时钟的状态只能用 put 写进内存、下一拍用 get 读回 |
+| 2 | 输入线、输出线、内存、列表、控制、算术、交易、日志八类操作。两个坑：pop 返回的是去掉第一个元素后的副本；没有 else 的 if 不能当程序的最后一个值 |
+| 3 | 三段：把每个字段存进内存；symbol 到达时算两边的 edge，较大的超过 25 就把整张订单放进发送队列；每拍从队列里取一个字段发出去 |
+| 4 | 第 53 拍看到 symbol 并登记 6，6 个字段在第 54 到 59 拍上线，k 为 13 |
+| 5 | 机会挑对了（2,371 条 edge 超过 25 的报价），但 k 为 13 太慢，只赢了 34 次，手续费 59,275 远超 edge 5,036 |
+
+## 需要的背景
+
+### 背景 1：每拍重跑的程序和外部记忆
+
+**它是什么。**
+
+很多嵌入式设备和硬件里的程序都是这样工作的：一个“步进函数”每个时钟被调用一次，输入是这一拍的信号，输出是下一拍的信号，状态存在外部的寄存器里。TPU 的 `put`/`get` 就是这些寄存器。
+
+**最小的手算例子。**
+
+要数“到现在为止来了几个字段”：每拍执行 `put("n", get("n", 0) + 1)`。第 1 拍读到默认值 0，写入 1；第 2 拍读到 1，写入 2……程序本身什么也记不住，数字一直在内存里。
+
+**一般公式和推导。**程序就是一个函数：（这一拍的输入，内存）映射到（登记的输出，新的内存）。所有逻辑都要写成“根据现在的内存和输入，决定这一拍做什么”。
+
+**这一题里用在哪。**第 1、3 问；后面所有版本的程序都是这样的状态机（第 15 页）。
+
+### 背景 2：发送队列
+
+**它是什么。**
+
+一张订单要连续 6 拍、每拍发一个字段。最简单的写法是把 6 个字段作为一个列表存进内存，每拍取出第一个发出去、把剩下的写回去，列表空了就 `idle`。
+
+**最小的手算例子。**
+
+内存里 `order = [6, "order", "GPUNV", "bid", 81, 427]`。这一拍：取出 6 登记，写回 `["order", "GPUNV", "bid", 81, 427]`；下一拍取出 `"order"`……6 拍后列表空了。
+
+**一般公式和推导。**在第 $t$ 拍放进队列并取出第一个字段，6 个字段在 $t + 1$ 到 $t + 6$ 上线，价格在 $t + 6$。
+
+**这一题里用在哪。**第 3、4 问；之后每一版程序的结尾都是这一段。
+
+## 第 1 问：程序怎么执行
+
+### 直觉
 
 **把它想成一个每秒被叫醒一次的人。**他每次醒来都失忆，只能看两样东西：这一秒电报机上收到的那个词（`fieldname()`、`fieldvalue()`），和桌上的记事本（`get`）。他可以在记事本上写字（`put`），最后说一句话：要么“发出这个词”（`data(值)`），要么“什么也不发”（`idle`）。说完他又睡着，直到下一秒。
+
+### 推导
 
 **所以所有“状态”都在记事本里。**比如“我现在正在发一张订单，还剩 4 个字段没发”，就必须写成 `put("order", [剩下的字段])`；下一秒醒来读 `get("order")`，发第一个，把剩下的再写回去。
 
 **没有循环，也没有函数。**想对 4 个品种做同一件事，只能把代码复制 4 遍。这就是为什么我们后来用 Python 来“生成”TPU 程序（第 10、15 页）：Python 里写一个 `for` 循环，展开成几百行 TPU 代码。
-:::
 
-## 2 语言速查（LANGUAGE.md 的中文版）
+### 检查
 
-**时钟。**每个时钟，TPU：读入输入线上的下一个值（如果有）；把程序跑一次；如果程序这样要求，就登记一个输出值——登记的值**在下一个时钟**被送上输出线。
+第 4 问的逐拍表里，每一拍“程序做了什么”都只依赖这一拍的输入和内存，就是这种执行方式。
 
-**程序。**程序是一串表达式，每个表达式产生一个值。**程序最后一个值**被登记到输出线，所以它必须是 `data(值)` 或 `idle`。
+### 结论
 
-**值。**数字（`42`、`-3`、`100.5`）、字符串（`"bid"`）、布尔（`true`、`false`）、列表；`idle` 和 `data(值)` 也是值。条件必须是布尔。没有 `None`。
+TPU 程序不是“从头跑到尾就结束”的脚本，而是一段每个时钟都被重新执行一次的小程序；它记不住任何东西，除非用 `put` 写进内存、下一拍再用 `get` 读出来。
 
-| 类别 | 操作 | 意思 |
-|---|---|---|
-| 输入线 | `fieldname()` | 这一拍字段的名字，比如 `"bid_price"`；空闲时是 `"idle"` |
-| | `fieldvalue()` | 这一拍字段的值，比如 `422` 或 `"quote"`；空闲时调用会报错 |
-| | `fieldoffset()` | 这一拍字段在报价里的位置：`seq` 是 0 … `symbol` 是 7；空闲是 −1 |
-| | `inputframe()` | 这一拍的输入本身，`idle` 或 `data(值)` |
-| | `value(data(v))` | 拆开 `data`，得到 `v` |
-| | `clock()` | 当前时钟编号，从 0 开始 |
-| 输出线 | `data(v)` | 如果是程序最后一个值，就登记 `v` |
-| | `idle` | 如果是程序最后一个值，就登记空闲 |
-| 内存 | `put(键, 值)` | 写进内存，比如 `put("trade_decision", "buy")` |
-| | `get(键)`、`get(键, 默认值)` | 读内存；没写过就返回默认值 |
-| 列表 | `[6, "quote", true]`、`list(a, b)` | 造列表 |
-| | `lst[i]`、`nth(lst, i)`、`nth(lst, i, 默认)` | 取第 i 个，从 0 数；负数从尾部数 |
-| | `len(lst)` | 长度 |
-| | `pop(lst)` | 返回**去掉第一个元素**后的副本（注意：不是返回被去掉的那个） |
-| | `push(lst, v)` | 返回末尾加上 `v` 的副本 |
-| 控制 | `if`、`elif`、`else` | 块；块的值是它最后一个表达式的值 |
-| | `and`、`or`、`not` | 组合条件 |
-| 算术 | `+ - * / %` | `/` 整除时给整数 |
-| | `== !=`、`< > <= >=` | 比较 |
-| | `min`、`max`、`abs` | 最小、最大、绝对值 |
-| 交易 | `theo(symbol)` | 这个品种此刻的公允价 |
-| 日志 | `log(a, b, ...)`、`str(a, b, ...)` | 记日志；把值拼成字符串 |
+## 第 2 问：操作和坑
 
-两个容易踩的坑：
+### 直觉
+
+这门语言很小：读这一拍的字段、写一个输出、读写内存、处理列表、做算术、查 theo、记日志。难的不是语法，而是“每拍重跑”和“没有循环”带来的写法。
+
+### 推导
+
+完整的操作表见题目和翻译。两个容易踩的坑：
 
 1. **`pop` 不返回被删掉的元素。**要“取出第一个并删掉”，得先 `get("x")[0]` 读出来，再 `put("x", pop(get("x")))`。
 2. **没有 `else` 的 `if` 在条件为假时没有值。**这在中间无所谓，但如果它是程序**最后**一个表达式，就会报错——最后一个值必须是 `data` 或 `idle`。所以程序结尾总是一个完整的 `if … else: idle`。
 
-## 3 示例程序逐行讲
+### 检查
+
+第一个坑：`pop([6, "order", "GPUNV"])` 返回 `["order", "GPUNV"]`，不是 6。所以发送队列要先 `get("order")[0]` 读出第一个，再 `put("order", pop(get("order")))`。第二个坑：程序最后写 `if x: data(1)` 而没有 `else`，在 x 为假的那一拍程序没有最后一个值，模拟器会报错。
+
+### 结论
+
+记住两个坑：`pop` 不返回被删掉的元素；没有 `else` 的 `if` 不能当最后一个值。
+
+## 第 3 问：示例程序逐段讲
+
+### 直觉
+
+示例程序的思路最朴素：把整条报价听完，算一下哪边有 edge，有就发一张完整的订单。
+
+### 推导
 
 题目给的 `take.tpu`（编辑器里的初始程序）：
 
 ```{python}
+#| echo: false
 #| output: asis
 show.code("strategies/00_example_take.tpu", "take.tpu（题目给的示例）")
 ```
@@ -92,8 +224,8 @@ if fieldname() == "symbol":
 
 `symbol` 是最后一个字段，到它的时候整条报价都在内存里了。算两个 edge：
 
-- `bid_edge` 是“我们发买单（side = bid）去吃 ask”的 edge：$(\theta - \text{ask}) \times \text{ask\_qty}$；
-- `ask_edge` 是“我们发卖单（side = ask）去打 bid”的 edge：$(\text{bid} - \theta) \times \text{bid\_qty}$。
+- `bid_edge` 是“我们发买单（`side = "bid"`）去吃 ask”的 edge：$(\theta - \text{ask}) \times \text{ask\_qty}$；
+- `ask_edge` 是“我们发卖单（`side = "ask"`）去打 bid”的 edge：$(\text{bid} - \theta) \times \text{bid\_qty}$。
 
 注意命名跟着**我们订单的 side**，不是跟着报价的哪一边。
 
@@ -120,7 +252,21 @@ else:
 
 这是整个 TPU 编程最基本的“发送队列”写法，之后每一版程序的结尾都一样：队列不空，就取第一个元素、把剩下的写回去、登记 `data(第一个)`；队列空了就 `idle`。
 
-## 4 跟着一条报价逐拍走一遍
+### 检查
+
+示例程序挑中的报价，正是全天所有“edge 超过 25”的报价，一共 2,371 条（[第 1 页拓展 1](01-market.qmd)）；它发出的消息数也正是 2,371 条（第 5 问）。
+
+### 结论
+
+示例程序三段：存字段、报价读完时决定、每拍发一个字段。思路没错，问题全在时机。
+
+## 第 4 问：跟着一条报价逐拍走
+
+### 直觉
+
+把时钟一拍一拍写出来，就能看到订单到底什么时候“到”交易所。
+
+### 推导
 
 用第 2 页那条真实报价（seq 3，$c_0 = 46$）：
 
@@ -141,21 +287,115 @@ else:
 
 价格在 59 上线，$k = 13$。（第 53 拍里，“决定”和“发送第一个字段”发生在同一次执行里：程序从上往下跑，先在第 2 段把订单放进队列，再在第 3 段取出第一个。）
 
-## 5 它为什么亏 \$54,239
+### 检查
+
+真实模拟器打印的同一段时钟见[第 2 页第 5 问](02-clock.qmd)：`price 427` 在第 59 拍上线，$k = 13$。
+
+### 结论
+
+示例程序在第 $c_0 + 7$ 拍决定，价格在 $c_0 + 13$ 上线，$k = 13$。
+
+## 第 5 问：为什么亏 54,239 美元
+
+### 直觉
+
+机会挑得对，但每次都去晚了：到的时候报价早被对手吃掉了，手续费照付。
+
+### 推导
+
+原因只有一个：**$k = 13$ 太慢了。**第 6 页的实验会显示，$k = 11$ 时胜率只剩 19%，$k = 13$ 基本为零。示例程序挑出的 2,371 个机会恰好是全天所有“edge 超过 25”的报价——机会挑得没错，只是每一次都晚到。
+
+这给了第一条教训：**慢的完整信息一文不值，比赛在报价读完之前就结束了。**接下来要做的，是在“更早出手”和“知道更多”之间找到最好的平衡点。
+
+一天的账：
+
+$$
+\text{净利} = \text{edge} - 25 \times \text{消息数} = 5{,}036 - 25 \times 2{,}371 = 5{,}036 - 59{,}275 = -54{,}239
+$$
+
+### 检查
 
 ```{python}
+#| echo: false
 #| output: asis
 show.trace("trace_take.txt", 17, 34)
 ```
 
 真实结果：**2,371 张订单，34 笔成交**，edge 5,036 美元，手续费 59,275 美元，净亏 54,239 美元。
 
-原因只有一个：**$k = 13$ 太慢了。**第 6 页的实验会显示，$k = 11$ 时胜率只剩 19%，$k = 13$ 基本为零。示例程序挑出的 2,371 个机会恰好是全天所有“edge 超过 25”的报价——机会挑得没错，只是每一次都晚到。
+### 结论
 
-这给了第一条教训：**慢的完整信息一文不值，比赛在报价读完之前就结束了。**接下来要做的，是在“更早出手”和“知道更多”之间找到最好的平衡点。
+慢的完整信息一文不值，比赛在报价读完之前就结束了。
 
-## 6 动手练习
+## 考官的多种问法
 
-1. 写一个程序：只在第 100 个时钟发出数字 6，其余时钟都 idle。（提示：`if clock() == 99: data(6) else: idle`——为什么是 99？）
-2. 写一个程序：在每条报价的 `bid_price` 字段到达时，把 bid 和当时的 theo 之差记进日志。（提示：`fieldoffset() == 3`；但这时还不知道品种，`theo` 该传什么？这正是第 10 页“看 bid 认品种”要解决的问题。）
-3. 把示例程序改成“看到 bid 就决定卖”：它的 $k$ 是多少？（答案：9。第 6 页告诉你 $k = 9$ 的胜率约 72%。）
+- **“这门语言没有循环，怎么对 4 个品种做同样的事？”**
+
+  把代码复制 4 遍。实际做法是用 Python 写生成器，`for` 循环展开成几百行 TPU 代码（第 10、15 页）。
+
+- **“发送队列为什么要先读第一个再 pop？”**
+
+  因为 `pop` 返回的是去掉第一个元素后的副本，不是被去掉的元素。
+
+- **“示例程序的思路哪里对、哪里错？”**
+
+  对的是挑机会：edge 超过手续费才打。错的是时机：等整条报价读完才开始发，$k = 13$，几乎全输。
+
+- **“只改一处，能让它赚钱吗？”**
+
+  能：看到 bid 就决定卖，$k$ 从 13 降到 9，胜率约 72%，在真实模拟器上从亏 5.4 万变成赚 4.5 万（拓展 1）。
+
+- **“两分钟讲一下。”**
+
+  ::: {.oneliner}
+  TPU 语言很小：每个时钟把整个程序从头跑一遍，程序能读这一拍输入线上的字段，能用 put 和 get 读写一个键值内存，最后一个值必须是 data 或者 idle，登记的值下一拍才上线。没有循环、没有函数，状态全在内存里，所以后来我用 Python 来生成 TPU 程序。题目给的示例程序分三段：每拍把字段存进内存；symbol 到的时候算两边的 edge，较大的超过 25 就把整张订单的 6 个字段放进发送队列；每拍从队列里取一个字段发出去。它挑的机会是对的，正好是全天 edge 超过 25 的 2,371 条报价，但它等报价读完才开始发，价格在 c0 加 13 才上线，几乎每场都输：只成交 34 次，edge 五千，手续费将近六万，净亏五万四。教训是慢的完整信息一文不值；只要改成看到 bid 就决定，k 降到 9，就能转亏为盈。
+  :::
+
+## 拓展
+
+### 拓展 1：动手练习和答案（在真实模拟器上跑）
+
+**推导。**
+
+1. 写一个程序，只在第 100 个时钟发出数字 6，其余时钟都 idle：`if clock() == 99: data(6) else: idle`。为什么是 99？因为登记的值下一个时钟才上线，想让 6 出现在第 100 拍，就要在第 99 拍登记。
+2. 在每条报价的 `bid_price` 字段到达时，把 bid 和当时的 theo 之差记进日志：用 `fieldoffset() == 3` 判断；但这时还不知道品种，`theo` 该传什么？四个品种的价格区间互不重叠，按 bid 的大小就能认出品种（第 9 页）。
+3. 把示例程序改成“看到 bid 就决定卖”：在 $c_0 + 3$ 看到 bid、认出品种、算出 bid 减 theo；超过门槛就把整张卖单放进发送队列，6 个字段在 $c_0 + 4$ 到 $c_0 + 9$ 上线，$k = 9$。这时还不知道 bid_qty（它在 $c_0 + 4$ 才到），所以门槛只能按一个猜的数量算：这里按 50 手（平均数量），要求 $(\text{bid} - \theta) \times 50 > 25$；数量写 100,000，成交多少由报价决定。
+
+手算期望：第 6 页的实验说 $k = 9$ 的胜率约 72%；如果这个程序发 1,000 张单，大约能赢 720 张。
+
+**检查。**练习 3 的程序（`code/exercises/ex3_sell_at_bid.tpu`）：
+
+```{python}
+#| echo: false
+#| output: asis
+show.code("../exercises/ex3_sell_at_bid.tpu", "练习 3：看到 bid 就决定卖")
+```
+
+它的第一张订单附近的真实轨迹：
+
+```{python}
+#| echo: false
+#| output: asis
+show.trace("trace_ex3.txt")
+```
+
+seq 在第 811 拍到达（$c_0 = 811$），bid 在 814 到达，订单的 `len 6` 在 815 上线，`price 433` 在 820 上线：
+
+$$
+k = 820 - 811 = 9.
+$$
+
+整天的结果：
+
+```{python}
+#| echo: false
+#| output: asis
+show.trace("ex3_summary.txt")
+```
+
+1,020 张单赢了 731 张，胜率 72%，和 $k = 9$ 的胜率一致；净赚约 4.5 万美元。只是把决策从 $c_0 + 7$ 挪到 $c_0 + 3$，就从亏 5.4 万变成赚 4.5 万。它只做卖方、门槛用猜的数量，还有很多可以改进的地方——这正是后面几版要做的。
+
+## 参考资料
+
+- 题目原文：[`code/project/LANGUAGE.md`](code/project/LANGUAGE.md)、示例程序 `code/project/strategies/00_example_take.tpu`。
+- 本栏：[第 2 页：时钟与字段](02-clock.qmd)、[第 6 页：胜率曲线](06-race-curve.qmd)、[第 9 页：看 bid 认品种](09-quote-model.qmd)。

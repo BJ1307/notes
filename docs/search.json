@@ -30563,7 +30563,7 @@
     "href": "problems/optiver-tpu/03-language.html",
     "title": "基础③：TPU 语言与示例程序",
     "section": "",
-    "text": "提示一句话：TPU 程序不是“从头跑到尾就结束”的脚本，而是一段每个时钟都被重新执行一次的小程序。它记不住任何东西，除非你用 put 把东西写进一个“记事本”，下一个时钟再用 get 读出来。\n\n\n\n把它想成一个每秒被叫醒一次的人。他每次醒来都失忆，只能看两样东西：这一秒电报机上收到的那个词（fieldname()、fieldvalue()），和桌上的记事本（get）。他可以在记事本上写字（put），最后说一句话：要么“发出这个词”（data(值)），要么“什么也不发”（idle）。说完他又睡着，直到下一秒。\n所以所有“状态”都在记事本里。比如“我现在正在发一张订单，还剩 4 个字段没发”，就必须写成 put(\"order\", [剩下的字段])；下一秒醒来读 get(\"order\")，发第一个，把剩下的再写回去。\n没有循环，也没有函数。想对 4 个品种做同一件事，只能把代码复制 4 遍。这就是为什么我们后来用 Python 来“生成”TPU 程序（第 10、15 页）：Python 里写一个 for 循环，展开成几百行 TPU 代码。",
+    "text": "题目 LANGUAGE.md（TPU 语言说明）的全文要点：\n\nThe clock. Every clock tick, the TPU: reads the next data value on the input line, if there is one; runs your program once; registers an output data value if your program instructs to do so. A registered data value is sent on the output line the following clock.\nPrograms. A program is a file of expressions. Each expression produces a value. The last value of a program gets registered to the output line, and so must be either data(value) or idle.\nValues. Numbers (42, -3, 100.5), strings (\"bid\"), booleans (true, false), and lists. idle and data(value) are values too. Conditions must be booleans. There is no None.\n\n\n\n\n\n\n\n\nCategory\nOperation\nMeaning\n\n\n\n\nInput line\nfieldname()\nreturns the input line field name, like \"bid_price\", or \"idle\"\n\n\n\nfieldvalue()\nreturns the input line field value, like 6 or \"quote\"; an error on an idle clock\n\n\n\nfieldoffset()\nreturns the field’s position in the quote: 0 for seq up to 7 for symbol, -1 on an idle\n\n\n\ninputframe()\nreturns this clock’s input as a value, idle or data(value)\n\n\n\nvalue(data(val))\nreturns val; value unwraps a data\n\n\n\nclock()\nreturns the current clock number, from 0\n\n\nOutput line\ndata(value)\nregisters value, if this is the last value of the program\n\n\n\nidle\nregisters an idle, if this is the last value of the program\n\n\nMemory\nput(key, value)\nstores a value to memory, like put(\"trade_decision\", \"buy\")\n\n\n\nget(key), get(key, default)\nfetches a value from memory, or default if nothing is stored\n\n\nLists\n[6, \"quote\", true], list(a, b)\nmakes a list\n\n\n\nlst[i], nth(lst, i), nth(lst, i, default)\nreturns element i, from 0; negative counts from the end\n\n\n\nlen(lst)\nreturns the length of a list\n\n\n\npop(lst)\nreturns a copy without the first element\n\n\n\npush(lst, value)\nreturns a copy with value appended\n\n\nControl\nif, elif, else\nblocks; a block’s value is that of its last expression\n\n\n\nand, or, not\ncombine conditions\n\n\nArithmetic\n+ - * / %\narithmetic; / gives an integer when the division is exact\n\n\n\n== !=\ncompare any two values\n\n\n\n&lt; &gt; &lt;= &gt;=\ncompare numbers\n\n\n\nmin(a, ...), max(a, ...), abs(a)\nreturns the smallest, the largest, the absolute value\n\n\nTrading\ntheo(symbol)\nreturns the symbol’s fair value now\n\n\nLogging\nlog(a, b, ...)\nrecords its arguments, separated by spaces; Logs prints them\n\n\n\nstr(a, b, ...)\njoins values into one string: str(\"A\", \",\", 1) is \"A,1\"\n\n\n\nBlocks. An if block’s value is that of its last statement. Without an else, an if whose test is false produces no value: fine for a statement whose value is not used, an error as the program’s last value.\n\n中文翻译\n\n时钟。每个时钟，TPU：读入输入线上的下一个值（如果有）；把程序跑一次；如果程序这样要求，就登记一个输出值——登记的值在下一个时钟被送上输出线。\n程序。程序是一串表达式，每个表达式产生一个值。程序最后一个值被登记到输出线，所以它必须是 data(值) 或 idle。\n值。数字（42、-3、100.5）、字符串（\"bid\"）、布尔（true、false）、列表；idle 和 data(值) 也是值。条件必须是布尔。没有 None。\n\n\n\n\n\n\n\n\n类别\n操作\n意思\n\n\n\n\n输入线\nfieldname()\n这一拍字段的名字，比如 \"bid_price\"；空闲时是 \"idle\"\n\n\n\nfieldvalue()\n这一拍字段的值，比如 422 或 \"quote\"；空闲时调用会报错\n\n\n\nfieldoffset()\n这一拍字段在报价里的位置：seq 是 0 … symbol 是 7；空闲是 −1\n\n\n\ninputframe()\n这一拍的输入本身，idle 或 data(值)\n\n\n\nvalue(data(v))\n拆开 data，得到 v\n\n\n\nclock()\n当前时钟编号，从 0 开始\n\n\n输出线\ndata(v)\n如果是程序最后一个值，就登记 v\n\n\n\nidle\n如果是程序最后一个值，就登记空闲\n\n\n内存\nput(键, 值)\n写进内存，比如 put(\"trade_decision\", \"buy\")\n\n\n\nget(键)、get(键, 默认值)\n读内存；没写过就返回默认值\n\n\n列表\n[6, \"quote\", true]、list(a, b)\n造列表\n\n\n\nlst[i]、nth(lst, i)、nth(lst, i, 默认)\n取第 i 个，从 0 数；负数从尾部数\n\n\n\nlen(lst)\n长度\n\n\n\npop(lst)\n返回去掉第一个元素后的副本（注意：不是返回被去掉的那个）\n\n\n\npush(lst, v)\n返回末尾加上 v 的副本\n\n\n控制\nif、elif、else\n块；块的值是它最后一个表达式的值\n\n\n\nand、or、not\n组合条件\n\n\n算术\n+ - * / %\n/ 整除时给整数\n\n\n\n== !=、&lt; &gt; &lt;= &gt;=\n比较\n\n\n\nmin、max、abs\n最小、最大、绝对值\n\n\n交易\ntheo(symbol)\n这个品种此刻的公允价\n\n\n日志\nlog(a, b, ...)、str(a, b, ...)\n记日志；把值拼成字符串\n\n\n\n块。if 块的值是它最后一条语句的值。没有 else 的 if 在条件为假时不产生值：如果这个值没被用到，没关系；如果它是程序的最后一个值，就会报错。\n\n\n\n\n程序每拍从头跑一遍：不是“跑完就结束”的脚本，而是每个时钟都被重新执行一次。\n只有一个键值内存：put 写、get 读，所有要跨时钟记住的东西都得放在这里。\n没有循环、没有函数：对 4 个品种做同一件事，只能把代码复制 4 遍。\n最后一个值决定输出：必须是 data(值) 或 idle，所以程序结尾总是一个完整的 if … else: idle。\n题目给了一个示例程序 take.tpu：能跑，但亏钱。读懂它为什么亏，是这一页的终点。\n\n\n\n\n\nTPU 程序是怎么执行的，状态存在哪里？\n这门语言有哪些操作，有哪些容易踩的坑？\n示例程序 take.tpu 的每一段在做什么？\n跟着一条报价逐拍走一遍，示例程序的订单什么时候完成？\n示例程序为什么亏 54,239 美元？\n\n\n\n\n本页的“轨迹”都是题目自带模拟器的真实输出（code/derived/trace_*.txt）。",
     "crumbs": [
       "Optiver",
       "105 · TPU 笔试：低延迟交易芯片",
@@ -38790,6 +38790,138 @@
       "Optiver",
       "105 · TPU 笔试：低延迟交易芯片",
       "2 · 基础②：时钟与字段"
+    ]
+  },
+  {
+    "objectID": "problems/optiver-tpu/03-language.html#题目",
+    "href": "problems/optiver-tpu/03-language.html#题目",
+    "title": "基础③：TPU 语言与示例程序",
+    "section": "",
+    "text": "题目 LANGUAGE.md（TPU 语言说明）的全文要点：\n\nThe clock. Every clock tick, the TPU: reads the next data value on the input line, if there is one; runs your program once; registers an output data value if your program instructs to do so. A registered data value is sent on the output line the following clock.\nPrograms. A program is a file of expressions. Each expression produces a value. The last value of a program gets registered to the output line, and so must be either data(value) or idle.\nValues. Numbers (42, -3, 100.5), strings (\"bid\"), booleans (true, false), and lists. idle and data(value) are values too. Conditions must be booleans. There is no None.\n\n\n\n\n\n\n\n\nCategory\nOperation\nMeaning\n\n\n\n\nInput line\nfieldname()\nreturns the input line field name, like \"bid_price\", or \"idle\"\n\n\n\nfieldvalue()\nreturns the input line field value, like 6 or \"quote\"; an error on an idle clock\n\n\n\nfieldoffset()\nreturns the field’s position in the quote: 0 for seq up to 7 for symbol, -1 on an idle\n\n\n\ninputframe()\nreturns this clock’s input as a value, idle or data(value)\n\n\n\nvalue(data(val))\nreturns val; value unwraps a data\n\n\n\nclock()\nreturns the current clock number, from 0\n\n\nOutput line\ndata(value)\nregisters value, if this is the last value of the program\n\n\n\nidle\nregisters an idle, if this is the last value of the program\n\n\nMemory\nput(key, value)\nstores a value to memory, like put(\"trade_decision\", \"buy\")\n\n\n\nget(key), get(key, default)\nfetches a value from memory, or default if nothing is stored\n\n\nLists\n[6, \"quote\", true], list(a, b)\nmakes a list\n\n\n\nlst[i], nth(lst, i), nth(lst, i, default)\nreturns element i, from 0; negative counts from the end\n\n\n\nlen(lst)\nreturns the length of a list\n\n\n\npop(lst)\nreturns a copy without the first element\n\n\n\npush(lst, value)\nreturns a copy with value appended\n\n\nControl\nif, elif, else\nblocks; a block’s value is that of its last expression\n\n\n\nand, or, not\ncombine conditions\n\n\nArithmetic\n+ - * / %\narithmetic; / gives an integer when the division is exact\n\n\n\n== !=\ncompare any two values\n\n\n\n&lt; &gt; &lt;= &gt;=\ncompare numbers\n\n\n\nmin(a, ...), max(a, ...), abs(a)\nreturns the smallest, the largest, the absolute value\n\n\nTrading\ntheo(symbol)\nreturns the symbol’s fair value now\n\n\nLogging\nlog(a, b, ...)\nrecords its arguments, separated by spaces; Logs prints them\n\n\n\nstr(a, b, ...)\njoins values into one string: str(\"A\", \",\", 1) is \"A,1\"\n\n\n\nBlocks. An if block’s value is that of its last statement. Without an else, an if whose test is false produces no value: fine for a statement whose value is not used, an error as the program’s last value.\n\n中文翻译\n\n时钟。每个时钟，TPU：读入输入线上的下一个值（如果有）；把程序跑一次；如果程序这样要求，就登记一个输出值——登记的值在下一个时钟被送上输出线。\n程序。程序是一串表达式，每个表达式产生一个值。程序最后一个值被登记到输出线，所以它必须是 data(值) 或 idle。\n值。数字（42、-3、100.5）、字符串（\"bid\"）、布尔（true、false）、列表；idle 和 data(值) 也是值。条件必须是布尔。没有 None。\n\n\n\n\n\n\n\n\n类别\n操作\n意思\n\n\n\n\n输入线\nfieldname()\n这一拍字段的名字，比如 \"bid_price\"；空闲时是 \"idle\"\n\n\n\nfieldvalue()\n这一拍字段的值，比如 422 或 \"quote\"；空闲时调用会报错\n\n\n\nfieldoffset()\n这一拍字段在报价里的位置：seq 是 0 … symbol 是 7；空闲是 −1\n\n\n\ninputframe()\n这一拍的输入本身，idle 或 data(值)\n\n\n\nvalue(data(v))\n拆开 data，得到 v\n\n\n\nclock()\n当前时钟编号，从 0 开始\n\n\n输出线\ndata(v)\n如果是程序最后一个值，就登记 v\n\n\n\nidle\n如果是程序最后一个值，就登记空闲\n\n\n内存\nput(键, 值)\n写进内存，比如 put(\"trade_decision\", \"buy\")\n\n\n\nget(键)、get(键, 默认值)\n读内存；没写过就返回默认值\n\n\n列表\n[6, \"quote\", true]、list(a, b)\n造列表\n\n\n\nlst[i]、nth(lst, i)、nth(lst, i, 默认)\n取第 i 个，从 0 数；负数从尾部数\n\n\n\nlen(lst)\n长度\n\n\n\npop(lst)\n返回去掉第一个元素后的副本（注意：不是返回被去掉的那个）\n\n\n\npush(lst, v)\n返回末尾加上 v 的副本\n\n\n控制\nif、elif、else\n块；块的值是它最后一个表达式的值\n\n\n\nand、or、not\n组合条件\n\n\n算术\n+ - * / %\n/ 整除时给整数\n\n\n\n== !=、&lt; &gt; &lt;= &gt;=\n比较\n\n\n\nmin、max、abs\n最小、最大、绝对值\n\n\n交易\ntheo(symbol)\n这个品种此刻的公允价\n\n\n日志\nlog(a, b, ...)、str(a, b, ...)\n记日志；把值拼成字符串\n\n\n\n块。if 块的值是它最后一条语句的值。没有 else 的 if 在条件为假时不产生值：如果这个值没被用到，没关系；如果它是程序的最后一个值，就会报错。\n\n\n\n\n程序每拍从头跑一遍：不是“跑完就结束”的脚本，而是每个时钟都被重新执行一次。\n只有一个键值内存：put 写、get 读，所有要跨时钟记住的东西都得放在这里。\n没有循环、没有函数：对 4 个品种做同一件事，只能把代码复制 4 遍。\n最后一个值决定输出：必须是 data(值) 或 idle，所以程序结尾总是一个完整的 if … else: idle。\n题目给了一个示例程序 take.tpu：能跑，但亏钱。读懂它为什么亏，是这一页的终点。\n\n\n\n\n\nTPU 程序是怎么执行的，状态存在哪里？\n这门语言有哪些操作，有哪些容易踩的坑？\n示例程序 take.tpu 的每一段在做什么？\n跟着一条报价逐拍走一遍，示例程序的订单什么时候完成？\n示例程序为什么亏 54,239 美元？\n\n\n\n\n本页的“轨迹”都是题目自带模拟器的真实输出（code/derived/trace_*.txt）。",
+    "crumbs": [
+      "Optiver",
+      "105 · TPU 笔试：低延迟交易芯片",
+      "3 · 基础③：TPU 语言与示例程序"
+    ]
+  },
+  {
+    "objectID": "problems/optiver-tpu/03-language.html#答案一览",
+    "href": "problems/optiver-tpu/03-language.html#答案一览",
+    "title": "基础③：TPU 语言与示例程序",
+    "section": "答案一览",
+    "text": "答案一览\n\n\n\n\n\n\n\n问\n答案\n\n\n\n\n1\n每个时钟把整个程序从头跑一遍；跨时钟的状态只能用 put 写进内存、下一拍用 get 读回\n\n\n2\n输入线、输出线、内存、列表、控制、算术、交易、日志八类操作。两个坑：pop 返回的是去掉第一个元素后的副本；没有 else 的 if 不能当程序的最后一个值\n\n\n3\n三段：把每个字段存进内存；symbol 到达时算两边的 edge，较大的超过 25 就把整张订单放进发送队列；每拍从队列里取一个字段发出去\n\n\n4\n第 53 拍看到 symbol 并登记 6，6 个字段在第 54 到 59 拍上线，k 为 13\n\n\n5\n机会挑对了（2,371 条 edge 超过 25 的报价），但 k 为 13 太慢，只赢了 34 次，手续费 59,275 远超 edge 5,036",
+    "crumbs": [
+      "Optiver",
+      "105 · TPU 笔试：低延迟交易芯片",
+      "3 · 基础③：TPU 语言与示例程序"
+    ]
+  },
+  {
+    "objectID": "problems/optiver-tpu/03-language.html#需要的背景",
+    "href": "problems/optiver-tpu/03-language.html#需要的背景",
+    "title": "基础③：TPU 语言与示例程序",
+    "section": "需要的背景",
+    "text": "需要的背景\n\n背景 1：每拍重跑的程序和外部记忆\n它是什么。\n很多嵌入式设备和硬件里的程序都是这样工作的：一个“步进函数”每个时钟被调用一次，输入是这一拍的信号，输出是下一拍的信号，状态存在外部的寄存器里。TPU 的 put/get 就是这些寄存器。\n最小的手算例子。\n要数“到现在为止来了几个字段”：每拍执行 put(\"n\", get(\"n\", 0) + 1)。第 1 拍读到默认值 0，写入 1；第 2 拍读到 1，写入 2……程序本身什么也记不住，数字一直在内存里。\n一般公式和推导。程序就是一个函数：（这一拍的输入，内存）映射到（登记的输出，新的内存）。所有逻辑都要写成“根据现在的内存和输入，决定这一拍做什么”。\n这一题里用在哪。第 1、3 问；后面所有版本的程序都是这样的状态机（第 15 页）。\n\n\n背景 2：发送队列\n它是什么。\n一张订单要连续 6 拍、每拍发一个字段。最简单的写法是把 6 个字段作为一个列表存进内存，每拍取出第一个发出去、把剩下的写回去，列表空了就 idle。\n最小的手算例子。\n内存里 order = [6, \"order\", \"GPUNV\", \"bid\", 81, 427]。这一拍：取出 6 登记，写回 [\"order\", \"GPUNV\", \"bid\", 81, 427]；下一拍取出 \"order\"……6 拍后列表空了。\n一般公式和推导。在第 t 拍放进队列并取出第一个字段，6 个字段在 t + 1 到 t + 6 上线，价格在 t + 6。\n这一题里用在哪。第 3、4 问；之后每一版程序的结尾都是这一段。",
+    "crumbs": [
+      "Optiver",
+      "105 · TPU 笔试：低延迟交易芯片",
+      "3 · 基础③：TPU 语言与示例程序"
+    ]
+  },
+  {
+    "objectID": "problems/optiver-tpu/03-language.html#第-1-问程序怎么执行",
+    "href": "problems/optiver-tpu/03-language.html#第-1-问程序怎么执行",
+    "title": "基础③：TPU 语言与示例程序",
+    "section": "第 1 问：程序怎么执行",
+    "text": "第 1 问：程序怎么执行\n\n直觉\n把它想成一个每秒被叫醒一次的人。他每次醒来都失忆，只能看两样东西：这一秒电报机上收到的那个词（fieldname()、fieldvalue()），和桌上的记事本（get）。他可以在记事本上写字（put），最后说一句话：要么“发出这个词”（data(值)），要么“什么也不发”（idle）。说完他又睡着，直到下一秒。\n\n\n推导\n所以所有“状态”都在记事本里。比如“我现在正在发一张订单，还剩 4 个字段没发”，就必须写成 put(\"order\", [剩下的字段])；下一秒醒来读 get(\"order\")，发第一个，把剩下的再写回去。\n没有循环，也没有函数。想对 4 个品种做同一件事，只能把代码复制 4 遍。这就是为什么我们后来用 Python 来“生成”TPU 程序（第 10、15 页）：Python 里写一个 for 循环，展开成几百行 TPU 代码。\n\n\n检查\n第 4 问的逐拍表里，每一拍“程序做了什么”都只依赖这一拍的输入和内存，就是这种执行方式。\n\n\n结论\nTPU 程序不是“从头跑到尾就结束”的脚本，而是一段每个时钟都被重新执行一次的小程序；它记不住任何东西，除非用 put 写进内存、下一拍再用 get 读出来。",
+    "crumbs": [
+      "Optiver",
+      "105 · TPU 笔试：低延迟交易芯片",
+      "3 · 基础③：TPU 语言与示例程序"
+    ]
+  },
+  {
+    "objectID": "problems/optiver-tpu/03-language.html#第-2-问操作和坑",
+    "href": "problems/optiver-tpu/03-language.html#第-2-问操作和坑",
+    "title": "基础③：TPU 语言与示例程序",
+    "section": "第 2 问：操作和坑",
+    "text": "第 2 问：操作和坑\n\n直觉\n这门语言很小：读这一拍的字段、写一个输出、读写内存、处理列表、做算术、查 theo、记日志。难的不是语法，而是“每拍重跑”和“没有循环”带来的写法。\n\n\n推导\n完整的操作表见题目和翻译。两个容易踩的坑：\n\npop 不返回被删掉的元素。要“取出第一个并删掉”，得先 get(\"x\")[0] 读出来，再 put(\"x\", pop(get(\"x\")))。\n没有 else 的 if 在条件为假时没有值。这在中间无所谓，但如果它是程序最后一个表达式，就会报错——最后一个值必须是 data 或 idle。所以程序结尾总是一个完整的 if … else: idle。\n\n\n\n检查\n第一个坑：pop([6, \"order\", \"GPUNV\"]) 返回 [\"order\", \"GPUNV\"]，不是 6。所以发送队列要先 get(\"order\")[0] 读出第一个，再 put(\"order\", pop(get(\"order\")))。第二个坑：程序最后写 if x: data(1) 而没有 else，在 x 为假的那一拍程序没有最后一个值，模拟器会报错。\n\n\n结论\n记住两个坑：pop 不返回被删掉的元素；没有 else 的 if 不能当最后一个值。",
+    "crumbs": [
+      "Optiver",
+      "105 · TPU 笔试：低延迟交易芯片",
+      "3 · 基础③：TPU 语言与示例程序"
+    ]
+  },
+  {
+    "objectID": "problems/optiver-tpu/03-language.html#第-3-问示例程序逐段讲",
+    "href": "problems/optiver-tpu/03-language.html#第-3-问示例程序逐段讲",
+    "title": "基础③：TPU 语言与示例程序",
+    "section": "第 3 问：示例程序逐段讲",
+    "text": "第 3 问：示例程序逐段讲\n\n直觉\n示例程序的思路最朴素：把整条报价听完，算一下哪边有 edge，有就发一张完整的订单。\n\n\n推导\n题目给的 take.tpu（编辑器里的初始程序）：\n\n\ntake.tpu（题目给的示例）\n\n# Take the quote when theo crosses\n#\n# Three statements run every clock. The first two only update memory; the\n# last one's value is what goes on the output line.\n\n# 1. Store the quote fields to memory as they arrive,\n#    e.g. when ask_price arrives this is put(\"ask_price\", 101).\nif fieldname() != \"idle\":\n    put(fieldname(), fieldvalue())\n\n# 2. When we finish reading the quote (symbol is the last field), pick the better side, build the order, and log it.\nif fieldname() == \"symbol\":\n    put(\"bid_edge\", (theo(get(\"symbol\")) - get(\"ask_price\")) * get(\"ask_qty\"))\n    put(\"ask_edge\", (get(\"bid_price\") - theo(get(\"symbol\"))) * get(\"bid_qty\"))\n    if max(get(\"bid_edge\"), get(\"ask_edge\")) &gt; 25:  # worth more than the $25 fee\n        if get(\"bid_edge\") &gt; get(\"ask_edge\"):\n            put(\"order\", [6, \"order\", get(\"symbol\"), \"bid\", get(\"ask_qty\"), get(\"ask_price\")])\n        else:\n            put(\"order\", [6, \"order\", get(\"symbol\"), \"ask\", get(\"bid_qty\"), get(\"bid_price\")])\n        log(\"sending order at clock\", str(clock(), \" and seq \", get(\"seq\"), \": \", get(\"order\")[2], \",\", get(\"order\")[3], \",\",\n                get(\"order\")[4], \",\", get(\"order\")[5]))\n\n# 3. Send the order one value per clock until the list is empty.\nif len(get(\"order\", [])) &gt; 0:\n    put(\"next\", get(\"order\")[0])\n    put(\"order\", pop(get(\"order\")))\n    data(get(\"next\"))\nelse:\n    idle\n\n它每个时钟跑一遍，分三段。\n第 8–9 行：把字段存进记事本。\nif fieldname() != \"idle\":\n    put(fieldname(), fieldvalue())\n不是空闲，就以字段名为键、字段值为值写进内存。比如 bid_price 字段到达时执行 put(\"bid_price\", 422)。这样等 8 个字段到齐，内存里就有一整条报价。\n第 12–21 行：报价读完时决定。\nif fieldname() == \"symbol\":\n    put(\"bid_edge\", (theo(get(\"symbol\")) - get(\"ask_price\")) * get(\"ask_qty\"))\n    put(\"ask_edge\", (get(\"bid_price\") - theo(get(\"symbol\"))) * get(\"bid_qty\"))\nsymbol 是最后一个字段，到它的时候整条报价都在内存里了。算两个 edge：\n\nbid_edge 是“我们发买单（side = \"bid\"）去吃 ask”的 edge：(\\theta - \\text{ask}) \\times \\text{ask\\_qty}；\nask_edge 是“我们发卖单（side = \"ask\"）去打 bid”的 edge：(\\text{bid} - \\theta) \\times \\text{bid\\_qty}。\n\n注意命名跟着我们订单的 side，不是跟着报价的哪一边。\n    if max(get(\"bid_edge\"), get(\"ask_edge\")) &gt; 25:\n        if get(\"bid_edge\") &gt; get(\"ask_edge\"):\n            put(\"order\", [6, \"order\", get(\"symbol\"), \"bid\", get(\"ask_qty\"), get(\"ask_price\")])\n        else:\n            put(\"order\", [6, \"order\", get(\"symbol\"), \"ask\", get(\"bid_qty\"), get(\"bid_price\")])\n较大的那个 edge 超过手续费 25 就下单：把整张订单的 6 个字段作为一个列表存进 \"order\"。这一步还没有发任何东西，只是排好队。log(...) 那几行只是记日志。\n第 24–29 行：每拍发一个字段。\nif len(get(\"order\", [])) &gt; 0:\n    put(\"next\", get(\"order\")[0])\n    put(\"order\", pop(get(\"order\")))\n    data(get(\"next\"))\nelse:\n    idle\n这是整个 TPU 编程最基本的“发送队列”写法，之后每一版程序的结尾都一样：队列不空，就取第一个元素、把剩下的写回去、登记 data(第一个)；队列空了就 idle。\n\n\n检查\n示例程序挑中的报价，正是全天所有“edge 超过 25”的报价，一共 2,371 条（第 1 页拓展 1）；它发出的消息数也正是 2,371 条（第 5 问）。\n\n\n结论\n示例程序三段：存字段、报价读完时决定、每拍发一个字段。思路没错，问题全在时机。",
+    "crumbs": [
+      "Optiver",
+      "105 · TPU 笔试：低延迟交易芯片",
+      "3 · 基础③：TPU 语言与示例程序"
+    ]
+  },
+  {
+    "objectID": "problems/optiver-tpu/03-language.html#第-4-问跟着一条报价逐拍走",
+    "href": "problems/optiver-tpu/03-language.html#第-4-问跟着一条报价逐拍走",
+    "title": "基础③：TPU 语言与示例程序",
+    "section": "第 4 问：跟着一条报价逐拍走",
+    "text": "第 4 问：跟着一条报价逐拍走\n\n直觉\n把时钟一拍一拍写出来，就能看到订单到底什么时候“到”交易所。\n\n\n推导\n用第 2 页那条真实报价（seq 3，c_0 = 46）：\n\n\n\n\n\n\n\n\n\n\n时钟\n输入\n程序做了什么\n登记的输出\n输出线上（这一拍）\n\n\n\n\n46\nseq 3\nput(\"seq\", 3)\nidle\n·\n\n\n47\nlen 8\nput(\"len\", 8)\nidle\n·\n\n\n48\ntype quote\nput(\"type\", \"quote\")\nidle\n·\n\n\n49\nbid_price 422\nput(\"bid_price\", 422)\nidle\n·\n\n\n50\nbid_qty 20\n…\nidle\n·\n\n\n51\nask_price 427\n…\nidle\n·\n\n\n52\nask_qty 81\n…\nidle\n·\n\n\n53\nsymbol GPUNV\n算出 bid_edge ≈ 233.8 &gt; 25；order = [6, \"order\", \"GPUNV\", \"bid\", 81, 427]；然后发送段取出 6\ndata(6)\n·\n\n\n54\n空闲\n发送段取出 \"order\"\ndata(\"order\")\nlen 6\n\n\n55\n空闲\n取出 \"GPUNV\"\n…\ntype order\n\n\n…\n\n\n\n\n\n\n59\n空闲\n队列空\nidle\nprice 427\n\n\n\n价格在 59 上线，k = 13。（第 53 拍里，“决定”和“发送第一个字段”发生在同一次执行里：程序从上往下跑，先在第 2 段把订单放进队列，再在第 3 段取出第一个。）\n\n\n检查\n真实模拟器打印的同一段时钟见第 2 页第 5 问：price 427 在第 59 拍上线，k = 13。\n\n\n结论\n示例程序在第 c_0 + 7 拍决定，价格在 c_0 + 13 上线，k = 13。",
+    "crumbs": [
+      "Optiver",
+      "105 · TPU 笔试：低延迟交易芯片",
+      "3 · 基础③：TPU 语言与示例程序"
+    ]
+  },
+  {
+    "objectID": "problems/optiver-tpu/03-language.html#第-5-问为什么亏-54239-美元",
+    "href": "problems/optiver-tpu/03-language.html#第-5-问为什么亏-54239-美元",
+    "title": "基础③：TPU 语言与示例程序",
+    "section": "第 5 问：为什么亏 54,239 美元",
+    "text": "第 5 问：为什么亏 54,239 美元\n\n直觉\n机会挑得对，但每次都去晚了：到的时候报价早被对手吃掉了，手续费照付。\n\n\n推导\n原因只有一个：k = 13 太慢了。第 6 页的实验会显示，k = 11 时胜率只剩 19%，k = 13 基本为零。示例程序挑出的 2,371 个机会恰好是全天所有“edge 超过 25”的报价——机会挑得没错，只是每一次都晚到。\n这给了第一条教训：慢的完整信息一文不值，比赛在报价读完之前就结束了。接下来要做的，是在“更早出手”和“知道更多”之间找到最好的平衡点。\n一天的账：\n\n\\text{净利} = \\text{edge} - 25 \\times \\text{消息数} = 5{,}036 - 25 \\times 2{,}371 = 5{,}036 - 59{,}275 = -54{,}239\n\n\n\n检查\n\n\n模拟器输出：trace_take.txt\n\n    ··· |\n    222 | ·                    | ·\n    223 | seq        10        | ·\n    224 | len        8         | ·\n    225 | type       quote     | ·\n    226 | bid_price  425       | ·\n    227 | bid_qty    42        | ·\n    228 | ask_price  429       | ·\n    229 | ask_qty    86        | ·\n    230 | symbol     GPUNV     | ·\n    231 | ·                    | len     6\n    232 | ·                    | type    order\n    233 | ·                    | symbol  GPUNV\n    234 | ·                    | side    bid\n    235 | ·                    | qty     86\n    236 | ·                    | price   429\n    237 | ·                    | ·\n\n真实结果：2,371 张订单，34 笔成交，edge 5,036 美元，手续费 59,275 美元，净亏 54,239 美元。\n\n\n结论\n慢的完整信息一文不值，比赛在报价读完之前就结束了。",
+    "crumbs": [
+      "Optiver",
+      "105 · TPU 笔试：低延迟交易芯片",
+      "3 · 基础③：TPU 语言与示例程序"
+    ]
+  },
+  {
+    "objectID": "problems/optiver-tpu/03-language.html#考官的多种问法",
+    "href": "problems/optiver-tpu/03-language.html#考官的多种问法",
+    "title": "基础③：TPU 语言与示例程序",
+    "section": "考官的多种问法",
+    "text": "考官的多种问法\n\n“这门语言没有循环，怎么对 4 个品种做同样的事？”\n把代码复制 4 遍。实际做法是用 Python 写生成器，for 循环展开成几百行 TPU 代码（第 10、15 页）。\n“发送队列为什么要先读第一个再 pop？”\n因为 pop 返回的是去掉第一个元素后的副本，不是被去掉的元素。\n“示例程序的思路哪里对、哪里错？”\n对的是挑机会：edge 超过手续费才打。错的是时机：等整条报价读完才开始发，k = 13，几乎全输。\n“只改一处，能让它赚钱吗？”\n能：看到 bid 就决定卖，k 从 13 降到 9，胜率约 72%，在真实模拟器上从亏 5.4 万变成赚 4.5 万（拓展 1）。\n“两分钟讲一下。”\n\nTPU 语言很小：每个时钟把整个程序从头跑一遍，程序能读这一拍输入线上的字段，能用 put 和 get 读写一个键值内存，最后一个值必须是 data 或者 idle，登记的值下一拍才上线。没有循环、没有函数，状态全在内存里，所以后来我用 Python 来生成 TPU 程序。题目给的示例程序分三段：每拍把字段存进内存；symbol 到的时候算两边的 edge，较大的超过 25 就把整张订单的 6 个字段放进发送队列；每拍从队列里取一个字段发出去。它挑的机会是对的，正好是全天 edge 超过 25 的 2,371 条报价，但它等报价读完才开始发，价格在 c0 加 13 才上线，几乎每场都输：只成交 34 次，edge 五千，手续费将近六万，净亏五万四。教训是慢的完整信息一文不值；只要改成看到 bid 就决定，k 降到 9，就能转亏为盈。",
+    "crumbs": [
+      "Optiver",
+      "105 · TPU 笔试：低延迟交易芯片",
+      "3 · 基础③：TPU 语言与示例程序"
+    ]
+  },
+  {
+    "objectID": "problems/optiver-tpu/03-language.html#拓展",
+    "href": "problems/optiver-tpu/03-language.html#拓展",
+    "title": "基础③：TPU 语言与示例程序",
+    "section": "拓展",
+    "text": "拓展\n\n拓展 1：动手练习和答案（在真实模拟器上跑）\n推导。\n\n写一个程序，只在第 100 个时钟发出数字 6，其余时钟都 idle：if clock() == 99: data(6) else: idle。为什么是 99？因为登记的值下一个时钟才上线，想让 6 出现在第 100 拍，就要在第 99 拍登记。\n在每条报价的 bid_price 字段到达时，把 bid 和当时的 theo 之差记进日志：用 fieldoffset() == 3 判断；但这时还不知道品种，theo 该传什么？四个品种的价格区间互不重叠，按 bid 的大小就能认出品种（第 9 页）。\n把示例程序改成“看到 bid 就决定卖”：在 c_0 + 3 看到 bid、认出品种、算出 bid 减 theo；超过门槛就把整张卖单放进发送队列，6 个字段在 c_0 + 4 到 c_0 + 9 上线，k = 9。这时还不知道 bid_qty（它在 c_0 + 4 才到），所以门槛只能按一个猜的数量算：这里按 50 手（平均数量），要求 (\\text{bid} - \\theta) \\times 50 &gt; 25；数量写 100,000，成交多少由报价决定。\n\n手算期望：第 6 页的实验说 k = 9 的胜率约 72%；如果这个程序发 1,000 张单，大约能赢 720 张。\n检查。练习 3 的程序（code/exercises/ex3_sell_at_bid.tpu）：\n\n\n练习 3：看到 bid 就决定卖\n\n# 练习 3：看到 bid 就决定卖（k = 9）\nif fieldoffset() == 3:\n    put(\"b\", fieldvalue())\n    if fieldvalue() &lt; 40:\n        if fieldvalue() &lt; 30:\n            put(\"s\", \"ZAI\")\n        else:\n            put(\"s\", \"SPCE\")\n    else:\n        if fieldvalue() &lt; 800:\n            put(\"s\", \"GPUNV\")\n        else:\n            put(\"s\", \"LIBAI\")\n    if (get(\"b\") - theo(get(\"s\"))) * 50 &gt; 25:\n        put(\"order\", [6, \"order\", get(\"s\"), \"ask\", 100000, get(\"b\")])\n\nif len(get(\"order\", [])) &gt; 0:\n    put(\"next\", get(\"order\")[0])\n    put(\"order\", pop(get(\"order\")))\n    data(get(\"next\"))\nelse:\n    idle\n\n它的第一张订单附近的真实轨迹：\n\n\n模拟器输出：trace_ex3.txt\n\n  clock | in                   | out\n    810 | symbol     GPUNV     | ·\n    811 | seq        26        | ·\n    812 | len        8         | ·\n    813 | type       quote     | ·\n    814 | bid_price  433       | ·\n    815 | bid_qty    2         | len     6\n    816 | ask_price  438       | type    order\n    817 | ask_qty    49        | symbol  GPUNV\n    818 | symbol     GPUNV     | side    ask\n    819 | seq        27        | qty     100000\n    820 | len        8         | price   433\n    821 | type       quote     | ·\n\nseq 在第 811 拍到达（c_0 = 811），bid 在 814 到达，订单的 len 6 在 815 上线，price 433 在 820 上线：\n\nk = 820 - 811 = 9.\n\n整天的结果：\n\n\n模拟器输出：ex3_summary.txt\n\n731 trades, 1020 messages\nedge 70,113.88  fees 25,500.00  net 44,613.88\n\n1,020 张单赢了 731 张，胜率 72%，和 k = 9 的胜率一致；净赚约 4.5 万美元。只是把决策从 c_0 + 7 挪到 c_0 + 3，就从亏 5.4 万变成赚 4.5 万。它只做卖方、门槛用猜的数量，还有很多可以改进的地方——这正是后面几版要做的。",
+    "crumbs": [
+      "Optiver",
+      "105 · TPU 笔试：低延迟交易芯片",
+      "3 · 基础③：TPU 语言与示例程序"
+    ]
+  },
+  {
+    "objectID": "problems/optiver-tpu/03-language.html#参考资料",
+    "href": "problems/optiver-tpu/03-language.html#参考资料",
+    "title": "基础③：TPU 语言与示例程序",
+    "section": "参考资料",
+    "text": "参考资料\n\n题目原文：code/project/LANGUAGE.md、示例程序 code/project/strategies/00_example_take.tpu。\n本栏：第 2 页：时钟与字段、第 6 页：胜率曲线、第 9 页：看 bid 认品种。",
+    "crumbs": [
+      "Optiver",
+      "105 · TPU 笔试：低延迟交易芯片",
+      "3 · 基础③：TPU 语言与示例程序"
     ]
   }
 ]
