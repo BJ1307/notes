@@ -46,3 +46,25 @@ def remaining_after(n):
 def winning_replies(used):
     """在局面 used 下，所有能让对方必输的数。"""
     return [m for m in legal(used) if not to_move_wins(used | PF[m])]
+
+
+# ---------- 拓展：一般的 N、反常规则 ----------
+
+def game_n(N, misere=False):
+    """2 到 N 的版本。misere=True 时最后说出数的人输。返回 (先手是否必胜, 所有必胜的第一步)。"""
+    nums = list(range(2, N + 1))
+    pf = {n: prime_set(n) for n in nums}
+
+    @lru_cache(maxsize=None)
+    def wins(used):
+        moves = [n for n in nums if not (pf[n] & used)]
+        if not moves:
+            return misere                      # 说不出数：正常规则输；反常规则下对手说了最后一个，你赢
+        return any(not wins(used | pf[n]) for n in moves)
+
+    first = [n for n in nums if not wins(pf[n])]
+    return wins(frozenset()), first
+
+
+def primes_from5(N):
+    return [p for p in range(5, N + 1) if prime_set(p) == frozenset([p])]
