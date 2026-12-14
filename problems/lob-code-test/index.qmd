@@ -6,13 +6,11 @@ categories: [Three Red Partners]
 
 ## 题目
 
-原始材料在仓库的 `data/` 里：`QTCodeTest.docx` 和 5 天的订单更新（2019-06-10 到 06-14）。
+原始材料在仓库的 `data/` 里：`QTCodeTest.docx` 和 5 天的订单更新（2019-06-10 到 06-14）。两部分的完整原文和逐句翻译分别在 [Part 1](part1.qmd) 和 [Part 2](part2.qmd) 页上。
 
 **Part 1: Generating order book data from raw updates**
 
 > Each csv represents order updates for single date. Each row contains a single order update in the market. Your task is to write a program which reads an input csv, builds/updates the aggregate order book for each order update, and outputs a new csv. The output csv should contain one row per input row and, at a minimum, have the timestamp of each update, the price and total quantity of the best 5 levels with non-zero quantity on each side of the book, and the price and side of the update. … For this part, c++ is preferred … You are free to add any fields you think might be useful on top of these (see part 2).
-
-字段：`timestamp`（当天开盘后的微秒数）、`side`（b 买 / a 卖）、`action`（a 新增 / d 删除 / m 修改）、`id`（每天每边唯一）、`price`、`quantity`。每天从空的订单簿开始。
 
 **Part 2: Modelling and signal generation**
 
@@ -26,7 +24,21 @@ categories: [Three Red Partners]
 >
 > We'd like you to demonstrate how you would write reusable library code if you were building your own research library.
 
-面试官随后就 Part 2 的选择追问了 8 个问题，标准答案见 [Part 2 第 9 节](part2.qmd#followups)；Lasso 这一步的完整讲解见 [Part 2 详解](lasso.qmd)。
+**中文翻译**
+
+> **Part 1：从原始更新生成订单簿数据。**每个 csv 是一天的订单更新，每一行是市场上的一条订单更新。写一个程序：读入一个 csv，针对每条更新建立/更新汇总订单簿，输出一个新的 csv。输出每个输入行对应一行，至少包含：每条更新的时间戳、买卖两边各自最优 5 个数量非零档位的价格和总数量、以及这条更新的价格和方向。……这一部分最好用 C++……可以在这些之外加任何你觉得有用的字段（见 Part 2）。
+>
+> **Part 2：建模和生成信号。**用 Python、基于 Part 1 输出的数据建立一个预测模型。程序至少要：读入 Part 1 的输出；计算一组预测特征（一个很简单的例子是“bq0 − aq0”）；选择并生成一个对交易这个品种有用的未来预测目标，写清楚考虑过哪些选项、为什么这样选；可以降采样，写清楚为什么做或不做；用 Lasso 预测这个目标，把特征合成一个最终的预测信号。我们希望你展示：如果在搭自己的研究库，会怎样写可复用的库代码。
+
+字段：`timestamp`（当天开盘后的微秒数）、`side`（b 买 / a 卖）、`action`（a 新增 / d 删除 / m 修改）、`id`（每天每边唯一）、`price`、`quantity`。每天从空的订单簿开始。
+
+面试官随后就 Part 2 的选择追问了 8 个问题，标准答案见 [Part 2 的“考官的多种问法”](part2.qmd#followups)；Lasso 这一步的完整讲解见 [Part 2 详解](lasso.qmd)。
+
+### 先把题干拆清楚
+
+- **Part 1 是记账**：数据是一条条“变化”，删除和修改只给编号，要自己记“编号对应哪张单”，再维护两边按价格排好的档位。
+- **Part 2 是从账本的变化里看出成交**：数据里没有成交记录，但订单编号让你能重建排队顺序；最优价队首的单消失，多半是被成交了。
+- **两部分是连着的**：Part 1 允许多输出字段，就是在暗示要把排队信息留给 Part 2。
 
 ## 先看直觉
 
@@ -35,7 +47,7 @@ categories: [Three Red Partners]
 
 **先想一个生活里的场景。** 菜市场里有两排摊位：一排是想买菜的人举着牌子"我出 100 元收 5 斤"，另一排是卖菜的人举着牌子"101 元卖 3 斤"。每个价格前面排着一队人，先来的站前面。**订单簿**就是把这两排牌子按价格排好：买方出价从高到低，卖方要价从低到高。"最优 5 档"就是每排最前面的 5 个价格，以及每个价格上一共有多少斤。
 
-**数据长什么样。** 数据不是一张张"订单簿的照片"，而是一条条"变化"：某人新举了一块牌子（新增）、某人放下了牌子（删除）、某人改了牌子上的数（修改）。删除和修改只告诉你"几号牌子"，不告诉你在哪个价格，所以要一本账：**编号 → 这张单在哪个价格、多少手**。
+**数据长什么样。** 数据不是一张张"订单簿的照片"，而是一条条"变化"：某人新举了一块牌子（新增）、某人放下了牌子（删除）、某人改了牌子上的数（修改）。删除和修改只告诉你"几号牌子"，不告诉你在哪个价格，所以要一本账：**凭编号查到这张单在哪个价格、多少手**。
 
 **用几行数据手算一遍。**
 
@@ -51,7 +63,7 @@ categories: [Three Red Partners]
 
 **要小心的地方。** 数量减到 0 的价格要从表里删掉，否则会以"0 手"占住前 5 档；修改可以当成"先删再加"；最后的信号要扣掉吃单的半个价差，挂单还要看自己排在队伍第几。
 
-**记住这一句：** 账本（编号 → 订单）+ 两张排序表重建订单簿；"最优价队首消失 = 成交"，在成交时刻预测从能行动时起的 markout。
+**记住这一句：** 一本编号账加两张排序表重建订单簿；最优价队首消失就是成交，在成交时刻预测从能行动时起的 markout。
 :::
 
 ```{python}
@@ -93,12 +105,12 @@ _intuition_fig()
 
 | 页面 | 内容 |
 |---|---|
-| [数据全貌（EDA）](eda.qmd) | 5 天数据每一步长什么样：动作、价格数量、订单簿、删除落在队伍哪里、价差、队伍、消息节奏、订单寿命 |
-| [Part 1：用 C++ 重建订单簿](part1.qmd) | 从 10 行小例子讲起；考场最简洁版和带排队信息的完整版，逐行解释；正确性证明；和暴力解、Python 版逐行对拍 |
-| [Part 2：面试官想要的做法](part2.qmd) | 用订单编号推断成交 → 在成交时刻采样 → 从能行动时起的 markout → Lasso → 吃单、挂单、排队位置；8 个追问的标准答案 |
+| [数据全貌（EDA）](eda.qmd) | 9 个问题看清 5 天数据：动作、价格数量、订单簿、删除落在队伍哪里、价差、队伍、消息节奏、订单寿命、每秒采样的目标；拓展：大 tick 的判别、有效样本数 |
+| [Part 1：用 C++ 重建订单簿](part1.qmd) | 题目全文和翻译；考场版（C++ 和 Python）和带排队信息的完整版，逐行解释；不变式证明；和暴力解、Python 版逐行对拍；拓展：数组寻址版，以及“时间几乎全花在读写文本上” |
+| [Part 2：面试官想要的做法](part2.qmd) | 6 个问题：用订单编号推断成交、在成交时刻采样、从能行动时起的 markout、特征和交互项、Lasso、吃单挂单和排队位置；8 个追问的标准答案；拓展：用扫单认出单张成交、按时间分块的置信区间 |
 | [Part 2 详解：Lasso 信号](lasso.qmd) | 为什么用 Lasso；18 个特征的公式和手算例子；为什么选它们；12 个处理技巧各值多少；研究库怎么组织、65 行考场版逐行解释；最终版（16 个特征、α = 0.01） |
 
-代码在 `code/`：`book.cpp`（Part 1 完整版）、`book_min.cpp`（考场版）、`book.py`（Python 参考实现）、`pipeline.py`（Part 2 的流程）、`models.py`（模型和验证）、`checks.py`（成交推断的可靠性和延迟检验）、`lassodetail.py`（详解页的分析）、`lasso_signal_min.py`（Part 2 考场最简版）。测试在 `tests/test_book.py` 和 `tests/test_lasso_signal.py`。
+代码在 `code/`：`book.cpp`（Part 1 完整版）、`book_exam.cpp` 和 `book_exam.py`（考场版，C++ 和 Python）、`book_array.cpp`（数组寻址版）、`io_only.cpp`（只读写的对照）、`book.py`（Python 参考实现）、`pipeline.py`（Part 2 的流程）、`models.py`（模型和验证）、`checks.py`（成交推断的可靠性和延迟检验）、`lassodetail.py`（详解页的分析）、`lasso_signal_min.py`（Part 2 考场最简版）。测试在 `tests/test_book.py` 和 `tests/test_lasso_signal.py`。
 
 ## 结论速览
 
