@@ -39,3 +39,20 @@ def simulate(trials=200000, seed=1):
         m = sorted(rng.uniform(0, 3) for _ in range(3))[1]
         hit += 1 <= m <= 2
     return hit / trials
+
+
+# ---------- 拓展 ----------
+
+def normal_approx(n, a=1, b=2, L=3):
+    """拓展 1：n 个数的中位数近似服从正态，均值 L/2、标准差 L/(2√n)。返回落在 [a, b] 的近似概率。"""
+    from math import erf, sqrt
+    sd = L / (2 * sqrt(n))
+    Phi = lambda z: 0.5 * (1 + erf(z / sqrt(2)))
+    return Phi((b - L / 2) / sd) - Phi((a - L / 2) / sd)
+
+
+def order_stat_in(k, n=3, a=1, b=2, L=3):
+    """拓展 2：第 k 小的数落在 [a, b] 的概率 = P(至少 k 个 ≤ b) − P(至少 k 个 < a)。"""
+    def at_least(q):
+        return sum(comb(n, j) * q ** j * (1 - q) ** (n - j) for j in range(k, n + 1))
+    return at_least(F(b, L)) - at_least(F(a, L))

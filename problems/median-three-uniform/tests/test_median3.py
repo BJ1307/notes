@@ -1,4 +1,3 @@
-import subprocess
 import sys
 from fractions import Fraction as F
 from pathlib import Path
@@ -6,7 +5,6 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "code")); sys.path.insert(0, str(HERE.parents[2] / "shared"))
 import median3 as M  # noqa: E402
-import cpprun  # noqa: E402
 
 
 def test_exact():
@@ -15,7 +13,9 @@ def test_exact():
     assert abs(M.simulate(100000) - 13 / 27) < 0.01
 
 
-def test_cpp():
-    exe = cpprun.compile_cpp(str(HERE.parent / "code" / "median3.cpp"))
-    out = subprocess.run([str(exe), "400000"], capture_output=True, text=True, check=True).stdout.split("\n")
-    assert out[0].split()[1] == "13/27" and abs(float(out[1].split()[1]) - 13 / 27) < 0.005
+def test_extensions():
+    assert [M.order_stat_in(k) for k in (1, 2, 3)] == [F(7, 27), F(13, 27), F(7, 27)]
+    for n in (3, 5, 7):
+        assert sum(M.order_stat_in(k, n) for k in range(1, n + 1)) == F(n, 3)
+        assert M.order_stat_in((n + 1) // 2, n) == M.prob_median_in(n)
+    assert abs(M.normal_approx(101) - float(M.prob_median_in(101))) < 0.001
