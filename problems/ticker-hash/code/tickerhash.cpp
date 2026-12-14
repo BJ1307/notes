@@ -16,6 +16,15 @@
 #include <vector>
 
 // 不超过 8 个字符：按字节拷进 64 位整数，再翻转字节序，让第一个字符落在最高字节（这样整数大小 = 字典序）
+// 定长版本：直接读 8 个字节再用掩码清掉超出长度的部分，没有变长的 memcpy 调用。
+// 要求 s.data() 之后至少有 8 个可读的字节：std::string 的短字符串缓冲区有 16 个字节，行情协议里的代码字段本来就是定长 8 字节。
+uint64_t pack8_fixed(const std::string& s) {
+    uint64_t x;
+    std::memcpy(&x, s.data(), 8);                                  // 长度是常数 8：编译成一条 8 字节的读
+    const uint64_t mask = s.size() >= 8 ? ~0ULL : ((1ULL << (8 * s.size())) - 1);   // 小端：前几个字符在低字节
+    return __builtin_bswap64(x & mask);
+}
+
 uint64_t pack8(std::string_view s) {
     if (s.size() > 8) throw std::invalid_argument("longer than 8");
     uint64_t x = 0;
@@ -83,7 +92,7 @@ std::vector<std::string> all_tickers(int max_len) {    // 所有 1..max_len 个�
         while (true) {
             out.push_back(s);
             int i = L - 1;                             // 像里程表一样进位
-            while (i >= 0 && s[static_cast<size_t>(i)] == 'Z') s[static_cast<size_t>(i--)] = 'A';
+            while (i >= 0 and s[static_cast<size_t>(i)] == 'Z') s[static_cast<size_t>(i--)] = 'A';
             if (i < 0) break;
             ++s[static_cast<size_t>(i)];
         }
@@ -130,9 +139,13 @@ void bench(size_t n) {
     for (size_t i = 0; i < n; ++i) chk[2] += by_int.find(packed[i])->second;          // 已经是整数
     auto t3 = clk::now();
     for (size_t i = 0; i < n; ++i) chk[3] += dense[pick[i]];                         // 已经是稠密编号：数组下标
+    auto t4b = clk::now();
+    long chk4 = 0;
+    for (size_t i = 0; i < n; ++i) chk4 += by_int.find(pack8_fixed(msgs[i]))->second;  // 定长打包，再查整数表
     auto t4 = clk::now();
-    std::printf("same %d ns_string %.2f ns_pack_then_int %.2f ns_int %.2f ns_dense %.2f\n",
-                static_cast<int>(chk[0] == chk[1] && chk[1] == chk[2] && chk[2] == chk[3]), ns(t1 - t0), ns(t2 - t1), ns(t3 - t2), ns(t4 - t3));
+    std::printf("same %d ns_string %.2f ns_pack_then_int %.2f ns_int %.2f ns_dense %.2f ns_pack_fixed %.2f\n",
+                static_cast<int>(chk[0] == chk[1] and chk[1] == chk[2] and chk[2] == chk[3] and chk[3] == chk4),
+                ns(t1 - t0), ns(t2 - t1), ns(t3 - t2), ns(t4b - t3), ns(t4 - t4b));
 }
 
 int main() {
@@ -146,7 +159,7 @@ int main() {
             if (line.empty()) continue;
             const uint64_t p = pack8(line), e = enc37(line);
             std::printf("%s %016llX %llu %016llX %d\n", line.c_str(), static_cast<unsigned long long>(p), static_cast<unsigned long long>(e),
-                        static_cast<unsigned long long>(fnv1a64(line)), static_cast<int>(unpack8(p) == line && dec37(e) == line));
+                        static_cast<unsigned long long>(fnv1a64(line)), static_cast<int>(unpack8(p) == line and dec37(e) == line));
         }
     } else if (mode == "collide") {
         const auto keys = all_tickers(4);

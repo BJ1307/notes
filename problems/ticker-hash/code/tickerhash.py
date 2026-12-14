@@ -6,6 +6,7 @@
                              按 38 进制、固定 12 位编码：38^12 < 2^64，最长 12 个字符，仍然一一对应、保序。
   fnv1a64(s)                 任意长度的字符串 → 64 位哈希（FNV-1a）。会有碰撞，概率按生日问题 ≈ n²/2^65。
   Registry                   启动时从证券主表给每个代码分配 0..N−1 的编号，之后全用编号（数组下标）。
+  pack_occ / unpack_occ      拓展：21 个字符的期权代码（OCC）按字段压成 76 位整数，可还原、保序。
 """
 import math
 
@@ -89,6 +90,48 @@ GOLDEN = np.uint64(0x9E3779B97F4A7C15)
 C1 = np.uint64(0xBF58476D1CE4E5B9)
 C2 = np.uint64(0x94D049BB133111EB)
 
+
+
+# ---------- 拓展：期权的 OCC 代码按字段压缩 ----------
+import datetime as _dt
+
+_EPOCH = _dt.date(2000, 1, 1)
+
+
+def pack_occ(code):
+    """OCC 代码 = 标的（6 位，右补空格）+ 到期日 YYMMDD + C/P + 行权价乘以 1000（8 位数字），共 21 个字符。
+    标的按 38 进制 6 位（38^6 < 2^32，占 32 位）；到期日记成 2000-01-01 以来的天数（16 位）；
+    看涨看跌 1 位；行权价是不超过 99,999,999 的整数（27 位）。合起来 76 位，字段从高到低排，所以保序。"""
+    root, ymd, cp, strike = code[:6].rstrip(" "), code[6:12], code[12], int(code[13:21])
+    r = 0
+    for i in range(6):
+        r = r * BASE + (ALPHABET.index(root[i]) + 1 if i < len(root) else 0)
+    days = (_dt.date(2000 + int(ymd[:2]), int(ymd[2:4]), int(ymd[4:])) - _EPOCH).days
+    return (((r << 16 | days) << 1 | (cp == "P")) << 27) | strike
+
+
+def unpack_occ(x):
+    strike, x = x & ((1 << 27) - 1), x >> 27
+    cp, x = "P" if x & 1 else "C", x >> 1
+    days, r = x & 0xFFFF, x >> 16
+    digits = []
+    for _ in range(6):
+        r, d = divmod(r, BASE)
+        digits.append(d)
+    root = "".join(ALPHABET[d - 1] for d in reversed(digits) if d)
+    date = _EPOCH + _dt.timedelta(days=days)
+    return f"{root:<6}{date:%y%m%d}{cp}{strike:08d}"
+
+
+def random_occ(n, seed):
+    """随机的 OCC 代码：标的 1–5 个字母，到期日 2000–2099 年之间，行权价 0.001 到 99,999.999。"""
+    rng = np.random.default_rng(seed)
+    out = []
+    for _ in range(n):
+        root = "".join(rng.choice(list("ABCDEFGHIJKLMNOPQRSTUVWXYZ"), rng.integers(1, 6)))
+        date = _EPOCH + _dt.timedelta(days=int(rng.integers(0, 36500)))
+        out.append(f"{root:<6}{date:%y%m%d}{'CP'[rng.integers(2)]}{int(rng.integers(1, 10 ** 8)):08d}")
+    return out
 
 def uniforms01(seed, n):
     with np.errstate(over="ignore"):

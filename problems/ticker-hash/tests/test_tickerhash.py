@@ -44,3 +44,11 @@ def test_cpp_matches():
         parts = line.split()
         assert int(parts[3]) == T.collision_pairs(raw, b) and int(parts[5]) == T.collision_pairs(mixed, b)
     assert cpprun.run(exe, "bench 100000\n").split()[1] == "1"
+
+
+def test_occ_roundtrip_and_order():
+    codes = sorted(set(T.random_occ(3000, 1) + ["SPY   240621C00500000", "SPY   240621P00500000", "SPYG  240621C00500000"]))
+    xs = [T.pack_occ(c) for c in codes]
+    assert all(T.unpack_occ(x) == c for x, c in zip(xs, codes))
+    assert all(a < b for a, b in zip(xs, xs[1:]))                          # 整数顺序 = 字符串顺序
+    assert max(xs).bit_length() <= 76
