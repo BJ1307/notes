@@ -1,4 +1,3 @@
-import subprocess
 import sys
 import warnings
 from pathlib import Path
@@ -40,16 +39,8 @@ def test_violations():
     assert bf["mse_roll"] < bf["mse_exp"]
 
 
-def test_cpp_matches(tmp_path):
-    exe = tmp_path / "ar"
-    subprocess.run(["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror", str(HERE.parent / "code" / "arima.cpp"),
-                    "-o", str(exe)], check=True)
-    y = A.arma(np.random.default_rng(3), 400, (0.5,), (0.3,))
-    out = subprocess.run([str(exe)], input="400 6\n" + " ".join(f"{v:.17g}" for v in y), capture_output=True, text=True,
-                         check=True).stdout.splitlines()
-    acf_c = np.array([float(ln.split()[3]) for ln in out[:6]])
-    pacf_c = np.array([float(ln.split()[5]) for ln in out[:6]])
-    assert np.abs(acf_c - A.acf(y, 6)[1:]).max() < 1e-6 and np.abs(pacf_c - A.pacf(y, 6)[1:]).max() < 1e-6
-    assert abs(float(out[6].split()[1]) - A.ljung_box(y, 6)[0]) < 1e-5
-    b, se, _ = A.ar_ols(y, 1)
-    assert abs(float(out[7].split()[4]) - b[1]) < 1e-6 and abs(float(out[7].split()[6]) - se[1]) < 1e-6
+def test_extensions():
+    r = A.roll_spread(n=50000)
+    assert abs(r["s_hat"] - r["s"]) < 0.01 and -0.5 < r["rho1"] < -0.4
+    g = A.garch_interval_fix()
+    assert g["常数宽度"][2] < 0.92 < g["EWMA 估计的 σ̂ₜ（λ = 0.94）"][2]

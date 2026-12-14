@@ -239,3 +239,35 @@ def break_forecast(seed=9, n=2000, window=300):
         f_exp.append(b1[0] + b1[1] * y[t - 1]); f_roll.append(b2[0] + b2[1] * y[t - 1])
     return dict(phi_full=b_full[1], mse_exp=np.mean((y[test] - f_exp) ** 2), mse_roll=np.mean((y[test] - f_roll) ** 2),
                 mse_true=np.mean((y[test] - (-0.2) * y[test - 1]) ** 2))
+
+
+# ---------- 拓展 ----------
+
+def roll_spread(seed=10, n=200000, s=0.10, sigma=0.02):
+    """拓展 1：有效价格是随机游走（每步标准差 sigma），成交价 = 有效价格 ± 半个价差（买卖方向随机）。
+    返回成交价变化的一阶自协方差、一阶自相关、Roll 估计的价差 2·sqrt(−γ1)。"""
+    rng = np.random.default_rng(seed)
+    m = np.cumsum(sigma * rng.standard_normal(n))
+    q = rng.choice([-1.0, 1.0], n)
+    dp = np.diff(m + q * s / 2)
+    x = dp - dp.mean()
+    g1 = (x[1:] @ x[:-1]) / len(x)
+    return dict(g1=g1, rho1=acf(dp, 1)[1], s_hat=2 * sqrt(-g1), s=s, sigma=sigma)
+
+
+def garch_interval_fix(seed=4, n=3000, lam=0.94):
+    """拓展 2：第 3 问那条序列。三种 95% 区间按真实条件波动分三等份的覆盖率：
+    常数宽度、EWMA 估计的 σ̂ₜ（只用过去的残差）、真实的 σₜ。"""
+    G = garch_experiment(seed, n)
+    res, sg = G["res"], G["sig"][1:]
+    s2 = np.empty(len(res))
+    s2[0] = res.var()
+    for t in range(1, len(res)):
+        s2[t] = lam * s2[t - 1] + (1 - lam) * res[t - 1] ** 2
+    q = np.quantile(sg, [1 / 3, 2 / 3])
+    bins = [sg < q[0], (sg >= q[0]) & (sg < q[1]), sg >= q[1]]
+    out = {}
+    for name, width in [("常数宽度", np.full(len(res), res.std(ddof=2))), ("EWMA 估计的 σ̂ₜ（λ = 0.94）", np.sqrt(s2)), ("真实的 σₜ", sg)]:
+        inside = np.abs(res) < 1.96 * width
+        out[name] = [float(inside[b].mean()) for b in bins] + [float(inside.mean())]
+    return out
