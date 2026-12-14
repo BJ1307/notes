@@ -99,3 +99,84 @@ def best_threshold_cont(b):
 
 
 GOLDEN = (sqrt(5) - 1) / 2
+
+
+# ---------- 拓展 1：可以重掷两次（连续版本） ----------
+
+def cdf2(a, b, x):
+    """第一次阈值 a、第二次阈值 b（a ≥ b）时最后结果的分布函数：
+    第一次就在 [a, x] 留下；第一次小于 a、第二次在 [b, x] 留下；前两次都小、第三次 ≤ x。"""
+    if x < b:
+        return a * b * x
+    if x < a:
+        return a * (x - b) + a * b * x
+    return (x - a) + a * (x - b) + a * b * x
+
+
+def two_reroll_conditions(a, b):
+    """对称均衡的两个条件（对手也用 (a, b)）：
+    最后一次重掷前手里正好是 b：留下 G(b) 等于重掷的平均 A = ∫G；
+    第一次手里正好是 a：留下 G(a) 等于“重掷、还剩一次机会”的值 V1 = A·b + ∫_b^1 G。"""
+    pts = [0.0, b, a, 1.0]
+    def integral(lo, hi):                       # G 分段线性，每段用梯形精确积分
+        tot = 0.0
+        for p, q in zip(pts, pts[1:]):
+            l, h = max(p, lo), min(q, hi)
+            if h > l:
+                tot += (cdf2(a, b, l) + cdf2(a, b, h)) / 2 * (h - l)
+        return tot
+    A = integral(0.0, 1.0)
+    V1 = A * b + integral(b, 1.0)
+    return cdf2(a, b, b) - A, cdf2(a, b, a) - V1
+
+
+def two_reroll_eq():
+    """解两个条件（二维牛顿法，数值导数）。返回 (a, b)。"""
+    a, b = 0.75, 0.6
+    for _ in range(60):
+        f1, f2 = two_reroll_conditions(a, b)
+        h = 1e-7
+        g11 = (two_reroll_conditions(a + h, b)[0] - f1) / h
+        g12 = (two_reroll_conditions(a, b + h)[0] - f1) / h
+        g21 = (two_reroll_conditions(a + h, b)[1] - f2) / h
+        g22 = (two_reroll_conditions(a, b + h)[1] - f2) / h
+        det = g11 * g22 - g12 * g21
+        a -= (f1 * g22 - f2 * g12) / det
+        b -= (g11 * f2 - g21 * f1) / det
+    return a, b
+
+
+def final_dist2(k1, k2, n):
+    """离散 n 面骰、重掷两次：第一次 ≥ k1 留，第二次 ≥ k2 留，第三次必须留。"""
+    d = [F(0)] * (n + 1)
+    for v in range(1, n + 1):
+        d[v] += F(1, n) if v >= k1 else 0
+        d[v] += F(k1 - 1, n) * (F(1, n) if v >= k2 else 0)
+        d[v] += F(k1 - 1, n) * F(k2 - 1, n) * F(1, n)
+    return d
+
+
+def best_response2(opp, n):
+    """对手最后分布 opp 时，离散版两次重掷的最优阈值（倒推）：最后一次比平均，第一次比“还能重掷一次”的值。"""
+    below, w = F(0), [F(0)] * (n + 1)
+    for v in range(1, n + 1):
+        w[v] = below + opp[v] / 2
+        below += opp[v]
+    A = sum(w[1:]) / n
+    V1 = sum(max(x, A) for x in w[1:]) / n
+    k2 = min(v for v in range(1, n + 2) if v == n + 1 or w[v] >= A)
+    k1 = min(v for v in range(1, n + 2) if v == n + 1 or w[v] >= V1)
+    return k1, k2
+
+
+# ---------- 拓展 2：平局算两人都输 ----------
+
+def win_only(k1, k2, n=6):
+    """只算赢的概率（平局两人都算输）。"""
+    return outcome(k1, k2, n)[0]
+
+
+def best_responses_win_only(opp_k, n=6):
+    vals = {k: win_only(k, opp_k, n) for k in range(1, n + 2)}
+    m = max(vals.values())
+    return [k for k in vals if vals[k] == m], m

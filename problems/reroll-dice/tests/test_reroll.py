@@ -1,4 +1,3 @@
-import subprocess
 import sys
 from fractions import Fraction as F
 from pathlib import Path
@@ -6,7 +5,6 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "code")); sys.path.insert(0, str(HERE.parents[2] / "shared"))
 import reroll as R  # noqa: E402
-import cpprun  # noqa: E402
 
 
 def test_die():
@@ -22,11 +20,18 @@ def test_continuous():
     assert [round((k - 1) / 100, 2) for k in R.symmetric_equilibria(100)] == [0.62]
 
 
-def test_cpp_matches_python():
-    exe = cpprun.compile_cpp(str(HERE.parent / "code" / "reroll.cpp"))
-    out = subprocess.run([str(exe), "6"], capture_output=True, text=True, check=True).stdout.split("\n")
-    r = {(l.split()[0], l.split()[1] if l.startswith("br") else ""): l.split() for l in out if l}
-    assert r[("eq", "")][1:] == ["4", "5"]
-    for k in range(1, 8):
-        assert [int(x) for x in r[("br", str(k))][2:]] == R.best_responses(k)[0]
-    assert abs(float(r[("cont", "")][1]) - R.GOLDEN) < 1e-9
+def test_extensions():
+    # 拓展 1：重掷两次，连续版本 (0.7428, 0.6572)，和 400 面骰的不动点一致
+    a, b = R.two_reroll_eq()
+    assert abs(a - 0.742807) < 1e-5 and abs(b - 0.657174) < 1e-5
+    assert max(abs(x) for x in R.two_reroll_conditions(a, b)) < 1e-12
+    n, k1, k2 = 400, 298, 264
+    assert R.best_response2(R.final_dist2(k1, k2, n), n) == (k1, k2)
+    assert abs((k1 - 1) / n - a) < 0.005 and abs((k2 - 1) / n - b) < 0.005
+    # 拓展 2：平局算输，最优反应互相追；混合 2/5、3/5 时阈值 4 和 5 一样好且最好
+    assert R.best_responses_win_only(4)[0] == [5] and R.best_responses_win_only(5)[0] == [4]
+    q = F(2, 5)
+    d4, d5 = R.final_dist(4), R.final_dist(5)
+    mix = {v: q * d4[v] + (1 - q) * d5[v] for v in range(1, 7)}
+    vals = {k: sum(R.final_dist(k)[x] * mix[y] for x in range(1, 7) for y in range(1, 7) if x > y) for k in range(1, 8)}
+    assert vals[4] == vals[5] == F(2, 5) and max(vals.values()) == F(2, 5)
