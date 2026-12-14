@@ -156,3 +156,60 @@ def tail_prob(x=0.9, prior="u"):
         return 1 - x
     w = np.exp(-0.5 * ((GRID - 0.5) / 0.2) ** 2); w /= w.sum()
     return float(w[GRID > x].sum())
+
+
+def dp_three_sum(n=100, p=0.5, cap=15):
+    """三只青蛙、得分 = 三只纪录之和时的最优期望（动态规划，numpy 向量化）。
+    一只青蛙的状态是 (s, m)，s ≤ m ≤ cap；三只合起来是 K³ 个格子（cap = 15 时 K = 136）。
+    还剩 n 跳的价值：V_n(x) = max_i [ p (r_i + V_{n−1}(成功后)) + q V_{n−1}(失败后) ]。"""
+    st = [(s, m) for m in range(cap + 1) for s in range(m + 1)]
+    idx = {x: i for i, x in enumerate(st)}
+    K = len(st)
+    SU = np.array([idx[(min(s + 1, cap), max(m, min(s + 1, cap)))] for s, m in st])
+    RW = np.array([1.0 if s + 1 > m and s + 1 <= cap else 0.0 for s, m in st])
+    FA = np.array([idx[(0, m)] for s, m in st])
+    V = np.zeros((K, K, K))
+    for _ in range(n):
+        a = p * (RW[:, None, None] + V[SU, :, :]) + (1 - p) * V[FA, :, :]
+        b = p * (RW[None, :, None] + V[:, SU, :]) + (1 - p) * V[:, FA, :]
+        c = p * (RW[None, None, :] + V[:, :, SU]) + (1 - p) * V[:, :, FA]
+        V = np.maximum(np.maximum(a, b), c)
+    z = idx[(0, 0)]
+    return float(V[z, z, z])
+
+
+def prior_weights(prior):
+    """网格上的先验权重：u 是均匀，n 是 N(0.5, 0.2) 截在 [0, 1]。"""
+    return np.ones_like(GRID) if prior == "u" else np.exp(-0.5 * ((GRID - 0.5) / 0.2) ** 2)
+
+
+def p_fresh_better(k, prior, f=0, others=4):
+    """这只青蛙 k 次成功、f 次失败之后：一只新青蛙比它好的概率，以及其余 others 只里至少一只比它好的概率。"""
+    pr = prior_weights(prior)
+    w = pr * GRID ** k * (1 - GRID) ** f
+    w /= w.sum()
+    cdf = np.cumsum(pr) / pr.sum()
+    return float((w * (1 - cdf)).sum()), float((w * (1 - cdf ** others)).sum())
+
+
+def continue_value(k, prior, n=50, f=0, pts=201):
+    """把这只青蛙再跳 n 次，最长连续成功的期望（对后验平均）。"""
+    pp = np.linspace(0, 1, pts)
+    fv = np.array([e_longest(n, p) if p < 1 else float(n) for p in pp])
+    w = np.interp(pp, GRID, prior_weights(prior) * GRID ** k * (1 - GRID) ** f)
+    return float((w * fv).sum() / w.sum())
+
+
+def simulate_one(n=100, p=0.5, T=200_000, seed=5):
+    """直接模拟一只青蛙 n 跳的最长连续成功。"""
+    rng = np.random.default_rng(seed)
+    x = rng.random((T, n)) < p
+    run = np.zeros(T, int); best = np.zeros(T, int)
+    for j in range(n):
+        run = np.where(x[:, j], run + 1, 0); best = np.maximum(best, run)
+    return best
+
+
+def rotate_max(T=40_000, seed=1):
+    """严格按 33、33、34 轮流（不管是不是在连跑），最好那只纪录的平均。"""
+    return three_frogs(pol_static, T, seed=seed)[0]

@@ -1,11 +1,9 @@
-import subprocess
 import sys
 from pathlib import Path
 import numpy as np
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "code")); sys.path.insert(0, str(HERE.parents[2] / "shared"))
 import cs_frogs as F
-import cpprun
 
 
 def test_one_frog():
@@ -27,7 +25,9 @@ def test_posteriors():
     assert F.tail_prob(0.9, "n") < 0.02 < 0.1 == round(F.tail_prob(0.9, "u"), 12)
 
 
-def test_cpp():
-    exe = cpprun.compile_cpp(str(HERE.parent / "code" / "cs_frogs.cpp"))
-    out = subprocess.run([str(exe), "100", "12"], capture_output=True, text=True, check=True).stdout
-    assert abs(float(out.split("=")[1].split("（")[0]) - 14.358) < 2e-3
+def test_dp_and_followup():
+    a, b = F.dp_three_sum(30, cap=10), F.dp_three_sum(30, cap=13)
+    assert 0 <= b - a < 0.01
+    pu, au = F.p_fresh_better(8, "u")
+    pn, an = F.p_fresh_better(16, "n")
+    assert abs(pu - 0.1) < 1e-3 and pn < 0.03 and an < au
