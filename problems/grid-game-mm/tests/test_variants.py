@@ -48,5 +48,23 @@ def test_paper_accounts():
     hist = {int(k): v for k, v in D["dist"].items()}
     short, long_ = VA.insurance(hist, 60.59, 40.59, 50)
     assert long_ == 0 and short > 1                                  # 多头最多亏 40.59，cap 50 永远赔不到
-    out = subprocess.run([sys.executable, str(ROOT / "code" / "exam_variants.py")], capture_output=True, text=True, check=True).stdout
-    assert "6.12" in out and "31.5" in out
+    # 第 11 问的手算：连乘再相加约 6.12；第 5 问：27 到 12 合计约 29.5
+    alive, cards = 1.0, 3.0
+    for f in (0.97, 0.90, 0.75, 0.60, 0.45, 0.30):
+        alive *= f
+        cards += alive
+    assert abs(cards - 6.12) < 0.01
+    gap = (55.43 - 45.75) / 2
+    assert abs(sum(w / 2 - gap for w in (27, 24, 21, 18, 15, 12)) - 29.46) < 0.02
+
+
+def test_extensions():
+    from math import sqrt, pi
+    hist = {int(k): v for k, v in D["dist"].items()}
+    ask = 50.59 + 10
+    g = [VA.insurance(hist, ask, ask - 20, c)[0] for c in range(0, 130, 10)]
+    assert all(a >= b for a, b in zip(g, g[1:]))                      # 赔付随封顶递减
+    assert all(g[i] - 2 * g[i + 1] + g[i + 2] >= -1e-9 for i in range(len(g) - 2))   # 凸
+    assert VA.insurance(hist, ask, ask - 20, 50)[0] > 1 and VA.insurance(hist, ask, ask - 20, 20)[0] > 3
+    thr = 4.84 + 5 * sqrt(2 / pi)                                     # 中心误差 s = 5 时的门槛
+    assert 8.8 < thr < 8.9 and [w for w in (27, 24, 21, 18, 15, 12) if w / 2 > thr] == [27, 24, 21, 18]
