@@ -52,12 +52,14 @@ def logistic(X, y, iters=50):
     return b
 
 
-def poisson(X, y, iters=50):
-    """牛顿法：μ = e^{Xβ}，梯度 Xᵀ(y − μ)，海森矩阵 −XᵀWX，W = diag(μ)。"""
+def poisson(X, y, iters=50, offset=None):
+    """牛顿法：μ = e^{Xβ + offset}，梯度 Xᵀ(y − μ)，海森矩阵 −XᵀWX，W = diag(μ)。
+    offset 是系数固定为 1 的一列（通常是 log(观测时长)），不给就是 0。"""
+    off = np.zeros(len(y)) if offset is None else np.asarray(offset, dtype=float)
     b = np.zeros(X.shape[1])
-    b[0] = np.log(max(y.mean(), 1e-9))           # 从"只有截距"的解出发，更稳
+    b[0] = np.log(max(y.mean(), 1e-9)) - off.mean()   # 从"只有截距"的解附近出发，更稳
     for _ in range(iters):
-        mu = np.exp(X @ b)
+        mu = np.exp(X @ b + off)
         step = np.linalg.solve(X.T @ (X * mu[:, None]), X.T @ (y - mu))
         b += step
         if np.max(np.abs(step)) < 1e-12:
@@ -100,6 +102,66 @@ def quantile(X, y, tau, iters=500, eps=1e-6):
 def check_loss(r, tau):
     return float(np.sum(np.where(r >= 0, tau * r, (tau - 1) * r)))
 
+
+
+def poisson_draw(lam, u):
+    """逆分布函数法生成泊松数：从 k = 0 开始累加 P(Y = k)，直到累计概率不小于 u。"""
+    y = np.zeros(len(lam))
+    for i in range(len(lam)):
+        k, p = 0, np.exp(-lam[i])
+        F = p
+        while u[i] > F and k < 5000:
+            k += 1
+            p *= lam[i] / k
+            F += p
+        y[i] = k
+    return y
+
+
+def overdispersion(n, reps, seed, shape=1.0):
+    """计数 = 泊松(λ·G)，G ~ Gamma(shape, 1/shape)（均值 1、方差 1/shape），所以方差 = μ + μ²/shape，比泊松大。
+    每次重新抽数据、做泊松回归。返回：斜率估计的实际标准差，以及三种平均标准误：泊松公式、乘以离散度的修正、稳健（三明治）公式。"""
+    rng = np.random.default_rng(seed)
+    est, se_p, se_q, se_r = [], [], [], []
+    for _ in range(reps):
+        x = rng.normal(size=n)
+        X = np.column_stack([np.ones(n), x])
+        lam = np.exp(1.0 + 0.8 * x) * rng.gamma(shape, 1.0 / shape, size=n)
+        y = rng.poisson(lam).astype(float)
+        b = poisson(X, y)
+        mu = np.exp(X @ b)
+        cov = np.linalg.inv(X.T @ (X * mu[:, None]))
+        phi = np.sum((y - mu) ** 2 / mu) / (n - 2)       # 皮尔逊离散度：方差是均值的几倍
+        meat = X.T @ (X * ((y - mu) ** 2)[:, None])       # 稳健（三明治）标准误的“夹心”
+        rob = cov @ meat @ cov
+        est.append(b[1]); se_p.append(np.sqrt(cov[1, 1])); se_q.append(np.sqrt(phi * cov[1, 1])); se_r.append(np.sqrt(rob[1, 1]))
+    return float(np.std(est)), float(np.mean(se_p)), float(np.mean(se_q)), float(np.mean(se_r))
+
+
+def exposure_demo(n, seed):
+    """有的样本观测 1 分钟、有的 5 分钟，而且高波动时更常观测 5 分钟。真实每分钟强度 e^{1 + 0.8x}。
+    返回：不加 offset 和加 offset 的系数。"""
+    rng = np.random.default_rng(seed)
+    x = rng.normal(size=n)
+    T = np.where(rng.random(n) < sigmoid(1.5 * x), 5.0, 1.0)
+    y = rng.poisson(T * np.exp(1.0 + 0.8 * x)).astype(float)
+    X = np.column_stack([np.ones(n), x])
+    return poisson(X, y), poisson(X, y, offset=np.log(T))
+
+
+def separable_path(iters=8):
+    """完全可分的数据（x < 0 全是 0，x > 0 全是 1）：牛顿法每一轮的斜率和对数似然，斜率越走越大。"""
+    x = np.array([-2.0, -1.0, -0.5, 0.5, 1.0, 2.0])
+    y = (x > 0).astype(float)
+    X = np.column_stack([np.ones(len(x)), x])
+    b, out = np.zeros(2), []
+    for _ in range(iters):
+        p = sigmoid(X @ b)
+        W = np.maximum(p * (1 - p), 1e-300)
+        b = b + np.linalg.solve(X.T @ (X * W[:, None]), X.T @ (y - p))
+        q = np.clip(sigmoid(X @ b), 1e-300, 1 - 1e-16)
+        out.append((float(b[1]), float(np.sum(y * np.log(q) + (1 - y) * np.log(1 - q)))))
+    return out
 
 # ---------------- 用来演示的数据 ----------------
 def data_fill(n, seed):
