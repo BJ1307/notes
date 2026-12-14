@@ -123,3 +123,26 @@ def square_distribution(act, cap=3000):
                     nxt[s + r] = nxt.get(s + r, 0) + p / 6
         alive = nxt
     return bust, stop
+
+
+# ---------- 拓展 ----------
+
+def general_dp(bust, cap=200):
+    """拓展 1：掷出 bust 里的点数就出局、得 0，其余点数加进累计。精确分数。
+    返回 (V, 停的最小累计)。只看一步的阈值是 T/|bust|，T 是安全点数之和。"""
+    safe = [r for r in range(1, 7) if r not in bust]
+    V = {}
+    for s in range(cap + 6, -1, -1):
+        V[s] = F(s) if s > cap else max(F(s), sum(V[s + r] for r in safe) / 6)
+    first_stop = min(s for s in range(cap + 1) if all(V[t] == t for t in range(s, cap + 1)))
+    return V, first_stop
+
+
+def overshoot_mean():
+    """一直掷、第一次越过一条很远的线时多出来的格数 J 的极限分布 P(J = j) = (6 − j)/21，返回它的均值 5/3。"""
+    return sum(F(j * (6 - j), 21) for j in range(6))
+
+
+def past_square_value(V, k):
+    """追问：刚越过 k² 以后（落在 k² + 1 到 k² + 5）继续按最优玩的平均价值，近似 (k+1)² − 6 + 5/3。"""
+    return sum(V[k * k + j] for j in range(1, 6)) / 5
