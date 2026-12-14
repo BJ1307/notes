@@ -75,3 +75,29 @@ def best_first(res):
 def third_options(a, b, tie="larger"):
     """给定前两人，第 3 人的每个选择能拿多少（画图用）。"""
     return {c: shares([a, b, c], tie)[2] for c in range(L) if c not in (a, b)}
+
+
+# ---------- 拓展 ----------
+
+def solve_size(n_tokens, p3="random"):
+    """拓展 1：代币改成 0 到 n_tokens − 1（共 n_tokens 个），重新倒推。返回 (最好的 a, 第一个人拿到)。"""
+    global L
+    old, L = L, n_tokens
+    try:
+        a, v = best_first(solve(p3))
+    finally:
+        L = old
+    return a, v
+
+
+def simultaneous_payoff(x, grid=4000):
+    """拓展 2（连续版本）：另外两人各自在 [1/4, 3/4] 上均匀随机、互相独立，你站在 x，你的期望地盘。
+    用中点网格对两人的位置求平均（确定的数值积分）。"""
+    import numpy as np
+    t = 0.25 + (np.arange(grid) + 0.5) / grid * 0.5
+    y, z = np.meshgrid(t, t, indexing="ij")
+    lo, hi = np.minimum(y, z), np.maximum(y, z)
+    pay = np.where(x < lo, (x + lo) / 2,
+          np.where(x > hi, 1 - (x + hi) / 2,
+                   (np.where(y > x, y, z) - np.where(y < x, y, z)) / 2))
+    return float(pay.mean())

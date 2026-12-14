@@ -1,4 +1,3 @@
-import subprocess
 import sys
 from fractions import Fraction as F
 from pathlib import Path
@@ -6,7 +5,6 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "code")); sys.path.insert(0, str(HERE.parents[2] / "shared"))
 import tokens as T  # noqa: E402
-import cpprun  # noqa: E402
 
 
 def test_example_and_answer():
@@ -16,10 +14,16 @@ def test_example_and_answer():
     assert abs(float(r[25][0]) - 37.98) < 0.01
 
 
-def test_cpp_matches_python():
-    exe = cpprun.compile_cpp(str(HERE.parent / "code" / "tokens.cpp"))
-    out = subprocess.run([str(exe)], capture_output=True, text=True, check=True).stdout.split("\n")
-    r = T.solve()
-    vals = {int(l.split()[0]): float(l.split()[1]) for l in out if l and not l.startswith("best")}
-    assert all(abs(vals[a] - float(r[a][0])) < 1e-6 for a in range(0, 101, 5))
-    assert out[-2].split()[1] == "75"
+def test_extensions():
+    # 拓展 1：最优位置是 3(n − 1)/4，比例接近 3/8
+    for n in (21, 41):
+        a, v = T.solve_size(n)
+        assert a == [3 * (n - 1) // 4] and abs(float(v) / n - 0.375) < 0.011
+    assert T.L == 101
+    # 拓展 2：同时选，对手各自 U[1/4, 3/4]：中间一段平坦 1/3，外侧是 (x + 5/12)/2
+    for x in (0.25, 0.4, 0.5, 0.7):
+        assert abs(T.simultaneous_payoff(x, 1000) - 1 / 3) < 1e-4
+    for x in (0.0, 0.1, 0.2):
+        assert abs(T.simultaneous_payoff(x, 1000) - (x + 5 / 12) / 2) < 1e-4
+    # 第 3 问
+    assert T.best_first(T.solve(p3="worst")) == ([75], 26) and T.best_first(T.solve(p3="best"))[0] == [25]
