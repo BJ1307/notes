@@ -57,3 +57,21 @@ def payoff_moments(game):
     n = len(vals)
     m = sum(vals) / n
     return m, sum((v - m) ** 2 for v in vals) / n
+
+
+# ---------- 拓展 ----------
+
+def median_limit():
+    """拓展 1：骰子越来越多时，中位数以各一半的概率是 3 或 4（P(点数 ≤ 3) 正好是一半），E[M²] → (9 + 16)/2。"""
+    return F(9 + 16, 2)
+
+
+def corr_product(rho):
+    """拓展 2：第二颗以概率 rho 照抄第一颗、否则独立掷。E[XY] = 12.25 + rho·35/12（逐个枚举）。"""
+    rho = F(rho)
+    tot = F(0)
+    for x in FACES:
+        for y in FACES:
+            p = F(1, 6) * (rho * (1 if x == y else 0) + (1 - rho) * F(1, 6))
+            tot += p * x * y
+    return tot
