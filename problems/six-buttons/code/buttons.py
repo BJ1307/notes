@@ -93,3 +93,24 @@ def iid_value(s):
     m = sum(p * t[x] for x, p in d.items())
     v = sum(p * t[x] ** 2 for x, p in d.items()) - m * m
     return m, v
+
+
+def four_rounds_simple():
+    """拓展 2：一个手算得出来的 4 轮策略。
+    第 1 轮按 1、2、3 号。看到 ±3：全知道了，之后 3 轮每轮按 3 个好的。
+    看到 ±1：好的多的那一半（记作 A，里面 2 好 1 坏）。第 2 轮按 A 里的前两个：
+      总和 +2 → 这两个都好、A 的第三个坏，第 3、4 轮按这两个（各 +2）；
+      总和 0 → 前两个一好一坏、A 的第三个好，第 3、4 轮只按 A 的第三个（各 +1）。
+    返回 20 种情况的平均总收益。"""
+    total = 0
+    for a in cases():
+        r1 = payoff(0b000111, a)
+        if abs(r1) == 3:
+            total += r1 + 3 * 3
+            continue
+        A = [0, 1, 2] if r1 > 0 else [3, 4, 5]
+        two = (1 << A[0]) | (1 << A[1])
+        r2 = payoff(two, a)
+        later = two if r2 == 2 else (1 << A[2])
+        total += r1 + r2 + 2 * payoff(later, a)
+    return total / len(cases())
