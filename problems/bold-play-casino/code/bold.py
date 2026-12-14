@@ -44,23 +44,9 @@ def bold_banker(w, depth=80):
     return p * bold_banker(w + 0.95 * s, depth - 1) + (1 - p) * bold_banker(w - s, depth - 1)
 
 
-def longshot(w, depth=400):
-    """轮盘单号（35 赔 1）的“远射”：每次押 (T − w)/35，赢了正好到 T；钱不够时全押。"""
-    if w >= T - 1e-9:
-        return 1.0
-    prob, mass = 0.0, 1.0
-    for _ in range(depth):
-        if w <= 1e-9:
-            break
-        s = min(w, (T - w) / 35)
-        if w + 35 * s >= T - 1e-9:
-            prob += mass / 37
-            mass *= 36 / 37
-            w -= s
-        else:                                   # 全押也到不了 T：赢了变成 36w，继续
-            prob += mass / 37 * longshot(36 * w, depth // 2)
-            break
-    return prob
+def longshot(w):
+    """轮盘单号（35 赔 1）的“远射”：每次押 (T − w)/35，赢了正好到 T；钱不够时全押。到达 T 的概率。"""
+    return longshot_full(w)[0]
 
 
 def one_shot(n):
@@ -81,3 +67,43 @@ def roulette_bound(n):
 
 # C 程序（code/bold.c，网格 3360）算出的最优概率，n = 1..8
 DP = {1: 1.0, 2: 0.493291, 3: 0.326155, 4: 0.243921, 5: 0.194960, 6: 0.162310, 7: 0.139041, 8: 0.121615}
+
+
+def longshot_full(w, m=1, slots=37, depth=400, _level=0):
+    """押 m 个号码的“远射”（赔付 36/m − 1 倍，赢的概率 m/slots）：每次押正好够到 T 的钱，钱不够时全押。
+    返回 (到达 T 的概率, 期望总押注)。slots = 37 是欧式轮盘，38 是美式。"""
+    if w >= T - 1e-9:
+        return 1.0, 0.0
+    if _level > 60:
+        return 0.0, 0.0
+    q = m / slots
+    odds = (36 - m) / m
+    prob, stake, mass = 0.0, 0.0, 1.0
+    for _ in range(depth):
+        if w <= 1e-9:
+            break
+        s = min(w, (T - w) / odds)
+        stake += mass * s
+        if w + odds * s >= T - 1e-9:
+            prob += mass * q
+            mass *= 1 - q
+            w -= s
+        else:                                   # 全押也到不了 T：赢了变成 w(1 + odds)，从那里继续
+            p2, s2 = longshot_full(w * (1 + odds), m, slots, depth, _level + 1)
+            prob += mass * q * p2
+            stake += mass * q * s2
+            break
+    return prob, stake
+
+
+def longshot_exponent(m=1, slots=37):
+    """远射近似 1 − (1 − 1/n)^α 里的指数 α = ln(1/(1 − q)) / ln(1 + m/(36 − m))，q = m/slots。"""
+    from math import log
+    return log(slots / (slots - m)) / log(36 / (36 - m))
+
+
+def timid_red(x=750, target=1500):
+    """每次押 1 美元红黑（赢 18/37）的胆小下注：赌徒破产公式 ((q/p)^x − 1)/((q/p)^T − 1)，用对数避免溢出。"""
+    from math import log, exp
+    r = log(19 / 18)
+    return exp(r * x - r * target) * (1 - exp(-r * x)) / (1 - exp(-r * target))
