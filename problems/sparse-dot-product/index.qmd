@@ -1,5 +1,5 @@
 ---
-title: "很长、几乎全是 0 的向量：怎么预处理才能快速算任意两个的内积；哈希表怎么实现；完美哈希和生日问题"
+title: "很长、几乎全是 0 的向量：怎么预处理才能快速算任意两个的内积；哈希表怎么实现；完美哈希和生日问题；纯 C 里实现要注意什么"
 subtitle: '只存非零的位置和值：有序的"下标—值"数组 $O(n)$ 建表、$12s$ 字节；哈希表多一些内存。内积：两个有序数组像拉链一样合并 $O(s_1+s_2)$，小的那个去大的哈希表里查 $O(\min(s_1,s_2))$，大小悬殊时倍增搜索 $O(s_{\min}\log\tfrac{s_{\max}}{s_{\min}})$。$k$ 个键随机放进 $m$ 格，至少一次碰撞的概率 $1-\prod_{i<k}(1-\tfrac im)\approx1-e^{-k(k-1)/2m}\approx\tfrac{k^2}{2m}$，这就是生日问题。'
 categories: [GQS, onsite]
 code-line-numbers: true
@@ -38,6 +38,24 @@ GQS onsite 的一道题（面经原文）：
 4. 什么是完美哈希？表长 $m$（题目里也写作 $n$，这里换个字母，免得和向量长度混淆）、随机哈希、放进 $k\ll m$ 个键，至少有一次碰撞的概率是多少？$k$ 很小时的渐近式是什么？
 5. 把这个碰撞计算和生日问题联系起来，并说明近似在什么时候不再准确。
 
+另一份面经（Citadel GQS QR 实习 onsite，2025 年 10 月，第三轮"压力面"）记录的是这道题的原始问法：
+
+> System Design & Data Structures: You are given several sparse (many zeros) arrays of the same, possibly very long, length. You can preprocess each array individually with sufficient time and space. Design a system where the preprocessed arrays can be used to compute inner products very quickly.
+> Analyze the time complexity of your approach.
+> Discuss potential issues with implementing this in a real-world system (pure C environment, no external libraries). This led to a discussion of hashmaps.
+> How is a hashmap implemented at a low level?
+> What is a perfect hashing function?
+> Using a perfect hashing function and a hashmap of length n, what is the probability of at least one collision when inserting k numbers? Analyze the asymptotic behavior for k << n.
+> How many people need to be in a room for the probability of two of them sharing a birthday to be significant? (Birthday Problem)
+
+和上面的版本相比，原始问法多了三处，本页分别补在：
+
+- 第 4 问步骤 7：原文说的是"**用完美哈希函数**、表长 n、插入 k 个数，至少一次碰撞的概率"。照字面，完美哈希不会碰撞，概率是 0；这一问其实是在问"理想的随机哈希"，要先把这一层说清楚。
+- 第 5 问步骤 6：原文问的是反过来的问题，"**需要多少人**，同一天生日的概率才算显著"。
+- 第 6 问（新增）：
+
+6. 在真实系统里实现（纯 C、没有任何外部库），会遇到哪些问题？
+
 ## 答案一览
 
 | 问 | 答案 |
@@ -45,8 +63,9 @@ GQS onsite 的一道题（面经原文）：
 | 第 1 问 | 稠密数组：$O(n)$ 内存。有序"下标—值"对：扫一遍 $O(n)$ 建好（天然有序，不用排序），内存 $s$ 个下标加 $s$ 个值，32 位下标时 $12s$ 字节。哈希表：$O(n)$ 扫描加 $O(s)$ 期望插入，内存约 $16s/\alpha$ 字节（$\alpha$ 是装载因子） |
 | 第 2 问 | 两个有序数组用双指针合并：$O(s_1+s_2)$。小的逐个到大的哈希表里查：期望 $O(\min(s_1,s_2))$。小的在大的里二分：$O(s_{\min}\log s_{\max})$；倍增搜索 $O(s_{\min}\log\tfrac{s_{\max}}{s_{\min}})$，这也是比较类算法的下界 |
 | 第 3 问 | 哈希函数把键变成格子号；碰撞用链表（链地址）或往后找空格（开放寻址）。装载因子 $\alpha=s/m$：链地址成功查找约 $1+\alpha/2$ 次比较，线性探查约 $\tfrac12(1+\tfrac{1}{1-\alpha})$。超过阈值就容量翻倍、全部重新插入，均摊 $O(1)$。最坏情况所有键挤在一起，每次 $O(s)$；随机化哈希、树形桶、完美哈希可以避免 |
-| 第 4 问 | 完美哈希：对一个固定的键集合没有任何碰撞的哈希函数（表长等于键数时叫最小完美哈希）。$P(\text{有碰撞})=1-\prod_{i=0}^{k-1}(1-\tfrac im)$；$k$ 小时 $\approx\binom k2/m\approx\tfrac{k^2}{2m}$，而且 $\binom k2/m$ 是严格的上界 |
-| 第 5 问 | 这就是生日问题（$m=365$，23 人时 50.7%）。$\tfrac{k^2}{2m}$ 只在 $k\ll\sqrt m$（概率很小）时准；$1-e^{-k(k-1)/2m}$ 在 $k\ll m^{2/3}$ 时都准；$k>m$ 时真实概率是 1，近似全部失效；生日或哈希值不均匀时真实概率更大 |
+| 第 4 问 | 完美哈希：对一个固定的键集合没有任何碰撞的哈希函数（表长等于键数时叫最小完美哈希）。$P(\text{有碰撞})=1-\prod_{i=0}^{k-1}(1-\tfrac im)$；$k$ 小时 $\approx\binom k2/m\approx\tfrac{k^2}{2m}$，而且 $\binom k2/m$ 是严格的上界。原文"用完美哈希函数"照字面概率是 0；但键事先不知道时，任何固定的函数都能被一对键撞上，所以只能对随机选的哈希函数谈概率：理想随机哈希下是上面的式子，任何全域哈希族下仍有 $\binom k2/m$ 的上界 |
+| 第 5 问 | 这就是生日问题（$m=365$，23 人时 50.7%）。$\tfrac{k^2}{2m}$ 只在 $k\ll\sqrt m$（概率很小）时准；$1-e^{-k(k-1)/2m}$ 在 $k\ll m^{2/3}$ 时都准；$k>m$ 时真实概率是 1，近似全部失效；生日或哈希值不均匀时真实概率更大。反过来要多少人：$k\approx\tfrac12+\sqrt{2m\ln\frac1{1-p}}$，约 $1.18\sqrt m$ 时过半；$m=365$ 时 7 人约 5.6%、23 人过半、41 人 90%、57 人 99% |
+| 第 6 问 | 纯 C 里没有动态数组和哈希表，要自己写（`malloc`/`realloc` 倍增、开放寻址、空位用哨兵而不是 0，因为下标 0 合法）；结构体 `{uint32 下标; double 值}` 因为对齐占 16 字节，拆成两个并列数组只要 12 字节；下标超过 $2^{32}$ 要用 64 位；容量和字节数计算会溢出；整数键不能用恒等哈希；把所有向量放进一整块连续内存（CSR 式的偏移表），一次分配、对缓存友好、能直接写盘；浮点求和的顺序会影响结果；建好以后只读，多线程查询不用加锁 |
 
 ## 需要的背景
 
@@ -484,6 +503,23 @@ nb.table(["FKS，10000 个随机下标", "数值"],
           ["所有键都查得到、随机的非键都查不到", str(all(S.fks_lookup(Tf, k) for k in keysf[:2000]))]])
 ```
 
+**步骤 7：原文说"用完美哈希函数"，该怎么理解。** 照字面，完美哈希函数在要插入的这 $k$ 个键上没有碰撞（步骤 1 的定义），所以
+
+$$
+P(\text{至少一次碰撞})=0
+$$
+
+面试时应该先说出这一点，再说明为什么题目真正想问的是随机哈希。完美哈希函数是**看到键以后**才构造的（步骤 6）。如果键是事先不知道的，比如任意的数组下标，取值范围 $U$ 远大于表长 $m$，那么任何一个固定的函数 $h$ 都不可能对所有键集合完美：由抽屉原理，$U$ 个可能的键放进 $m$ 格，总有一格装了至少 $\lceil U/m\rceil$ 个，挑这一格里的两个键插进去就一定碰撞。所以"碰撞的概率"只能对**随机选的**哈希函数来谈：
+
+- 理想的随机哈希（每个键独立、均匀地落在各格）：就是步骤 2 到 4 的结果。
+- 实际可用的全域哈希族（Carter–Wegman：从一族函数里随机选一个，任意两个不同的键碰撞的概率不超过 $\tfrac1m$）：没有了"独立、均匀"，精确的乘积公式不再成立，但碰撞对数的期望不超过 $\binom k2\cdot\tfrac1m$，由背景 4 和步骤 5 的并集上界，
+
+$$
+P(\text{至少一次碰撞})\le\frac{\binom k2}{m}
+$$
+
+仍然成立。这正是 FKS 在步骤 6 里用到的界。
+
 ### 结论
 
 完美哈希：在给定的键集合上没有碰撞的哈希函数（表长等于键数时是最小完美哈希），查找最坏 $O(1)$。随机哈希下 $k$ 个键放进 $m$ 格：
@@ -546,6 +582,47 @@ $m=365$ 时 $m^{2/3}\approx51$。$k$ 更大时，"没有碰撞"的概率已经�
 
 **步骤 5：模型本身不对的时候。** 推导假设每个键独立、均匀地落到各个格子。真实的生日不均匀（某些月份出生的人多），哈希值也可能因为键有规律而不均匀（第 3 问的例子）。可以证明在所有分布里，均匀分布的碰撞概率最小，所以不均匀时真实概率**更大**，公式给出的是乐观的估计。
 
+**步骤 6：反过来，要多少人概率才"显著"。** 原文问的是这个方向：给定目标概率 $p$，求最少的人数 $k$。用指数近似
+
+$$
+1-e^{-k(k-1)/(2m)}=p\quad\Longrightarrow\quad k(k-1)=2m\ln\frac1{1-p}
+$$
+
+解这个二次方程：
+
+$$
+k\approx\frac12+\sqrt{\frac14+2m\ln\frac1{1-p}}
+$$
+
+$p=\tfrac12$ 时 $\ln2\approx0.693$，$2\cdot365\cdot0.693\approx506$，
+
+$$
+k\approx\frac12+\sqrt{506.2}\approx23.0
+$$
+
+量级上
+
+$$
+k\approx\sqrt{2\ln2}\,\sqrt m\approx1.18\sqrt m
+$$
+
+碰撞在键数达到格数的平方根时就变得常见。"显著"可以有不同的标准，下表把精确的最少人数和公式都列出来：
+
+```{python}
+#| output: asis
+rows = []
+for p in (0.05, 0.10, 0.50, 0.90, 0.99, 0.999):
+    k = 2
+    while S.p_collision_exact(k, 365) < p:
+        k += 1
+    f = 0.5 + sqrt(0.25 + 2 * 365 * log(1 / (1 - p)))
+    rows.append([f"{p:.1%}", str(k), f"{S.p_collision_exact(k, 365):.4f}", f"{f:.1f}"])
+nb.table(["目标概率 p", "最少人数（精确）", "这个人数的精确概率", "公式 ½ + √(¼ + 2m ln(1/(1 − p)))"], rows, ["r", "r", "r", "r"])
+print(f"\n换成哈希：m = 2³²（32 位哈希值）时，过半碰撞只需要约 {0.5 + sqrt(0.25 + 2 * 2 ** 32 * log(2)):,.0f} 个键，也就是 1.18 × 65536。")
+```
+
+如果"显著"指"不能忽略"（超过 5%），7 个人就够了；如果指"更可能有"（超过一半），要 23 人；41 人时已经 90%，57 人 99%。公式在 $p$ 很接近 1 时略微高估人数（指数近似在 $k$ 较大时不准，步骤 3）。
+
 ```{python}
 #| fig-cap: "m = 365。左：至少一次碰撞的概率，精确值（白）、指数近似（蓝虚线）、一次近似 k²/2m 的精确版 k(k − 1)/2m（橙，k ≈ 27 以后超过 1）。右：“没有碰撞”的概率的相对误差（对数纵轴），一次近似对应的是 1 − k(k − 1)/2m，很快变成负数，只画到它为正为止；指数近似的误差随 k³/m² 增长，k 到 m^(2/3) ≈ 51 附近开始明显：k = 100 时高估约 4 倍，k = 150 时约 200 倍（k = 365 时高估 10⁷⁸ 倍）。"
 m = 365
@@ -580,6 +657,78 @@ $$
 
 键（生日）不均匀时，真实的碰撞概率比公式大。
 
+## 第 6 问：在纯 C、没有外部库的真实系统里实现，会遇到什么问题
+
+### 直觉
+
+前五问在算法层面已经解决了"怎么存、怎么算、为什么快"。换成纯 C，算法不变，但所有 Python 和 C++ 标准库替你做的事都要自己做：动态数组、哈希表、哈希函数、内存的分配和释放、数据怎么在内存里排列、数字类型会不会溢出。面试官想听的是：你知道这些"看不见的成本"在哪里，以及每一个怎么处理。
+
+### 推导
+
+**步骤 1：没有现成的容器，自己写，而且要处理失败。** 有序的"下标—值"数组需要动态增长时，用 `realloc` 把容量翻倍（均摊 $O(1)$，和第 3 问扩容的道理一样）；这道题每个向量的非零个数可以先扫一遍数出来，直接一次分配好，连增长都省了。每次 `malloc`/`realloc` 都可能返回空指针，必须检查；`realloc` 失败时原来的内存还在，不能直接覆盖原指针，否则会泄漏。谁分配、谁释放要约定清楚。
+
+**步骤 2：哈希表的"空位"不能用 0 表示。** 开放寻址要区分"这一格空着"和"这一格存着键 $k$"。下标 0 是合法的键，所以不能拿 0 当空；常见做法是用一个不可能出现的哨兵值（比如无符号整数的最大值），或者另开一个占用位图。这道题的向量建好以后不再修改，不需要删除，也就不需要开放寻址里麻烦的"墓碑"标记。
+
+**步骤 3：哈希函数要自己选。** 键是整数下标，最省事的"恒等哈希"（对表长取余）在下标有规律时很糟：比如下标都是 8 的倍数、表长是 2 的幂，所有键只会落在八分之一的格子里，探查次数大增（第 3 问里恒等哈希和乘法哈希的对比实验）。用无符号 64 位整数的乘法哈希：乘一个大的奇数常数，取高位。无符号整数的乘法溢出在 C 里是定义好的（对 $2^{64}$ 取模），正是想要的效果；有符号整数溢出则是未定义行为，不能用。
+
+**步骤 4：内存布局，结构体会因为对齐多占空间。** 最自然的写法是一个结构体数组，每个元素是"32 位下标 + 双精度值"。双精度要求 8 字节对齐，编译器会在下标后面补 4 个字节，于是每个元素占 16 字节，而不是 4 + 8 = 12 字节：
+
+```{python}
+import ctypes
+class Entry(ctypes.Structure):
+    _fields_ = [("idx", ctypes.c_uint32), ("val", ctypes.c_double)]
+print("struct { uint32 idx; double val; } 的大小：", ctypes.sizeof(Entry), "字节；两个并列数组：", ctypes.sizeof(ctypes.c_uint32) + ctypes.sizeof(ctypes.c_double), "字节")
+```
+
+拆成两个并列的数组（一个只放下标，一个只放值），每个非零元素 12 字节，省 25%；而且合并时比较下标只读下标数组，缓存里装的都是有用的数据。
+
+**步骤 5：整数类型和溢出。** 向量长度 $n$ 超过 $2^{32}\approx4.3\times10^9$ 时，32 位下标装不下，要用 64 位，下标数组的内存翻倍；所以按 $n$ 选宽度。另外，"元素个数 × 每个的字节数"、"容量翻倍"这些计算在 `size_t` 上也可能溢出，分配前要检查，否则会分配出一块比需要小得多的内存，后面写越界。
+
+**步骤 6：所有向量放进一整块连续内存。** 很多个小向量各自 `malloc`，会产生大量小块分配、内存碎片和指针跳转。更好的做法是像稀疏矩阵的 CSR 格式那样，把所有向量的下标首尾相接放进一个大数组，值放进另一个大数组，再用一个偏移数组记录第 $j$ 个向量从哪里开始：
+
+```{python}
+#| output: asis
+vecs = [{3: 1.5, 10: -2.0}, {0: 4.0, 3: 0.5, 7: 1.0}, {10: 3.0}]
+idx, val, off = [], [], [0]
+for v in vecs:
+    for i in sorted(v):
+        idx.append(i); val.append(v[i])
+    off.append(len(idx))
+nb.table(["数组", "内容"], [["idx（所有下标首尾相接）", ", ".join(map(str, idx))], ["val（对应的值）", ", ".join(map(str, val))],
+                          ["off（第 j 个向量是 idx[off[j] : off[j+1]]）", ", ".join(map(str, off))]], ["l", "l"])
+```
+
+一次分配、一次释放；访问是连续的，对缓存友好；里面没有指针，整块可以直接写到磁盘、下次用内存映射读回来，预处理的结果能长期保存和在进程之间共享。
+
+**步骤 7：浮点求和的顺序。** 浮点加法不满足结合律，同样一组乘积按不同顺序加，结果的最后几位会不同。合并法按下标顺序加，查哈希表的方法按小向量的顺序加，两种实现的结果可能不是逐位相同的；测试时要用容差比较。非零很多、数量级差很大时，可以用补偿求和（Kahan）减小误差：
+
+```{python}
+import math
+rngk = np.random.default_rng(0)
+terms = (rngk.normal(0, 1, 100000) * 10.0 ** rngk.integers(-8, 9, 100000)).tolist()
+def naive(xs):  # 和 C 里的 for 循环一样逐个累加（Python 3.12 起内置的 sum 对浮点用了补偿求和，所以不用它）
+    s = 0.0
+    for x in xs:
+        s += x
+    return s
+def kahan(xs):
+    s = c = 0.0
+    for x in xs:
+        y = x - c
+        tt = s + y
+        c = (tt - s) - y
+        s = tt
+    return s
+print(f"逐个相加：原顺序 {naive(terms):.6f}，排序后 {naive(sorted(terms)):.6f}，倒序 {naive(terms[::-1]):.6f}")
+print(f"Kahan 补偿求和（原顺序）{kahan(terms):.6f}；精确舍入的和（math.fsum）{math.fsum(terms):.6f}")
+```
+
+**步骤 8：并发和服务。** 预处理完成后所有结构只读，多个线程同时查询内积不需要加锁。如果向量会被更新，就要考虑读写锁、或者"写时复制"后整体替换。对外提供服务时，还要考虑哈希洪水（攻击者故意构造碰撞的键，第 3 问），用随机种子的哈希函数防范。
+
+### 结论
+
+纯 C 里算法不变，但要自己实现动态数组和哈希表并处理分配失败；哈希表的空位用哨兵而不是 0；整数键用无符号 64 位乘法哈希，不用恒等哈希；结构体 `{uint32; double}` 因对齐占 16 字节，拆成两个并列数组只要 12 字节；按 $n$ 选下标宽度，分配前检查大小的溢出；所有向量放进 CSR 式的连续大数组，一次分配、对缓存友好、能直接存盘；浮点求和顺序会影响最后几位；建好以后只读，并发查询不用加锁。
+
 ## 代码核对
 
 ::: {.callout-note collapse="true"}
@@ -609,6 +758,8 @@ print("生日问题 23 人：", round(S.p_collision_exact(23, 365), 6), "；模�
 - Michael L. Fredman, János Komlós, Endre Szemerédi, "Storing a Sparse Table with O(1) Worst Case Access Time", *Journal of the ACM*（1984）：两层完美哈希。
 - J. Lawrence Carter, Mark N. Wegman, "Universal Classes of Hash Functions", *Journal of Computer and System Sciences*（1979）。
 - F. K. Hwang, S. Lin, "A Simple Algorithm for Merging Two Disjoint Linearly Ordered Sets", *SIAM Journal on Computing*（1972）：大小悬殊的有序表合并。
+- Brian W. Kernighan, Dennis M. Ritchie, *The C Programming Language*, 第 2 版：结构体对齐、`malloc`/`realloc`。
+- William Kahan, "Further Remarks on Reducing Truncation Errors", *Communications of the ACM*（1965）：补偿求和。
 - Scott A. Crosby, Dan S. Wallach, "Denial of Service via Algorithmic Complexity Attacks", USENIX Security（2003）：哈希洪水。
 - A. G. Munford, "A Note on the Uniformity Assumption in the Birthday Problem", *The American Statistician*（1977）：生日不均匀时碰撞概率只会更大。
 - 本站第 84 题（把股票代码变成 64 位整数）也用生日问题估算过哈希碰撞。

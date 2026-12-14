@@ -7,7 +7,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
 
 
-<title>很长、几乎全是 0 的向量：怎么预处理才能快速算任意两个的内积；哈希表怎么实现；完美哈希和生日问题 – 面试题笔记</title>
+<title>很长、几乎全是 0 的向量：怎么预处理才能快速算任意两个的内积；哈希表怎么实现；完美哈希和生日问题；纯 C 里实现要注意什么 – 面试题笔记</title>
 <style>
 /* Default styles provided by pandoc.
 ** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
@@ -2803,6 +2803,12 @@ window.Quarto = {
   <li><a href="#推导-4" id="toc-推导-4" class="nav-link" data-scroll-target="#推导-4">推导</a></li>
   <li><a href="#结论-4" id="toc-结论-4" class="nav-link" data-scroll-target="#结论-4">结论</a></li>
   </ul></li>
+  <li><a href="#第-6-问在纯-c没有外部库的真实系统里实现会遇到什么问题" id="toc-第-6-问在纯-c没有外部库的真实系统里实现会遇到什么问题" class="nav-link" data-scroll-target="#第-6-问在纯-c没有外部库的真实系统里实现会遇到什么问题">第 6 问：在纯 C、没有外部库的真实系统里实现，会遇到什么问题</a>
+  <ul class="collapse">
+  <li><a href="#直觉-5" id="toc-直觉-5" class="nav-link" data-scroll-target="#直觉-5">直觉</a></li>
+  <li><a href="#推导-5" id="toc-推导-5" class="nav-link" data-scroll-target="#推导-5">推导</a></li>
+  <li><a href="#结论-5" id="toc-结论-5" class="nav-link" data-scroll-target="#结论-5">结论</a></li>
+  </ul></li>
   <li><a href="#代码核对" id="toc-代码核对" class="nav-link" data-scroll-target="#代码核对">代码核对</a></li>
   <li><a href="#参考资料" id="toc-参考资料" class="nav-link" data-scroll-target="#参考资料">参考资料</a></li>
   </ul>
@@ -2813,7 +2819,7 @@ window.Quarto = {
 
 <header id="title-block-header" class="quarto-title-block default"><nav class="quarto-page-breadcrumbs quarto-title-breadcrumbs d-none d-lg-block" aria-label="路径"><ol class="breadcrumb"><li class="breadcrumb-item"><a href="../../problems/dice-distinct-faces/index.html">GQS · onsite</a></li><li class="breadcrumb-item"><a href="../../problems/sparse-dot-product/index.html">323 · 稀疏向量的内积：有序对、哈希表、完美哈希与生日问题</a></li></ol></nav>
 <div class="quarto-title">
-<h1 class="title">很长、几乎全是 0 的向量：怎么预处理才能快速算任意两个的内积；哈希表怎么实现；完美哈希和生日问题</h1>
+<h1 class="title">很长、几乎全是 0 的向量：怎么预处理才能快速算任意两个的内积；哈希表怎么实现；完美哈希和生日问题；纯 C 里实现要注意什么</h1>
 <p class="subtitle lead">只存非零的位置和值：有序的”下标—值”数组 <span class="math inline">O(n)</span> 建表、<span class="math inline">12s</span> 字节；哈希表多一些内存。内积：两个有序数组像拉链一样合并 <span class="math inline">O(s_1+s_2)</span>，小的那个去大的哈希表里查 <span class="math inline">O(\min(s_1,s_2))</span>，大小悬殊时倍增搜索 <span class="math inline">O(s_{\min}\log\tfrac{s_{\max}}{s_{\min}})</span>。<span class="math inline">k</span> 个键随机放进 <span class="math inline">m</span> 格，至少一次碰撞的概率 <span class="math inline">1-\prod_{i&lt;k}(1-\tfrac im)\approx1-e^{-k(k-1)/2m}\approx\tfrac{k^2}{2m}</span>，这就是生日问题。</p>
   <div class="quarto-categories">
     <div class="quarto-category">GQS</div>
@@ -2849,6 +2855,19 @@ window.Quarto = {
 <li>什么是完美哈希？表长 <span class="math inline">m</span>（题目里也写作 <span class="math inline">n</span>，这里换个字母，免得和向量长度混淆）、随机哈希、放进 <span class="math inline">k\ll m</span> 个键，至少有一次碰撞的概率是多少？<span class="math inline">k</span> 很小时的渐近式是什么？</li>
 <li>把这个碰撞计算和生日问题联系起来，并说明近似在什么时候不再准确。</li>
 </ol>
+<p>另一份面经（Citadel GQS QR 实习 onsite，2025 年 10 月，第三轮”压力面”）记录的是这道题的原始问法：</p>
+<blockquote class="blockquote">
+<p>System Design &amp; Data Structures: You are given several sparse (many zeros) arrays of the same, possibly very long, length. You can preprocess each array individually with sufficient time and space. Design a system where the preprocessed arrays can be used to compute inner products very quickly. Analyze the time complexity of your approach. Discuss potential issues with implementing this in a real-world system (pure C environment, no external libraries). This led to a discussion of hashmaps. How is a hashmap implemented at a low level? What is a perfect hashing function? Using a perfect hashing function and a hashmap of length n, what is the probability of at least one collision when inserting k numbers? Analyze the asymptotic behavior for k &lt;&lt; n. How many people need to be in a room for the probability of two of them sharing a birthday to be significant? (Birthday Problem)</p>
+</blockquote>
+<p>和上面的版本相比，原始问法多了三处，本页分别补在：</p>
+<ul>
+<li>第 4 问步骤 7：原文说的是”<strong>用完美哈希函数</strong>、表长 n、插入 k 个数，至少一次碰撞的概率”。照字面，完美哈希不会碰撞，概率是 0；这一问其实是在问”理想的随机哈希”，要先把这一层说清楚。</li>
+<li>第 5 问步骤 6：原文问的是反过来的问题，“<strong>需要多少人</strong>，同一天生日的概率才算显著”。</li>
+<li>第 6 问（新增）：</li>
+</ul>
+<ol start="6" type="1">
+<li>在真实系统里实现（纯 C、没有任何外部库），会遇到哪些问题？</li>
+</ol>
 </section>
 <section id="答案一览" class="level2">
 <h2 class="anchored" data-anchor-id="答案一览">答案一览</h2>
@@ -2878,11 +2897,15 @@ window.Quarto = {
 </tr>
 <tr class="even">
 <td>第 4 问</td>
-<td>完美哈希：对一个固定的键集合没有任何碰撞的哈希函数（表长等于键数时叫最小完美哈希）。<span class="math inline">P(\text{有碰撞})=1-\prod_{i=0}^{k-1}(1-\tfrac im)</span>；<span class="math inline">k</span> 小时 <span class="math inline">\approx\binom k2/m\approx\tfrac{k^2}{2m}</span>，而且 <span class="math inline">\binom k2/m</span> 是严格的上界</td>
+<td>完美哈希：对一个固定的键集合没有任何碰撞的哈希函数（表长等于键数时叫最小完美哈希）。<span class="math inline">P(\text{有碰撞})=1-\prod_{i=0}^{k-1}(1-\tfrac im)</span>；<span class="math inline">k</span> 小时 <span class="math inline">\approx\binom k2/m\approx\tfrac{k^2}{2m}</span>，而且 <span class="math inline">\binom k2/m</span> 是严格的上界。原文”用完美哈希函数”照字面概率是 0；但键事先不知道时，任何固定的函数都能被一对键撞上，所以只能对随机选的哈希函数谈概率：理想随机哈希下是上面的式子，任何全域哈希族下仍有 <span class="math inline">\binom k2/m</span> 的上界</td>
 </tr>
 <tr class="odd">
 <td>第 5 问</td>
-<td>这就是生日问题（<span class="math inline">m=365</span>，23 人时 50.7%）。<span class="math inline">\tfrac{k^2}{2m}</span> 只在 <span class="math inline">k\ll\sqrt m</span>（概率很小）时准；<span class="math inline">1-e^{-k(k-1)/2m}</span> 在 <span class="math inline">k\ll m^{2/3}</span> 时都准；<span class="math inline">k&gt;m</span> 时真实概率是 1，近似全部失效；生日或哈希值不均匀时真实概率更大</td>
+<td>这就是生日问题（<span class="math inline">m=365</span>，23 人时 50.7%）。<span class="math inline">\tfrac{k^2}{2m}</span> 只在 <span class="math inline">k\ll\sqrt m</span>（概率很小）时准；<span class="math inline">1-e^{-k(k-1)/2m}</span> 在 <span class="math inline">k\ll m^{2/3}</span> 时都准；<span class="math inline">k&gt;m</span> 时真实概率是 1，近似全部失效；生日或哈希值不均匀时真实概率更大。反过来要多少人：<span class="math inline">k\approx\tfrac12+\sqrt{2m\ln\frac1{1-p}}</span>，约 <span class="math inline">1.18\sqrt m</span> 时过半；<span class="math inline">m=365</span> 时 7 人约 5.6%、23 人过半、41 人 90%、57 人 99%</td>
+</tr>
+<tr class="even">
+<td>第 6 问</td>
+<td>纯 C 里没有动态数组和哈希表，要自己写（<code>malloc</code>/<code>realloc</code> 倍增、开放寻址、空位用哨兵而不是 0，因为下标 0 合法）；结构体 <code>{uint32 下标; double 值}</code> 因为对齐占 16 字节，拆成两个并列数组只要 12 字节；下标超过 <span class="math inline">2^{32}</span> 要用 64 位；容量和字节数计算会溢出；整数键不能用恒等哈希；把所有向量放进一整块连续内存（CSR 式的偏移表），一次分配、对缓存友好、能直接写盘；浮点求和的顺序会影响结果；建好以后只读，多线程查询不用加锁</td>
 </tr>
 </tbody>
 </table>
@@ -2953,7 +2976,7 @@ E[\text{碰撞的对数}]=\binom k2\cdot\frac1m=\frac{k(k-1)}{2m}
 </span></p>
 <p>（每格一个 8 字节的键、一个 8 字节的值；<span class="math inline">\alpha=0.5</span> 时约 <span class="math inline">32s</span> 字节。）如果先数出 <span class="math inline">s</span> 再按 <span class="math inline">s</span> 定容量，就不需要扩容。</p>
 <p><strong>表示 3（补充）：位图加压缩的值。</strong> 一个 <span class="math inline">n</span> 位的位图标记哪些位置非零，再按顺序存 <span class="math inline">s</span> 个值：内存 <span class="math inline">\tfrac n8+8s</span> 字节。<span class="math inline">s</span> 不太小（密度超过约 1/100）时比下标数组省；查第 <span class="math inline">j</span> 位的值要数位图里前面有几个 1（popcount 加分块前缀和）。</p>
-<div id="16365467" class="cell" data-execution_count="2">
+<div id="ae4c8d35" class="cell" data-execution_count="2">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb1"><pre class="sourceCode numberSource python number-lines code-with-copy"><code class="sourceCode python"><span id="cb1-1"><a href="#cb1-1" aria-label="1"></a>a12 <span class="op">=</span> [<span class="dv">0</span>, <span class="dv">0</span>, <span class="dv">3</span>, <span class="dv">0</span>, <span class="dv">0</span>, <span class="dv">0</span>, <span class="op">-</span><span class="dv">1</span>, <span class="dv">0</span>, <span class="dv">0</span>, <span class="dv">0</span>, <span class="dv">0</span>, <span class="dv">5</span>]</span>
@@ -3250,7 +3273,7 @@ O\big(s_{\min}\log s_{\max}\big)
 <section id="检查" class="level3">
 <h3 class="anchored" data-anchor-id="检查">检查</h3>
 <p>固定小向量 <span class="math inline">s_1=100</span>，大向量 <span class="math inline">s_2</span> 从 100 到 <span class="math inline">10^5</span>，数各方法的基本步数（合并：比较次数；二分和倍增：比较次数；哈希：探查次数）：</p>
-<div id="e5473663" class="cell" data-execution_count="5">
+<div id="19de0aff" class="cell" data-execution_count="5">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb5"><pre class="sourceCode numberSource python number-lines code-with-copy"><code class="sourceCode python"><span id="cb5-1"><a href="#cb5-1" aria-label="1"></a>rng <span class="op">=</span> np.random.default_rng(<span class="dv">0</span>)</span>
@@ -3350,7 +3373,7 @@ O\big(s_{\min}\log s_{\max}\big)
 \text{成功}\approx\frac12\Big(1+\frac{1}{1-\alpha}\Big),\qquad \text{不成功}\approx\frac12\Big(1+\frac{1}{(1-\alpha)^2}\Big)
 </span></p>
 <p><span class="math inline">\alpha=0.5</span> 时分别是 1.5 和 2.5；<span class="math inline">\alpha=0.9</span> 时是 5.5 和 50.5：开放寻址必须把装载因子控制得比较低（常见 0.5 到 0.75）。删除时不能直接把格子清空（会截断别的键的探查链），要放一个”墓碑”标记。</p>
-<div id="3417c961" class="cell" data-execution_count="6">
+<div id="1c9a358f" class="cell" data-execution_count="6">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb6"><pre class="sourceCode numberSource python number-lines code-with-copy"><code class="sourceCode python"><span id="cb6-1"><a href="#cb6-1" aria-label="1"></a>alphas <span class="op">=</span> [<span class="fl">0.1</span>, <span class="fl">0.25</span>, <span class="fl">0.4</span>, <span class="fl">0.5</span>, <span class="fl">0.6</span>, <span class="fl">0.7</span>, <span class="fl">0.8</span>, <span class="fl">0.9</span>]</span>
@@ -3536,6 +3559,19 @@ E\Big[\sum_ib_i^2\Big]=E\Big[\sum_ib_i+2\sum_i\binom{b_i}{2}\Big]=s+2\cdot\frac{
 </tr>
 </tbody>
 </table>
+<p><strong>步骤 7：原文说”用完美哈希函数”，该怎么理解。</strong> 照字面，完美哈希函数在要插入的这 <span class="math inline">k</span> 个键上没有碰撞（步骤 1 的定义），所以</p>
+<p><span class="math display">
+P(\text{至少一次碰撞})=0
+</span></p>
+<p>面试时应该先说出这一点，再说明为什么题目真正想问的是随机哈希。完美哈希函数是<strong>看到键以后</strong>才构造的（步骤 6）。如果键是事先不知道的，比如任意的数组下标，取值范围 <span class="math inline">U</span> 远大于表长 <span class="math inline">m</span>，那么任何一个固定的函数 <span class="math inline">h</span> 都不可能对所有键集合完美：由抽屉原理，<span class="math inline">U</span> 个可能的键放进 <span class="math inline">m</span> 格，总有一格装了至少 <span class="math inline">\lceil U/m\rceil</span> 个，挑这一格里的两个键插进去就一定碰撞。所以”碰撞的概率”只能对<strong>随机选的</strong>哈希函数来谈：</p>
+<ul>
+<li>理想的随机哈希（每个键独立、均匀地落在各格）：就是步骤 2 到 4 的结果。</li>
+<li>实际可用的全域哈希族（Carter–Wegman：从一族函数里随机选一个，任意两个不同的键碰撞的概率不超过 <span class="math inline">\tfrac1m</span>）：没有了”独立、均匀”，精确的乘积公式不再成立，但碰撞对数的期望不超过 <span class="math inline">\binom k2\cdot\tfrac1m</span>，由背景 4 和步骤 5 的并集上界，</li>
+</ul>
+<p><span class="math display">
+P(\text{至少一次碰撞})\le\frac{\binom k2}{m}
+</span></p>
+<p>仍然成立。这正是 FKS 在步骤 6 里用到的界。</p>
 </section>
 <section id="结论-3" class="level3">
 <h3 class="anchored" data-anchor-id="结论-3">结论</h3>
@@ -3645,34 +3681,119 @@ P(\text{至少一次碰撞})=1-\prod_{i=0}^{k-1}\Big(1-\frac im\Big)\approx1-e^{
 <p><span class="math inline">m=365</span> 时 <span class="math inline">m^{2/3}\approx51</span>。<span class="math inline">k</span> 更大时，“没有碰撞”的概率已经很小，指数近似会把它高估好几倍：<span class="math inline">k=100</span> 时约 4 倍，<span class="math inline">k=150</span> 时约 200 倍。不过”至少一次碰撞”的概率反正接近 1，绝对误差不大。</p>
 <p><strong>步骤 4：<span class="math inline">k&gt;m</span> 时完全失效。</strong> 抽屉原理：<span class="math inline">k&gt;m</span> 个键放进 <span class="math inline">m</span> 格，一定有碰撞，精确概率就是 1；两个近似都给不出这一点（指数近似永远小于 1）。</p>
 <p><strong>步骤 5：模型本身不对的时候。</strong> 推导假设每个键独立、均匀地落到各个格子。真实的生日不均匀（某些月份出生的人多），哈希值也可能因为键有规律而不均匀（第 3 问的例子）。可以证明在所有分布里，均匀分布的碰撞概率最小，所以不均匀时真实概率<strong>更大</strong>，公式给出的是乐观的估计。</p>
-<div id="1b2fc818" class="cell" data-execution_count="10">
+<p><strong>步骤 6：反过来，要多少人概率才”显著”。</strong> 原文问的是这个方向：给定目标概率 <span class="math inline">p</span>，求最少的人数 <span class="math inline">k</span>。用指数近似</p>
+<p><span class="math display">
+1-e^{-k(k-1)/(2m)}=p\quad\Longrightarrow\quad k(k-1)=2m\ln\frac1{1-p}
+</span></p>
+<p>解这个二次方程：</p>
+<p><span class="math display">
+k\approx\frac12+\sqrt{\frac14+2m\ln\frac1{1-p}}
+</span></p>
+<p><span class="math inline">p=\tfrac12</span> 时 <span class="math inline">\ln2\approx0.693</span>，<span class="math inline">2\cdot365\cdot0.693\approx506</span>，</p>
+<p><span class="math display">
+k\approx\frac12+\sqrt{506.2}\approx23.0
+</span></p>
+<p>量级上</p>
+<p><span class="math display">
+k\approx\sqrt{2\ln2}\,\sqrt m\approx1.18\sqrt m
+</span></p>
+<p>碰撞在键数达到格数的平方根时就变得常见。“显著”可以有不同的标准，下表把精确的最少人数和公式都列出来：</p>
 <details class="code-fold">
 <summary>看代码</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb10"><pre class="sourceCode numberSource python number-lines code-with-copy"><code class="sourceCode python"><span id="cb10-1"><a href="#cb10-1" aria-label="1"></a>m <span class="op">=</span> <span class="dv">365</span></span>
-<span id="cb10-2"><a href="#cb10-2" aria-label="2"></a>ks <span class="op">=</span> np.arange(<span class="dv">2</span>, <span class="dv">120</span>)</span>
-<span id="cb10-3"><a href="#cb10-3" aria-label="3"></a>ex <span class="op">=</span> np.array([S.p_collision_exact(<span class="bu">int</span>(k), m) <span class="cf">for</span> k <span class="kw">in</span> ks])</span>
-<span id="cb10-4"><a href="#cb10-4" aria-label="4"></a>fig, (a1, a2) <span class="op">=</span> plt.subplots(<span class="dv">1</span>, <span class="dv">2</span>, figsize<span class="op">=</span>(<span class="fl">7.6</span>, <span class="fl">3.2</span>), layout<span class="op">=</span><span class="st">"constrained"</span>)</span>
-<span id="cb10-5"><a href="#cb10-5" aria-label="5"></a>a1.plot(ks, ex, color<span class="op">=</span>ps.TEXT, lw<span class="op">=</span><span class="fl">1.8</span>, label<span class="op">=</span><span class="st">"精确"</span>)</span>
-<span id="cb10-6"><a href="#cb10-6" aria-label="6"></a>a1.plot(ks, [S.p_collision_exp(<span class="bu">int</span>(k), m) <span class="cf">for</span> k <span class="kw">in</span> ks], <span class="st">"--"</span>, color<span class="op">=</span>ps.BLUE, lw<span class="op">=</span><span class="fl">1.5</span>, label<span class="op">=</span><span class="st">"指数近似"</span>)</span>
-<span id="cb10-7"><a href="#cb10-7" aria-label="7"></a>lin_ <span class="op">=</span> np.array([S.p_collision_lin(<span class="bu">int</span>(k), m) <span class="cf">for</span> k <span class="kw">in</span> ks])</span>
-<span id="cb10-8"><a href="#cb10-8" aria-label="8"></a>a1.plot(ks[lin_ <span class="op">&lt;=</span> <span class="fl">1.05</span>], lin_[lin_ <span class="op">&lt;=</span> <span class="fl">1.05</span>], color<span class="op">=</span>ps.ORANGE, lw<span class="op">=</span><span class="fl">1.5</span>, label<span class="op">=</span><span class="st">"k(k − 1)/2m"</span>)</span>
-<span id="cb10-9"><a href="#cb10-9" aria-label="9"></a>a1.axvline(<span class="dv">23</span>, color<span class="op">=</span>ps.EDGE, ls<span class="op">=</span><span class="st">":"</span>, lw<span class="op">=</span><span class="dv">1</span>)<span class="op">;</span> a1.text(<span class="dv">25</span>, <span class="fl">0.08</span>, <span class="st">"k = 23"</span>, fontsize<span class="op">=</span><span class="dv">8</span>, color<span class="op">=</span>ps.TEXT2)</span>
-<span id="cb10-10"><a href="#cb10-10" aria-label="10"></a>a1.set_xlabel(<span class="st">"k"</span>)<span class="op">;</span> a1.set_ylabel(<span class="st">"P(至少一次碰撞)"</span>)<span class="op">;</span> a1.legend(fontsize<span class="op">=</span><span class="fl">7.5</span>, loc<span class="op">=</span><span class="st">"lower right"</span>)</span>
-<span id="cb10-11"><a href="#cb10-11" aria-label="11"></a>k2 <span class="op">=</span> np.arange(<span class="dv">2</span>, <span class="dv">151</span>)</span>
-<span id="cb10-12"><a href="#cb10-12" aria-label="12"></a>le <span class="op">=</span> np.array([S.log_no_collision_exact(<span class="bu">int</span>(k), m) <span class="cf">for</span> k <span class="kw">in</span> k2])</span>
-<span id="cb10-13"><a href="#cb10-13" aria-label="13"></a>lexp <span class="op">=</span> <span class="op">-</span>k2 <span class="op">*</span> (k2 <span class="op">-</span> <span class="dv">1</span>) <span class="op">/</span> (<span class="dv">2</span> <span class="op">*</span> m)</span>
-<span id="cb10-14"><a href="#cb10-14" aria-label="14"></a>a2.plot(k2, np.<span class="bu">abs</span>(np.expm1(lexp <span class="op">-</span> le)), color<span class="op">=</span>ps.BLUE, lw<span class="op">=</span><span class="fl">1.6</span>, label<span class="op">=</span><span class="st">"指数近似"</span>)</span>
-<span id="cb10-15"><a href="#cb10-15" aria-label="15"></a>lin_no <span class="op">=</span> <span class="dv">1</span> <span class="op">-</span> k2 <span class="op">*</span> (k2 <span class="op">-</span> <span class="dv">1</span>) <span class="op">/</span> (<span class="dv">2</span> <span class="op">*</span> m)</span>
-<span id="cb10-16"><a href="#cb10-16" aria-label="16"></a>ok <span class="op">=</span> lin_no <span class="op">&gt;</span> <span class="dv">0</span></span>
-<span id="cb10-17"><a href="#cb10-17" aria-label="17"></a>a2.plot(k2[ok], np.<span class="bu">abs</span>(lin_no[ok] <span class="op">/</span> np.exp(le[ok]) <span class="op">-</span> <span class="dv">1</span>), color<span class="op">=</span>ps.ORANGE, lw<span class="op">=</span><span class="fl">1.6</span>, label<span class="op">=</span><span class="st">"一次近似"</span>)</span>
-<span id="cb10-18"><a href="#cb10-18" aria-label="18"></a>a2.axvline(m <span class="op">**</span> (<span class="dv">2</span> <span class="op">/</span> <span class="dv">3</span>), color<span class="op">=</span>ps.EDGE, ls<span class="op">=</span><span class="st">":"</span>, lw<span class="op">=</span><span class="dv">1</span>)<span class="op">;</span> a2.text(m <span class="op">**</span> (<span class="dv">2</span> <span class="op">/</span> <span class="dv">3</span>) <span class="op">+</span> <span class="dv">4</span>, <span class="fl">1e-3</span>, <span class="st">"m^(2/3)"</span>, fontsize<span class="op">=</span><span class="dv">8</span>, color<span class="op">=</span>ps.TEXT2)</span>
-<span id="cb10-19"><a href="#cb10-19" aria-label="19"></a>a2.set_yscale(<span class="st">"log"</span>)<span class="op">;</span> a2.set_ylim(<span class="fl">1e-4</span>, <span class="fl">1e3</span>)<span class="op">;</span> a2.set_xlabel(<span class="st">"k"</span>)<span class="op">;</span> a2.set_ylabel(<span class="st">"“没有碰撞”概率的相对误差"</span>)<span class="op">;</span> a2.legend(fontsize<span class="op">=</span><span class="fl">7.5</span>, loc<span class="op">=</span><span class="st">"lower right"</span>)</span>
-<span id="cb10-20"><a href="#cb10-20" aria-label="20"></a>plt.show()</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb10"><pre class="sourceCode numberSource python number-lines code-with-copy"><code class="sourceCode python"><span id="cb10-1"><a href="#cb10-1" aria-label="1"></a>rows <span class="op">=</span> []</span>
+<span id="cb10-2"><a href="#cb10-2" aria-label="2"></a><span class="cf">for</span> p <span class="kw">in</span> (<span class="fl">0.05</span>, <span class="fl">0.10</span>, <span class="fl">0.50</span>, <span class="fl">0.90</span>, <span class="fl">0.99</span>, <span class="fl">0.999</span>):</span>
+<span id="cb10-3"><a href="#cb10-3" aria-label="3"></a>    k <span class="op">=</span> <span class="dv">2</span></span>
+<span id="cb10-4"><a href="#cb10-4" aria-label="4"></a>    <span class="cf">while</span> S.p_collision_exact(k, <span class="dv">365</span>) <span class="op">&lt;</span> p:</span>
+<span id="cb10-5"><a href="#cb10-5" aria-label="5"></a>        k <span class="op">+=</span> <span class="dv">1</span></span>
+<span id="cb10-6"><a href="#cb10-6" aria-label="6"></a>    f <span class="op">=</span> <span class="fl">0.5</span> <span class="op">+</span> sqrt(<span class="fl">0.25</span> <span class="op">+</span> <span class="dv">2</span> <span class="op">*</span> <span class="dv">365</span> <span class="op">*</span> log(<span class="dv">1</span> <span class="op">/</span> (<span class="dv">1</span> <span class="op">-</span> p)))</span>
+<span id="cb10-7"><a href="#cb10-7" aria-label="7"></a>    rows.append([<span class="ss">f"</span><span class="sc">{</span>p<span class="sc">:.1%}</span><span class="ss">"</span>, <span class="bu">str</span>(k), <span class="ss">f"</span><span class="sc">{</span>S<span class="sc">.</span>p_collision_exact(k, <span class="dv">365</span>)<span class="sc">:.4f}</span><span class="ss">"</span>, <span class="ss">f"</span><span class="sc">{</span>f<span class="sc">:.1f}</span><span class="ss">"</span>])</span>
+<span id="cb10-8"><a href="#cb10-8" aria-label="8"></a>nb.table([<span class="st">"目标概率 p"</span>, <span class="st">"最少人数（精确）"</span>, <span class="st">"这个人数的精确概率"</span>, <span class="st">"公式 ½ + √(¼ + 2m ln(1/(1 − p)))"</span>], rows, [<span class="st">"r"</span>, <span class="st">"r"</span>, <span class="st">"r"</span>, <span class="st">"r"</span>])</span>
+<span id="cb10-9"><a href="#cb10-9" aria-label="9"></a><span class="bu">print</span>(<span class="ss">f"</span><span class="ch">\n</span><span class="ss">换成哈希：m = 2³²（32 位哈希值）时，过半碰撞只需要约 </span><span class="sc">{</span><span class="fl">0.5</span> <span class="op">+</span> sqrt(<span class="fl">0.25</span> <span class="op">+</span> <span class="dv">2</span> <span class="op">*</span> <span class="dv">2</span> <span class="op">**</span> <span class="dv">32</span> <span class="op">*</span> log(<span class="dv">2</span>))<span class="sc">:,.0f}</span><span class="ss"> 个键，也就是 1.18 × 65536。"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+<col style="width: 25%">
+</colgroup>
+<thead>
+<tr class="header">
+<th style="text-align: right;">目标概率 p</th>
+<th style="text-align: right;">最少人数（精确）</th>
+<th style="text-align: right;">这个人数的精确概率</th>
+<th style="text-align: right;">公式 ½ + √(¼ + 2m ln(1/(1 − p)))</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: right;">5.0%</td>
+<td style="text-align: right;">7</td>
+<td style="text-align: right;">0.0562</td>
+<td style="text-align: right;">6.6</td>
+</tr>
+<tr class="even">
+<td style="text-align: right;">10.0%</td>
+<td style="text-align: right;">10</td>
+<td style="text-align: right;">0.1169</td>
+<td style="text-align: right;">9.3</td>
+</tr>
+<tr class="odd">
+<td style="text-align: right;">50.0%</td>
+<td style="text-align: right;">23</td>
+<td style="text-align: right;">0.5073</td>
+<td style="text-align: right;">23.0</td>
+</tr>
+<tr class="even">
+<td style="text-align: right;">90.0%</td>
+<td style="text-align: right;">41</td>
+<td style="text-align: right;">0.9032</td>
+<td style="text-align: right;">41.5</td>
+</tr>
+<tr class="odd">
+<td style="text-align: right;">99.0%</td>
+<td style="text-align: right;">57</td>
+<td style="text-align: right;">0.9901</td>
+<td style="text-align: right;">58.5</td>
+</tr>
+<tr class="even">
+<td style="text-align: right;">99.9%</td>
+<td style="text-align: right;">70</td>
+<td style="text-align: right;">0.9992</td>
+<td style="text-align: right;">71.5</td>
+</tr>
+</tbody>
+</table>
+<p>换成哈希：m = 2³²（32 位哈希值）时，过半碰撞只需要约 77,163 个键，也就是 1.18 × 65536。</p>
+<p>如果”显著”指”不能忽略”（超过 5%），7 个人就够了；如果指”更可能有”（超过一半），要 23 人；41 人时已经 90%，57 人 99%。公式在 <span class="math inline">p</span> 很接近 1 时略微高估人数（指数近似在 <span class="math inline">k</span> 较大时不准，步骤 3）。</p>
+<div id="0f4c4d07" class="cell" data-execution_count="11">
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb11"><pre class="sourceCode numberSource python number-lines code-with-copy"><code class="sourceCode python"><span id="cb11-1"><a href="#cb11-1" aria-label="1"></a>m <span class="op">=</span> <span class="dv">365</span></span>
+<span id="cb11-2"><a href="#cb11-2" aria-label="2"></a>ks <span class="op">=</span> np.arange(<span class="dv">2</span>, <span class="dv">120</span>)</span>
+<span id="cb11-3"><a href="#cb11-3" aria-label="3"></a>ex <span class="op">=</span> np.array([S.p_collision_exact(<span class="bu">int</span>(k), m) <span class="cf">for</span> k <span class="kw">in</span> ks])</span>
+<span id="cb11-4"><a href="#cb11-4" aria-label="4"></a>fig, (a1, a2) <span class="op">=</span> plt.subplots(<span class="dv">1</span>, <span class="dv">2</span>, figsize<span class="op">=</span>(<span class="fl">7.6</span>, <span class="fl">3.2</span>), layout<span class="op">=</span><span class="st">"constrained"</span>)</span>
+<span id="cb11-5"><a href="#cb11-5" aria-label="5"></a>a1.plot(ks, ex, color<span class="op">=</span>ps.TEXT, lw<span class="op">=</span><span class="fl">1.8</span>, label<span class="op">=</span><span class="st">"精确"</span>)</span>
+<span id="cb11-6"><a href="#cb11-6" aria-label="6"></a>a1.plot(ks, [S.p_collision_exp(<span class="bu">int</span>(k), m) <span class="cf">for</span> k <span class="kw">in</span> ks], <span class="st">"--"</span>, color<span class="op">=</span>ps.BLUE, lw<span class="op">=</span><span class="fl">1.5</span>, label<span class="op">=</span><span class="st">"指数近似"</span>)</span>
+<span id="cb11-7"><a href="#cb11-7" aria-label="7"></a>lin_ <span class="op">=</span> np.array([S.p_collision_lin(<span class="bu">int</span>(k), m) <span class="cf">for</span> k <span class="kw">in</span> ks])</span>
+<span id="cb11-8"><a href="#cb11-8" aria-label="8"></a>a1.plot(ks[lin_ <span class="op">&lt;=</span> <span class="fl">1.05</span>], lin_[lin_ <span class="op">&lt;=</span> <span class="fl">1.05</span>], color<span class="op">=</span>ps.ORANGE, lw<span class="op">=</span><span class="fl">1.5</span>, label<span class="op">=</span><span class="st">"k(k − 1)/2m"</span>)</span>
+<span id="cb11-9"><a href="#cb11-9" aria-label="9"></a>a1.axvline(<span class="dv">23</span>, color<span class="op">=</span>ps.EDGE, ls<span class="op">=</span><span class="st">":"</span>, lw<span class="op">=</span><span class="dv">1</span>)<span class="op">;</span> a1.text(<span class="dv">25</span>, <span class="fl">0.08</span>, <span class="st">"k = 23"</span>, fontsize<span class="op">=</span><span class="dv">8</span>, color<span class="op">=</span>ps.TEXT2)</span>
+<span id="cb11-10"><a href="#cb11-10" aria-label="10"></a>a1.set_xlabel(<span class="st">"k"</span>)<span class="op">;</span> a1.set_ylabel(<span class="st">"P(至少一次碰撞)"</span>)<span class="op">;</span> a1.legend(fontsize<span class="op">=</span><span class="fl">7.5</span>, loc<span class="op">=</span><span class="st">"lower right"</span>)</span>
+<span id="cb11-11"><a href="#cb11-11" aria-label="11"></a>k2 <span class="op">=</span> np.arange(<span class="dv">2</span>, <span class="dv">151</span>)</span>
+<span id="cb11-12"><a href="#cb11-12" aria-label="12"></a>le <span class="op">=</span> np.array([S.log_no_collision_exact(<span class="bu">int</span>(k), m) <span class="cf">for</span> k <span class="kw">in</span> k2])</span>
+<span id="cb11-13"><a href="#cb11-13" aria-label="13"></a>lexp <span class="op">=</span> <span class="op">-</span>k2 <span class="op">*</span> (k2 <span class="op">-</span> <span class="dv">1</span>) <span class="op">/</span> (<span class="dv">2</span> <span class="op">*</span> m)</span>
+<span id="cb11-14"><a href="#cb11-14" aria-label="14"></a>a2.plot(k2, np.<span class="bu">abs</span>(np.expm1(lexp <span class="op">-</span> le)), color<span class="op">=</span>ps.BLUE, lw<span class="op">=</span><span class="fl">1.6</span>, label<span class="op">=</span><span class="st">"指数近似"</span>)</span>
+<span id="cb11-15"><a href="#cb11-15" aria-label="15"></a>lin_no <span class="op">=</span> <span class="dv">1</span> <span class="op">-</span> k2 <span class="op">*</span> (k2 <span class="op">-</span> <span class="dv">1</span>) <span class="op">/</span> (<span class="dv">2</span> <span class="op">*</span> m)</span>
+<span id="cb11-16"><a href="#cb11-16" aria-label="16"></a>ok <span class="op">=</span> lin_no <span class="op">&gt;</span> <span class="dv">0</span></span>
+<span id="cb11-17"><a href="#cb11-17" aria-label="17"></a>a2.plot(k2[ok], np.<span class="bu">abs</span>(lin_no[ok] <span class="op">/</span> np.exp(le[ok]) <span class="op">-</span> <span class="dv">1</span>), color<span class="op">=</span>ps.ORANGE, lw<span class="op">=</span><span class="fl">1.6</span>, label<span class="op">=</span><span class="st">"一次近似"</span>)</span>
+<span id="cb11-18"><a href="#cb11-18" aria-label="18"></a>a2.axvline(m <span class="op">**</span> (<span class="dv">2</span> <span class="op">/</span> <span class="dv">3</span>), color<span class="op">=</span>ps.EDGE, ls<span class="op">=</span><span class="st">":"</span>, lw<span class="op">=</span><span class="dv">1</span>)<span class="op">;</span> a2.text(m <span class="op">**</span> (<span class="dv">2</span> <span class="op">/</span> <span class="dv">3</span>) <span class="op">+</span> <span class="dv">4</span>, <span class="fl">1e-3</span>, <span class="st">"m^(2/3)"</span>, fontsize<span class="op">=</span><span class="dv">8</span>, color<span class="op">=</span>ps.TEXT2)</span>
+<span id="cb11-19"><a href="#cb11-19" aria-label="19"></a>a2.set_yscale(<span class="st">"log"</span>)<span class="op">;</span> a2.set_ylim(<span class="fl">1e-4</span>, <span class="fl">1e3</span>)<span class="op">;</span> a2.set_xlabel(<span class="st">"k"</span>)<span class="op">;</span> a2.set_ylabel(<span class="st">"“没有碰撞”概率的相对误差"</span>)<span class="op">;</span> a2.legend(fontsize<span class="op">=</span><span class="fl">7.5</span>, loc<span class="op">=</span><span class="st">"lower right"</span>)</span>
+<span id="cb11-20"><a href="#cb11-20" aria-label="20"></a>plt.show()</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
 <div class="cell-output cell-output-display">
 <div class="quarto-figure quarto-figure-center">
 <figure class="figure">
-<p><img src="index_files/figure-html/cell-11-output-1.png" width="848" height="364" class="figure-img"></p>
+<p><img src="index_files/figure-html/cell-12-output-1.png" width="848" height="364" class="figure-img"></p>
 <figcaption>m = 365。左：至少一次碰撞的概率，精确值（白）、指数近似（蓝虚线）、一次近似 k²/2m 的精确版 k(k − 1)/2m（橙，k ≈ 27 以后超过 1）。右：“没有碰撞”的概率的相对误差（对数纵轴），一次近似对应的是 1 − k(k − 1)/2m，很快变成负数，只画到它为正为止；指数近似的误差随 k³/m² 增长，k 到 m^(2/3) ≈ 51 附近开始明显：k = 100 时高估约 4 倍，k = 150 时约 200 倍（k = 365 时高估 10⁷⁸ 倍）。</figcaption>
 </figure>
 </div>
@@ -3686,6 +3807,102 @@ P(\text{至少一次碰撞})=1-\prod_{i=0}^{k-1}\Big(1-\frac im\Big)\approx1-e^{
 \frac{k^2}{2m}\ \ \text{要求 }k\ll\sqrt m,\qquad 1-e^{-k(k-1)/(2m)}\ \ \text{要求 }k\ll m^{2/3},\qquad k&gt;m\ \ \text{时精确值是 }1
 </span></p>
 <p>键（生日）不均匀时，真实的碰撞概率比公式大。</p>
+</section>
+</section>
+<section id="第-6-问在纯-c没有外部库的真实系统里实现会遇到什么问题" class="level2">
+<h2 class="anchored" data-anchor-id="第-6-问在纯-c没有外部库的真实系统里实现会遇到什么问题">第 6 问：在纯 C、没有外部库的真实系统里实现，会遇到什么问题</h2>
+<section id="直觉-5" class="level3">
+<h3 class="anchored" data-anchor-id="直觉-5">直觉</h3>
+<p>前五问在算法层面已经解决了”怎么存、怎么算、为什么快”。换成纯 C，算法不变，但所有 Python 和 C++ 标准库替你做的事都要自己做：动态数组、哈希表、哈希函数、内存的分配和释放、数据怎么在内存里排列、数字类型会不会溢出。面试官想听的是：你知道这些”看不见的成本”在哪里，以及每一个怎么处理。</p>
+</section>
+<section id="推导-5" class="level3">
+<h3 class="anchored" data-anchor-id="推导-5">推导</h3>
+<p><strong>步骤 1：没有现成的容器，自己写，而且要处理失败。</strong> 有序的”下标—值”数组需要动态增长时，用 <code>realloc</code> 把容量翻倍（均摊 <span class="math inline">O(1)</span>，和第 3 问扩容的道理一样）；这道题每个向量的非零个数可以先扫一遍数出来，直接一次分配好，连增长都省了。每次 <code>malloc</code>/<code>realloc</code> 都可能返回空指针，必须检查；<code>realloc</code> 失败时原来的内存还在，不能直接覆盖原指针，否则会泄漏。谁分配、谁释放要约定清楚。</p>
+<p><strong>步骤 2：哈希表的”空位”不能用 0 表示。</strong> 开放寻址要区分”这一格空着”和”这一格存着键 <span class="math inline">k</span>“。下标 0 是合法的键，所以不能拿 0 当空；常见做法是用一个不可能出现的哨兵值（比如无符号整数的最大值），或者另开一个占用位图。这道题的向量建好以后不再修改，不需要删除，也就不需要开放寻址里麻烦的”墓碑”标记。</p>
+<p><strong>步骤 3：哈希函数要自己选。</strong> 键是整数下标，最省事的”恒等哈希”（对表长取余）在下标有规律时很糟：比如下标都是 8 的倍数、表长是 2 的幂，所有键只会落在八分之一的格子里，探查次数大增（第 3 问里恒等哈希和乘法哈希的对比实验）。用无符号 64 位整数的乘法哈希：乘一个大的奇数常数，取高位。无符号整数的乘法溢出在 C 里是定义好的（对 <span class="math inline">2^{64}</span> 取模），正是想要的效果；有符号整数溢出则是未定义行为，不能用。</p>
+<p><strong>步骤 4：内存布局，结构体会因为对齐多占空间。</strong> 最自然的写法是一个结构体数组，每个元素是”32 位下标 + 双精度值”。双精度要求 8 字节对齐，编译器会在下标后面补 4 个字节，于是每个元素占 16 字节，而不是 4 + 8 = 12 字节：</p>
+<div id="1e1693ac" class="cell" data-execution_count="12">
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb12"><pre class="sourceCode numberSource python number-lines code-with-copy"><code class="sourceCode python"><span id="cb12-1"><a href="#cb12-1" aria-label="1"></a><span class="im">import</span> ctypes</span>
+<span id="cb12-2"><a href="#cb12-2" aria-label="2"></a><span class="kw">class</span> Entry(ctypes.Structure):</span>
+<span id="cb12-3"><a href="#cb12-3" aria-label="3"></a>    _fields_ <span class="op">=</span> [(<span class="st">"idx"</span>, ctypes.c_uint32), (<span class="st">"val"</span>, ctypes.c_double)]</span>
+<span id="cb12-4"><a href="#cb12-4" aria-label="4"></a><span class="bu">print</span>(<span class="st">"struct { uint32 idx; double val; } 的大小："</span>, ctypes.sizeof(Entry), <span class="st">"字节；两个并列数组："</span>, ctypes.sizeof(ctypes.c_uint32) <span class="op">+</span> ctypes.sizeof(ctypes.c_double), <span class="st">"字节"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="cell-output cell-output-stdout">
+<pre><code>struct { uint32 idx; double val; } 的大小： 16 字节；两个并列数组： 12 字节</code></pre>
+</div>
+</div>
+<p>拆成两个并列的数组（一个只放下标，一个只放值），每个非零元素 12 字节，省 25%；而且合并时比较下标只读下标数组，缓存里装的都是有用的数据。</p>
+<p><strong>步骤 5：整数类型和溢出。</strong> 向量长度 <span class="math inline">n</span> 超过 <span class="math inline">2^{32}\approx4.3\times10^9</span> 时，32 位下标装不下，要用 64 位，下标数组的内存翻倍；所以按 <span class="math inline">n</span> 选宽度。另外，“元素个数 × 每个的字节数”、“容量翻倍”这些计算在 <code>size_t</code> 上也可能溢出，分配前要检查，否则会分配出一块比需要小得多的内存，后面写越界。</p>
+<p><strong>步骤 6：所有向量放进一整块连续内存。</strong> 很多个小向量各自 <code>malloc</code>，会产生大量小块分配、内存碎片和指针跳转。更好的做法是像稀疏矩阵的 CSR 格式那样，把所有向量的下标首尾相接放进一个大数组，值放进另一个大数组，再用一个偏移数组记录第 <span class="math inline">j</span> 个向量从哪里开始：</p>
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb14"><pre class="sourceCode numberSource python number-lines code-with-copy"><code class="sourceCode python"><span id="cb14-1"><a href="#cb14-1" aria-label="1"></a>vecs <span class="op">=</span> [{<span class="dv">3</span>: <span class="fl">1.5</span>, <span class="dv">10</span>: <span class="op">-</span><span class="fl">2.0</span>}, {<span class="dv">0</span>: <span class="fl">4.0</span>, <span class="dv">3</span>: <span class="fl">0.5</span>, <span class="dv">7</span>: <span class="fl">1.0</span>}, {<span class="dv">10</span>: <span class="fl">3.0</span>}]</span>
+<span id="cb14-2"><a href="#cb14-2" aria-label="2"></a>idx, val, off <span class="op">=</span> [], [], [<span class="dv">0</span>]</span>
+<span id="cb14-3"><a href="#cb14-3" aria-label="3"></a><span class="cf">for</span> v <span class="kw">in</span> vecs:</span>
+<span id="cb14-4"><a href="#cb14-4" aria-label="4"></a>    <span class="cf">for</span> i <span class="kw">in</span> <span class="bu">sorted</span>(v):</span>
+<span id="cb14-5"><a href="#cb14-5" aria-label="5"></a>        idx.append(i)<span class="op">;</span> val.append(v[i])</span>
+<span id="cb14-6"><a href="#cb14-6" aria-label="6"></a>    off.append(<span class="bu">len</span>(idx))</span>
+<span id="cb14-7"><a href="#cb14-7" aria-label="7"></a>nb.table([<span class="st">"数组"</span>, <span class="st">"内容"</span>], [[<span class="st">"idx（所有下标首尾相接）"</span>, <span class="st">", "</span>.join(<span class="bu">map</span>(<span class="bu">str</span>, idx))], [<span class="st">"val（对应的值）"</span>, <span class="st">", "</span>.join(<span class="bu">map</span>(<span class="bu">str</span>, val))],</span>
+<span id="cb14-8"><a href="#cb14-8" aria-label="8"></a>                          [<span class="st">"off（第 j 个向量是 idx[off[j] : off[j+1]]）"</span>, <span class="st">", "</span>.join(<span class="bu">map</span>(<span class="bu">str</span>, off))]], [<span class="st">"l"</span>, <span class="st">"l"</span>])</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<table class="caption-top table">
+<thead>
+<tr class="header">
+<th style="text-align: left;">数组</th>
+<th style="text-align: left;">内容</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">idx（所有下标首尾相接）</td>
+<td style="text-align: left;">3, 10, 0, 3, 7, 10</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">val（对应的值）</td>
+<td style="text-align: left;">1.5, -2.0, 4.0, 0.5, 1.0, 3.0</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">off（第 j 个向量是 idx[off[j] : off[j+1]]）</td>
+<td style="text-align: left;">0, 2, 5, 6</td>
+</tr>
+</tbody>
+</table>
+<p>一次分配、一次释放；访问是连续的，对缓存友好；里面没有指针，整块可以直接写到磁盘、下次用内存映射读回来，预处理的结果能长期保存和在进程之间共享。</p>
+<p><strong>步骤 7：浮点求和的顺序。</strong> 浮点加法不满足结合律，同样一组乘积按不同顺序加，结果的最后几位会不同。合并法按下标顺序加，查哈希表的方法按小向量的顺序加，两种实现的结果可能不是逐位相同的；测试时要用容差比较。非零很多、数量级差很大时，可以用补偿求和（Kahan）减小误差：</p>
+<div id="97e7b4f6" class="cell" data-execution_count="14">
+<details class="code-fold">
+<summary>看代码</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb15"><pre class="sourceCode numberSource python number-lines code-with-copy"><code class="sourceCode python"><span id="cb15-1"><a href="#cb15-1" aria-label="1"></a><span class="im">import</span> math</span>
+<span id="cb15-2"><a href="#cb15-2" aria-label="2"></a>rngk <span class="op">=</span> np.random.default_rng(<span class="dv">0</span>)</span>
+<span id="cb15-3"><a href="#cb15-3" aria-label="3"></a>terms <span class="op">=</span> (rngk.normal(<span class="dv">0</span>, <span class="dv">1</span>, <span class="dv">100000</span>) <span class="op">*</span> <span class="fl">10.0</span> <span class="op">**</span> rngk.integers(<span class="op">-</span><span class="dv">8</span>, <span class="dv">9</span>, <span class="dv">100000</span>)).tolist()</span>
+<span id="cb15-4"><a href="#cb15-4" aria-label="4"></a><span class="kw">def</span> naive(xs):  <span class="co"># 和 C 里的 for 循环一样逐个累加（Python 3.12 起内置的 sum 对浮点用了补偿求和，所以不用它）</span></span>
+<span id="cb15-5"><a href="#cb15-5" aria-label="5"></a>    s <span class="op">=</span> <span class="fl">0.0</span></span>
+<span id="cb15-6"><a href="#cb15-6" aria-label="6"></a>    <span class="cf">for</span> x <span class="kw">in</span> xs:</span>
+<span id="cb15-7"><a href="#cb15-7" aria-label="7"></a>        s <span class="op">+=</span> x</span>
+<span id="cb15-8"><a href="#cb15-8" aria-label="8"></a>    <span class="cf">return</span> s</span>
+<span id="cb15-9"><a href="#cb15-9" aria-label="9"></a><span class="kw">def</span> kahan(xs):</span>
+<span id="cb15-10"><a href="#cb15-10" aria-label="10"></a>    s <span class="op">=</span> c <span class="op">=</span> <span class="fl">0.0</span></span>
+<span id="cb15-11"><a href="#cb15-11" aria-label="11"></a>    <span class="cf">for</span> x <span class="kw">in</span> xs:</span>
+<span id="cb15-12"><a href="#cb15-12" aria-label="12"></a>        y <span class="op">=</span> x <span class="op">-</span> c</span>
+<span id="cb15-13"><a href="#cb15-13" aria-label="13"></a>        tt <span class="op">=</span> s <span class="op">+</span> y</span>
+<span id="cb15-14"><a href="#cb15-14" aria-label="14"></a>        c <span class="op">=</span> (tt <span class="op">-</span> s) <span class="op">-</span> y</span>
+<span id="cb15-15"><a href="#cb15-15" aria-label="15"></a>        s <span class="op">=</span> tt</span>
+<span id="cb15-16"><a href="#cb15-16" aria-label="16"></a>    <span class="cf">return</span> s</span>
+<span id="cb15-17"><a href="#cb15-17" aria-label="17"></a><span class="bu">print</span>(<span class="ss">f"逐个相加：原顺序 </span><span class="sc">{</span>naive(terms)<span class="sc">:.6f}</span><span class="ss">，排序后 </span><span class="sc">{</span>naive(<span class="bu">sorted</span>(terms))<span class="sc">:.6f}</span><span class="ss">，倒序 </span><span class="sc">{</span>naive(terms[::<span class="op">-</span><span class="dv">1</span>])<span class="sc">:.6f}</span><span class="ss">"</span>)</span>
+<span id="cb15-18"><a href="#cb15-18" aria-label="18"></a><span class="bu">print</span>(<span class="ss">f"Kahan 补偿求和（原顺序）</span><span class="sc">{</span>kahan(terms)<span class="sc">:.6f}</span><span class="ss">；精确舍入的和（math.fsum）</span><span class="sc">{</span>math<span class="sc">.</span>fsum(terms)<span class="sc">:.6f}</span><span class="ss">"</span>)</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
+<div class="cell-output cell-output-stdout">
+<pre><code>逐个相加：原顺序 444260912.953431，排序后 444260912.957446，倒序 444260912.953430
+Kahan 补偿求和（原顺序）444260912.953391；精确舍入的和（math.fsum）444260912.953390</code></pre>
+</div>
+</div>
+<p><strong>步骤 8：并发和服务。</strong> 预处理完成后所有结构只读，多个线程同时查询内积不需要加锁。如果向量会被更新，就要考虑读写锁、或者”写时复制”后整体替换。对外提供服务时，还要考虑哈希洪水（攻击者故意构造碰撞的键，第 3 问），用随机种子的哈希函数防范。</p>
+</section>
+<section id="结论-5" class="level3">
+<h3 class="anchored" data-anchor-id="结论-5">结论</h3>
+<p>纯 C 里算法不变，但要自己实现动态数组和哈希表并处理分配失败；哈希表的空位用哨兵而不是 0；整数键用无符号 64 位乘法哈希，不用恒等哈希；结构体 <code>{uint32; double}</code> 因对齐占 16 字节，拆成两个并列数组只要 12 字节；按 <span class="math inline">n</span> 选下标宽度，分配前检查大小的溢出；所有向量放进 CSR 式的连续大数组，一次分配、对缓存友好、能直接存盘；浮点求和顺序会影响最后几位；建好以后只读，并发查询不用加锁。</p>
 </section>
 </section>
 <section id="代码核对" class="level2">
@@ -3702,22 +3919,22 @@ P(\text{至少一次碰撞})=1-\prod_{i=0}^{k-1}\Big(1-\frac im\Big)\approx1-e^{
 </div>
 <div id="callout-1" class="callout-1-contents callout-collapse collapse">
 <div class="callout-body-container callout-body">
-<div id="ed6bce1c" class="cell" data-execution_count="11">
+<div id="35e8457a" class="cell" data-execution_count="15">
 <details class="code-fold">
 <summary>看代码</summary>
-<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb11"><pre class="sourceCode numberSource python number-lines code-with-copy"><code class="sourceCode python"><span id="cb11-1"><a href="#cb11-1" aria-label="1"></a>rng <span class="op">=</span> np.random.default_rng(<span class="dv">0</span>)</span>
-<span id="cb11-2"><a href="#cb11-2" aria-label="2"></a>ok <span class="op">=</span> <span class="va">True</span></span>
-<span id="cb11-3"><a href="#cb11-3" aria-label="3"></a><span class="cf">for</span> _ <span class="kw">in</span> <span class="bu">range</span>(<span class="dv">200</span>):</span>
-<span id="cb11-4"><a href="#cb11-4" aria-label="4"></a>    n <span class="op">=</span> <span class="bu">int</span>(rng.integers(<span class="dv">1</span>, <span class="dv">300</span>))</span>
-<span id="cb11-5"><a href="#cb11-5" aria-label="5"></a>    a <span class="op">=</span> S.random_sparse(n, <span class="bu">int</span>(rng.integers(<span class="dv">0</span>, n <span class="op">+</span> <span class="dv">1</span>)), rng)<span class="op">;</span> b <span class="op">=</span> S.random_sparse(n, <span class="bu">int</span>(rng.integers(<span class="dv">0</span>, n <span class="op">+</span> <span class="dv">1</span>)), rng)</span>
-<span id="cb11-6"><a href="#cb11-6" aria-label="6"></a>    want <span class="op">=</span> <span class="bu">float</span>(a <span class="op">@</span> b)<span class="op">;</span> pa, pb <span class="op">=</span> E.to_pairs(a.tolist()), E.to_pairs(b.tolist())</span>
-<span id="cb11-7"><a href="#cb11-7" aria-label="7"></a>    ok <span class="op">&amp;=</span> <span class="bu">abs</span>(E.dot_merge(pa, pb) <span class="op">-</span> want) <span class="op">&lt;</span> <span class="fl">1e-9</span> <span class="kw">and</span> <span class="bu">abs</span>(E.dot_dict(E.to_dict(a.tolist()), E.to_dict(b.tolist())) <span class="op">-</span> want) <span class="op">&lt;</span> <span class="fl">1e-9</span> <span class="kw">and</span> <span class="bu">abs</span>(E.dot_search(pa, pb) <span class="op">-</span> want) <span class="op">&lt;</span> <span class="fl">1e-9</span></span>
-<span id="cb11-8"><a href="#cb11-8" aria-label="8"></a><span class="bu">print</span>(<span class="st">"200 对随机向量：合并、字典、二分和稠密内积一致："</span>, ok)</span>
-<span id="cb11-9"><a href="#cb11-9" aria-label="9"></a>T <span class="op">=</span> S.OpenTable(max_load<span class="op">=</span><span class="fl">0.5</span>)</span>
-<span id="cb11-10"><a href="#cb11-10" aria-label="10"></a><span class="cf">for</span> k <span class="kw">in</span> <span class="bu">range</span>(<span class="dv">5000</span>):</span>
-<span id="cb11-11"><a href="#cb11-11" aria-label="11"></a>    T.put(k <span class="op">*</span> <span class="dv">7</span>, <span class="bu">float</span>(k))</span>
-<span id="cb11-12"><a href="#cb11-12" aria-label="12"></a><span class="bu">print</span>(<span class="ss">f"插入 5000 个键：扩容 </span><span class="sc">{</span>T<span class="sc">.</span>resizes<span class="sc">}</span><span class="ss"> 次，总共搬运 </span><span class="sc">{</span>T<span class="sc">.</span>moved<span class="sc">}</span><span class="ss"> 个键（少于 2 × 5000），最终容量 </span><span class="sc">{</span>T<span class="sc">.</span>cap<span class="sc">}</span><span class="ss">，装载因子 </span><span class="sc">{</span>T<span class="sc">.</span>size <span class="op">/</span> T<span class="sc">.</span>cap<span class="sc">:.3f}</span><span class="ss">"</span>)</span>
-<span id="cb11-13"><a href="#cb11-13" aria-label="13"></a><span class="bu">print</span>(<span class="st">"生日问题 23 人："</span>, <span class="bu">round</span>(S.p_collision_exact(<span class="dv">23</span>, <span class="dv">365</span>), <span class="dv">6</span>), <span class="st">"；模拟 20 万次："</span>, S.simulate_collision(<span class="dv">23</span>, <span class="dv">365</span>, <span class="dv">200_000</span>, np.random.default_rng(<span class="dv">2</span>)))</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb17"><pre class="sourceCode numberSource python number-lines code-with-copy"><code class="sourceCode python"><span id="cb17-1"><a href="#cb17-1" aria-label="1"></a>rng <span class="op">=</span> np.random.default_rng(<span class="dv">0</span>)</span>
+<span id="cb17-2"><a href="#cb17-2" aria-label="2"></a>ok <span class="op">=</span> <span class="va">True</span></span>
+<span id="cb17-3"><a href="#cb17-3" aria-label="3"></a><span class="cf">for</span> _ <span class="kw">in</span> <span class="bu">range</span>(<span class="dv">200</span>):</span>
+<span id="cb17-4"><a href="#cb17-4" aria-label="4"></a>    n <span class="op">=</span> <span class="bu">int</span>(rng.integers(<span class="dv">1</span>, <span class="dv">300</span>))</span>
+<span id="cb17-5"><a href="#cb17-5" aria-label="5"></a>    a <span class="op">=</span> S.random_sparse(n, <span class="bu">int</span>(rng.integers(<span class="dv">0</span>, n <span class="op">+</span> <span class="dv">1</span>)), rng)<span class="op">;</span> b <span class="op">=</span> S.random_sparse(n, <span class="bu">int</span>(rng.integers(<span class="dv">0</span>, n <span class="op">+</span> <span class="dv">1</span>)), rng)</span>
+<span id="cb17-6"><a href="#cb17-6" aria-label="6"></a>    want <span class="op">=</span> <span class="bu">float</span>(a <span class="op">@</span> b)<span class="op">;</span> pa, pb <span class="op">=</span> E.to_pairs(a.tolist()), E.to_pairs(b.tolist())</span>
+<span id="cb17-7"><a href="#cb17-7" aria-label="7"></a>    ok <span class="op">&amp;=</span> <span class="bu">abs</span>(E.dot_merge(pa, pb) <span class="op">-</span> want) <span class="op">&lt;</span> <span class="fl">1e-9</span> <span class="kw">and</span> <span class="bu">abs</span>(E.dot_dict(E.to_dict(a.tolist()), E.to_dict(b.tolist())) <span class="op">-</span> want) <span class="op">&lt;</span> <span class="fl">1e-9</span> <span class="kw">and</span> <span class="bu">abs</span>(E.dot_search(pa, pb) <span class="op">-</span> want) <span class="op">&lt;</span> <span class="fl">1e-9</span></span>
+<span id="cb17-8"><a href="#cb17-8" aria-label="8"></a><span class="bu">print</span>(<span class="st">"200 对随机向量：合并、字典、二分和稠密内积一致："</span>, ok)</span>
+<span id="cb17-9"><a href="#cb17-9" aria-label="9"></a>T <span class="op">=</span> S.OpenTable(max_load<span class="op">=</span><span class="fl">0.5</span>)</span>
+<span id="cb17-10"><a href="#cb17-10" aria-label="10"></a><span class="cf">for</span> k <span class="kw">in</span> <span class="bu">range</span>(<span class="dv">5000</span>):</span>
+<span id="cb17-11"><a href="#cb17-11" aria-label="11"></a>    T.put(k <span class="op">*</span> <span class="dv">7</span>, <span class="bu">float</span>(k))</span>
+<span id="cb17-12"><a href="#cb17-12" aria-label="12"></a><span class="bu">print</span>(<span class="ss">f"插入 5000 个键：扩容 </span><span class="sc">{</span>T<span class="sc">.</span>resizes<span class="sc">}</span><span class="ss"> 次，总共搬运 </span><span class="sc">{</span>T<span class="sc">.</span>moved<span class="sc">}</span><span class="ss"> 个键（少于 2 × 5000），最终容量 </span><span class="sc">{</span>T<span class="sc">.</span>cap<span class="sc">}</span><span class="ss">，装载因子 </span><span class="sc">{</span>T<span class="sc">.</span>size <span class="op">/</span> T<span class="sc">.</span>cap<span class="sc">:.3f}</span><span class="ss">"</span>)</span>
+<span id="cb17-13"><a href="#cb17-13" aria-label="13"></a><span class="bu">print</span>(<span class="st">"生日问题 23 人："</span>, <span class="bu">round</span>(S.p_collision_exact(<span class="dv">23</span>, <span class="dv">365</span>), <span class="dv">6</span>), <span class="st">"；模拟 20 万次："</span>, S.simulate_collision(<span class="dv">23</span>, <span class="dv">365</span>, <span class="dv">200_000</span>, np.random.default_rng(<span class="dv">2</span>)))</span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
 <div class="cell-output cell-output-stdout">
 <pre><code>200 对随机向量：合并、字典、二分和稠密内积一致： True
@@ -3737,6 +3954,8 @@ P(\text{至少一次碰撞})=1-\prod_{i=0}^{k-1}\Big(1-\frac im\Big)\approx1-e^{
 <li>Michael L. Fredman, János Komlós, Endre Szemerédi, “Storing a Sparse Table with O(1) Worst Case Access Time”, <em>Journal of the ACM</em>（1984）：两层完美哈希。</li>
 <li>J. Lawrence Carter, Mark N. Wegman, “Universal Classes of Hash Functions”, <em>Journal of Computer and System Sciences</em>（1979）。</li>
 <li>F. K. Hwang, S. Lin, “A Simple Algorithm for Merging Two Disjoint Linearly Ordered Sets”, <em>SIAM Journal on Computing</em>（1972）：大小悬殊的有序表合并。</li>
+<li>Brian W. Kernighan, Dennis M. Ritchie, <em>The C Programming Language</em>, 第 2 版：结构体对齐、<code>malloc</code>/<code>realloc</code>。</li>
+<li>William Kahan, “Further Remarks on Reducing Truncation Errors”, <em>Communications of the ACM</em>（1965）：补偿求和。</li>
 <li>Scott A. Crosby, Dan S. Wallach, “Denial of Service via Algorithmic Complexity Attacks”, USENIX Security（2003）：哈希洪水。</li>
 <li>A. G. Munford, “A Note on the Uniformity Assumption in the Birthday Problem”, <em>The American Statistician</em>（1977）：生日不均匀时碰撞概率只会更大。</li>
 <li>本站第 84 题（把股票代码变成 64 位整数）也用生日问题估算过哈希碰撞。</li>
