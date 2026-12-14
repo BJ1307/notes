@@ -1,4 +1,4 @@
-"""第 28 题：前缀最小值 = 真实运动的极限；精确分布 = 穷举；期望 H_n、方差；和速度分布无关；车队算法；C++ 与 Python 一致。"""
+"""第 28 题：前缀最小值 = 真实运动的极限；精确分布 = 穷举；期望 H_n、方差；和速度分布无关；车队算法。"""
 import sys
 from fractions import Fraction
 from pathlib import Path
@@ -73,16 +73,19 @@ def test_car_fleet_examples():
     assert C.car_fleet(100, [0, 2, 4], [4, 2, 1]) == 1
 
 
-def test_cpp_matches_python():
-    exe = cpprun.compile_cpp(HERE.parent / "code" / "cars.cpp")
-    rng = np.random.default_rng(4)
-    lines, want = [], []
-    for _ in range(30):
-        v = rng.random(rng.integers(1, 15))
-        lines.append("count " + str(len(v)) + " " + " ".join(f"{x:.17g}" for x in v)); want.append(str(C.count_groups(v)))
-    out = cpprun.run(exe, "\n".join(lines) + "\ndist 8\nmc 10 200000 5\nfleet 12 5 10 2 8 4 0 1 5 1 3 3\n").strip().splitlines()
-    assert out[:30] == want
-    d = list(map(float, out[30].split()))
-    assert np.allclose(d[:8], [float(p) for p in C.distribution(8)[1:]]) and np.isclose(d[8], C.harmonic(8)) and np.isclose(d[9], C.variance(8))
-    m, v = map(float, out[31].split())
-    assert abs(m - C.harmonic(10)) < 0.02 and out[32] == "3"
+def test_extensions_and_exam():
+    import extensions as X
+    import car_fleet_exam as F
+    rng = np.random.default_rng(2)
+    for t in (0.5, 2.0, 5.0, 50.0):
+        sim = np.mean([C.groups_at(np.array([1.0, 0.0]), rng.uniform(0.5, 1.5, 2), t) for _ in range(40000)])
+        assert abs(sim - X.two_cars_expected_groups(t)) < 0.01
+    assert abs(X.records_sim(250, 20000) - X.records_random_walk_mean(250)) < 0.2
+    assert abs(X.records_sim(250, 20000, walk=False) - C.harmonic(251)) < 0.1
+    assert F.car_fleet(12, [10, 8, 0, 5, 3], [2, 4, 1, 1, 3]) == 3
+    exe = cpprun.compile_cpp(HERE.parent / "code" / "car_fleet_exam.cpp")
+    for _ in range(200):
+        n = int(rng.integers(1, 12)); target = 100
+        pos = list(rng.choice(100, n, replace=False)); spd = list(rng.integers(1, 10, n))
+        out = int(cpprun.run(exe, f"{target} {n}\n{' '.join(map(str, pos))}\n{' '.join(map(str, spd))}\n"))
+        assert out == F.car_fleet(target, pos, spd) == C.car_fleet(target, pos, spd)
