@@ -1,4 +1,5 @@
-"""第 4 题 Part 1：两个 C++ 版本（完整版 book.cpp、考场版 book_min.cpp）和 Python 参考实现逐行对拍。
+"""Part 1：三个 C++ 版本（完整版 book.cpp、考场版 book_exam.cpp、数组版 book_array.cpp）、Python 考场版 book_exam.py
+和 Python 参考实现逐行对拍。
 
 1. 题目文档里的例子，逐行和文档给的答案比。
 2. 随机生成的合法更新序列（含改价、加量、减量、删空、超过 5 档），和"每行从头把活着的订单加总"的暴力解比。
@@ -26,7 +27,7 @@ EXTRA = ["nb0", "na0", "pos", "rm_qty", "cleared"]
 
 @pytest.fixture(scope="module")
 def exes():
-    return {name: cpprun.compile_cpp(CODE / f"{name}.cpp") for name in ("book", "book_min")}
+    return {name: cpprun.compile_cpp(CODE / f"{name}.cpp") for name in ("book", "book_exam", "book_array")}
 
 
 def run_csv(exe, df):
@@ -127,11 +128,31 @@ def test_real_days(exes, day):
     ref, _ = data.book(day)
     l3 = data.l3(day)
     full = zero_empty_prices(run_csv(exes["book"], df))
-    mini = zero_empty_prices(run_csv(exes["book_min"], df))
+    mini = zero_empty_prices(run_csv(exes["book_exam"], df))
+    arr = zero_empty_prices(run_csv(exes["book_array"], df))
     ref = zero_empty_prices(ref)
-    assert len(full) == len(df) == len(mini)
-    for got in (full, mini):
+    assert len(full) == len(df) == len(mini) == len(arr)
+    for got in (full, mini, arr):
         assert (got[LV].to_numpy() == ref[LV].to_numpy()).all()
         assert (got.timestamp.to_numpy() == df.timestamp.to_numpy()).all()
     for c in EXTRA:
         assert (full[c].to_numpy() == l3[c].to_numpy().astype(int)).all(), c
+
+
+def run_py_exam(df):
+    import subprocess
+    out = subprocess.run([sys.executable, str(CODE / "book_exam.py")], input=df.to_csv(index=False),
+                         capture_output=True, text=True, check=True).stdout
+    return pd.read_csv(StringIO(out))
+
+
+def test_python_exam():
+    out = run_py_exam(DOC)
+    for (_, r), e in zip(out.iterrows(), DOC_EXPECT):
+        got = (r.bp0, r.bq0, r.bp1, r.bq1, r.ap0, r.aq0)
+        assert all(g == x for g, x in zip(got, e) if x is not None)
+    rng = random.Random(2)
+    for _ in range(60):
+        df = random_stream(rng)
+        got = zero_empty_prices(run_py_exam(df))
+        assert got[LV].equals(brute_levels(df))

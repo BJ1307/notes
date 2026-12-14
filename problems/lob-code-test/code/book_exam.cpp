@@ -1,5 +1,5 @@
 // Part 1（考场最简洁版）：只维护"每个价位的总量"，输出题目要求的最少字段。
-// 编译：g++ -std=c++17 -O2 book_min.cpp -o book_min      运行：./book_min < in.csv > out.csv
+// 编译：g++ -std=c++17 -O2 book_exam.cpp -o book_exam      运行：./book_exam < in.csv > out.csv
 #include <bits/stdc++.h>
 using namespace std;
 using ll = long long;
@@ -36,7 +36,7 @@ int main() {
         printf("%lld,%lld,%c", t, p, s);
         auto dump = [](auto& m) {                // 前 5 档；不够的补 ",0,0"
             int n = 0;
-            for (auto it = m.begin(); it != m.end() && n < 5; ++it, ++n) printf(",%lld,%lld", it->first, it->second);
+            for (auto it = m.begin(); it != m.end() and n < 5; ++it, ++n) printf(",%lld,%lld", it->first, it->second);
             for (; n < 5; ++n) printf(",0,0");
         };
         dump(bid);

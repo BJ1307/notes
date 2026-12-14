@@ -69,8 +69,8 @@ struct Side {
         Order& o = orders.at(id);
         if (action == 'd') return reduce(id, o.qty);
         // 修改（假设，题目没规定，按常见交易所的规则）：
-        if (price == o.price && qty == o.qty) return {};                      // 没有变化
-        if (price == o.price && qty < o.qty) return reduce(id, o.qty - qty);  // 同价减量：保留排队位置
+        if (price == o.price and qty == o.qty) return {};                      // 没有变化
+        if (price == o.price and qty < o.qty) return reduce(id, o.qty - qty);  // 同价减量：保留排队位置
         reduce(id, o.qty);                   // 改价或加量：失去优先权，先整张撤下……
         add(id, price, qty);                 // ……再按新价格、新数量排到队尾
         return {};
@@ -79,7 +79,7 @@ struct Side {
     // 输出最优 LEVELS 档，每档 ",价格,数量"；不够的档输出 ",0,0"（题目：空档数量记 0，价格随意）
     void print_top() const {
         int n = 0;
-        for (auto it = levels.begin(); it != levels.end() && n < LEVELS; ++it, ++n)
+        for (auto it = levels.begin(); it != levels.end() and n < LEVELS; ++it, ++n)
             std::printf(",%lld,%lld", it->first, it->second.qty);
         for (; n < LEVELS; ++n) std::printf(",0,0");
     }
