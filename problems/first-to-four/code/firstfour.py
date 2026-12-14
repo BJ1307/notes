@@ -41,3 +41,17 @@ def brute(w=4):
             cond_all += 1
             cond_win += end[1] == "H"
     return F(last, 2 ** n), F(cond_win, cond_all)
+
+
+# ---------- 拓展 ----------
+
+def mean_length_formula(p=F(1, 2)):
+    """拓展 1：E[L] = 4 + 4s + 8s² + 20s³，s = pq。"""
+    s = p * (1 - p)
+    return 4 + 4 * s + 8 * s ** 2 + 20 * s ** 3
+
+
+def win_given_first_head(p=F(1, 2)):
+    """第 1 次正面后你赢的总概率：之后 6 次里至少 3 个正面（把比赛抛满不影响胜负）。"""
+    q = 1 - p
+    return sum(comb(6, k) * p ** k * q ** (6 - k) for k in range(3, 7))

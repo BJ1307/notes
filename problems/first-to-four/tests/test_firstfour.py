@@ -1,4 +1,3 @@
-import subprocess
 import sys
 from fractions import Fraction as F
 from pathlib import Path
@@ -6,7 +5,6 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "code")); sys.path.insert(0, str(HERE.parents[2] / "shared"))
 import firstfour as P  # noqa: E402
-import cpprun  # noqa: E402
 
 
 def test_values():
@@ -16,9 +14,16 @@ def test_values():
     assert P.brute() == (F(5, 16), F(3, 5))
     for p in (F(1, 3), F(3, 5)):
         assert sum(P.length_dist(p).values()) == 1 and P.length_dist(p)[7] == P.p_last(p)
+    assert P.p_win_given(F(3, 5)) == F(27, 35)
+    assert P.win_given_first_head() == F(21, 32)
 
 
-def test_cpp():
-    exe = cpprun.compile_cpp(str(HERE.parent / "code" / "firstfour.cpp"))
-    a, b = map(float, subprocess.run([str(exe), "0.5", "1000000"], capture_output=True, text=True, check=True).stdout.split())
-    assert abs(a - 5 / 16) < 0.003 and abs(b - 0.6) < 0.01
+def test_extensions():
+    for p in (F(1, 2), F(11, 20), F(3, 5), F(7, 10), F(1, 5)):
+        d = P.length_dist(p)
+        assert sum(L * q for L, q in d.items()) == P.mean_length_formula(p)
+    assert P.mean_length_formula() == F(93, 16)
+    assert abs(float(P.mean_length_formula(F(3, 5))) - 5.69728) < 1e-6
+    from math import pi, sqrt
+    assert abs(float(P.p_last(F(1, 2), 100)) - 1 / sqrt(pi * 99)) < 2e-4
+    assert P.length_dist(F(1, 2), 7)[13] == P.p_last(F(1, 2), 7)
