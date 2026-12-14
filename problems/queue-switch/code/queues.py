@@ -107,3 +107,9 @@ def simulate_half(s, i, n=100, fail="keep", trials=40000, seed=2):
         q = q2 if ok[i] else q1
         tot += q.index(i) + 1
     return tot / trials
+
+
+def faster_queue(n=100, r=2):
+    """拓展：第二队的服务速度是第一队的 r 倍。比较的是等待时间（以第一队“一个位置”为单位）：
+    第二队的第 p 位相当于第一队的 p / r。换队者平均 (k+1)/(2r)。"""
+    return equilibrium(n, lambda s: F(n - s + 1, 2 * r), lambda s, i: F(i))
