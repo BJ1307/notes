@@ -203,6 +203,43 @@ def kyle_lambda(sim, window=100):
     return float(np.cov(dp, v)[0, 1] / np.var(v, ddof=1))
 
 
+def ofi_vs_volume(sim, window=50):
+    """同一段时间里：中间价的变化对 OFI 之和回归、对带方向的成交量回归，各自的斜率和 R²（Cont 等 2014 的对比）。"""
+    n = len(sim["bid"]) // window * window
+    b = sim["bid"][:n].astype(float)
+    start = np.r_[b[0], b[window - 1:n - window:window]]       # 每段开始前的买一价
+    dp = b[window - 1::window] - start
+    e = ofi_events(sim)[:n].reshape(-1, window).sum(1)
+    v = (sim["sign"][:n] * sim["size"][:n]).reshape(-1, window).sum(1).astype(float)
+    out = {}
+    for name, x in (("ofi", e), ("volume", v)):
+        c = np.cov(x, dp)
+        out[name] = (float(c[0, 1] / c[0, 0]), float(c[0, 1] ** 2 / (c[0, 0] * c[1, 1])))
+    return out
+
+
+def tick_rule(sim):
+    """推断成交方向：成交价比上一笔成交价高算买，低算卖，一样就沿用上一笔的判断。
+    模拟器里买单成交在卖一（事件前的买一价 + 1），卖单成交在买一。返回 (准确率, 成交笔数, 平价成交的比例)。"""
+    prev_bid = np.r_[sim["bid"][0], sim["bid"][:-1]]
+    t = np.nonzero(sim["sign"])[0]
+    s = sim["sign"][t]
+    px = prev_bid[t] + (s > 0)
+    guess = np.empty(len(t), dtype=np.int64)
+    last_guess, last_px = 1, None
+    zero = 0
+    for j, p in enumerate(px):
+        if last_px is not None and p > last_px:
+            last_guess = 1
+        elif last_px is not None and p < last_px:
+            last_guess = -1
+        else:
+            zero += last_px is not None
+        guess[j] = last_guess
+        last_px = p
+    return float(np.mean(guess == s)), len(t), zero / max(len(t) - 1, 1)
+
+
 # 博客里的三个例子（价格单位：美元）
 def book_pressure(bid, bid_sz, ask, ask_sz):
     return (ask * bid_sz + bid * ask_sz) / (bid_sz + ask_sz)

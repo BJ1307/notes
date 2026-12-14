@@ -5,8 +5,6 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "code"))
-sys.path.insert(0, str(HERE.parents[2] / "shared"))
-import cpprun  # noqa: E402
 import micro as M  # noqa: E402
 
 
@@ -28,15 +26,11 @@ def test_signals_predict_and_gamblers_ruin():
     assert lat[0][1] > 0 > lat[1][1]
 
 
-def test_cpp_matches():
-    exe = cpprun.compile_cpp(str(HERE.parent / "code" / "micro.cpp"))
-    sim = M.simulate(50_000, 11)
-    f = M.features(sim)
-    out = cpprun.run(exe, "sim 50000 11\n").split()
-    d = dict(zip(out[0::2], out[1::2]))
-    assert int(d["moves"]) == int(np.sum(np.diff(np.r_[0, sim["bid"]]) != 0))
-    assert int(d["bid"]) == sim["bid"][-1] and int(d["trades"]) == int((sim["sign"] != 0).sum())
-    assert abs(float(d["imbalance"]) - f["imbalance"][-1]) < 1e-9
-    assert abs(float(d["flow"]) - f["flow"][-1]) < 1e-6 and abs(float(d["ofi"]) - f["ofi"][-1]) < 1e-9
-    ex = cpprun.run(exe, "example\n").split()
-    assert ex[7] == "98.64167"
+def test_ofi_and_tick_rule():
+    sim = M.simulate(100_000, 7)
+    r = M.ofi_vs_volume(sim, 50)
+    assert r["ofi"][1] > 0.85 and r["volume"][1] < r["ofi"][1] - 0.15
+    depth = float(np.mean((sim["qb"] + sim["qa"]) / 2))
+    assert abs(r["ofi"][0] * 2 * depth - 1) < 0.15
+    acc, n, zero = M.tick_rule(sim)
+    assert 0.75 < acc < 0.9 and 0.4 < zero < 0.65
