@@ -1,39 +1,58 @@
 ---
 title: "主观题：为什么做交易而不是 AI；想改 Python（和 C++）的什么"
 subtitle: '两道主观题都不是在考标准答案。"为什么做交易而不是 AI"考动机是否真实：讲具体经历、讲交易吸引你的地方（快而客观的反馈、对抗性的低信噪比问题、对整条链路负责），不谈钱、不贬低 AI；给出五种可选回答（中英文）。"想改 Python 的什么"考踩过的坑：可变默认参数只在定义时求值一次，讲清楚现象、原因、绕法、改法和代价，再扩展到 C++（虚函数默认参数按静态类型取、隐式转换、贯穿）。'
-categories: [Headlands, on-site]
+categories: [Headlands, on-site, 主观题, Python, C++]
 ---
 
 ```{python}
 #| include: false
-import sys, subprocess, tempfile
-from pathlib import Path
+import sys, subprocess
 sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import matplotlib.pyplot as plt
+import plotstyle as ps
+plt.rcParams["axes.axisbelow"] = True
 import nb
+import cpprun
+import defaults_demo
+import find_mutable_defaults as FMD
 ```
 
-## 0 题目
+## 题目
+
+Headlands 现场面试的两道主观题：
 
 1. **Why trading rather than AI?** 为什么选量化交易公司，而不是 AI 研究公司（AI 实验室）？
 2. **What would you change about Python and why?** 如果能改 Python 的一个地方，你改什么，为什么？追问：C++ 呢？
 
-## 1 先看直觉：面试官在问什么
+### 先把题干拆清楚
 
-::: {.callout-tip}
-## 一句话：第一题是在问"你会不会留下来"，第二题是在问"你是不是真的写过很多代码、踩过坑"
+**"Why trading rather than AI?"**表面上问选择，实际在问三件事：你是真的喜欢这份工作，还是被名气吸引？你会不会一两年后就跳槽？你知不知道这份工作每天到底在干什么？所以回答要具体（讲自己经历过的事）、正面（讲交易本身吸引你的地方，而不是贬低 AI）、对得上（理由和这份工作的日常一致）。
 
-**第一题：为什么做交易而不是 AI？想象一个球队教练在面试新队员。** 教练问"你为什么想来我们队，而不是去隔壁那支更热门的队？"他不是想听你夸自己的队，而是想知道三件事：你是真的喜欢这项运动，还是只是被名气吸引？你会不会一年后就跳槽？你知不知道这支队每天的训练到底是什么样的？
+**"What would you change about Python and why?"**面试官想看你是不是真的写过很多代码、踩过坑。最好的回答是一个具体的坑，五样都讲到：现象、原因、现在怎么绕开、想怎么改、改的代价。
 
-所以好的回答有三个特点：
+**"C++ 呢？"**追问同样的问题，看你对两门语言的设计取舍理解得多深。
 
-- **具体**：讲一件你自己经历过的事。比如"实习时我的分析第二天就变成了交易，并且当天就看到了结果"，比"我喜欢挑战"有力得多。
-- **正面**：讲交易本身吸引你的地方——反馈快而客观、问题本身难（信噪比低、一直在变、还有对手在适应你）、一个小组对从数据到 PnL 的整条链路负责。而不是说 AI 不好。
-- **对得上**：你说的理由要和这份工作的日常一致。
-- **别说的话**：钱、AI 是泡沫、AI 公司没要我、空洞的形容词。
+### 编号的问题
 
-**第二题：想改 Python 的什么？面试官想看你踩过的坑。** 最好的回答是一个具体的坑，五样都讲到：**现象 → 原因 → 现在怎么绕开 → 想怎么改 → 改的代价**。可变默认参数正好五样都有。
+1. 为什么做交易，而不是 AI？
+2. 想改 Python 的什么，为什么？
+3. 追问：C++ 呢？
 
-**用三行代码手算一遍。**
+## 答案一览
+
+| 问 | 答案的骨架 |
+|---|---|
+| 第 1 问 | 想法被快速、客观地检验；市场是最难的预测问题（低信噪比、非平稳、对抗）；小组对整条链路负责、结果体现在 PnL 上；配一件自己的具体经历 |
+| 第 2 问 | 可变默认参数：`def f(acc=[])` 的 `[]` 只在执行 `def` 时建一次，所有调用共用；绕法是 `None` 加函数内新建；想改成每次调用时求值（PEP 671）；代价是破坏老代码，所以应该是新语法 |
+| 第 3 问 | C++ 默认参数每次调用都求值，没有这个坑；对应的坑是函数内 `static` 只初始化一次、虚函数的默认参数按静态类型取；最想改的是"默认值几乎都是反的"：变量默认可变、构造函数默认隐式转换、`switch` 默认贯穿、局部变量默认不初始化 |
+
+## 需要的背景
+
+### 背景 1：Python 的 `def` 是一条会执行的语句
+
+**它是什么。**执行到 `def` 那一行时，Python 创建函数对象，这时就求值默认参数的表达式，结果存在函数对象的 `__defaults__` 上。之后每次调用不传这个参数，用的都是那个已经建好的对象。
+
+**最小的手算例子。**
 
 ```python
 def add(x, acc=[]):
@@ -41,17 +60,7 @@ def add(x, acc=[]):
     return acc
 ```
 
-- 第一次 `add(1)` 返回 `[1]`，符合预期。
-- 第二次 `add(2)` 返回 `[1, 2]`，不是 `[2]`！
-- **原因**：默认值 `[]` 只在 `def` 那一行执行时创建一次，之后每次调用都用**同一个** list。第一次调用往里加了 1，它就一直在那里。
-- **现在怎么绕开**：默认值写 `None`，函数里 `if acc is None: acc = []`。
-- **想怎么改**：让默认值在每次调用时重新求值（C++ 就是这样）。
-- **代价**：每次调用都要多算一次默认值；已有大量代码依赖"只算一次"的行为（比如拿默认值当缓存），改了会坏，所以 Python 不会改。
-
-**追问 C++。** C++ 的默认参数每次调用都重新求值，所以没有这个坑；但它有自己的坑：虚函数的默认参数按**静态类型**取（通过基类引用调用派生类函数，默认值却是基类的）；单参数构造函数默认允许隐式转换；`switch` 默认贯穿。常见的说法是"C++ 的默认几乎都是反的"：危险的行为是默认的，安全的要自己加关键字。
-
-**记住这一句：** 第一题讲具体经历和交易本身的吸引力；第二题讲一个坑的现象、原因、绕法、改法和代价。
-:::
+第一次 `add(1)` 返回 `[1]`；第二次 `add(2)` 返回 `[1, 2]`，不是 `[2]`：两次用的是同一个列表。
 
 ```{python}
 #| fig-cap: "def add(x, acc=[]) 这一行只执行一次：默认值 [] 被创建一次，挂在函数对象上。之后每次不传 acc 的调用，用的都是这同一个 list，所以第二次调用看到了第一次留下的 1。"
@@ -85,9 +94,39 @@ def _intuition_fig():
 _intuition_fig()
 ```
 
-## 第一题：Why trading rather than AI?
+**一般规律。**Python 的求值顺序是：执行 `def` 时求值所有默认参数表达式，结果按位置存进元组 `f.__defaults__`（关键字专用参数存进字典 `f.__kwdefaults__`）；调用时缺哪个参数，就把这个元组里对应的对象直接绑定上去，不复制。所以默认值是不可变对象（数字、字符串、`None`、元组）时没有问题，是可变对象（列表、字典、集合）时，任何一次调用里的修改都会留给下一次调用。
 
-### 1.1 业内的人自己怎么说
+**这一题里用在哪。**第 2 问的主答案。
+
+### 背景 2：绑定时机：早绑定和晚绑定
+
+**它是什么。**一个名字在什么时候和它的值绑在一起。Python 的默认参数是早绑定（定义时）；闭包里引用外层变量是晚绑定（调用时才去查变量当前的值）。
+
+**最小的手算例子。**`[lambda: i for i in range(3)]` 里的三个函数，调用时都返回 2：它们记住的是变量 `i`，调用时循环早已结束。改成 `lambda i=i: i`，反而利用了默认参数的早绑定，把当时的值存下来。
+
+**一般规律。**同一个名字，什么时候查它的值，决定了结果：定义时查（默认参数）就把那一刻的对象存下来；调用时查（闭包里的自由变量）就拿调用那一刻的值。两个坑方向相反，原因相同。
+
+**这一题里用在哪。**第 2 问说明理解的是"绑定时机"这个根本问题。
+
+### 背景 3：C++ 的默认参数、函数内 `static` 和虚函数
+
+**它是什么。**C++ 的默认参数是表达式，每次调用都重新求值；函数内的 `static` 变量只在第一次调用时初始化，之后一直保留；虚函数调用按对象的实际类型（动态类型）选函数，但默认参数按变量声明的类型（静态类型）选。
+
+**最小的手算例子。**`int tag(int t = next_id())` 连调三次，`next_id()` 被调用三次，得到 1、2、3。通过 `Base&` 调用 `Derived` 覆盖的 `greet()`，执行的是 `Derived` 的函数体，默认参数却是 `Base` 的。
+
+**一般规律。**C++ 标准规定默认参数在每次调用的位置求值，所以不会共享；需要跨调用保留的状态必须显式写 `static`。虚函数的分派在运行时按动态类型做，但默认参数是编译器在调用点按静态类型填进去的，两者发生在不同阶段，所以会错开。
+
+**这一题里用在哪。**第 3 问。
+
+## 第 1 问：为什么做交易，而不是 AI
+
+### 直觉
+
+想象一个球队教练在面试新队员："你为什么想来我们队，而不是去隔壁那支更热门的队？"他不是想听你夸自己的队，而是想知道：你是真的喜欢这项运动，还是只是被名气吸引？你会不会一年后就跳槽？你知不知道这支队每天的训练是什么样的？
+
+### 推导
+
+**步骤 1：业内的人自己怎么说。**
 
 在准备答案之前，先看看两边都待过的人怎么比较，这样说出来的理由是真实的，而不是想象的。
 
@@ -98,7 +137,7 @@ _intuition_fig()
 
 所以真实的对比轴是：**反馈速度和客观性、问题的性质（对抗、非平稳、低信噪比）、对结果的端到端负责、工作节奏和文化**。下面几种回答各自抓住其中一两条。
 
-### 1.2 几种可选的回答
+**步骤 2：几种可选的回答。**
 
 括号里的经历是按你的背景写的，换成你最有把握讲细节的那件事。每种都先给中文版理清思路，再给面试时用的英文版。
 
@@ -132,28 +171,42 @@ _intuition_fig()
 
 "I did consider it seriously, and I like AI. Two things tipped it. I'm interested in markets and probability themselves, not only in models; I read about options and volatility in my own time. And my desk experience showed me I do my best work in a fast, results-driven culture. I'll keep using AI tools, but the problems I want to solve are in markets."
 
-### 1.3 追问怎么接
+### 检查
 
-- **"两年后 AI 公司给你更多钱，你会走吗？"** 讲留下来的理由，而不是承诺永不离开：交易的技能是复利的，对市场的理解要多年积累；让我留下的是学习曲线和反馈回路，只要这两样还在，我没有理由走。
-- **"你觉得 AI 会怎么改变交易？"** 三点：能用的数据类型变多（文本、另类数据）；研究效率变高（写代码、跑实验更快）；但核心难点不变：非平稳、交易成本、拥挤。如果大家用相似的模型，持仓会更相关，拥挤和同时平仓的风险会变大。
-- **"为什么是我们公司？"** 提前查好这家公司的交易品种、风格（做市还是中频、自营还是对冲基金）、团队规模，说出一个和你的回答对得上的具体点。
+每个回答都过一遍三条标准：
 
-### 1.4 不要说的话
+| 回答 | 具体 | 正面 | 对得上 |
+|---|---|---|---|
+| 反馈回路 | 实习时分析第二天就被市场检验 | 讲交易的反馈，不贬低研究 | 交易台每天的工作就是这样 |
+| 问题最难 | 时间序列研究里学到的教训 | 讲市场的难度 | 研究岗的核心难点 |
+| 整条链路 | 自己写的订单簿回放引擎 | 讲端到端负责 | 小组从数据到 PnL |
+| AI 是工具 | 系统学深度学习 | 不二选一 | 交易公司大量用机器学习 |
 
-钱（"交易赚得多"）；贬低 AI（"AI 是泡沫"）；暗示是退而求其次（"AI 公司没要我"）；空话（"我喜欢挑战"，没有例子）。
+不要说的话：钱（"交易赚得多"）；贬低 AI（"AI 是泡沫"）；暗示是退而求其次（"AI 公司没要我"）；空话（"我喜欢挑战"，没有例子）。
 
-## 第二题：What would you change about Python?
+### 结论
 
-### 2.1 主答案：可变的默认参数
+讲具体经历和交易本身的吸引力：反馈快而客观、问题本身难、对整条链路负责；AI 是工具，交易是用最严格的标准检验它的地方。
 
-先看现象（代码在 `code/defaults_demo.py`，下面是它的实际输出）：
+## 第 2 问：想改 Python 的什么
+
+### 直觉
+
+最好的答案是一个具体的坑，而且五样都能讲到：现象、原因、现在怎么绕开、想怎么改、改的代价。可变默认参数正好五样都有，而且背后是"绑定时机"这个设计问题。
+
+### 推导
+
+**步骤 1：看现象。**代码在 `code/defaults_demo.py`，下面是它的实际输出：
 
 ```{python}
+#| echo: false
 #| output: asis
 nb.show_code("code/defaults_demo.py")
 out = subprocess.run([sys.executable, "code/defaults_demo.py"], capture_output=True, text=True, check=True).stdout
 print("运行结果：\n\n```text\n" + out.rstrip() + "\n```\n")
 ```
+
+**步骤 2：原因、绕法、改法和代价。**
 
 **发生了什么。** `def` 是一条会被执行的语句。执行到 `def append_bad(x, lst=[])` 时，Python 创建函数对象，**这时**求值默认参数的表达式 `[]`，得到**一个**列表，存在函数对象的 `__defaults__` 里。之后每次调用不传 `lst`，拿到的都是这同一个列表。`append_bad(1)` 往里放了 1，`append_bad(2)` 放了 2，两次返回的是同一个对象，所以打印出来都是 `[1, 2]`；`append_bad.__defaults__` 里能直接看到它已经被改成了 `[1, 2]`。`stamp(t=time.time())` 是同一个原因：时间只在定义时取了一次。Python 官方 FAQ 有专门一条解释这件事：默认值只在定义函数时创建一次。
 
@@ -178,11 +231,11 @@ print("运行结果：\n\n```text\n" + out.rstrip() + "\n```\n")
 
 （"两次回测之间带着上一次的结果"是一个典型场景，换成你自己真正遇到过的例子更好。）
 
-### 2.2 同一个根源的另一个坑：闭包的晚绑定
+**步骤 3：同一个根源的另一个坑，闭包的晚绑定。**
 
 输出里的 `闭包晚绑定：[2, 2, 2]`：`[lambda: i for i in range(3)]` 里的三个函数记住的是**变量** `i`，不是当时的值；调用时循环早已结束，`i` 是 2。修法 `lambda i=i: i` 反而**利用了**"默认值在定义时求值"：把当时的 `i` 存进默认值。这一对例子说明，Python 的默认值和闭包正好一个早绑定、一个晚绑定，两种直觉都会被其中一个打破。面试时可以作为第一个答案的延伸，说明你理解的是绑定时机这个根本问题。
 
-### 2.3 其他可选的答案
+**步骤 4：其他可选的答案。**
 
 | 想改的 | 为什么 | 现状 |
 |---|---|---|
@@ -197,15 +250,29 @@ print("运行结果：\n\n```text\n" + out.rstrip() + "\n```\n")
 - *Typing*: "I'd want an opt-in mode where type hints are enforced at runtime at module boundaries. Today a wrong type passes silently until something deep breaks; in a research library, failing fast at the API boundary saves hours."
 - *Immutability*: "I'd make immutability easier to express. Most bugs in shared research code come from something being mutated far away; frozen dataclasses help, but there's no general `const`."
 
-## 扩展到 C++：你想改什么？
+### 检查
 
-### 3.1 C++ 没有 Python 的那个坑，但有两个相近的
+运行结果里 `append_bad.__defaults__` 已经变成 `([1, 2],)`：默认值确实挂在函数对象上、被两次调用改过。`stamp()` 两次相同，`fib` 的缓存里有 81 项，都是同一个原因。
+
+### 结论
+
+改默认参数的求值时机：现在只在执行 `def` 时求值一次，所有调用共用；我会加"调用时求值"的新语法（PEP 671 的 `=>`），而不是改掉旧行为，因为有老代码把它当缓存用。
+
+## 第 3 问：追问，C++ 呢
+
+### 直觉
+
+C++ 没有 Python 那个坑（默认参数每次调用都求值），但它的问题更系统：危险的行为是默认的，安全的行为要自己加关键字。
+
+### 推导
+
+**步骤 1：C++ 里和 Python 那个坑相近的两个。**
 
 ```{python}
+#| echo: false
 #| output: asis
 nb.show_code("code/defaults_demo.cpp")
-exe = Path(tempfile.mkdtemp()) / "demo"
-subprocess.run(["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror", "code/defaults_demo.cpp", "-o", str(exe)], check=True)
+exe = cpprun.compile_cpp("code/defaults_demo.cpp")
 print("运行结果：\n\n```text\n" + subprocess.run([str(exe)], capture_output=True, text=True, check=True).stdout.rstrip() + "\n```\n")
 ```
 
@@ -220,7 +287,7 @@ print("运行结果：\n\n```text\n" + subprocess.run([str(exe)], capture_output
 | `[[fallthrough]];` | `switch` 默认贯穿到下一个 `case`；C++17 起用这个属性标明"是故意的"，没标的会被 `-Wextra` 里的 `-Wimplicit-fallthrough` 警告 |
 | `int t1 = tag(), t2 = tag(), t3 = tag();` | 分开写，是因为**函数参数的求值顺序没有规定**：`printf("%d %d %d", tag(), tag(), tag())` 在 GCC 上实际打印的是 `3 2 1` |
 
-### 3.2 "C++ 的默认值几乎都是反的"
+**步骤 2："C++ 的默认值几乎都是反的"。**
 
 这是 C++ 圈子里常见的说法：危险的行为是默认的，安全的行为要手动加关键字。逐条看：
 
@@ -234,7 +301,7 @@ print("运行结果：\n\n```text\n" + subprocess.run([str(exe)], capture_output
 | `int x = 3.7;` 默认允许窄化 | 默认禁止 | 用花括号初始化 `int x{3.7};`，窄化直接编译错误 |
 | 覆盖虚函数不用写 `override` | 必须写 | 一律写 `override`，签名写错时编译器会报错 |
 
-### 3.3 几种可选的回答（C++）
+**步骤 3：几种可选的回答。**
 
 **回答一：变量默认 `const`（最好讲）**
 
@@ -260,13 +327,43 @@ print("运行结果：\n\n```text\n" + subprocess.run([str(exe)], capture_output
 
 "Interestingly, C++ default arguments don't have Python's problem, because they're re-evaluated on every call. The C++ counterparts are a function-local `static`, which is initialised once, and default arguments on virtual functions, which are chosen by the static type: call a derived override through a base reference and you get the base class's default. I'd bind default arguments to the function that's actually called."
 
-## 4 面试时一分钟
+### 检查
 
-::: {.oneliner}
-**为什么交易而不是 AI：** 我最看重想法被快速、客观地检验。研究里一个想法要几个月才知道对不对，交易里市场每天给出可以归因的结果；而且市场是最难的预测问题：低信噪比、非平稳、对抗性，逼着你把统计做对。我在波动率交易台实习时看到分析直接变成交易、第二天就有结果，这让我确定想做这个。AI 对我来说是工具，交易是用最严格的标准检验它的地方。
+运行结果：`append_to` 两次各得到新的 vector（`[1] [2]`）；`tag()` 得到 1、2、3；通过 `Base&` 调用得到 `Derived(base default)`；`double` 能隐式变成 `Meters`（1），不能变成 `SafeMeters`（0）。这份代码用 `-Wall -Wextra -Werror` 编译，所以 `[[nodiscard]]` 的返回值必须接住、贯穿必须写 `[[fallthrough]]`。
 
-**想改 Python 的什么：** 默认参数只在执行 `def` 时求值一次，`def f(acc=[])` 的所有调用共用同一个列表，悄悄累积状态。惯用修法是 `None` 加函数内新建，lint 会报，dataclass 直接禁止。我会让默认值在每次调用时求值（PEP 671 提过 `=>` 语法），代价是破坏把它当缓存的旧代码，所以应该是新语法。C++ 的默认参数每次调用都求值，没有这个问题；对应的坑是函数内 `static` 只初始化一次、虚函数的默认参数按静态类型取。C++ 我最想改的是"默认值都是反的"：变量默认可变、构造函数默认隐式、`switch` 默认贯穿、局部变量默认不初始化。
-:::
+### 结论
+
+C++ 默认参数每次调用都求值；对应的坑是函数内 `static` 和虚函数的默认参数。最想改的是让安全的行为成为默认：变量默认 `const`、构造函数默认 `explicit`、局部变量默认初始化。
+
+## 考官的多种问法
+
+- **"两年后 AI 公司给你更多钱，你会走吗？"** 讲留下来的理由，而不是承诺永不离开：交易的技能是复利的，对市场的理解要多年积累；让我留下的是学习曲线和反馈回路，只要这两样还在，我没有理由走。
+- **"你觉得 AI 会怎么改变交易？"** 三点：能用的数据类型变多（文本、另类数据）；研究效率变高（写代码、跑实验更快）；但核心难点不变：非平稳、交易成本、拥挤。如果大家用相似的模型，持仓会更相关，拥挤和同时平仓的风险会变大。
+- **"为什么是我们公司？"** 提前查好这家公司的交易品种、风格（做市还是中频、自营还是对冲基金）、团队规模，说出一个和你的回答对得上的具体点。
+
+**"你怎么在团队的代码库里防止可变默认参数？"**
+
+开 lint（Ruff 或 flake8-bugbear 的 B006、Pylint 的 W0102）；dataclass 本身就禁止 `= []`；代码评审时看到可变默认值就要求改成 `None`。也可以自己写一个检查器，见拓展。
+
+## 拓展
+
+### 自己写一个可变默认参数的检查器
+
+**推导。**默认值存在函数对象上（背景 1），`inspect.signature(f).parameters` 能拿到每个参数的默认值。遍历一个模块里所有在这个模块定义的函数，默认值是 `list`、`dict`、`set`、`bytearray` 的就报出来：
+
+```{python}
+#| echo: false
+#| output: asis
+nb.show_code("code/find_mutable_defaults.py")
+```
+
+**检查。**在第 2 问的演示模块上跑，应该恰好找到 `append_bad` 的 `lst`（列表）和 `fib` 的 `_cache`（字典）；`append_good` 的默认值是 `None`，不报：
+
+```{python}
+#| echo: false
+for row in FMD.mutable_defaults(defaults_demo):
+    print(*row)
+```
 
 ## 参考资料
 
