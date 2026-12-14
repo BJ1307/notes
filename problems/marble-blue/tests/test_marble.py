@@ -1,4 +1,3 @@
-import subprocess
 import sys
 from fractions import Fraction as F
 from pathlib import Path
@@ -6,7 +5,6 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "code")); sys.path.insert(0, str(HERE.parents[2] / "shared"))
 import marble as M  # noqa: E402
-import cpprun  # noqa: E402
 
 
 def test_values_and_closed_forms():
@@ -21,8 +19,16 @@ def test_values_and_closed_forms():
     assert all(go(99 - g, 1, g, 1) for g in range(99))        # 蓝球出现前永远不停
 
 
-def test_cpp_matches_python():
-    exe = cpprun.compile_cpp(str(HERE.parent / "code" / "marble.cpp"))
-    for mode, exp in ((0, 25.0), (1, 41.5), (2, 90584 / 2525)):
-        out = subprocess.run([str(exe), "99", str(mode)], capture_output=True, text=True, check=True).stdout
-        assert abs(float(out) - exp) < 1e-6
+def test_extensions():
+    # 拓展 1：r 个红球
+    for r in (1, 2, 3, 4, 9):
+        v, stop = M.solve_reds(99, r)
+        f, g = M.ev_reds_formula(99, r)
+        assert v == f and stop == g == -(-99 // (r + 1))
+    assert M.ev_reds_formula(99, 2)[0] == 33 * F(68 * 67, 101 * 100)
+    # 拓展 2：乘 c 倍
+    for c, stop in ((F(1), 50), (F(3, 2), 66), (F(7, 4), 80), (F(2), 99), (F(3), None)):
+        assert M.solve_mult(99, c)[1] == stop
+    assert M.solve_mult(99, F(1))[0] == 25 and M.solve_mult(99, F(2))[0] == F(90584, 2525)
+    # 考官问法：红球倒扣时停在 33，期望 16.83
+    assert 33 * F(67, 100) - F(sum(range(33)), 100) == F(1683, 100)

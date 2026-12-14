@@ -86,3 +86,41 @@ def simulate(trials=200_000, mode="final", seed=1):
                     m *= 2
         total += k
     return total / trials
+
+
+# ---------- 拓展 ----------
+
+def solve_reds(greens=99, reds=1):
+    """拓展 1：r 个红球（摸到任何一个都清零结束），没有蓝球。返回 (期望, 停的绿球数)。"""
+    @lru_cache(maxsize=None)
+    def V(G, k):
+        draw = F(G, G + reds) * V(G - 1, k + 1) if G else F(0)
+        return max(F(k), draw)
+    stop = next(g for g in range(greens + 1) if V(greens - g, g) == g)
+    return V(greens, 0), stop
+
+
+def ev_reds_formula(greens=99, reds=1):
+    """手算：停在 g* = ⌈greens/(reds + 1)⌉ 个绿球；成功当且仅当前 g* 次摸的都是绿球。"""
+    g = -(-greens // (reds + 1))
+    p = F(1)
+    for i in range(g):
+        p *= F(greens - i, greens + reds - i)
+    return g * p, g
+
+
+def solve_mult(greens=99, c=F(2)):
+    """拓展 2：蓝球把当前的钱乘 c（之后绿球仍值 1）。返回 (期望, 蓝球出现前第一次停的绿球数，None 表示不停)。"""
+    c = F(c)
+
+    @lru_cache(maxsize=None)
+    def V(G, b, k):
+        n = G + 1 + b
+        draw = F(0)
+        if G:
+            draw += F(G, n) * V(G - 1, b, k + 1)
+        if b:
+            draw += F(1, n) * V(G, 0, c * k)
+        return max(k, draw)
+    stop = next((g for g in range(greens + 1) if V(greens - g, 1, F(g)) == g), None)
+    return V(greens, 1, F(0)), stop
