@@ -1,6 +1,6 @@
 """第 73 题：怎么判断一个模型 / 假设好不好；用 R² 当评估准则有什么问题。
 
-几个模拟（随机数用 splitmix64 + Box–Muller，和 C++ 版本逐位相同）：
+几个模拟（随机数用 splitmix64 + Box–Muller，结果可以逐位复现）：
   noise_regressors   往回归里加 k 个纯噪声变量：样本内 R² 一直涨，调整 R² 在 0 附近，样本外 R² 变成负的
   range_restriction  同一个真实关系 y = x + 噪声，只看 |x| 小的样本，R² 大幅下降，但斜率不变
   spurious           两条互相独立的随机游走做回归：R² 经常很大、t 值远超 2；改用差分就正常了
@@ -108,6 +108,42 @@ def outlier_effect(n, seed):
     _, r0 = ols_fit(x[:, None], y)
     _, r1 = ols_fit(np.append(x, 10.0)[:, None], np.append(y, 10.0))
     return float(r0), float(r1)
+
+
+def null_r2(n, k, reps, seed):
+    """y 和 k 个自变量全是独立的噪声：样本内 R² 的平均（理论值 k/(n-1)）。"""
+    out = 0.0
+    for r in range(reps):
+        z = normals(seed + r, n * (k + 1)).reshape(n, k + 1)
+        out += ols_fit(z[:, :k], z[:, k])[1]
+    return out / reps
+
+
+def best_of_noise(n_sig, n_days, reps, seed):
+    """n_sig 个纯噪声信号，前一半日子挑 |t| 最大的那个，再看它在后一半日子的 t（按前一半的符号）。返回两者的平均。"""
+    ins, oos = [], []
+    half = n_days // 2
+    for r in range(reps):
+        z = normals(seed + r, n_days * (n_sig + 1)).reshape(n_days, n_sig + 1)
+        ret, sig = z[:, n_sig], z[:, :n_sig]
+        def tstats(a, b):
+            pnl = a * b[:, None]                    # 每个信号每天的盈亏 = 信号 × 收益
+            return pnl.mean(0) / pnl.std(0, ddof=1) * sqrt(len(b))
+        t_in = tstats(sig[:half], ret[:half])
+        j = int(np.argmax(np.abs(t_in)))
+        t_out = tstats(sig[half:, j:j + 1], ret[half:])[0]
+        ins.append(abs(t_in[j]))
+        oos.append(np.sign(t_in[j]) * t_out)
+    return float(np.mean(ins)), float(np.mean(oos))
+
+
+def spurious_share(n, reps, seed):
+    """两条独立随机游走做水平回归，|t| > 2 的比例。"""
+    hit = 0
+    for r in range(reps):
+        z = normals(seed + r, 2 * n).reshape(2, n)
+        hit += abs(t_stat_slope(np.cumsum(z[0]), np.cumsum(z[1]))) > 2
+    return hit / reps
 
 
 if __name__ == "__main__":
