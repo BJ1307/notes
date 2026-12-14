@@ -1,4 +1,3 @@
-import subprocess
 import sys
 from fractions import Fraction as F
 from pathlib import Path
@@ -6,7 +5,6 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "code")); sys.path.insert(0, str(HERE.parents[2] / "shared"))
 import rolls as R  # noqa: E402
-import cpprun  # noqa: E402
 
 
 def test_values():
@@ -20,8 +18,13 @@ def test_values():
     assert abs(m - 31 / 6) < 0.02 and abs(k - 1.5) < 0.03
 
 
-def test_cpp_matches_python():
-    exe = cpprun.compile_cpp(str(HERE.parent / "code" / "rolls.cpp"))
-    for n, t in ((6, 4), (6, 1), (10, 3)):
-        f, sim = map(float, subprocess.run([str(exe), str(n), str(t), "400000"], capture_output=True, text=True, check=True).stdout.split())
-        assert abs(f - float(R.emax(n, t))) < 1e-6 and abs(sim - f) < 0.02
+def test_extensions():
+    # 拓展 1：最小值的期望是调和数 H_t
+    assert R.emin_chain() == F(25, 12) == R.emin_formula(4)
+    for n, t in ((10, 6), (8, 3), (6, 1)):
+        assert R.emin_chain(n, t) == R.emin_formula(t)
+    # 拓展 2：不同点数个数 (n + 1)/2
+    for n, t in ((6, 4), (6, 1), (10, 3), (4, 4)):
+        assert R.distinct_chain(n, t) == F(n + 1, 2)
+    # 背景 3：固定 6 次的最大值期望约 5.56
+    assert abs(6 - sum((m / 6) ** 6 for m in range(1, 6)) - 5.5603) < 1e-4

@@ -61,3 +61,33 @@ def simulate(trials=200_000, n=6, t=4, seed=1):
             cnt_even += 1
             len_even += k
     return tot / trials, len_even / cnt_even
+
+
+# ---------- 拓展 ----------
+
+def emin_chain(n=6, t=4):
+    """拓展 1：直到掷出 t 为止，所有点数（包括 t）里最小值的期望。状态 = 当前最小值（n + 1 表示还没掷）。"""
+    f = {}
+    for m in range(1, n + 2):
+        stay = sum(1 for r in range(1, n + 1) if r != t and r >= m)
+        rhs = F(min(m, t), n) + sum(F(1, n) * f[r] for r in range(1, n + 1) if r != t and r < m)
+        f[m] = rhs / (1 - F(stay, n))
+    return f[n + 1]
+
+
+def emin_formula(t=4):
+    """手算：最小值 ≥ m（m ≤ t）当且仅当 t 在 {1, …, m − 1, t} 里最先出现，概率 1/m；E = Σ_{m=1}^{t} 1/m。"""
+    return sum(F(1, m) for m in range(1, t + 1))
+
+
+def distinct_chain(n=6, t=4):
+    """拓展 2：直到掷出 t 为止，掷出过的不同点数（包括 t）的个数的期望。状态 = 已经出现过的非 t 点数的集合。"""
+    from functools import lru_cache
+    others = [r for r in range(1, n + 1) if r != t]
+
+    @lru_cache(maxsize=None)
+    def g(S):
+        stay = sum(1 for r in others if r in S)
+        rhs = F(len(S) + 1, n) + sum(F(1, n) * g(S | frozenset([r])) for r in others if r not in S)
+        return rhs / (1 - F(stay, n))
+    return g(frozenset())
