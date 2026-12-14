@@ -179,6 +179,26 @@ def timing_markout(sim, H=60, buy_frac=0.25, days_range=(200, 250)):
     return {"均匀买": uniform, "按快信号挑时刻": timed, "差（理论）": theory}
 
 
+
+def lookahead_demo(sim, h=60, train_days=200):
+    """拓展：一个"日频特征"其实是收盘后才算出来的（这里就是当天的总收益）。
+    按日期直接合并，第 d 天的每一秒都用到了第 d 天收盘后才知道的值；按可用时间 as-of 对齐，第 d 天只能用第 d−1 天的值。
+    返回两种对齐方式下、预测往后 h 秒收益的样本内和样本外 R²。"""
+    T_, D_ = sim["T"], sim["D"]
+    daily = sim["r"].reshape(D_, T_).sum(1)
+    R = forward_return(sim["r"], h, T_)
+    t = np.arange(len(R))
+    out = {}
+    for name, feat in [("按日期合并（偷看）", daily), ("按可用时间对齐（前一天）", np.r_[np.nan, daily[:-1]])]:
+        x = feat[sim["day"]]
+        keep = (~np.isnan(R)) & (~np.isnan(x)) & (t % h == 0)
+        tr = keep & (sim["day"] < train_days)
+        te = keep & (sim["day"] >= train_days)
+        X = np.column_stack([np.ones(tr.sum()), x[tr]])
+        b = np.linalg.lstsq(X, R[tr], rcond=None)[0]
+        out[name] = (r2_oos(R[tr], X @ b), r2_oos(R[te], b[0] + b[1] * x[te]))
+    return out
+
 if __name__ == "__main__":
     big = simulate(seed=3, days=2000)                     # 2000 天：看 IC 曲线时噪声小一些
     for h, icf, ics in ic_curve(big, [1, 10, 60, 300, 1000, 2000]):

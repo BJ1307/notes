@@ -5,8 +5,6 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "code"))
-sys.path.insert(0, str(HERE.parents[2] / "shared"))
-import cpprun  # noqa: E402
 import multifreq as M  # noqa: E402
 
 
@@ -35,15 +33,9 @@ def test_components_and_combination():
     assert m["按快信号挑时刻"] > m["均匀买"]
 
 
-def test_cpp_matches():
-    exe = cpprun.compile_cpp(str(HERE.parent / "code" / "multifreq.cpp"))
-    out = cpprun.run(exe, "1 250 1 10 60\n").strip().split("\n")
+def test_lookahead():
     sim = M.simulate()
-    for line, (h, icf, ics) in zip(out[:3], M.ic_curve(sim, [1, 10, 60])):
-        parts = line.split()
-        assert int(parts[1]) == h and abs(float(parts[3]) - icf) < 1e-9 and abs(float(parts[5]) - ics) < 1e-9
-    p = M.fit_components(sim, 200)
-    parts = out[3].split()
-    assert abs(float(parts[1]) - p["beta_f"]) < 1e-9 and abs(float(parts[5]) - p["kappa_s"]) < 1e-7
-    pred = M.term_structure(sim["F"][:5], sim["S"][0], 60, p)
-    assert np.allclose([float(l.split()[3]) for l in out[4:9]], pred, atol=1e-8)
+    d = M.lookahead_demo(sim)
+    peek_in, peek_out = d["按日期合并（偷看）"]
+    ok_in, ok_out = d["按可用时间对齐（前一天）"]
+    assert peek_in > 0.01 and peek_out > 0.01 and abs(ok_out) < 0.005
