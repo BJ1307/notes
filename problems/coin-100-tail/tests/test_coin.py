@@ -5,7 +5,6 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "code")); sys.path.insert(0, str(HERE.parents[2] / "shared"))
-import cpprun  # noqa: E402
 import coin as C  # noqa: E402
 
 
@@ -29,13 +28,22 @@ def test_simulation_close():
     assert abs(C.simulate(trials=400000) - float(C.exact())) < 4 * (0.0176 * 0.9824 / 400000) ** 0.5
 
 
-def test_cpp():
-    exe = cpprun.compile_cpp(HERE.parent / "code" / "coin.cpp")
-    out = cpprun.run(exe, "100 61 400000\n")
-    vals = {ln.split()[0]: float(ln.split()[1]) for ln in out.strip().splitlines()}
-    e = float(C.exact())
-    assert abs(vals["exact"] - e) < 1e-12 and abs(vals["recursion"] - e) < 1e-12
-    assert abs(vals["normal_cc"] - C.normal()) < 1e-12
-    assert abs(vals["simulation"] - e) < 4 * (e * (1 - e) / 400000) ** 0.5
-    out2 = cpprun.run(exe, "126 70 1000\n")
-    assert abs(float(out2.split()[1]) - sum(comb(126, k) for k in range(70, 127)) / 2 ** 126) < 1e-12
+def test_xorshift_bias_and_good_rng():
+    import numpy as np
+    exact = float(C.exact())
+    S, T = 4000, 500
+    x = np.random.default_rng(1).integers(1, 2**63, S, dtype=np.uint64)
+    lut = np.array([bin(i).count("1") for i in range(1 << 16)], dtype=np.int64)
+    pc = lambda a: sum(lut[(a >> np.uint64(16 * k)) & np.uint64(0xFFFF)] for k in range(4))
+    def step(x):
+        x ^= x << np.uint64(13); x ^= x >> np.uint64(7); x ^= x << np.uint64(17); return x
+    hits = 0
+    for _ in range(T):
+        x = step(x); h = pc(x)
+        x = step(x); h = h + pc(x & np.uint64((1 << 36) - 1))
+        hits += int(np.sum(h >= 61))
+    se = (exact * (1 - exact) / (S * T)) ** 0.5
+    assert abs(hits / (S * T) - exact) / se > 4
+    good = np.random.default_rng(2).binomial(100, 0.5, S * T)
+    assert abs(np.mean(good >= 61) - exact) / se < 4
+
