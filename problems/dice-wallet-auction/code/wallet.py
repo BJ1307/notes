@@ -70,3 +70,65 @@ def is_equilibrium(s1, s2):
         if my_payoff(d, F(s2(d)), s1) != m2:
             return False
     return True
+
+
+# ---------- 拓展 ----------
+
+def best_vs_naive(d):
+    """拓展 1：对手天真地出到 e + 3.5。你一旦赢，付 e + 3.5、得 d + e，赚 d − 3.5，和 e 无关。
+    所以 d ≥ 4 时一直跟（退出价取 100），d ≤ 3 时马上退出（退出价 0）。"""
+    return F(100) if d >= 4 else F(0)
+
+
+def clock3(dice, rules):
+    """拓展 2：三个人的公开加价拍卖。dice：三人的点数；rules[i](d, S, k)：玩家 i 的退出价，
+    S = 已退出者点数之和（退出价公开，所以点数也公开），k = 还在场的人数。
+    价格从 0 往上走；同一价格上同时退出的人一起退出，若会让场上没人，就在他们里面均分赢的机会。
+    返回三人的收益（分数，平局取平均）。"""
+    alive, S = [0, 1, 2], 0
+    while True:
+        k = len(alive)
+        t = {i: F(rules[i](dice[i], S, k)) for i in alive}
+        p = min(t.values())
+        out = [i for i in alive if t[i] == p]
+        if len(out) == k:                       # 全部同时退出：在他们里面随机挑一个赢，付 p
+            v = sum(dice)
+            return [F(v - p, k) if i in alive else F(0) for i in range(3)]
+        alive = [i for i in alive if i not in out]
+        S += sum(dice[i] for i in out)
+        if len(alive) == 1:
+            w = alive[0]
+            return [F(sum(dice) - p) if i == w else F(0) for i in range(3)]
+
+
+def eq3(d, S, k):
+    """三人版的对称均衡：假设还在场的人都和我一样大，奖品值 S + k·d，出到这里。"""
+    return S + k * d
+
+
+def three_player_payoff():
+    """三人都用 eq3 时每人的期望收益（216 种情况平均）。"""
+    tot = [F(0)] * 3
+    for a in DICE:
+        for b in DICE:
+            for c in DICE:
+                u = clock3((a, b, c), [eq3] * 3)
+                tot = [x + y for x, y in zip(tot, u)]
+    return [x / 216 for x in tot]
+
+
+def three_player_ex_post(grid=None):
+    """检查三人版是事后均衡：对每种点数组合、每个玩家，把他的两段退出价（三人在场时 a、两人在场时 b）
+    换成网格上的任意数，收益都不超过照 eq3 出价。返回最大的“改了以后多赚多少”（应为 0）。"""
+    grid = grid or [F(k, 2) for k in range(0, 41)]
+    worst = F(0)
+    for dice in [(a, b, c) for a in DICE for b in DICE for c in DICE]:
+        base = clock3(dice, [eq3] * 3)
+        for i in range(3):
+            for a in grid:
+                for b in grid:
+                    dev = (lambda a, b: (lambda d, S, k: a if k == 3 else b))(a, b)
+                    rules = [eq3] * 3
+                    rules[i] = dev
+                    worst = max(worst, clock3(dice, rules)[i] - base[i])
+    return worst
