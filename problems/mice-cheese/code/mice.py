@@ -64,3 +64,24 @@ def zero_sum_value(N):
     r = linprog(c, A_ub=A, b_ub=np.zeros(len(mps)), A_eq=np.hstack([np.ones((1, n)), [[0]]]), b_eq=[1],
                 bounds=[(0, None)] * n + [(None, None)], method="highs")
     return -r.fun, {ms[i]: r.x[i] for i in range(n) if r.x[i] > 1e-9}
+
+
+# ---------- 拓展 ----------
+
+def win_first(N, m, mp):
+    """拓展 1：你先动。你吃完对手要 B 轮，其间对手只吃了 B − 1 次：赢当且仅当 (B − 1)·m′ < N − m。"""
+    if m <= 0 or m >= N:
+        return False
+    B = ceil_div(N - mp, m)
+    return (B - 1) * mp < N - m
+
+
+def first_mover_min_sure(N):
+    """你先动时，能赢下对手所有选择（1 到 N − 1）的最少老鼠数。"""
+    return min(m for m in range(1, N) if all(win_first(N, m, mp) for mp in range(1, N)))
+
+
+def peak(b):
+    """拓展 2：老鼠比例在 [1/(b+1), 1/b] 这一段时，胜率的峰值位置 x* = b/(b² + b − 1) 和峰值 (b² − 1)/(b(b² + b − 1))。"""
+    from fractions import Fraction as F
+    return F(b, b * b + b - 1), F(b * b - 1, b * (b * b + b - 1))
