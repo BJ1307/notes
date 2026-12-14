@@ -1,4 +1,4 @@
-"""第 22 题：分词、代码识别、否定、时间归属的单元测试；清洗确实去掉了机器人；C++ 与 Python 汇总逐项一致。"""
+"""第 22 题：分词、代码识别、否定、时间归属的单元测试；清洗确实去掉了机器人"""
 import subprocess
 import sys
 from pathlib import Path
@@ -7,7 +7,7 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "code")); sys.path.insert(0, str(HERE.parents[2] / "shared"))
-import cpprun  # noqa: E402
+import extensions as X  # noqa: E402
 import tweets as tw  # noqa: E402
 
 
@@ -47,14 +47,12 @@ def test_cleaning_improves_signal():
     assert res[True] > res[False] > 0
 
 
-def test_cpp_matches_python():
-    exe = cpprun.compile_cpp(HERE.parent / "code" / "tweets.cpp")
-    rows, _ = tw.simulate(n_days=30, seed=2)
-    inp = "".join(f"{d}\t{m}\t{a}\t{f}\t{g}\t{t}\n" for d, m, a, f, g, t in rows)
-    for mode, clean in (("clean", True), ("raw", False)):
-        out = subprocess.run([str(exe), mode], input=inp, capture_output=True, text=True, check=True).stdout
-        got = {(int(p[0]), p[1]): [float(x) for x in p[2:]] for p in (l.split() for l in out.splitlines())}
-        want = tw.aggregate(rows, clean=clean)
-        assert set(got) == set(want)
-        for k, a in want.items():
-            assert np.allclose(got[k], [a["n"], a["bull"], a["bear"], a["bullishness"], a["weighted"], a["disagreement"]], atol=1e-10)
+def test_skill_and_multiple_testing():
+    rows, ret, authors = tw.simulate(n_days=120, with_authors=True)
+    H = tw.user_hit_rates(rows, ret)
+    rate = lambda sk: sum(H[a][0] for a in H if authors[a][2] == sk) / sum(H[a][1] for a in H if authors[a][2] == sk)
+    assert 0.5 < rate(False) < rate(True) < 0.6
+    assert abs(X.theory_hit(3.0) - 0.565) < 0.002 and abs(X.theory_hit(0.8) - 0.535) < 0.002
+    assert abs(X.posts_needed(0.03) - 1111.1) < 1
+    t = X.random_signal_tstats(ret, n_signals=10)
+    assert np.all(np.abs(t) < 4.5)

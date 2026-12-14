@@ -135,7 +135,7 @@ def abnormal_count(count, window=20):
 
 # ---------------- 模拟数据 ----------------
 
-def simulate(n_days=250, seed=0):
+def simulate(n_days=250, seed=0, with_authors=False):
     rng = np.random.default_rng(seed)
     N = len(TICKERS)
     info = rng.normal(0, 1, (n_days + 2, N))                 # 每只股票每天的隐藏信息，第 d 天的信息影响第 d+1 天收益
@@ -182,4 +182,27 @@ def simulate(n_days=250, seed=0):
                     rows.append((d, int(rng.integers(9 * 60 + 30, CLOSE_CUTOFF)), 10000 + b, int(rng.integers(0, 20)),
                                  int(rng.integers(1, 20)), f"${tg} to the moon!!! buy now, squeeze is coming"))
     rows.sort(key=lambda r: (r[0], r[1]))
+    if with_authors:
+        return rows, ret, authors                                   # authors[a] = (粉丝, 账号天数, 是不是高手)
     return rows, ret
+
+
+def user_hit_rates(rows, ret):
+    """每个作者（不含转发、机器人）有方向的原创帖子里，方向和第二天收益同号的比例。返回 {作者: (命中, 总数)}。"""
+    col = {t: j for j, t in enumerate(TICKERS)}
+    stats = defaultdict(lambda: [0, 0])
+    for day, minute, author, followers, age, text in rows:
+        if text.startswith("RT @") or author >= 10000:
+            continue
+        tags = cashtags(text)
+        if len(tags) != 1:
+            continue
+        p, n = sentiment(text)
+        s = (p > n) - (p < n)
+        d = signal_day(day, minute)
+        if s == 0 or d + 1 >= ret.shape[0]:
+            continue
+        r = ret[d + 1, col[tags[0]]]
+        stats[author][0] += (s * r) > 0
+        stats[author][1] += 1
+    return dict(stats)
