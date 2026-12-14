@@ -94,3 +94,71 @@ def simulate(policy, tau=None, M=200000, dt=1 / 600, seed=3):
         if done.all():
             break
     return float(wait.mean())
+
+
+# ---------- 拓展 ----------
+
+def prior_threshold():
+    """拓展 1：B 站“1 小时日子”的先验是 q。看到 B 站开车后 p = 4q/(1 + 3q)；先去 B 当且仅当 B 的平均等待
+    p/2 + 2(1 − p) < 1，即 p > 2/3，即 q > 1/3。返回 (q 的门槛, 若干 q 下 B 和 A 的平均等待)。"""
+    rows = []
+    for q in (0.2, 1 / 3, 0.4, 0.5, 0.8):
+        p = 4 * q / (1 + 3 * q)
+        rows.append((q, p, remaining_B(0, p), 1.0))
+    return 1 / 3, rows
+
+
+def hazard_A_residual(t):
+    """拓展 2：没看到 A 站开车（随便哪个时刻到），A 站下一辆的剩余时间密度 1 − r/2（0 到 2），风险率 2/(2 − t)。"""
+    return 2 / (2 - t)
+
+
+def crossing_time_residual():
+    """拓展 2：B 的风险率追上 A（剩余版本）的时刻，二分。"""
+    lo, hi = 0.0, 0.99
+    for _ in range(80):
+        m = (lo + hi) / 2
+        if hazard_B(m) < hazard_A_residual(m):
+            lo = m
+        else:
+            hi = m
+    return lo
+
+
+def simulate_residual(policy, M=200000, dt=1 / 600, seed=5):
+    """拓展 2 的模拟：A 站下一辆的时间按剩余分布抽（2 − 2√(1 − U)），第一辆 A 车来之前不知道 A 的“年龄”。
+    policy："A"、"B"、"hazard"（站在风险率大的那边）。返回平均等待。"""
+    rng = np.random.default_rng(seed)
+    R = np.where(rng.random(M) < PRIOR_SHORT, 1.0, 4.0)
+    nextA = 2 - 2 * np.sqrt(1 - rng.random(M)); knownA = np.zeros(M, bool); lastA = np.zeros(M)
+    nextB = rng.uniform(0, 1, M) * R
+    lastB = np.zeros(M); pi = np.full(M, PRIOR_SHORT)
+    done = np.zeros(M, bool); wait = np.zeros(M)
+
+    def vhazB(t, p0):
+        a = p0 * np.clip(1 - t, 0, None); b = (1 - p0) * np.clip(1 - t / 4, 0, None)
+        p = np.where(a + b > 0, a / np.maximum(a + b, 1e-300), 0.0)
+        return np.where(t < 1, p / np.maximum(1 - t, 1e-9), 0.0) + (1 - p) / (4 - t)
+
+    for step in range(int(8 / dt)):
+        t = step * dt
+        if policy == "A":
+            atA = np.ones(M, bool)
+        elif policy == "B":
+            atA = np.zeros(M, bool)
+        else:
+            hA = np.where(knownA, 1 / (2 - np.minimum(t - lastA, 1.999)), 2 / (2 - min(t, 1.999)))
+            atA = hA > vhazB(np.minimum(t - lastB, 3.999), pi)
+        evA = (~done) & (nextA <= t + dt); evB = (~done) & (nextB <= t + dt)
+        bA = evA & atA; bB = evB & ~atA; nbd = bA | bB
+        wait[nbd] = np.where(bA[nbd], nextA[nbd], nextB[nbd]); done |= nbd
+        mA = evA & ~done
+        lastA[mA] = nextA[mA]; knownA[mA] = True; nextA[mA] += rng.uniform(0, 2, mA.sum())
+        mB = evB & ~done
+        g = nextB[mB] - lastB[mB]
+        odds = pi[mB] / np.maximum(1 - pi[mB], 1e-300)
+        pi[mB] = np.where(g < 1, 4 * odds / (1 + 4 * odds), 0.0)
+        lastB[mB] = nextB[mB]; nextB[mB] += rng.uniform(0, 1, mB.sum()) * R[mB]
+        if done.all():
+            break
+    return float(wait.mean())
