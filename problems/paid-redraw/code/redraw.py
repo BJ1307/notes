@@ -43,3 +43,40 @@ def slot_escalating(costs=(3, 3), later=5, faces=12):
         U = sum(max(F(x), c) for x in range(1, faces + 1)) / faces
         out.append((k, c, U))
     return list(reversed(out)), U_inf
+
+
+# ---------- 拓展 ----------
+
+def m_switches(lo, hi, cost, m):
+    """拓展 1：最多换 m 次（最后一个必须接受）。V_0 = E[X]，V_j = E[max(X, V_{j−1} − cost)]。返回 [(门槛, 价值)]，j = 1..m。"""
+    lo, hi, cost = F(lo), F(hi), F(cost)
+    V = (lo + hi) / 2
+    out = []
+    for _ in range(m):
+        t = min(max(V - cost, lo), hi)
+        V = ((t - lo) * t + (hi * hi - t * t) / 2) / (hi - lo)
+        out.append((t, V))
+    return out
+
+
+def exp_threshold(mean, cost):
+    """拓展 2：X 服从均值 mean 的指数分布：E[(X − c)⁺] = mean·e^(−c/mean) = cost，c = mean·ln(mean/cost)。"""
+    from math import log
+    c = mean * log(mean / cost)
+    return c, c + cost
+
+
+def simulate_policy(sampler, cost, c, trials=200000, seed=6):
+    """拓展 2 的模拟：低于门槛 c 就付钱重来；返回平均净收益。"""
+    import numpy as np
+    rng = np.random.default_rng(seed)
+    tot = 0.0
+    x = sampler(rng, trials)
+    paid = np.zeros(trials)
+    todo = x < c
+    while todo.any():
+        n = int(todo.sum())
+        paid[todo] += cost
+        x[todo] = sampler(rng, n)
+        todo = x < c
+    return float((x - paid).mean())
