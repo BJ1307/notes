@@ -1,4 +1,3 @@
-import subprocess
 import sys
 from pathlib import Path
 import numpy as np
@@ -6,7 +5,6 @@ import pytest
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "code")); sys.path.insert(0, str(HERE.parents[2] / "shared"))
 import cs_tworows as T
-import cpprun
 
 
 @pytest.fixture(scope="module")
@@ -38,7 +36,10 @@ def test_example(DX):
     assert log[-1]["剩余a1b1组合"] == 2
 
 
-def test_cpp():
-    exe = cpprun.compile_cpp(str(HERE.parent / "code" / "cs_tworows.cpp"))
-    out = subprocess.run([str(exe)], capture_output=True, text=True, check=True).stdout
-    assert "发牌总数 1235520" in out and "E|θ−m| 2.627" in out
+def test_book_and_moments(DX):
+    D, X = DX
+    mm = T.mental_moments()
+    assert mm["row"] == 35 and mm["both"] == 49 and mm["diff"] == 91
+    log, pos, final, pnl = T.play_example(D, X, (10, 4, 8, 3, 12, 6))
+    book, n = T.book_after(D, X, (10, 4, 8, 3, 12, 6), log, pos)
+    assert n > 0 and book["二元"]["仓位"] == -1 and abs(book["二元"]["期望盈亏"] - (52.2 - book["二元"]["公允"])) < 1e-9

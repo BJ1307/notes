@@ -109,3 +109,31 @@ def play_example(D, Xs, hand, reveals=(("a2", "b2"),), plan=PLAN):
     final = {k: Xs[k][row][0] for k in plan}
     pnl = {k: sum((p - final[k]) if side == "卖给他" else (final[k] - p) for side, p in v) for k, v in pos.items()}
     return log, pos, final, pnl
+
+
+def book_after(D, Xs, hand, log, pos):
+    """例子结束时（最后一轮之后），用和全部公开信息、他全部反应一致的发牌，算每个合约的公允价值、
+    你的仓位的期望盈亏和标准差。"""
+    revealed = dict(log[-1]["公开"])
+    history = [(r["合约"], tuple(r["公开"]), r["中"], r["宽"], r["强制"], r["反应"]) for r in log]
+    ok = consistent(D, Xs, revealed, history)
+    out = {}
+    total = np.zeros(ok.sum())
+    for k, trades in pos.items():
+        q = sum(+1 if s == "从他买" else -1 for s, _ in trades)
+        cost = sum(p if s == "从他买" else -p for s, p in trades)
+        pl = q * Xs[k][ok] - cost
+        total = total + pl
+        out[k] = dict(仓位=q, 公允=Xs[k][ok].mean(), 期望盈亏=pl.mean(), 标准差=pl.std())
+    out["合计"] = dict(仓位=None, 公允=None, 期望盈亏=total.mean(), 标准差=total.std())
+    return out, int(ok.sum())
+
+
+def mental_moments():
+    """心算用的方差：一张牌、一行三张、两行之和、两行之差。"""
+    v1 = (13 ** 2 - 1) / 12
+    row = 3 * v1 * (13 - 3) / (13 - 1)
+    both = 6 * v1 * (13 - 6) / (13 - 1)
+    cov = (both - 2 * row) / 2
+    diff = 2 * row - 2 * cov
+    return dict(card=v1, row=row, both=both, cov=cov, diff=diff)
