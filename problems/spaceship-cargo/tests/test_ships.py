@@ -77,7 +77,7 @@ def test_cpp_grid_agrees(tmp_path):
 
 
 def test_exam_script_calibrates_and_picks_flat_optimum():
-    out = subprocess.run([sys.executable, "exam_part2.py"], cwd=CODE, capture_output=True, text=True, check=True).stdout
+    out = subprocess.run([sys.executable, "ships2_exam.py"], cwd=CODE, capture_output=True, text=True, check=True).stdout
     assert "海盗 0" in out and "E5 生还 0.698（预测 0.721）" in out
     assert "校准后海盗频率 0.0100；最终配置：2 个推进器、3 门炮、HP 135、货 110" in out
 
