@@ -60,3 +60,17 @@ def simulate(d_opp, d_me, N=1000, games=20000, seed=1):
         sm += new
         claimed[idx[new], pm[new]] = True
     return float(sm.mean()), float(sm.std())
+
+
+# ---------- 拓展 ----------
+
+def race_me_first(d_me, d_opp, N=1000):
+    """拓展 1：你先掷。race(a, b) 里 a 先掷、返回 (b 的期望, a 的期望)，所以把你放在 a 的位置。返回 (你的期望, 对手的期望)。"""
+    opp, me = race(d_me, d_opp, N)
+    return me, opp
+
+
+def pick_rule(n, m, N=1000):
+    """拓展 2：n < m 面。一阶：慢的人 N(μ_m − 1)/(μ_n μ_m)，快的人 N/μ_m，慢的更好当且仅当 m > n + 2。
+    返回 (你选 n 面时的精确期望, 你选 m 面时的精确期望)，对手都先掷。"""
+    return race(m, n, N)[0], race(n, m, N)[0]
