@@ -134,3 +134,35 @@ def interviewee_solution(x):
                 elements.append(s.pop())
             s.append(o.func(*elements))
     return s[-1]
+
+
+def heights(tokens, ops=OPS):
+    """每读一个记号之后的栈高度（数字 +1，k 元运算符 1 − k），不做任何计算。"""
+    h, out = 0, []
+    for t in tokens:
+        h += (1 - (h if ops[t].arity < 0 else ops[t].arity)) if t in ops else 1
+        out.append(h)
+    return out
+
+
+def random_infix(rng, depth=6):
+    """随机的中缀表达式记号（个位数、+ − × /、括号），用来和 Python 自己的 eval 对照。"""
+    toks = [str(rng.randint(1, 9))]
+    for _ in range(rng.randint(1, depth)):
+        toks += [rng.choice("+-*/"), "(", str(rng.randint(1, 9)), rng.choice("+-*"), str(rng.randint(1, 9)), ")"]
+    return toks
+
+
+def random_check(evaluator, trials=2000, seed=0):
+    """随机中缀表达式 → 调度场算法转成后缀 → evaluator 求值，和 Python 的 eval 比较。返回 (比较的个数, 最大误差)。"""
+    import random
+    rng = random.Random(seed)
+    n, worst = 0, 0.0
+    for _ in range(trials):
+        toks = random_infix(rng)
+        try:
+            want = eval(" ".join(toks))
+        except ZeroDivisionError:
+            continue
+        worst = max(worst, abs(evaluator(to_rpn(toks)) - want)); n += 1
+    return n, worst

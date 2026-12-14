@@ -1,12 +1,11 @@
 import random
-import subprocess
 import sys
 from pathlib import Path
 import pytest
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / "code")); sys.path.insert(0, str(HERE.parents[2] / "shared"))
+sys.path.insert(0, str(HERE.parent / "code"))
 import cs_rpn as R
-import cpprun
+import rpn_exam as E
 
 
 def test_basic_and_order():
@@ -45,8 +44,11 @@ def test_interviewee_quirks():
         R.interviewee_solution(["1", "+"])
 
 
-def test_cpp():
-    exe = cpprun.compile_cpp(str(HERE.parent / "code" / "cs_rpn.cpp"))
-    run = lambda *t: subprocess.run([str(exe), *t], capture_output=True, text=True).stdout.strip()
-    assert run("1", "2", "3", "*", "+") == "7" and run("1", "2", "-", "3", "*") == "-3"
-    assert run("1", "+").startswith("错误")
+def test_exam_matches_and_constants():
+    assert R.random_check(E.rpn, trials=500) == R.random_check(R.evaluate, trials=500)
+    assert R.random_check(E.rpn, trials=500)[1] == 0.0
+    assert E.rpn(["1", "2", "pi", "*", "+"]) == 1 + 2 * 3.1415926 and E.rpn(["pi", "neg"]) == -3.1415926
+    for bad in (["1", "+"], ["1", "2"], ["x"]):
+        with pytest.raises(ValueError):
+            E.rpn(bad)
+    assert R.heights("1 2 3 * +".split()) == [1, 2, 3, 2, 1]
