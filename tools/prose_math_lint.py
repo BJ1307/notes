@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 UNI = re.compile(r"[=≤≥≈√∑∏²³ⁿ⁻¹⁰₀₁₂ₙ×÷±∞≠→⇒⇔∈]")
-REL = re.compile(r"=|\\le|\\ge|\\approx|<|>|\\in|\\to|\\Rightarrow|\\sim")
+REL = re.compile(r"=|\\le(?![a-zA-Z])|\\ge(?![a-zA-Z])|\\approx|<|>|\\in(?![a-zA-Z])|\\to(?![a-zA-Z])|\\Rightarrow|\\sim(?![a-zA-Z])")
 n = 0
 for path in sys.argv[1:]:
     text = Path(path).read_text()
