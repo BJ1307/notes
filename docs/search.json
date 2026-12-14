@@ -6208,7 +6208,7 @@
     "href": "problems/optiver-tpu/14-v5.html",
     "title": "v5：报价替换与限价保险",
     "section": "",
-    "text": "提示一句话：我们一直以为有个“偶尔快得离谱”的对手，于是总觉得只要更快就能多赚 3 万。真相是：那些比赛里，我们瞄准的报价在第 7 拍就被下一条报价替换了，谁来都晚了。推翻自己的结论，比找到新结论更难，也更值钱。\n\n\n\nv4 之后的瓶颈。剩下的大块钱（GPUNV 10 万、LIBAI 卖方 6 万、“快对手” 3 万）都卡在“一条线只能挂一个槽位”。如果交易所有某个没发现的行为——比如一张订单能覆盖两个方向，或者有更早生效的窗口——瓶颈就能打开。值得再查一次。\n这次换一个查法。之前所有的规则都是“猜一个问题、设计实验”。这次把题目模拟器 wasm 反编译出来的撮合函数读一遍，把代码当成假设清单：代码里有什么分支、什么常数，就逐条设计黑盒实验去验证。规矩是：读代码只用来提出假设，用到的每条结论都必须用黑盒实验重新证明。\n读代码时注意到一件事。撮合函数用的是“订单生效时刻，这个品种最新的那条报价”。如果下一条同品种报价背靠背到达，它会在 c_0 + 7 生效（它自己的 c_0' - 1 = c_0 + 8 - 1），把我们瞄准的报价替换掉。那么 k = 7 的订单撮合的就是新报价，而不是我们看过的那条——这和“k=7 输掉 12% 的比赛”完全吻合。这只是假设，要用实验证明。",
+    "text": "v5 重新读了题目对报价的定义（TASK_README.md），这次关心的是“最新”这两个字背后的规则：\n\nWhoever gets their order in first will trade, and second place gets nothing.\n…\nQuotes follow this schema in fixed order:\nseq | len | type | bid_price | bid_qty | ask_price | ask_qty | symbol\n\n中文翻译\n\n谁的订单先到谁成交，第二名什么都拿不到。\n……\n报价按固定顺序包含这些字段：序号、长度、类型、买价、买量、卖价、卖量、品种。\n\n\n\n\n题目只说“谁先到谁成交”，没说订单撮合的是哪一条报价：是我们看过的那条，还是订单生效时该品种最新的那条？\n第 8 页发现 k = 7 时有 429 场比赛输掉，而且和 edge 大小无关，当时解释为“有一个偶尔极快的对手”。\nv4 之后剩下的钱（GPUNV 约 10 万、LIBAI 卖方约 6 万、“快对手”约 3 万）都卡在“一条线只能挂一个槽位”。如果交易所有某个没发现的行为，瓶颈就可能打开。\n\n\n\n\n\n交易所有没有能打开单槽位瓶颈的隐藏行为？\n报价从什么时候开始生效？有没有更早的窗口？\nk = 7 输掉的 429 场比赛，真的是一个更快的对手吗？\n替换模型推出了哪些新结论？\nv5 改了什么？为什么有一个理论上更好的改进没有采用？\n这一轮的收获是什么？\n\n\n\n\n报价 A 是我们瞄准的那条；B 是同品种、背靠背（间隔恰好 8 拍）到达的下一条。C0 到 C6 是研究日志里这一轮的条目编号。",
     "crumbs": [
       "Optiver",
       "105 · TPU 笔试：低延迟交易芯片",
@@ -40302,6 +40302,150 @@
       "Optiver",
       "105 · TPU 笔试：低延迟交易芯片",
       "13 · v4：挂着的单不再浪费"
+    ]
+  },
+  {
+    "objectID": "problems/optiver-tpu/14-v5.html#题目",
+    "href": "problems/optiver-tpu/14-v5.html#题目",
+    "title": "v5：报价替换与限价保险",
+    "section": "",
+    "text": "v5 重新读了题目对报价的定义（TASK_README.md），这次关心的是“最新”这两个字背后的规则：\n\nWhoever gets their order in first will trade, and second place gets nothing.\n…\nQuotes follow this schema in fixed order:\nseq | len | type | bid_price | bid_qty | ask_price | ask_qty | symbol\n\n中文翻译\n\n谁的订单先到谁成交，第二名什么都拿不到。\n……\n报价按固定顺序包含这些字段：序号、长度、类型、买价、买量、卖价、卖量、品种。\n\n\n\n\n题目只说“谁先到谁成交”，没说订单撮合的是哪一条报价：是我们看过的那条，还是订单生效时该品种最新的那条？\n第 8 页发现 k = 7 时有 429 场比赛输掉，而且和 edge 大小无关，当时解释为“有一个偶尔极快的对手”。\nv4 之后剩下的钱（GPUNV 约 10 万、LIBAI 卖方约 6 万、“快对手”约 3 万）都卡在“一条线只能挂一个槽位”。如果交易所有某个没发现的行为，瓶颈就可能打开。\n\n\n\n\n\n交易所有没有能打开单槽位瓶颈的隐藏行为？\n报价从什么时候开始生效？有没有更早的窗口？\nk = 7 输掉的 429 场比赛，真的是一个更快的对手吗？\n替换模型推出了哪些新结论？\nv5 改了什么？为什么有一个理论上更好的改进没有采用？\n这一轮的收获是什么？\n\n\n\n\n报价 A 是我们瞄准的那条；B 是同品种、背靠背（间隔恰好 8 拍）到达的下一条。C0 到 C6 是研究日志里这一轮的条目编号。",
+    "crumbs": [
+      "Optiver",
+      "105 · TPU 笔试：低延迟交易芯片",
+      "14 · v5：报价替换与限价保险"
+    ]
+  },
+  {
+    "objectID": "problems/optiver-tpu/14-v5.html#答案一览",
+    "href": "problems/optiver-tpu/14-v5.html#答案一览",
+    "title": "v5：报价替换与限价保险",
+    "section": "答案一览",
+    "text": "答案一览\n\n\n\n\n\n\n\n问\n答案\n\n\n\n\n1\n没有：消息类型、方向、拒单码、内置函数都和文档一致，所有拒单都收 25 美元\n\n\n2\n一律从自己的第 1 拍之前一拍生效，不管前面排了几条；k 为负 1 全成交，负 2 全不成交\n\n\n3\n不是：429 场全部是下一条同品种报价背靠背到达，在第 7 拍把 A 替换了；对照实验里 k 为 7、8 的单全部撮合在 B 上\n\n\n4\nk 为 7 的胜率等于 1 减替换概率，只看到达时间就能在线学；去掉替换后只剩一个对手；v4 有 9% 的单在途中被替换\n\n\n5\n三个开关：不重复打、卖单限价用 theo、丢弃单用盈亏平衡价，多赚 633 美元；在线学胜率的结果在噪声里摆动，没采用\n\n\n6\n推翻了一个错误结论，得到更干净的模型；天花板对所有人都低了约 3 万；没有找到越过单槽位瓶颈的办法",
+    "crumbs": [
+      "Optiver",
+      "105 · TPU 笔试：低延迟交易芯片",
+      "14 · v5：报价替换与限价保险"
+    ]
+  },
+  {
+    "objectID": "problems/optiver-tpu/14-v5.html#需要的背景",
+    "href": "problems/optiver-tpu/14-v5.html#需要的背景",
+    "title": "v5：报价替换与限价保险",
+    "section": "需要的背景",
+    "text": "需要的背景\n\n背景 1：把代码当成假设清单\n它是什么。\n读实现代码可以很快列出所有可能的行为（分支、常数、边界），但读代码容易读错、也可能和实际运行不一致。规矩是：代码只用来提出假设，每一条要用到的结论都用黑盒实验重新证明。\n最小的手算例子。\n代码里撮合函数用“订单生效时刻该品种最新的报价”。假设：背靠背的同品种报价 B 在 c_0 + 7 生效，会替换 A。可检验的预测：k = 7 输掉的比赛应该全部属于“下一条同品种背靠背”这一类，而且 k = 7 的订单应该撮合在 B 的价格上。\n一般公式和推导。一个好的验证实验要有对照组：同样的比赛，k = 5, 6（在 B 生效前）应该撮合 A，k = 7, 8 应该撮合 B。\n这一题里用在哪。第 1、2、3 问。\n\n\n背景 2：替换的概率\n它是什么。\n一条报价被替换，要满足两件事：下一条报价间隔恰好 8 拍（背靠背），而且是同一个品种。\n最小的手算例子。\n全天约 30% 的相邻报价是背靠背的；GPUNV 占全部报价的 55%。如果品种和到达时间无关，GPUNV 被替换的概率约 0.30 \\times 0.55 \\approx 0.16，k = 7 的胜率约 0.84。\n一般公式和推导。\n\nP(\\text{替换}) \\approx P(\\text{背靠背}) \\cdot P(\\text{下一条是同品种}).\n\n这一题里用在哪。第 4 问，拓展 1。",
+    "crumbs": [
+      "Optiver",
+      "105 · TPU 笔试：低延迟交易芯片",
+      "14 · v5：报价替换与限价保险"
+    ]
+  },
+  {
+    "objectID": "problems/optiver-tpu/14-v5.html#第-1-问有没有隐藏的门",
+    "href": "problems/optiver-tpu/14-v5.html#第-1-问有没有隐藏的门",
+    "title": "v5：报价替换与限价保险",
+    "section": "第 1 问：有没有隐藏的门",
+    "text": "第 1 问：有没有隐藏的门\n\n直觉\n我们一直以为有个“偶尔快得离谱”的对手，于是总觉得只要更快就能多赚 3 万。真相是：那些比赛里，我们瞄准的报价在第 7 拍就被下一条报价替换了，谁来都晚了。推翻自己的结论，比找到新结论更难，也更值钱。\n\n\n推导\nv4 之后的瓶颈。剩下的大块钱（GPUNV 10 万、LIBAI 卖方 6 万、“快对手” 3 万）都卡在“一条线只能挂一个槽位”。如果交易所有某个没发现的行为——比如一张订单能覆盖两个方向，或者有更早生效的窗口——瓶颈就能打开。值得再查一次。\n这次换一个查法。之前所有的规则都是“猜一个问题、设计实验”。这次把题目模拟器 wasm 反编译出来的撮合函数读一遍，把代码当成假设清单：代码里有什么分支、什么常数，就逐条设计黑盒实验去验证。规矩是：读代码只用来提出假设，用到的每条结论都必须用黑盒实验重新证明。\n\n\n检查\n读撮合代码列出的所有分支，再加上 N16 的探针（第 7 页）：\n\n消息类型只有 quote、order；方向只有 bid、ask；\n拒单码 1–8（类型错、方向错、数量错、价格类型错、未知品种、不可成交、输了比赛、没剩下），全部收 25 美元；\n内置函数没有文档以外的；inputframe() 只返回当前字段，不能偷看后面的。\n\n\n\n结论\n所以交易所这一侧不存在“打开单槽位瓶颈”的办法。",
+    "crumbs": [
+      "Optiver",
+      "105 · TPU 笔试：低延迟交易芯片",
+      "14 · v5：报价替换与限价保险"
+    ]
+  },
+  {
+    "objectID": "problems/optiver-tpu/14-v5.html#第-2-问报价什么时候生效",
+    "href": "problems/optiver-tpu/14-v5.html#第-2-问报价什么时候生效",
+    "title": "v5：报价替换与限价保险",
+    "section": "第 2 问：报价什么时候生效",
+    "text": "第 2 问：报价什么时候生效\n\n直觉\n如果排队靠后的报价在交易所里生效得更早，就有一个“提前出手”的窗口。\n\n\n推导\n如果报价在线上排队，前面排了好几条背靠背报价的那条，会不会在交易所里生效得更早（比 c_0 - 1 还早）？那样就有一个更早的窗口可以利用。\n\nchain：这条报价前面有几条背靠背的报价（间隔恰好 8）。\n对\n\nk = 2, 0, -1, -2, -3, -4, -6, -9, -12\n\n各发一批全知订单（彼此间隔 30 拍以上，避免重叠），按 chain 分组看成交率。\n\n\n\n检查\n\n\nresearch/c1_live_time.py\n\n\"\"\"C1: when does a quote go live at the exchange, relative to the clock its seq reaches us (c0)?\nHypothesis from reading the matching code: an order is matched against the latest quote of its symbol whose\nexchange time &lt;= arrival (+ a constant). If quotes queue on the wire, a queued quote could be live long before c0.\nTest: oracle orders completing at k = -1 .. -12, split by how long the quote waited behind earlier quotes.\"\"\"\nimport sys; sys.path.insert(0, \"tools\")\nimport numpy as np, pandas as pd\nfrom tpulib import *\nq = load_quotes()\nq[\"gap\"] = q.c0.diff().fillna(99)\nrun_len = []; n = 0\nfor g in q.gap:\n    n = n + 1 if g == 8 else 0\n    run_len.append(n)\nq[\"chain\"] = run_len                         # number of back-to-back predecessors\nq[\"be\"] = (q.theo_at_c7 - q.ask) * q.aq\nq[\"se\"] = (q.bid - q.theo_at_c7) * q.bq\nopp = q[np.maximum(q.be, q.se) &gt; 40].copy()\nopp[\"side\"] = np.where(opp.be &gt; opp.se, \"bid\", \"ask\")\nopp[\"px\"] = np.where(opp.side == \"bid\", opp.ask, opp.bid)\n# keep opportunities far enough apart that oracle orders never overlap\nkeep = []; last = -100\nfor r in opp.itertuples():\n    if r.c0 - last &gt; 30:\n        keep.append(r.Index); last = r.c0\nopp = opp.loc[keep]\nprogs = {}\nfor k in (2, 0, -1, -2, -3, -4, -6, -9, -12):\n    orders = [(int(r.c0) + k, r.sym, r.side, 100, int(r.px)) for r in opp.itertuples()]\n    progs[k] = schedule_program(schedule_orders(orders))\nres = run_many(progs)\nrows = []\nfor k, r in sorted(res.items(), reverse=True):\n    o = opp.assign(win=opp.seq.isin(set(r.fills)))\n    d = dict(k=k, n=len(o), all=o.win.mean())\n    for c in (0, 1, 2, 3):\n        s = o[o.chain == c] if c &lt; 3 else o[o.chain &gt;= 3]\n        d[f\"chain{c}{'+' if c == 3 else ''} (n={len(s)})\"] = s.win.mean()\n    rows.append(d)\nprint(pd.DataFrame(rows).round(3).to_string(index=False))\n\n\n\n结论\n结果：不论前面排了几条，k = -1 都 100% 成交，k = -2 都 0% 成交。报价一律从 c_0 - 1 起生效，没有更早的窗口。",
+    "crumbs": [
+      "Optiver",
+      "105 · TPU 笔试：低延迟交易芯片",
+      "14 · v5：报价替换与限价保险"
+    ]
+  },
+  {
+    "objectID": "problems/optiver-tpu/14-v5.html#第-3-问快对手就是报价替换",
+    "href": "problems/optiver-tpu/14-v5.html#第-3-问快对手就是报价替换",
+    "title": "v5：报价替换与限价保险",
+    "section": "第 3 问：“快对手”就是报价替换",
+    "text": "第 3 问：“快对手”就是报价替换\n\n直觉\n读代码时注意到一件事。撮合函数用的是“订单生效时刻，这个品种最新的那条报价”。如果下一条同品种报价背靠背到达，它会在 c_0 + 7 生效（它自己的\n\nc_0' - 1 = c_0 + 8 - 1\n\n），把我们瞄准的报价替换掉。那么 k = 7 的订单撮合的就是新报价，而不是我们看过的那条——这和“k=7 输掉 12% 的比赛”完全吻合。这只是假设，要用实验证明。\n\n\n推导\n实验设计：\n\n在 o5 的比赛表里，找出“下一条报价和这一条是同一个品种、而且背靠背”的比赛（same_next）。\n统计：k = 7 输掉的 429 场比赛里，有多少属于这一类？429 场，全部。\n再从这一类里挑出 415 场彼此隔开的比赛，做对照实验：\n\nk = 5, 6，限价取报价 A 的价格：415 次全部成交在 A 上；\nk = 7, 8，限价取 A 的价格：只成交 26 次，全部成交在 B（新报价）上——只有 B 恰好也满足 A 的限价时才成交；\nk = 7, 8，限价放得很宽（买单限价 100 万，卖单 0.01）：415 次全部成交，全部在 B 上，合计 edge −$68k。\n\n\n\n\n检查\n\n\nresearch/c2_replacement.py\n\n\"\"\"C2: is the \"fast competitor\" (loss at k = 7 in ~11 % of races) really a competitor?\nReading the matching code suggested: an order is matched against the LATEST quote of its symbol that is live at the\norder's effective arrival. A back-to-back quote B of the same symbol goes live at c0(A) + 7, so an order aimed at A\nthat arrives at k &gt;= 7 is matched against B instead. Black-box test with oracle orders.\"\"\"\nimport sys; sys.path.insert(0, \"tools\")\nimport numpy as np, pandas as pd\nfrom tpulib import *\nq = load_quotes().sort_values(\"c0\").reset_index(drop=True)\nq[\"nseq\"] = q.seq.shift(-1); q[\"nc0\"] = q.c0.shift(-1); q[\"nsym\"] = q.sym.shift(-1)\nq[\"nbid\"] = q.bid.shift(-1); q[\"nask\"] = q.ask.shift(-1); q[\"nbq\"] = q.bq.shift(-1); q[\"naq\"] = q.aq.shift(-1)\nq[\"same_next\"] = (q.nc0 - q.c0 == 8) & (q.nsym == q.sym)\nq[\"nss\"] = q.groupby(\"sym\").c0.shift(-1) - q.c0\nr = pd.read_csv(\"results/o5_races.csv\")[[\"seq\", \"side\", \"px\", \"edge\", \"tcomp\"]].merge(q, on=\"seq\")\nprint(\"races:\", len(r), \" lost at k=7:\", (r.tcomp == 7).sum(),\n      \" of which next same-symbol quote is back-to-back:\", ((r.tcomp == 7) & r.same_next).sum())\nprint(\"all quotes: P(next quote back-to-back) =\", round((q.nc0 - q.c0 == 8).mean(), 3),\n      \" P(and same symbol) by symbol:\", q.groupby(\"sym\").same_next.mean().round(3).to_dict())\n\n# spaced subset of races whose next same-symbol quote is back-to-back\ns = r[r.same_next].copy(); keep = []; last = -100\nfor x in s.itertuples():\n    if x.c0 - last &gt; 40: keep.append(x.Index); last = x.c0\ns = s.loc[keep]\ndef prog(k, generous):\n    orders = []\n    for x in s.itertuples():\n        px = (10 ** 6 if x.side == \"bid\" else 0.01) if generous else int(x.px)\n        orders.append((int(x.c0) + k, x.sym, x.side, 100, px))\n    return schedule_program(schedule_orders(orders))\nres = run_many({(k, g): prog(k, g) for k in (5, 6, 7, 8) for g in (False, True)})\nfor (k, g), v in sorted(res.items()):\n    f = set(v.fills)\n    print(f\"k={k} limit={'generous' if g else 'A price '}  orders {len(s)}  trades {v.trades:4d}  filled A {s.seq.isin(f).sum():4d}  filled B {s.nseq.isin(f).sum():4d}  edge {v.edge:10.0f}\")\n# with A's price as the limit, B fills exactly when B is at least as good\nmk = np.where(s.side == \"bid\", s.nask &lt;= s.px, s.nbid &gt;= s.px)\nprint(\"B marketable against A's price:\", int(mk.sum()))\n\n结论（JOURNAL C2）：订单撮合的是“它生效时刻该品种的最新报价”。没有第二个对手。第 8 页那张图再放一次：\n\n\n看代码\nfig = figs.fig_replacement(); plt.show()\n\n\n\n\n\n报价 A 和 B 是同一品种、背靠背。B 在 c0+7 生效，A 被替换。k = 6 的订单撮合 A；k = 7 的订单到达时 A 已经不在，撮合的是 B。\n\n\n\n\n\n\n结论\nk = 7 输掉的 429 场比赛全部是报价替换；没有第二个对手。",
+    "crumbs": [
+      "Optiver",
+      "105 · TPU 笔试：低延迟交易芯片",
+      "14 · v5：报价替换与限价保险"
+    ]
+  },
+  {
+    "objectID": "problems/optiver-tpu/14-v5.html#第-4-问替换模型带来的推论",
+    "href": "problems/optiver-tpu/14-v5.html#第-4-问替换模型带来的推论",
+    "title": "v5：报价替换与限价保险",
+    "section": "第 4 问：替换模型带来的推论",
+    "text": "第 4 问：替换模型带来的推论\n\n直觉\n一个更干净的模型会顺带解释好几件以前看不懂的事。\n\n\n推导\n\n\n\n\n\n\n\n\n#\n发现\n证据\n\n\n\n\nC3\nk = 7 的胜率 = 1 − P(下一条报价背靠背且同品种)：GPUNV 0.839、LIBAI 0.900、SPCE 0.981、ZAI 0.985。不需要知道自己有没有成交，只看报价的到达时间就能在线学。原来的常数 0.88 是 LIBAI 和 GPUNV 的混合。\nquotes.csv\n\n\nC4\n到达有排队记忆：上一条是背靠背到的，下一条也背靠背的概率 0.386，否则 0.261。\nquotes.csv\n\n\nC5\n去掉替换之后只剩一个对手：到达 k 的分布 8: 22 场、9: 317、10: 578、11: 660、12: 871、13: 623；门槛（以价差计）151 / 38 / 16 / 7.4 / 1.9，分类准确率 93%–99.9%。\no5 重新拟合\n\n\nC6\nv4 的 1,052 张“到达时开火”的单里有 95 张（9.0%）在途中被替换；其中 12 张意外成交在新报价上；还有 11 次，v4 对新报价已经被自己吃过的那一侧又发了一张单。\nc3_v4_replaced.py\n\n\n\n为什么 GPUNV 的替换率最高：GPUNV 报价最多（9,912 条，占 55%），所以下一条报价恰好也是 GPUNV 的概率最大。\n\n\n检查\nC3 的数字可以只用报价的到达时间重算，见拓展 1。\n\n\n结论\n\n那 3 万不是一个更快的对手，聪明的编码也赢不了。报价在 c_0 + 7 就没了，而任何看过信息的订单最早 k = 7 生效。所以天花板比原来估的低 3 万——对所有人都一样。\n限价是免费的保险。落到替换报价上的订单，只有新报价也划算时才成交。这一点之前就隐约知道（第 9 页），现在有了明确的用途。\n“不发盲打限价单”仍然正确（N5、N14）。415 场的对照实验里放宽限价亏 6.8 万：替换进来的新报价平均来说是坏的（它是随机的，而我们的订单是冲着旧报价的错价来的）。\nv4 有两类浪费（C6）：已经被自己吃过的一侧又打一次；卖单的限价写成 bid，被替换后即使新 bid 更好也成交不了。",
+    "crumbs": [
+      "Optiver",
+      "105 · TPU 笔试：低延迟交易芯片",
+      "14 · v5：报价替换与限价保险"
+    ]
+  },
+  {
+    "objectID": "problems/optiver-tpu/14-v5.html#第-5-问v5-的三个开关和没采用的改进",
+    "href": "problems/optiver-tpu/14-v5.html#第-5-问v5-的三个开关和没采用的改进",
+    "title": "v5：报价替换与限价保险",
+    "section": "第 5 问：v5 的三个开关和没采用的改进",
+    "text": "第 5 问：v5 的三个开关和没采用的改进\n\n直觉\n替换模型说明了两类浪费：打已经被自己吃过的一侧、卖单限价写死在 bid 上。修掉它们是机制性的改进，不是调参。\n\n\n推导\n都在 gen_v4.py 里，默认关闭，所以默认参数仍然生成 v4：\n\n\nresearch/gen_v4.py（第 65–78 行）\n\n    # limit prices. Fills happen at the quote's price, so a limit at break-even never costs anything on the quote we\n    # aim at; if that quote is replaced while the order is in flight, the order takes the new quote only if it is good.\n    SP3 = f'get(\"th3\") + {SM}' if SELLTH else 'fieldvalue()'\n    SP4 = f'get(\"th3\") + {SM}' if SELLTH else 'get(\"bid_price\")'\n    def DUMP(side, th):\n        if DUMPL:\n            return f'{th} - {DM}' if side == \"bid\" else f'{th} + {DM}'\n        return f'0.01 * {th}' if side == \"bid\" else f'100 * {th} + 1000'\n    def REC(ind, side, sym, lim, deff):\n        \"\"\"remember the order now leaving: symbol, limit, and the clock at which the exchange will match it\"\"\"\n        if not NODH:\n            return ''\n        return (ind + f'put(\"ps{side}\", {sym})\\n' + ind + f'put(\"pe{side}\", clock() + {deff})\\n'\n                + ind + f'put(\"pl{side}\", {lim})\\n')\n\nNODH（不重复打）。每次发单时，REC(...) 记下这张单的品种（ps+方向）、交易所撮合它的时钟（pe+方向）和限价（pl+方向）。下一条报价的 bid 到达时：\n\n\nresearch/gen_v4.py（第 120–126 行）\n\n    # an earlier order of ours that arrives after this quote went live (clock c0 - 1) is matched against THIS quote\n    put(\"hita\", {B(NODH)} and get(\"csym\") != \"?\" and get(\"psask\", \"?\") == get(\"csym\") and get(\"peask\", -1) &gt;= clock() - 4)\n    put(\"hitb\", {B(NODH)} and get(\"csym\") != \"?\" and get(\"psbid\", \"?\") == get(\"csym\") and get(\"pebid\", -1) &gt;= clock() - 4)\n    if get(\"hita\"):\n        put(\"sellopp\", false)\n    if get(\"hitb\"):\n        put(\"buyopp\", false)\n\n如果上一张同品种、同方向的单生效时刻 pe ≥ clock() − 4，也就是 \\ge c_0 - 1（这一拍是 c_0 + 3），那张单撮合的就是这条报价（它从 c_0 - 1 起生效）。所以这一侧当作已经被吃过，不再开火（sellopp/buyopp 置为 false）。报价结束时更新“挂着的报价还活不活着”也考虑这一点（rlb、rla 那两行）。\nSELLTH（卖单限价用 theo）。SP3 = th3 + SM：卖单限价写成 theo 加一个余量（默认 0），而不是 bid。瞄准的报价没被替换时，成交价还是 bid（第 9 页：按报价的价成交），一分钱不少；被替换时，只要新 bid 也高于 theo，照样成交。\nDUMPL（丢弃单用盈亏平衡价）。以前丢弃槽位时写一个“不可能成交”的价格（卖单 100 倍 theo，买单 0.01 倍 theo）。现在写盈亏平衡价 theo：反正都要付 25 美元，万一挂着的报价恰好比 theo 好，还能顺便成交一笔正 edge 的单。\n\n\n检查\n\n\n\n变体\n成交 / 消息\n净利\n\n\n\n\nv4\n880 / 1,366\n$124,787\n\n\n+ NODH\n878 / 1,354\n$125,420\n\n\nv5 = + NODH + SELLTH + DUMPL\n879 / 1,354\n$125,420\n\n\nv5 + PWAUTO（每个品种在线学胜率）\n870 / 1,293\n$123,786\n\n\nv5 + PWAUTO，PW9M 0.9，CPWM 1.03\n881 / 1,360\n$125,778\n\n\nv5 + PWAUTO，PW9M 0.9\n866 / 1,335\n$124,299\n\n\nv5，PW9 由 0.80 改为 0.88\n871 / 1,291\n$123,885\n\n\n\n\n\n结论\nPWAUTO 没有采用。C3 说胜率可以在线学：数一数“下一条同品种报价在 8、10、11 拍内到达”的比例，就分别得到 k 为 7、9、10 时被替换的风险（_hz 函数，gen_v4.py 第 55–60 行）。理论上更好，但结果随着小小的乘数改动上下摆动约 $1k——这正是单日噪声的量级；唯一比 v5 好的那组参数，周围的邻居全都比 v5 差。采用它就是在噪声里挑最高点，是过拟合。\nv5 比 v4 多的 $633 是机制性的：少发了 12 条注定浪费的消息（12 条乘 25 美元，共 300 美元），加上几笔替换后仍然划算的成交。它不是调参调出来的。",
+    "crumbs": [
+      "Optiver",
+      "105 · TPU 笔试：低延迟交易芯片",
+      "14 · v5：报价替换与限价保险"
+    ]
+  },
+  {
+    "objectID": "problems/optiver-tpu/14-v5.html#第-6-问这一轮的收获",
+    "href": "problems/optiver-tpu/14-v5.html#第-6-问这一轮的收获",
+    "title": "v5：报价替换与限价保险",
+    "section": "第 6 问：这一轮的收获",
+    "text": "第 6 问：这一轮的收获\n\n直觉\n这一轮赚的钱最少，但对问题的理解最深。\n\n\n推导\n这一轮找出了：\n\n一个错误的结论（R4：“有一个快对手”）；\n一个更干净的模型（一个对手 + 报价替换 + 以价差计的门槛）；\n$633。\n\n它没有找到越过单槽位瓶颈的办法，读代码的结果也说明交易所那边不存在这样的办法。\n\n\n检查\n第 3 问的对照实验：429 场全部属于替换，415 场对照中 k = 7, 8 的单全部撮合在 B 上。\n\n\n结论\n在报告和视频里，这一段是最好的素材（第 17 页）：先讲一个看似合理的结论，再讲怎么设计实验推翻它（429/429，415 场对照），最后讲这为什么让每个人的天花板都低了 3 万，以及限价为什么是免费的保险。",
+    "crumbs": [
+      "Optiver",
+      "105 · TPU 笔试：低延迟交易芯片",
+      "14 · v5：报价替换与限价保险"
+    ]
+  },
+  {
+    "objectID": "problems/optiver-tpu/14-v5.html#考官的多种问法",
+    "href": "problems/optiver-tpu/14-v5.html#考官的多种问法",
+    "title": "v5：报价替换与限价保险",
+    "section": "考官的多种问法",
+    "text": "考官的多种问法\n\n“你怎么发现‘快对手’其实不存在？”\n读撮合代码提出假设：订单撮合的是生效时刻该品种的最新报价。然后用黑盒实验证明：429 场 k = 7 输掉的比赛全部是下一条同品种背靠背；对照实验里 k = 5, 6 撮合 A，k = 7, 8 全部撮合 B。\n“为什么读了代码还要做实验？”\n代码只用来提出假设；读代码可能读错，实际运行也可能和代码不一致。用到的每条结论都要黑盒证明。\n“限价为什么是免费的保险？”\n按报价的价成交，限价只决定成不成交。瞄准的报价被替换时，只有新报价也划算才成交；放宽限价的对照实验亏了 6.8 万。\n“PWAUTO 理论上更好，为什么不用？”\n结果随小乘数上下摆动约 1,000 美元，正好是单日噪声的量级；唯一比 v5 好的那组参数，邻居都比 v5 差。采用它就是在噪声里挑最高点。\n“在量化研究里，这一段对应什么经验？”\n一个能解释数据的模型（快对手）不一定对；要找能区分两个模型的实验（同一批比赛、不同的 k、看撮合在哪条报价上）。没有改进的负结果，也要写清楚。\n“两分钟讲一下。”\n\nv4 之后剩下的钱都卡在单槽位上，所以我又查了一次交易所有没有没发现的行为。这次换了方法：把模拟器的撮合代码当成假设清单，每条用黑盒实验证明。先确认没有隐藏的门：消息类型、拒单码、内置函数都和文档一致；报价一律从第 1 拍之前一拍生效，没有更早的窗口。然后发现撮合用的是订单生效时该品种最新的报价：如果下一条同品种报价背靠背到达，它在第 7 拍生效，把我们瞄准的报价替换掉。验证：k 为 7 输掉的 429 场比赛全部属于这一类；415 场对照里，k 为 5、6 撮合旧报价，k 为 7、8 全部撮合新报价，放宽限价合计亏 6.8 万。所以没有快对手，那 3 万任何人都拿不到；k 为 7 的胜率就是 1 减替换概率，只看到达时间就能算。v5 据此加了不重复打、卖单限价用 theo、丢弃单用盈亏平衡价，多赚 633 美元；在线学胜率的改进在噪声里摆动，没采用。",
+    "crumbs": [
+      "Optiver",
+      "105 · TPU 笔试：低延迟交易芯片",
+      "14 · v5：报价替换与限价保险"
+    ]
+  },
+  {
+    "objectID": "problems/optiver-tpu/14-v5.html#拓展",
+    "href": "problems/optiver-tpu/14-v5.html#拓展",
+    "title": "v5：报价替换与限价保险",
+    "section": "拓展",
+    "text": "拓展\n\n拓展 1：只看到达时间算 k = 7 的胜率\n推导。按背景 2，k = 7 的胜率是 1 - P(\\text{替换})。对每个品种，数一数它的报价里有多少条的下一条报价背靠背、而且同品种。这只用到报价的到达时间和品种，程序在线就能数（不需要知道自己有没有成交）。和第 8 页比赛表里 k = 7 的真实胜率比一比；再看交叉表：k = 7 输掉的比赛，是不是正好就是“被替换”的那些。\n检查。\n相邻报价背靠背（间隔 8 拍）的比例：0.298\n\n\n\n\n\n\n\n\n\n\n\n品种\n占报价的比例\n近似：背靠背乘占比\n实际替换率\n预测 k = 7 胜率\n比赛表里 k = 7 胜率\n\n\n\n\nGPUNV\n0.551\n0.164\n0.161\n0.839\n0.852\n\n\nLIBAI\n0.326\n0.097\n0.100\n0.900\n0.908\n\n\nSPCE\n0.074\n0.022\n0.019\n0.981\n0.990\n\n\nZAI\n0.048\n0.014\n0.015\n0.985\n0.985\n\n\n\n交叉表：被替换的比赛 439 场，其中 k = 7 就输的 429 场；没被替换的 3377 场，其中 k = 7 就输的 0 场。\n三件事都对得上。第一，“背靠背乘占比”的近似和实际替换率几乎一样，说明品种和到达时间基本独立，GPUNV 替换率最高只是因为它报价最多。第二，预测的胜率和比赛表里的真实胜率差不到 0.02；比赛表里略高，是因为有少数被替换的比赛里新报价恰好也满足限价，照样成交。第三，交叉表说明 k = 7 输掉的比赛全部是被替换的，没被替换的比赛 k = 7 一场都没输：对手模型里不需要“第二个快对手”。",
+    "crumbs": [
+      "Optiver",
+      "105 · TPU 笔试：低延迟交易芯片",
+      "14 · v5：报价替换与限价保险"
+    ]
+  },
+  {
+    "objectID": "problems/optiver-tpu/14-v5.html#参考资料",
+    "href": "problems/optiver-tpu/14-v5.html#参考资料",
+    "title": "v5：报价替换与限价保险",
+    "section": "参考资料",
+    "text": "参考资料\n\n实验代码：c1_live_time.py、c2_replacement.py、c3_v4_replaced.py；生成器 gen_v4.py。\n研究日志 code/project/JOURNAL.md（C0 到 C6、R4、N5、N14、N16）。\n本栏：第 8 页：对手、第 9 页：报价模型、第 13 页：v4、第 17 页：总结。",
+    "crumbs": [
+      "Optiver",
+      "105 · TPU 笔试：低延迟交易芯片",
+      "14 · v5：报价替换与限价保险"
     ]
   }
 ]
