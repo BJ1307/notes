@@ -123,3 +123,52 @@ def variance_bias(n, trials=200_000, seed=0):
     x = rng.standard_normal((trials, n))
     ss = ((x - x.mean(1, keepdims=True)) ** 2).sum(1)
     return (ss / n).mean(), (ss / (n - 1)).mean()
+
+
+def test_mse(keep, n_test=50_000, seed=1):
+    """在新的一批数据（同样的生成方式）上，用训练集拟合的 OLS（只用 keep 里的特征）算预测的均方误差。"""
+    X, y = make_data()
+    b = ols(X[:, keep], y)
+    Xt, yt = make_data(n_test, seed)
+    return float(((yt - Xt[:, keep] @ b) ** 2).mean())
+
+
+def cd_trace(X, y, lam, sweeps=(1, 2, 3, 5, 10, 50)):
+    """坐标下降每轮（把 6 个坐标各更新一次）结束时的系数。"""
+    n, p = X.shape
+    beta = np.zeros(p); r = y.copy(); col = (X**2).sum(0) / n
+    out = {0: beta.copy()}
+    for it in range(1, max(sweeps) + 1):
+        for j in range(p):
+            old = beta[j]
+            z = X[:, j] @ r / n + col[j] * old
+            beta[j] = soft(z, lam) / col[j]
+            r -= X[:, j] * (beta[j] - old)
+        if it in sweeps:
+            out[it] = beta.copy()
+    return out
+
+
+def subgradient_trace(X, y, lam, j=3, steps=20_000, lr=0.5, last=12):
+    """次梯度下降最后 last 步里第 j 个系数的值：在 0 两边来回跳。"""
+    n, p = X.shape; beta = np.zeros(p); tr = []
+    for k in range(steps):
+        g = -X.T @ (y - X @ beta) / n + lam * np.sign(beta)
+        beta -= lr / np.sqrt(k + 1) * g
+        tr.append(beta[j])
+    return np.array(tr[-last:])
+
+
+def corner_fraction(trials=2000, seed=3, m=20_000):
+    """随机的椭圆（中心在菱形外、形状随机）：L1 约束下的解落在菱形顶点（某个系数恰好是 0）的比例。"""
+    rng = np.random.default_rng(seed)
+    th = np.linspace(0, 2 * np.pi, 4 * m, endpoint=False)
+    d = np.column_stack([np.cos(th), np.sin(th)]); d /= np.abs(d).sum(1, keepdims=True)
+    hits = 0
+    for _ in range(trials):
+        rho = rng.uniform(-0.8, 0.8); A = np.array([[1, rho], [rho, 1]])
+        c = rng.standard_normal(2); c *= rng.uniform(1.2, 3) / np.abs(c).sum()
+        q = np.einsum("ni,ij,nj->n", d - c, A, d - c)
+        k = int(q.argmin())
+        hits += (k % m == 0)
+    return hits / trials

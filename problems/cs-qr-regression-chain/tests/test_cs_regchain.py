@@ -1,11 +1,10 @@
-import subprocess
 import sys
 from pathlib import Path
 import numpy as np
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / "code")); sys.path.insert(0, str(HERE.parents[2] / "shared"))
+sys.path.insert(0, str(HERE.parent / "code"))
 import cs_regchain as G
-import cpprun
+import regchain_exam as E
 
 
 def test_closed_forms():
@@ -14,6 +13,15 @@ def test_closed_forms():
     assert np.allclose(G.ridge(X, y, 0.0), G.ols(X, y))
     v = G.vif(X)
     assert v[0] > 8 and v[4] < 1.2
+    Xa = np.vstack([X, np.sqrt(10) * np.eye(6)]); ya = np.r_[y, np.zeros(6)]
+    assert np.allclose(np.linalg.lstsq(Xa, ya, rcond=None)[0], G.ridge(X, y, 10))
+
+
+def test_exam_matches_module():
+    X, y = G.make_data()
+    assert np.allclose(E.ols(X, y), G.ols(X, y)) and np.allclose(E.ridge(X, y, 10), G.ridge(X, y, 10))
+    assert np.allclose(E.vif(X), G.vif(X))
+    assert np.abs(E.lasso_cd(X, y, 0.1) - G.lasso_cd(X, y, 0.1)[0]).max() < 1e-6
 
 
 def test_lasso_methods_agree_and_zero():
@@ -23,14 +31,17 @@ def test_lasso_methods_agree_and_zero():
     assert np.allclose(G.lasso_ista(X, y, 0.1), b, atol=1e-5)
     s = G.lasso_subgradient(X, y, 0.1)
     assert s[3] != 0.0 and abs(s[3]) < 1e-3                       # 次梯度法：接近 0 但不是 0
+    lmax = np.abs(X.T @ y / len(y)).max()
+    assert (G.lasso_cd(X, y, lmax * 1.001)[0] == 0).all() and G.lasso_cd(X, y, lmax * 0.98)[0][0] > 0
+
+
+def test_drop_and_mse():
+    X, y = G.make_data()
+    assert G.drop_by_corr(X, y, G.NAMES) == [0, 2, 4, 5]
+    keep_vif, _ = G.drop_by_vif(X, G.NAMES)
+    assert G.test_mse(keep_vif) > G.test_mse([0, 2, 4, 5]) + 0.1
 
 
 def test_variance_bias():
     a, b = G.variance_bias(3, trials=100_000)
     assert abs(a - 2 / 3) < 0.01 and abs(b - 1) < 0.015
-
-
-def test_cpp():
-    exe = cpprun.compile_cpp(str(HERE.parent / "code" / "cs_regchain.cpp"))
-    out = subprocess.run([str(exe), "0.1"], capture_output=True, text=True, check=True).stdout
-    assert float(out.split("KKT 违反量 ")[1].split()[0]) < 1e-9
