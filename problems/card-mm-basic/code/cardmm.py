@@ -148,3 +148,40 @@ def mock(path=PATH, trades=TRADES):
             p_win = sum((x[0] >= 6) == (side == "大") for x in rest) / len(rest)
         bet_pnl.append((kind, side, amt, n, amt if win else -amt, amt * (2 * p_win - 1)))
     return log, final, price, pos, trade_pnl, bet_pnl
+
+
+# ---------- 拓展 ----------
+
+def expect(known, f):
+    """任意支付 f(手牌) 在已知 known 这几张时的条件期望（精确枚举）。"""
+    return float(np.mean([f(h) for h in outcomes(known)]))
+
+
+def x3_alt(h):
+    """拓展 1：24/方块数改成“没有方块时付 24”，也就是 24 / max(方块数, 1)。"""
+    return 24 / max(sum(s == "♦" for v, s in h), 1)
+
+
+def last_card_hedges(log):
+    """拓展 2：最后一张牌之前，颜色、大小两注的几种取法。只剩一张，合约盈亏完全由这张牌决定。
+    赌红 s_r：红 +s_r、黑 −s_r；赌大 s_b 同理。返回 {名字: (s_r, s_b, 合计的期望, 合计的标准差)}。"""
+    by = log[3]["split"]["按牌"]
+    cards = list(by)
+    x = np.array([by[c] for c in cards])
+    red = np.array([1.0 if c[1] in RED else -1.0 for c in cards])
+    big = np.array([1.0 if c[0] >= 6 else -1.0 for c in cards])
+
+    def res(sr, sb):
+        t = x + sr * red + sb * big
+        return (sr, sb, t.mean(), t.std())
+
+    out = {"不下": res(0, 0)}
+    sr = (x[red < 0].mean() - x[red > 0].mean()) / 2                      # 只管颜色
+    out["只下颜色"] = res(sr, 0)
+    out["颜色和大小分别按公式"] = res(log[3]["bet_color"], log[3]["bet_size"])
+    y = x + sr * red                                                       # 颜色对冲以后，再看大小
+    out["先颜色、再按剩下的看大小"] = res(sr, (y[big < 0].mean() - y[big > 0].mean()) / 2)
+    A = np.column_stack([np.ones(len(x)), red, big])
+    a, b, c = np.linalg.lstsq(A, x, rcond=None)[0]                         # 最小二乘：x ≈ a + b·red + c·big
+    out["两注一起最小方差"] = res(-b, -c)
+    return out
