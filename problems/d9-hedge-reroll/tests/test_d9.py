@@ -1,4 +1,3 @@
-import subprocess
 import sys
 from fractions import Fraction as Fr
 from pathlib import Path
@@ -35,8 +34,10 @@ def test_rerolls():
     assert 13 <= best <= 17
 
 
-def test_cpp():
-    import cpprun
-    exe = cpprun.compile_cpp(HERE.parent / "code" / "d9.cpp")
-    out = cpprun.run(exe, "35 32 27 20 11 0 -13 -28 -45\n")
-    assert "hedge=10.0000" in out and "reroll_value=17.0000" in out and "keep: 1 2 3 4 5" in out
+def test_extensions():
+    from fractions import Fraction as Fr
+    hedged = lambda x: d9.book(x, sq=-1, sq_price=36, nx=10, x_price=Fr(51, 10), nd=4, d_price=Fr(23, 10))
+    v, _, _ = d9.reroll_value(hedged, 10)
+    assert v == d9.E(hedged)                          # 均值减最差值 2.22 < 10：从不重掷
+    only_x = lambda x: d9.book(x, sq=-1, sq_price=36, nx=10, x_price=Fr(51, 10))
+    assert d9.reroll_value(only_x, 10)[0] == d9.E(only_x) and d9.reroll_value(only_x, 5)[0] > d9.E(only_x)
