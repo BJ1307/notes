@@ -52,3 +52,18 @@ def test_cpp_matches():
         assert [int(x) for x in out] == ids(stage, orders)
     b = cpprun.run(exe, "bench 200000\n").split()
     assert b[1] == "1"
+
+
+def test_time_window():
+    for seed in range(20):
+        orders = E.random_orders(300, seed, 1)
+        for n, w in [(5, 50), (3, 20), (4, 100)]:
+            rule = E.Sequence([E.WaitForWithin(E.PriceAtLeast(100), n, w), E.TakeNext(E.SideIs("B"), 3)])
+            assert ids(rule, orders) == E.reference_window(orders, 100, n, w, 3)
+
+
+def test_vptr_and_slicing():
+    exe = cpprun.compile_cpp(str(HERE.parent / "code" / "vptr.cpp"))
+    d = dict(line.split() for line in cpprun.run(exe, "").strip().split("\n"))
+    assert d["sizeof(Plain)"] == "4" and d["sizeof(Base)"] == "16" and d["sizeof(Derived)"] == "16"
+    assert d["by_ref"] == "Derived" and d["by_value"] == "Base"

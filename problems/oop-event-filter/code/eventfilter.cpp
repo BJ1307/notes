@@ -79,7 +79,7 @@ class WaitFor final : public Stage {                   // 只计数、不输出
 public:
     WaitFor(PredPtr p, int n) : p_(std::move(p)), n_(n) {}
     bool on_order(const Order& o) override {
-        if (count_ < n_ && p_->test(o)) ++count_;
+        if (count_ < n_ and p_->test(o)) ++count_;
         return false;
     }
     bool done() const override { return count_ >= n_; }
@@ -93,7 +93,7 @@ class TakeNext final : public Stage {                  // 输出接下来 k 个�
 public:
     TakeNext(PredPtr p, int k) : p_(std::move(p)), k_(k) {}
     bool on_order(const Order& o) override {
-        if (taken_ < k_ && p_->test(o)) {
+        if (taken_ < k_ and p_->test(o)) {
             ++taken_;
             return true;
         }
@@ -114,11 +114,11 @@ public:
         const bool out = stages_[cur_]->on_order(o);
         if (stages_[cur_]->done()) {
             ++cur_;                                    // 完成当前阶段的订单不再交给下一阶段
-            if (cur_ == stages_.size() && repeat_) reset();
+            if (cur_ == stages_.size() and repeat_) reset();
         }
         return out;
     }
-    bool done() const override { return !repeat_ && cur_ == stages_.size(); }
+    bool done() const override { return !repeat_ and cur_ == stages_.size(); }
     void reset() override {
         cur_ = 0;
         for (auto& s : stages_) s->reset();

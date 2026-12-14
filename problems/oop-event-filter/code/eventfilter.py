@@ -102,6 +102,26 @@ class WaitFor(Stage):
         self.count = 0
 
 
+class WaitForWithin(Stage):
+    """拓展："window 时间之内看到 n 个满足条件的订单"。只存满足条件的时间戳，过期的从左边弹出。"""
+    def __init__(self, pred, n, window):
+        from collections import deque
+        self.pred, self.n, self.window, self.ts = pred, n, window, deque()
+
+    def on_order(self, o):
+        if len(self.ts) < self.n and self.pred.test(o):
+            self.ts.append(o.ts)
+            while o.ts - self.ts[0] > self.window:     # 比当前早超过 window 的不算
+                self.ts.popleft()
+        return False
+
+    def done(self):
+        return len(self.ts) >= self.n
+
+    def reset(self):
+        self.ts.clear()
+
+
 class TakeNext(Stage):
     def __init__(self, pred, k):
         self.pred, self.k, self.taken = pred, k, 0
@@ -240,6 +260,21 @@ def reference(orders, px=100.0, n=5, k=3, repeat=False):
                         phase = 2
     return out
 
+
+
+def reference_window(orders, px=100.0, n=5, window=50, k=3):
+    """拓展的参照实现：对每个满足条件的订单，直接数它之前 window 时间内（含它自己）满足条件的订单数。"""
+    hits, out, phase, taken = [], [], 0, 0
+    for o in orders:
+        if phase == 0:
+            if o.price >= px:
+                hits.append(o.ts)
+                if sum(1 for t in hits if o.ts - t <= window) >= n:
+                    phase = 1
+        elif phase == 1 and o.side == "B" and taken < k:
+            out.append(o.id)
+            taken += 1
+    return out
 
 # ---------- 随机订单流（和 C++ 用同样的文本） ----------
 GOLDEN = np.uint64(0x9E3779B97F4A7C15)
