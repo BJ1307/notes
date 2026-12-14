@@ -7,7 +7,7 @@
   sse             损失函数：残差平方和 ‖y − Xβ‖²
   gradient_descent  不用公式，沿着损失下降最快的方向一步步走到最低点
   lad_simple      最小绝对偏差（|残差| 之和最小），用来和平方损失对比异常值的影响
-随机数用 splitmix64 + Box–Muller，和 C++ 版本逐位相同。
+随机数用 splitmix64 + Box–Muller，固定种子，结果可复现。
 """
 import numpy as np
 

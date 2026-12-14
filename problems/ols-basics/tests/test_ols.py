@@ -6,13 +6,7 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "code"))
 sys.path.insert(0, str(HERE.parents[2] / "shared"))
-import cpprun  # noqa: E402
 import ols as O  # noqa: E402
-
-
-def _input(X, y, lr, steps):
-    head = f"{X.shape[0]} {X.shape[1]} {lr} {steps}\n"
-    return head + "".join(" ".join(repr(float(v)) for v in row) + f" {float(t)!r}\n" for row, t in zip(X, y))
 
 
 def test_hand_example():
@@ -46,12 +40,10 @@ def test_outlier_and_conditioning():
     assert abs(np.log10(cxx) - 2 * np.log10(cx)) < 0.1 and en > 1e4 * eq
 
 
-def test_cpp_matches():
-    exe = cpprun.compile_cpp(str(HERE.parent / "code" / "ols.cpp"))
-    X, y = O.make_data(200, [1.0, 2.0, -0.5], 7)
-    out = cpprun.run(exe, _input(X, y, 0.1, 500)).split("\n")
-    vals = {ln.split()[0]: np.array([float(v) for v in ln.split()[1:]]) for ln in out if ln.strip()}
-    bq = O.fit_lstsq(X, y)
-    for k in ("normal", "qr", "gd"):
-        assert np.allclose(vals[k], bq, atol=1e-9)
-    assert abs(vals["sse"][0] - O.sse(bq, X, y)) < 1e-8
+def test_gd_learning_rate_bound():
+    X = np.column_stack([np.ones(4), O.X4])
+    lam = np.linalg.eigvalsh(2 / 4 * X.T @ X).max()
+    assert abs(2 / lam - 0.1198) < 1e-3
+    ok = O.gradient_descent(X, O.Y4, 0.11, 2000)[-1]
+    bad = O.gradient_descent(X, O.Y4, 0.13, 200)[-1]
+    assert np.allclose(ok, [0.0, 1.1], atol=1e-6) and np.abs(bad).max() > 1e3
