@@ -55,3 +55,58 @@ def simulate(n=50, trials=20000, seed=1):
                 other[oa], other[ob] = ob, oa
         tot += loops
     return tot / trials
+
+
+# ---------- 拓展 ----------
+
+def one_loop_prob(n=50):
+    """最后只有一个大圈：每一步都不能提前成圈（最后一步必然成圈）。"""
+    p = F(1)
+    for k in range(2, n + 1):
+        p *= F(2 * k - 2, 2 * k - 1)
+    return p
+
+
+def _dfact(m):
+    """双阶乘 m!! = m(m − 2)(m − 4)…，约定 (−1)!! = 1。"""
+    r = 1
+    while m > 1:
+        r *= m
+        m -= 2
+    return r
+
+
+def loops_of_size(n, L):
+    """拓展 1：恰好由 L 根面条组成的圈的期望个数。
+    最后的配对是 2n 个端点的均匀随机完美匹配（共 (2n − 1)!! 种）。挑哪 L 根：C(n, L)；
+    把它们排成一个圈：(L − 1)!/2 种圈序 × 每根 2 种朝向、整体翻转算同一个……合起来是 (L − 1)! 2^(L − 1) 种配对；
+    剩下 2(n − L) 个端点随便配：(2n − 2L − 1)!! 种。"""
+    from math import comb, factorial
+    return F(comb(n, L) * factorial(L - 1) * 2 ** (L - 1) * _dfact(2 * n - 2 * L - 1), _dfact(2 * n - 1))
+
+
+def loop_sizes_sim(n=50, trials=20000, seed=2):
+    """拓展 1 的模拟：随机完美匹配后数每个圈有几根面条，返回 {L: 平均个数}。"""
+    rng = random.Random(seed)
+    from collections import Counter
+    cnt = Counter()
+    for _ in range(trials):
+        ends = list(range(2 * n))
+        rng.shuffle(ends)
+        mate = {}
+        for i in range(0, 2 * n, 2):
+            mate[ends[i]], mate[ends[i + 1]] = ends[i + 1], ends[i]
+        seen = [False] * n
+        for s in range(n):
+            if seen[s]:
+                continue
+            size, e = 0, 2 * s
+            while True:                              # 沿着面条走：端点 e → 同一根的另一端 → 它的搭档
+                seen[e // 2] = True
+                size += 1
+                f = mate[e ^ 1]
+                if f // 2 == s and f == 2 * s:
+                    break
+                e = f
+            cnt[size] += 1
+    return {L: c / trials for L, c in sorted(cnt.items())}
