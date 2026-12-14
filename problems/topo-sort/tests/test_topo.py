@@ -184,3 +184,18 @@ def test_transitive_reduction_keeps_orders():
         red = topo.transitive_reduction(deps)
         assert sum(map(len, red.values())) <= sum(map(len, deps.values()))
         assert topo.count_orders(red) == topo.count_orders({v: deps.get(v, set()) for v in topo.all_nodes(deps)})
+
+
+def test_exam_code_python_and_cpp():
+    import subprocess
+    root = Path(__file__).resolve().parents[1]
+    sys.path.insert(0, str(root.parents[1] / "shared"))
+    import cpprun
+    out_py = subprocess.run([sys.executable, str(root / "code" / "topo_sort_exam.py")], capture_output=True, text=True, check=True).stdout.split("\n")
+    exe = cpprun.compile_cpp(root / "code" / "topo_sort_exam.cpp")
+    out_cpp = subprocess.run([str(exe)], capture_output=True, text=True, check=True).stdout.split("\n")
+    ex = {"p": {"c1", "c2"}, "c1": {"gc1", "gc2"}}
+    for out in (out_py, out_cpp):
+        order = out[0].split()
+        assert topo.check(ex, order)[0] and sorted(order) == ["c1", "c2", "gc1", "gc2", "p"]
+        assert out[1].strip() == "cycle"
