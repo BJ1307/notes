@@ -63,3 +63,52 @@ def lp_value(rule="tie"):
                 bounds=[(0, None)] * N + [(None, None)], method="highs")
     p = {a + 1: r.x[a] for a in range(N) if r.x[a] > 1e-9}
     return r.x[-1], p
+
+
+# ---------- 第 3 问：全部最优策略 ----------
+
+def _lp_matrix(rule="tie", d=D, n=N):
+    import numpy as np
+    return np.array([[payoff(a, b, rule, d) for b in range(1, n + 1)] for a in range(1, n + 1)], float)
+
+
+def lp_extreme(weights, rule="tie", d=D, n=N):
+    """在所有最优策略（对每个 b 期望都 ≥ 0）里，把 Σ weights[a]·p_a 推到最大。返回最大值。
+    用来证明“p_k = p_{k+10}”和“80 以下概率为 0”：推到最大也只有 0。"""
+    import numpy as np
+    from scipy.optimize import linprog
+    A = _lp_matrix(rule, d, n)
+    c = np.zeros(n)
+    for a, w in weights.items():
+        c[a - 1] = -w
+    r = linprog(c, A_ub=-A.T, b_ub=np.zeros(n), A_eq=np.ones((1, n)), b_eq=[1],
+                bounds=[(0, None)] * n, method="highs")
+    return -r.fun
+
+
+def opposite_equal_ok(p, rule="tie"):
+    """p 只放在 81..100、且 p_k = p_{k+10} 时，最坏期望是否为 0。"""
+    return worst(p, rule)[0] == 0
+
+
+# ---------- 拓展 ----------
+
+def worst_general(p, rule="tie", d=D, n=N):
+    vals = {b: sum(F(w) * payoff(a, b, rule, d) for a, w in p.items()) for b in range(1, n + 1)}
+    return min(vals.values())
+
+
+def pair_range(d, n=N):
+    """拓展 2：{k, k + d} 各一半保证不输的 k 的范围（手算结论 max(1, n − 2d + 1) ≤ k ≤ n − d）。"""
+    return [k for k in range(1, n - d + 1)
+            if worst_general({k: F(1, 2), k + d: F(1, 2)}, "tie", d, n) == 0]
+
+
+def three_cycle(lo=80, step=7):
+    """拓展 1：“小的赢”规则下的三点石头剪刀布 {lo, lo + step, lo + 2·step} 各 1/3。"""
+    return {lo: F(1, 3), lo + step: F(1, 3), lo + 2 * step: F(1, 3)}
+
+
+def vs_naive(a, n=N, rule="tie"):
+    """拓展 3：对手在 1..n 均匀乱选时，你出 a 的期望。"""
+    return sum(F(payoff(a, b, rule), n) for b in range(1, n + 1))
