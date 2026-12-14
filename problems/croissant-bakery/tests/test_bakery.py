@@ -46,17 +46,33 @@ def test_fitted_curves_close_to_truth():
         assert abs(s["wtp"][0] - t["wtp"][0]) < 0.3
 
 
-def test_offer_and_newsvendor_match_cpp():
-    seg = dict(ratio=(0.549, 0.35, 0.101), level=149, thr=(74.3, 8.7), wtp=(3.15, 0.59))
-    costs = np.array([0.0045, 0.022, 0.0028])
-    m, p, lam, prof = B.best_offer(seg, costs, 1.7)
-    n = B.newsvendor(lam, p, m * float(np.dot(seg["ratio"], costs)), 0.68)
-    exe = cpprun.compile_cpp(ROOT / "cpp" / "offer.cpp")
-    args = [*map(str, seg["ratio"]), "149", "74.3", "8.7", "3.15", "0.59", *map(str, costs), "1.7", "0.68"]
-    out = dict(l.split() for l in subprocess.run([str(exe), *args], capture_output=True, text=True, check=True).stdout.split("\n") if l)
-    assert float(out["mass"]) == m and abs(float(out["price"]) - p) < 1e-9 and int(out["n"]) == n
-    assert abs(float(out["profit"]) - prof) < 1e-3
+def test_exam_python_and_cpp_agree():
+    py = subprocess.run([sys.executable, "bakery_exam.py"], cwd=ROOT / "code", capture_output=True, text=True, check=True).stdout
+    exe = cpprun.compile_cpp(ROOT / "code" / "bakery_exam.cpp")
+    cc = subprocess.run([str(exe)], cwd=ROOT / "code", capture_output=True, text=True, check=True).stdout
+    # 拟合参数、候选、试做、烤的个数逐行对上
+    for line in [l for l in cc.splitlines() if l.startswith("第 ")]:
+        assert line in py
+    assert "候选（利润, 类, 克, 价格, 需求）： [(203.9, 1, 111, 4.25, 63.8), (202.3, 0, 93, 2.5, 115.5)]" in py
+    assert "候选 利润 203.9 类 1 111 克 4.25 元 需求 63.8" in cc and "候选 利润 202.3 类 0 93 克 2.50 元 需求 115.5" in cc
+    assert "候选 0 试做平均 131.1" in cc and "候选 1 试做平均 209.5" in cc
+    import re
+    py_n = re.findall(r"平日烤 (\d+)，周末烤 (\d+)", py)
+    cc_n = re.findall(r"烤 (\d+)", cc)
+    assert [x for pair in py_n for x in pair] == cc_n
 
+
+def test_extension_hand_formula():
+    import extensions as E
+    from scipy.stats import norm
+    from scipy.integrate import quad
+    lam, p, c = 124.0, 2.60, 0.76
+    s = np.sqrt(0.5 * lam)
+    def profit(n):                     # 正态需求下的期望利润，数值积分
+        f = lambda d: (p * min(d, n) - c * n) * norm.pdf(d, lam, s)
+        return quad(f, lam - 10 * s, lam + 10 * s, points=[n], limit=200)[0]
+    n_star = lam + norm.ppf(1 - c / p) * s
+    assert abs((profit(n_star) - profit(lam)) - E.hand_gap(lam)) < 1e-6
 
 def test_newsvendor_critical_ratio():
     from scipy.stats import norm
