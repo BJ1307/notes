@@ -45,3 +45,29 @@ def add_to_reach(a, b, target):
 def zero_ev_bet(a, b, p):
     """押 A 的期望净收益刚好为 0 的金额（大于 0 时）：p·b/(a + x) = 1 − p。"""
     return p * b / (1 - p) - a
+
+
+def simulate_bet(x, a, b, p, n=1_000_000, seed=0):
+    """直接按规则模拟 n 场：每场先定谁赢，再把整个池子按出资比例分给赢的一边，算押 x 在 A 上的平均净收益。
+    不用任何化简过的公式，用来核对 bet_outcomes。"""
+    import numpy as np
+    rng = np.random.default_rng(seed)
+    a_wins = rng.random(n) < float(p)
+    pool, mine_a, side_a = a + b + x, x, a + x
+    payout = np.where(a_wins, pool * mine_a / side_a, 0.0)
+    return float((payout - x).mean()), float((payout - x).std() / np.sqrt(n))
+
+
+def brute_rule_agreement(amax=7, steps=50, xmax=60):
+    """对 a, b = 1..amax、p = 0.1..0.9，暴力枚举押 A 或押 B 的金额 x = 1/steps, 2/steps, …，
+    看"有没有某个金额期望为正"是否和一般规则一致。返回 (组合数, 一致的组合数)。"""
+    import itertools
+    n = ok = 0
+    for a, b in itertools.product(range(1, amax + 1), repeat=2):
+        for k in range(1, 10):
+            p = Fr(k, 10)
+            ea = max(bet_outcomes(Fr(x, steps), a, b, p)[3] for x in range(1, xmax))
+            eb = max(bet_outcomes(Fr(x, steps), b, a, 1 - p)[3] for x in range(1, xmax))
+            brute = "A" if ea > 0 else ("B" if eb > 0 else "不押")
+            n += 1; ok += brute == side_to_bet(a, b, p)
+    return n, ok

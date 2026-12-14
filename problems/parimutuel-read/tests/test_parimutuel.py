@@ -40,3 +40,9 @@ def test_rule_matches_brute_force():
 def test_take_creates_no_bet_zone():
     assert P.side_to_bet(5, 5, H, Q=Fr(17, 20)) == "不押"
     assert P.side_to_bet(3, 7, H, Q=Fr(17, 20)) == "A"
+
+
+def test_simulation_and_brute():
+    m, se = P.simulate_bet(1, 5, 5, Fr(3, 5), n=200_000)
+    assert abs(m - 0.1) < 4 * se
+    assert P.brute_rule_agreement(amax=4) == (144, 144)
