@@ -61,6 +61,35 @@ def max_overlap(iv):
     return best, at
 
 
+def insert_interval(iv, new):
+    """LeetCode 57：iv 已经按开始排好、互不重叠，插入 new 后保持这个性质。一次扫描 O(n)。"""
+    s, e = new
+    left = [x for x in iv if x[1] < s]          # 完全在 new 左边
+    right = [x for x in iv if x[0] > e]         # 完全在 new 右边
+    mid = [x for x in iv if not (x[1] < s or x[0] > e)]   # 和 new 有公共点
+    if mid:
+        s, e = min(s, mid[0][0]), max(e, mid[-1][1])
+    return left + [[s, e]] + right
+
+
+def min_removals(iv):
+    """LeetCode 435：最少删掉几个区间，剩下的两两不重叠（端点相接不算重叠）。按结束时间贪心，留下最多的。"""
+    kept, end = 0, -float("inf")
+    for s, e in sorted(iv, key=lambda x: (x[1], x[0])):   # 按结束排序；结束相同时开始早的在前
+        if s >= end:                            # 和上一个留下的不重叠
+            kept, end = kept + 1, e
+    return len(iv) - kept
+
+
+def min_removals_brute(iv):
+    n, best = len(iv), 0
+    for mask in range(1 << n):
+        sel = sorted(iv[i] for i in range(n) if mask >> i & 1)
+        if all(a[1] <= b[0] for a, b in zip(sel, sel[1:])):
+            best = max(best, len(sel))
+    return n - best
+
+
 def random_intervals(n, seed, span=40, max_len=8):
     import random
     r = random.Random(seed)
