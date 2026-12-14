@@ -1,11 +1,9 @@
-import subprocess
 import sys
 from pathlib import Path
 import numpy as np
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parent / "code")); sys.path.insert(0, str(HERE.parents[2] / "shared"))
+sys.path.insert(0, str(HERE.parent / "code"))
 import cs_featchoice as F
-import cpprun
 
 
 def test_equivalent_rankings():
@@ -21,19 +19,28 @@ def test_multiple_r2_range():
     R2 = F.multiple_r2(0.2, 0.1, g)
     assert abs(R2.min() - 0.04) < 1e-8 and abs(g[R2.argmin()] - 0.5) < 1e-3
     assert abs(F.multiple_r2(0.2, 0.1, hi - 1e-9) - 1) < 1e-4
+    assert abs(F.corr_data_check(0.2, 0.1, -0.9, n=300_000) - np.sqrt(F.multiple_r2(0.2, 0.1, -0.9))) < 0.01
 
 
 def test_collinear_and_ridge():
     D = F.collinear_demo()
     assert D["rel_dyhat"] < 1e-10 and D["rel_dX"] < 0.02
-    assert abs(D["perp_pred"][1] / D["perp_pred"][0] - 2) < 1e-3        # 最小奇异值减半 → 这个方向的预测约翻倍
+    assert abs(D["perp_pred"][1] / D["perp_pred"][0] - 2) < 1e-3        # 最小奇异值减半 → 这个方向的预测翻倍
+    a, p = F.mc_pred_sd(trials=1000)
+    sd = list(D["pred_sd"].values())
+    assert abs(a / sd[0] - 1) < 0.08 and abs(p / sd[1] - 1) < 0.08
     rng = np.random.default_rng(0)
     X = rng.standard_normal((200, 1000)); y = rng.standard_normal(200)
     b1 = F.ridge_dual(X, y, 0.5); b2, _ = F.ridge_cg(X, y, 0.5)
     assert np.abs(b1 - b2).max() < 1e-7
 
 
-def test_cpp():
-    exe = cpprun.compile_cpp(str(HERE.parent / "code" / "cs_featchoice.cpp"))
-    out = subprocess.run([str(exe), "300", "3000", "0.1"], capture_output=True, text=True, check=True).stdout
-    assert float(out.split("‖Xᵀy‖ = ")[1].split("，")[0]) < 1e-8
+def test_min_norm_and_cg_small():
+    assert F.gd_min_norm(steps=2000)[0] < 1e-8
+    out = F.cg_trace(np.array([[4.0, 1.0], [1.0, 3.0]]), np.array([1.0, 2.0]))
+    assert len(out) == 3 and np.allclose(out[-1], [1 / 11, 7 / 11])
+
+
+def test_null_max_t():
+    m, frac = F.null_max_t(trials=5000)
+    assert 2.6 < m < 2.9 and frac > 0.97

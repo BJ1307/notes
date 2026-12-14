@@ -85,3 +85,67 @@ def memory_cost(d, n=17_640):
     """d 个特征时，各种做法的内存（GB，float64）和运算量（次浮点运算）的量级。"""
     return dict(XtX_GB=d * d * 8 / 1e9, X_GB=n * d * 8 / 1e9, form_XtX_flops=n * d * d, invert_flops=d**3,
                 dual_GB=n * n * 8 / 1e9, dual_flops=n * n * d, matvec_flops=2 * n * d)
+
+
+def r2_score(y, yhat):
+    return 1 - ((y - yhat) ** 2).sum() / ((y - y.mean()) ** 2).sum()
+
+
+def time_split(X, y, frac=0.8):
+    """按时间切分：前 80% 训练、后 20% 测试。比较“100 个特征一起的 OLS”和“训练集上 |t| 最大的单个特征”。"""
+    k = int(len(y) * frac)
+    Xtr, ytr, Xte, yte = X[:k], y[:k], X[k:], y[k:]
+    b = np.linalg.lstsq(Xtr, ytr, rcond=None)[0]
+    _, rtr, ttr = single_stats(Xtr, ytr)
+    j = int(np.argmax(np.abs(ttr)))
+    bj = (Xtr[:, j] @ ytr) / (Xtr[:, j] @ Xtr[:, j])
+    return dict(k=k, all_in=r2_score(ytr, Xtr @ b), all_out=r2_score(yte, Xte @ b),
+                j=j, t_tr=float(ttr[j]), one_in=r2_score(ytr, Xtr[:, j] * bj), one_out=r2_score(yte, Xte[:, j] * bj))
+
+
+def null_max_t(p=100, trials=20_000, seed=0):
+    """100 个都没用的特征：t 值近似独立标准正态。返回最大 |t| 的平均和超过 2 的比例。"""
+    m = np.abs(np.random.default_rng(seed).standard_normal((trials, p))).max(1)
+    return float(m.mean()), float((m > 2).mean())
+
+
+def corr_data_check(r1, r2, r12, n=1_000_000, seed=4):
+    """按给定的三个相关系数生成 (y, x1, x2)，真的做一次回归，返回 corr(y, ŷ)。"""
+    C = np.array([[1, r1, r2], [r1, 1, r12], [r2, r12, 1]])
+    Z = np.random.default_rng(seed).standard_normal((n, 3)) @ np.linalg.cholesky(C).T
+    y, Xs = Z[:, 0], Z[:, 1:]
+    b = np.linalg.lstsq(Xs, y, rcond=None)[0]
+    return float(np.corrcoef(y, Xs @ b)[0, 1])
+
+
+def mc_pred_sd(trials=4000, seed=7, **kw):
+    """固定 X，重抽噪声 trials 次，每次重新拟合，看两个新数据点上预测的标准差。"""
+    D = collinear_demo(**kw)
+    X = D["X"]; rng = np.random.default_rng(seed)
+    along, perp = np.array([1, 1]) / np.sqrt(2), np.array([1, -1]) / np.sqrt(2)
+    B = np.array([np.linalg.solve(X.T @ X, X.T @ (X @ np.ones(2) + rng.standard_normal(len(X)))) for _ in range(trials)])
+    return float((B @ along).std()), float((B @ perp).std())
+
+
+def gd_min_norm(n=200, d=1000, steps=3000, seed=5):
+    """n < d 时从 0 出发做梯度下降：迭代一直在 X 的行空间里，收敛到最小范数解（和伪逆一致）。"""
+    rng = np.random.default_rng(seed)
+    X = rng.standard_normal((n, d)) / np.sqrt(d); y = rng.standard_normal(n)
+    L = np.linalg.eigvalsh(X @ X.T).max()
+    b = np.zeros(d)
+    for _ in range(steps):
+        b -= X.T @ (X @ b - y) / L
+    return float(np.abs(b - np.linalg.pinv(X) @ y).max()), float(np.abs(X @ b - y).max())
+
+
+def cg_trace(A, b):
+    """共轭梯度解 A x = b（A 对称正定），返回每一步的 x。"""
+    x = np.zeros(len(b)); r = b.astype(float).copy(); p = r.copy(); rs = r @ r; out = [x.copy()]
+    for _ in range(len(b)):
+        Ap = A @ p; a = rs / (p @ Ap)
+        x = x + a * p; r = r - a * Ap; out.append(x.copy())
+        rs_new = r @ r
+        if rs_new < 1e-30:
+            break
+        p = r + rs_new / rs * p; rs = rs_new
+    return out
