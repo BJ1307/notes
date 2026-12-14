@@ -112,6 +112,30 @@ def big_n_example(n=100_000, rho=0.03, seed=7):
     return {"n": n, "b": b, "se": se, "t": t, "R2": r2}
 
 
+
+def ar1(n, phi, rng, reps):
+    """reps 条长度为 n 的 AR(1) 序列，方差为 1：x_t = φ x_{t−1} + √(1−φ²) e_t。"""
+    e = rng.standard_normal((reps, n))
+    x = np.empty_like(e)
+    x[:, 0] = e[:, 0]
+    a = np.sqrt(1 - phi * phi)
+    for t in range(1, n):
+        x[:, t] = phi * x[:, t - 1] + a * e[:, t]
+    return x
+
+
+def autocorr_size(n=1000, phi=0.5, reps=4000, seed=3, crit=Z975):
+    """拓展：x 和 y 相互独立（H0 成立），但都是 φ 的 AR(1)。普通 t 检验假设样本独立，实际拒绝的比例是多少。
+    Bartlett：样本相关系数的方差 ≈ (1 + φ²)/(n(1 − φ²))，比 1/n 大，所以名义 5% 的检验实际更容易拒绝。"""
+    rng = np.random.default_rng(seed)
+    x, y = ar1(n, phi, rng, reps), ar1(n, phi, rng, reps)
+    x = x - x.mean(1, keepdims=True)
+    y = y - y.mean(1, keepdims=True)
+    r = (x * y).sum(1) / np.sqrt((x * x).sum(1) * (y * y).sum(1))
+    t = r * np.sqrt(n - 2) / np.sqrt(1 - r * r)
+    infl = sqrt((1 + phi * phi) / (1 - phi * phi))
+    return float(np.mean(np.abs(t) > crit)), 2 * Phi(-crit / infl), n * (1 - phi * phi) / (1 + phi * phi)
+
 if __name__ == "__main__":
     print("H0 成立（ρ = 0）时的拒绝率：", monte_carlo(100, 0.0)["reject"])
     for n, rho in [(100, 0.1), (100, 0.2), (400, 0.1), (1000, 0.05)]:

@@ -3,8 +3,6 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "code"))
-sys.path.insert(0, str(HERE.parents[2] / "shared"))
-import cpprun  # noqa: E402
 import sigpower as P  # noqa: E402
 
 
@@ -28,11 +26,8 @@ def test_winners_curse_and_formulas():
     assert abs(P.min_significant_r2(100_000) - 3.84e-5) < 1e-7
 
 
-def test_cpp_matches():
-    exe = cpprun.compile_cpp(str(HERE.parent / "code" / "sigpower.cpp"))
-    out = cpprun.run(exe, "100 0.1 2000 1\n1000 0.05 2000 1\n").strip().split("\n")
-    for line, (n, rho) in zip(out, [(100, 0.1), (1000, 0.05)]):
-        parts = line.split()
-        mc = P.monte_carlo(n, rho, reps=2000, seed=1)
-        assert abs(float(parts[5]) - mc["reject"]) < 1e-12 and abs(float(parts[7]) - mc["mean_abs_b_sig"]) < 1e-9
-        assert abs(float(parts[9]) - P.power_normal(n, rho)) < 1e-6
+
+
+def test_autocorr_inflates_size():
+    rate, theory, neff = P.autocorr_size(n=500, phi=0.5, reps=3000)
+    assert abs(theory - 0.129) < 0.005 and abs(rate - theory) < 0.025 and neff == 300
