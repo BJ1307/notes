@@ -55,3 +55,14 @@ def simulate_time_vs_universe(T, N, s_common, s_idio, n_sims=4000, seed=2):
     c = rng.standard_normal((n_sims, T, 1)) * s_common
     e = rng.standard_normal((n_sims, T, N)) * s_idio
     return (c + e).mean(axis=(1, 2)).var()
+
+
+def days_needed(frac, sharpe_annual, rho, t_target=2.0, days_per_year=252):
+    """要让 frac 的改进达到 t_target，需要多少天：t 和 √T 成正比，T = T₀ (t_target / t₀)²。"""
+    t1 = t_of_improvement(frac, sharpe_annual, 1, rho, days_per_year)
+    return (t_target / t1) ** 2
+
+
+def t_absolute(extra_return, sd_diff_daily, days):
+    """4% 读成"8 个月多赚 4 个百分点的收益率"时：每天差值均值 extra/days，标准差 sd，t = 均值 / (sd/√days)。"""
+    return (extra_return / days) / (sd_diff_daily / days ** 0.5)

@@ -35,3 +35,11 @@ def test_time_beats_universe_formula():
         more_t, more_n = P.var_of_mean(80, 20, sc, si), P.var_of_mean(40, 40, sc, si)
         assert more_t <= more_n + 1e-15 and more_t <= base
         assert abs(P.simulate_time_vs_universe(40, 20, sc, si) / base - 1) < 0.08
+
+
+def test_days_needed_and_absolute_reading():
+    T = P.days_needed(0.04, 2.0, 0.999)
+    assert abs(P.t_of_improvement(0.04, 2.0, T, 0.999) - 2.0) < 1e-9
+    assert 300 < T < 330
+    assert 3000 < P.days_needed(0.04, 2.0, 0.99) < 3300
+    assert abs(P.t_absolute(0.04, 0.0005, 168) - 6.17) < 0.01 and abs(P.t_absolute(0.04, 0.003, 168) - 1.03) < 0.01
