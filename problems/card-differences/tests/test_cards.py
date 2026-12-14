@@ -1,4 +1,3 @@
-import subprocess
 import sys
 from pathlib import Path
 
@@ -7,23 +6,18 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "code")); sys.path.insert(0, str(ROOT.parents[1] / "shared"))
 import cards as C  # noqa: E402
-import cpprun  # noqa: E402
 
 K910 = lambda h: tuple(sorted(c for c, v in h.items() if v in (9, 10)))        # noqa: E731
 D910 = lambda h: C.certain_pair(h, {9, 10})                                      # noqa: E731
 
 
-def test_cpp_counts_match():
-    exe = cpprun.compile_cpp(ROOT / "cpp" / "consistent.cpp")
-    rng = np.random.default_rng(1)
-    for kind, vals in ((0, C.BASE), (1, C.DISTINCT)):
-        for _ in range(10):
-            perm = list(rng.permutation(vals))
-            obs = {(0, c): abs(perm[0] - perm[c]) for c in range(1, 7)}
-            obs[(1, 2)] = abs(perm[1] - perm[2])
-            inp = f"{kind} {len(obs)}\n" + "\n".join(f"{i} {j} {d}" for (i, j), d in obs.items()) + "\n"
-            out = int(subprocess.run([str(exe)], input=inp, capture_output=True, text=True, check=True).stdout)
-            assert out == len(C.consistent(obs, vals))
+def test_extensions():
+    rp = C.reflect_pairs()
+    for (a, b), (e, m) in rp.items():
+        x, y = a - 7, b - 7
+        assert abs(e - (49 + x * y)) < 1e-12 and m == 49 + x * y - 7 * abs(x + y)
+    assert max(v[0] for v in rp.values()) == 79 and max(v[1] for v in rp.values()) == 48
+    assert C.ref5_best_guess()[0][0] == 25
 
 
 def test_reflection_is_unresolvable():

@@ -215,3 +215,42 @@ def play_switch(values, perm, done, key=None, max_cmp=20):
         if pick:
             return len(obs), pick, switched
     return len(obs), None, switched
+
+
+# ---------- 拓展 ----------
+
+def reflect_pairs():
+    """拓展 1：改进版里一对牌在一种翻转下是 (a, b)，另一种下是 (14 − a, 14 − b)。
+    返回 {(a, b): (期望乘积, 最低乘积)}。"""
+    out = {}
+    for a in range(1, 14):
+        for b in range(a + 1, 14):
+            p, q = a * b, (14 - a) * (14 - b)
+            out[(a, b)] = ((p + q) / 2, min(p, q))
+    return out
+
+
+def ref5_groups():
+    """拓展 2：基础版参照牌是 5、比完其他 12 张以后，按差值分组：每组里的牌只知道“离 5 这么远”。"""
+    vals = [v for v in BASE]
+    vals.remove(5)
+    groups = {}
+    for v in vals:
+        groups.setdefault(abs(v - 5), []).append(v)
+    return groups
+
+
+def ref5_best_guess():
+    """不补比，从这些组里挑两张（同组或不同组）的期望乘积，返回从大到小排好的列表 [(期望, 说明)]。"""
+    from itertools import combinations
+    g = ref5_groups()
+    out = []
+    for d in g:                                        # 同一组里拿两张
+        cards = g[d]
+        if len(cards) >= 2:
+            pairs = list(combinations(range(len(cards)), 2))
+            out.append((sum(cards[i] * cards[j] for i, j in pairs) / len(pairs), f"差 {d} 的组里拿两张"))
+    for d1, d2 in combinations(sorted(g), 2):          # 两个组各拿一张
+        m1, m2 = sum(g[d1]) / len(g[d1]), sum(g[d2]) / len(g[d2])
+        out.append((m1 * m2, f"差 {d1}、差 {d2} 各拿一张"))
+    return sorted(out, reverse=True)
