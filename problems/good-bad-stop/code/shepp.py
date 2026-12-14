@@ -37,3 +37,41 @@ def boundary(n):
     for b in range(1, n + 1):
         out[b] = min((g for g in range(1, n + 1) if go_value(g, b) > 0), default=None)
     return out
+
+
+# ---------- 拓展 ----------
+
+def one_bad(g):
+    """拓展 1：只剩 1 个坏球：一直摸，只有坏球留到最后时停。V(g, 1) = (g − 1) + 1/(g + 1) = g²/(g + 1)。"""
+    return F(g * g, g + 1)
+
+
+def float_table(n):
+    """拓展 2：浮点动态规划，n 好 n 坏以内的所有 V(g, b)，返回二维数组。"""
+    import numpy as np
+    V = np.zeros((n + 1, n + 1))
+    for g in range(n + 1):
+        V[g, 0] = g
+    for b in range(1, n + 1):
+        for g in range(1, n + 1):
+            go = g / (g + b) * (1 + V[g - 1, b]) + b / (g + b) * (-1 + V[g, b - 1])
+            V[g, b] = max(0.0, go)
+    return V
+
+
+def boundary_ratio(n):
+    """拓展 2：停的边界上，剩下的坏球比好球多出多少，除以 √(剩下的球数)。返回若干 (剩下的球数, 比值)。"""
+    import numpy as np
+    V = float_table(n)
+    out = []
+    for b in range(10, n + 1, max(1, n // 8)):
+        gs = [g for g in range(1, b + 1)
+              if g / (g + b) * (1 + V[g - 1, b]) + b / (g + b) * (-1 + V[g, b - 1]) > 0]
+        gmin = min(gs) if gs else None
+        if gmin is None:
+            continue
+        g_stop = gmin - 1                                # 剩这么多好球时开始停
+        if g_stop < 1:
+            continue
+        out.append((g_stop + b, (b - g_stop) / np.sqrt(g_stop + b)))
+    return out
