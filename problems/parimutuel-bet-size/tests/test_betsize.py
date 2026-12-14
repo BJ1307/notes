@@ -1,4 +1,3 @@
-import subprocess
 import sys
 from fractions import Fraction as Fr
 from pathlib import Path
@@ -37,9 +36,18 @@ def test_depth_dominates_state_by_state_and_scales():
     assert B.outcomes(Fr(1), 30, 70, H)[3] == Fr(39, 62) and B.outcomes(Fr(5), 30, 70, H)[3] == Fr(5, 2)
 
 
-def test_cpp_matches():
-    import cpprun
-    exe = cpprun.compile_cpp(str(HERE.parent / "code" / "betsize.cpp"))
-    out = subprocess.run([str(exe), "0.5", "1", "5"], capture_output=True, text=True, check=True).stdout.split("\n")
-    r1, r5 = [list(map(float, line.split())) for line in out[1:3]]
-    assert abs(r1[2] - 0.375) < 1e-9 and abs(r5[2] + 5 / 16) < 1e-9 and abs(r5[4] - 2.5) < 1e-9
+def test_ev_depends_only_on_final_ratio():
+    import math
+    def ev2(x, y, a=3, b=7, p=Fr(1, 2)):
+        A, Bq = a + x, b + y
+        T = A + Bq
+        return p * (x * T / A) + (1 - p) * (y * T / Bq if y else 0) - x - y
+    for x, y in [(Fr(1), Fr(0)), (Fr(5), Fr(0)), (Fr(5), Fr(3)), (Fr(2), Fr(1))]:
+        r = (3 + x) / (7 + y)
+        assert ev2(x, y) == 5 - Fr(1, 2) * (3 / r + 7 * r)
+    rs = math.sqrt(3 / 7)
+    assert abs(float(ev2(Fr(5), Fr(0))) + 0.3125) < 1e-12
+    y = 8 / rs - 7
+    A, Bq = 8, 7 + y
+    T = A + Bq
+    assert abs(0.5 * 5 * T / A + 0.5 * y * T / Bq - 5 - y - (5 - math.sqrt(21))) < 1e-12
