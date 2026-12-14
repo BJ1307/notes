@@ -54,3 +54,44 @@ def boxes_for_all(m=5):
 def simulate(m=5, n=7, trials=200_000, seed=1):
     rng = random.Random(seed)
     return sum(len({rng.randrange(m) for _ in range(n)}) for _ in range(trials)) / trials
+
+
+# ---------- 拓展 ----------
+
+def expected_distinct_weighted(p, n=7):
+    """拓展 1：玩具 j 出现的概率是 p[j]（加起来为 1）。期望 = Σ (1 − (1 − p_j)^n)。"""
+    return sum(1 - (1 - pj) ** n for pj in p)
+
+
+def brute_weighted(p, n=7):
+    """枚举所有 m^n 种结果，按概率加权数不同的种数。"""
+    tot = F(0)
+    for boxes in product(range(len(p)), repeat=n):
+        pr = F(1)
+        for b in boxes:
+            pr *= p[b]
+        tot += pr * len(set(boxes))
+    return tot
+
+
+def collect_all_moments(m=5):
+    """拓展 2：集齐 m 种要买的盒数 = 各阶段几何分布之和。阶段 i（已有 i 种）成功概率 (m − i)/m，
+    均值 1/p、方差 (1 − p)/p²，各阶段独立。返回 (均值, 方差)。"""
+    mean = var = F(0)
+    for i in range(m):
+        p = F(m - i, m)
+        mean += 1 / p
+        var += (1 - p) / p ** 2
+    return mean, var
+
+
+def collect_all_dist(m=5, nmax=200):
+    """集齐所需盒数的精确分布：P(T ≤ n) = P(n 盒集齐 m 种)，用容斥。返回 {n: P(T = n)}。"""
+    def full(n):
+        return sum((-1) ** j * comb(m, j) * (1 - F(j, m)) ** n for j in range(m + 1))
+    out, prev = {}, F(0)
+    for n in range(m, nmax + 1):
+        c = full(n)
+        out[n] = c - prev
+        prev = c
+    return out
