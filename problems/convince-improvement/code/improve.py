@@ -5,7 +5,7 @@
   power_paired_vs_unpaired  同样的数据，"各算各的再比"和"看差值序列"两种检验，各自有多大概率发现改进
   max_of_noise      试了 M 个其实毫无改进的版本，挑出最好的那个，它的 t 统计量有多大（选择偏差）
 另有：所需天数公式、分块自助法给差值均值的置信区间、挑最好的版本后在留出数据上的表现。
-随机数用 splitmix64 + Box–Muller，和 C++ 版本逐位相同。
+随机数用 splitmix64 + Box–Muller，固定种子，结果可复现。
 """
 from math import erf, log, sqrt
 
