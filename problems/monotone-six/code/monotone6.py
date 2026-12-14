@@ -56,3 +56,58 @@ def simulate(trials=400000, seed=1, swap=False):
         s = rng.sample(range(1, 31), 6)
         hit += is_inc(s) or is_dec(s) or (swap and one_swap_to_inc(s))
     return hit / trials
+
+
+# ---------- 拓展 ----------
+
+def cayley(p):
+    """最少交换几次能排成递增 = n − 圈数。"""
+    n = len(p); seen = [False] * n; cycles = 0
+    order = sorted(range(n), key=lambda i: p[i])         # 先把值换成名次
+    rank = [0] * n
+    for r, i in enumerate(order):
+        rank[i] = r
+    for s in range(n):
+        if not seen[s]:
+            cycles += 1
+            j = s
+            while not seen[j]:
+                seen[j] = True
+                j = rank[j]
+    return n - cycles
+
+
+def swaps_table(n=6):
+    """拓展 1：恰好需要 k 次交换才能排成递增的排列个数（k = 0, 1, …, n − 1）。"""
+    cnt = [0] * n
+    for p in permutations(range(n)):
+        cnt[cayley(p)] += 1
+    return cnt
+
+
+def stirling1(n):
+    """无符号第一类 Stirling 数 c(n, j)：n 个元素恰好 j 个圈的排列数。递推 c(n, j) = c(n−1, j−1) + (n−1) c(n−1, j)。"""
+    c = [[0] * (n + 1) for _ in range(n + 1)]
+    c[0][0] = 1
+    for m in range(1, n + 1):
+        for j in range(1, m + 1):
+            c[m][j] = c[m - 1][j - 1] + (m - 1) * c[m - 1][j]
+    return c[n]
+
+
+def lis(p):
+    """最长严格递增子序列的长度。"""
+    best = []
+    import bisect
+    for x in p:
+        k = bisect.bisect_left(best, x)
+        if k == len(best):
+            best.append(x)
+        else:
+            best[k] = x
+    return len(best)
+
+
+def count_lis_at_least(n=6, L=5):
+    """拓展 2：去掉若干个球后能严格递增，等价于最长递增子序列至少 L。"""
+    return sum(1 for p in permutations(range(n)) if lis(p) >= L)
