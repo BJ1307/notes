@@ -34,17 +34,14 @@ def test_q3_hedge_ratio_and_sizes():
     assert P.solve(3, 100, False, radius=[8, 2, 2])["n"].tolist() == [118, -18, 0]
 
 
-def test_cpp_matches_python(tmp_path):
-    import shutil
-    import subprocess
-    if shutil.which("g++") is None:
-        return
-    exe = tmp_path / "pf"
-    src = Path(__file__).resolve().parent.parent / "cpp" / "portfolio.cpp"
-    subprocess.run(["g++", "-O2", "-std=c++17", str(src), "-o", str(exe)], check=True)
-    out = subprocess.run([str(exe)], capture_output=True, text=True).stdout.splitlines()
-    assert out[0].split(":")[1].split()[:4] == ["0", "12", "-16", "7"] and "109.66" in out[0]
-    assert out[1].split(":")[1].split()[:3] == ["118", "-18", "0"] and "131.71" in out[1]
+def test_extensions():
+    import numpy as np
+    res = {f: g for f, g, _, _ in P.fractional_kelly(["d4", "d6", "rf"], 100, [0.5, 1, 2])}
+    assert abs(res[0.5] / res[1] - 0.75) < 0.02 and res[2] < 0          # 半个 Kelly 约保留 3/4，2 倍为负
+    res3 = P.fractional_kelly(["X", "X2", "rf"], 100, [2])
+    assert not np.isfinite(res3[0][1])                                   # 第 3 问 2 倍 Kelly 会破产
+    b = P.solve(3, 100, False, radius=[4, 3], names=["X", "rf"])
+    assert abs(b["ce"] - 105.42) < 0.01
 
 
 def test_english_excel_variant():

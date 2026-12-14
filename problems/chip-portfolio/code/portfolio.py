@@ -179,3 +179,21 @@ def solve(q, W0, borrow=True, radius=None, names=None):
     w = wealth(n, W0, pay, price)
     return dict(names=names, n=n.astype(int), cash=W0 - price @ n, ce=float(np.exp(v)), ce_cont=ce_cont, cont=x,
                 ew=float(prob @ w), wmin=float(w.min()))
+
+
+# ---------- 拓展 ----------
+
+def fractional_kelly(names, W0, fracs):
+    """拓展 1：把连续 Kelly 仓位乘以 f（剩下的钱进出无风险，可以借），
+    返回每个 f 的增长率 E[ln W] − ln(W0·R)、确定性等价和最坏财富。"""
+    prob, pay, price = table(names)
+    risky = [i for i, n in enumerate(names) if n != "rf"]
+    Y = pay[:, risky] - price[risky] * R
+    x, _ = continuous(names, W0, True)
+    star = x[risky]
+    out = []
+    for f in fracs:
+        w = W0 * R + Y @ (f * star)
+        g = -np.inf if w.min() <= 0 else float(prob @ np.log(w)) - np.log(W0 * R)
+        out.append((f, g, float(np.exp(g) * W0 * R) if np.isfinite(g) else 0.0, float(w.min())))
+    return out
