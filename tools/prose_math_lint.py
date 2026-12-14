@@ -31,6 +31,7 @@ for path in sys.argv[1:]:
             continue
         inl = re.findall(r"\$([^$]+)\$", s)
         prose = re.sub(r"`[^`]*`", "", re.sub(r"\$[^$]+\$", "", s))
+        prose = re.sub(r"\]\([^)]*\)", "]", re.sub(r"<https?://[^>\s]+>", "", prose))   # 网址里的 = 不是公式
         long_rel = [m for m in inl if len(REL.findall(m)) >= 2 or (REL.search(m) and len(re.sub(r"\\[a-zA-Z]+|[{}\s]", "", m)) > 12)]
         if UNI.search(prose) or long_rel:
             n += 1
