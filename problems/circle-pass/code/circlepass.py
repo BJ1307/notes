@@ -47,3 +47,56 @@ def distribution(n):
                 dist[k + add] = dist.get(k + add, F(0)) + p
     N = 2 ** n
     return {k: v / N for k, v in sorted(dist.items())}
+
+
+# ---------- 拓展 ----------
+
+def brute_p(n, p):
+    """拓展 1：往左的概率是 p（往右 1 − p），穷举 2^n 种传法：返回 (期望, 方差)。"""
+    p = F(p)
+    tot = F(0); tot2 = F(0)
+    for d in product((0, 1), repeat=n):
+        w = F(1)
+        for x in d:
+            w *= p if x == 0 else 1 - p
+        e = sum(1 for i in range(n) if d[(i - 1) % n] == 0 and d[(i + 1) % n] == 1)
+        tot += w * e; tot2 += w * e * e
+    return tot, tot2 - tot * tot
+
+
+def formula_p(n, p):
+    """拓展 1 的公式：q = p(1 − p)，期望 nq，方差 n(q − 3q²)（n ≥ 5）。"""
+    q = F(p) * (1 - F(p))
+    return n * q, n * (q - 3 * q * q)
+
+
+def empty_prob_rounds(t, n=None):
+    """拓展 2：每张牌各自独立地再传 t − 1 次（一共走 t 步随机游走）。
+    返回某个人最后空手的概率：∏_源头 (1 − 这张牌落到他手里的概率)。n 为 None 时是无限长的一排人。"""
+    from math import comb
+    land = {}                                           # 位移 → 概率
+    for k in range(t + 1):
+        m = 2 * k - t
+        land[m] = F(comb(t, k), 2 ** t)
+    if n is not None:                                   # 圈上：位移按 n 取余合并
+        ring = {}
+        for m, q in land.items():
+            ring[m % n] = ring.get(m % n, F(0)) + q
+        land = ring
+    out = F(1)
+    for q in land.values():
+        out *= 1 - q
+    return out
+
+
+def simulate_rounds(t, n=100, trials=20000, seed=3):
+    """拓展 2 的模拟：每张牌独立走 t 步，数空手的人数。"""
+    import numpy as np
+    rng = np.random.default_rng(seed)
+    pos = np.tile(np.arange(n), (trials, 1))
+    for _ in range(t):
+        pos = (pos + rng.choice((-1, 1), size=pos.shape)) % n
+    empty = 0
+    for row in pos:
+        empty += n - len(set(row.tolist()))
+    return empty / trials
