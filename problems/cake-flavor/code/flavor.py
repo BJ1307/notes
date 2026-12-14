@@ -79,3 +79,76 @@ def sprt_cost(N, D, ratio=9):
     eaten = D / 0.8
     err = 1 / (1 + ratio ** D)
     return 0.9 * eaten + err * 0.8 * N
+
+
+# ---------- 核对和拓展 ----------
+
+def stop_leads(M, m, cap=120):
+    """从 (0, 0) 出发、按最优策略能走到的所有停的局面，返回它们的领先数 |a − b| 的集合。"""
+    V, post = solve(M, m, cap)
+    seen, out, todo = set(), set(), [(0, 0)]
+    while todo:
+        a, b = todo.pop()
+        if (a, b) in seen:
+            continue
+        seen.add((a, b))
+        if V(a, b)[1] == "stop":
+            out.add(abs(a - b))
+            continue
+        todo += [(a + 1, b), (a, b + 1)]
+    return out
+
+
+def walk(D, p=0.9):
+    """拓展里的手算公式（有放回近似）：领先数每步以 p 加 1、以 1 − p 减 1，从 0 出发到 ±D 停。
+    返回 (指错的概率, 平均步数)。"""
+    r = (1 - p) / p
+    err = r ** D / (1 + r ** D)                       # 先到 −D 的概率 = 1/(1 + (p/(1−p))^D)
+    steps = D * (1 - 2 * err) / (2 * p - 1)           # Wald 等式：E[终点] = (2p − 1) E[步数]
+    return err, steps
+
+
+def fixed_n(M, m, n):
+    """拓展 2：事先定好吃 n 个、吃完按后验指定，期望奖励的蛋糕数（精确超几何）。"""
+    V, post = solve(M, m, cap=10 ** 9)
+    from math import comb
+    N = M + m
+    tot = 0.0
+    for a in range(n + 1):
+        b = n - a
+        # 两种情况各 1/2：X 是多数，或 Y 是多数
+        p1 = comb(M, a) * comb(m, b) / comb(N, n)
+        p2 = comb(m, a) * comb(M, b) / comb(N, n)
+        pr = 0.5 * (p1 + p2)
+        if pr == 0:
+            continue
+        p = post(a, b)
+        sx = p * (M - a) + (1 - p) * (m - a)
+        sy = p * (m - b) + (1 - p) * (M - b)
+        tot += pr * max(sx, sy)
+    return tot
+
+
+def lead_dist(M, m, cap=120):
+    """按最优策略走，停下时领先数的分布 {领先数: 概率}，以及平均吃几个、期望奖金（美元）。"""
+    from collections import defaultdict
+    V, post = solve(M, m, cap)
+    N = M + m
+    prob = {(0, 0): 1.0}
+    dist = defaultdict(float)
+    eaten = 0.0
+    for k in range(0, min(N, cap) + 1):
+        layer = [(a, k - a) for a in range(k + 1) if (a, k - a) in prob]
+        for a, b in layer:
+            pr = prob.pop((a, b))
+            if V(a, b)[1] == "stop":
+                dist[abs(a - b)] += pr
+                eaten += pr * (a + b)
+                continue
+            p = post(a, b)
+            px = (p * (M - a) + (1 - p) * (m - a)) / (N - a - b)
+            if px > 0:
+                prob[(a + 1, b)] = prob.get((a + 1, b), 0.0) + pr * px
+            if px < 1:
+                prob[(a, b + 1)] = prob.get((a, b + 1), 0.0) + pr * (1 - px)
+    return dict(dist), eaten, 10 * V(0, 0)[0]
