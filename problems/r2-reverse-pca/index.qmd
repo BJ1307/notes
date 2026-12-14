@@ -1,6 +1,6 @@
 ---
-title: "R² 是什么、加自变量会不会变小、上下界；y 对 x 和 x 对 y 为什么不一样；旋转坐标轴以后谁不变"
-subtitle: "R² 和“永远猜平均数”比；OLS 只最小化竖直方向的距离，所以反过来回归、旋转坐标都会变；两个方向的斜率之积是 r²，在 [0, 1] 里；最小化垂直距离的直线和坐标无关，它就是第一主成分。"
+title: "R² 是什么、加自变量会不会变小、上下界；y 对 x 和 x 对 y 为什么不一样；旋转坐标轴以后谁不变；PCA 怎么实现"
+subtitle: "R² 和“永远猜平均数”比；OLS 只最小化竖直方向的距离，所以反过来回归、旋转坐标都会变；两个方向的斜率之积是 r²，在 [0, 1] 里；最小化垂直距离的直线和坐标无关，它就是第一主成分；实现 PCA：中心化、对数据矩阵做 SVD、按方差占比选几个。"
 categories: [GQS, onsite]
 ---
 
@@ -46,6 +46,14 @@ GQS onsite 第一位面试官的第 3 题，后半部分（面经原文；前半
 
 其中 a、b、d 的主体就是第 5 问；第 8 问补上：乘积的可行范围和两个端点什么时候取到、倒数和另一个斜率差多少、过原点回归、某一个方差为 0。
 
+第 216 题提到的另一份 GQS 面经，白板环节在共线性和岭回归之后还问了：
+
+> interviewer also asked about principal component analysis (PCA), specifically how PCA is implemented.
+
+第 7 问只说明了主成分是什么，这里补上第 9 问：
+
+9. PCA 具体怎么实现？（中心化、要不要标准化、用特征分解还是 SVD、选几个主成分、新数据怎么变换、只要前几个时怎么算。）
+
 ## 答案一览
 
 | 问 | 答案 |
@@ -58,6 +66,7 @@ GQS onsite 第一位面试官的第 3 题，后半部分（面经原文；前半
 | 第 6 问 | OLS 拟合出的直线会随旋转改变 |
 | 第 7 问 | 最小化垂直距离的直线，方向是协方差矩阵最大特征值的特征向量 |
 | 第 8 问（GQ29） | 乘积 $r^2\in[0,1]$；等于 0 当且仅当样本协方差为 0（两个斜率都是 0），等于 1 当且仅当所有点在一条斜率非零的直线上；$1/\hat\beta_{x\mid y}=\hat\beta_{y\mid x}/r^2$，比 $\hat\beta_{y\mid x}$ 陡；过原点时乘积是未中心化的 $\cos^2\theta=\frac{(\sum x_iy_i)^2}{\sum x_i^2\sum y_i^2}$，同样在 $[0,1]$；某个方差为 0 时，以它为自变量的回归不可识别，另一个方向的斜率是 0 |
+| 第 9 问 | 中心化（单位不同时再标准化）；对数据矩阵做 SVD，$X_c=USV^\top$：$V$ 的列是主成分方向，$s_k^2/(n-1)$ 是方差，$US$ 是得分；按累计方差占比（或交叉验证）选前 $K$ 个；不先算 $X^\top X$，避免条件数平方；新数据用训练集的平均、标准差和同一个 $V$；只要前几个时用幂迭代或随机化 SVD |
 
 ## 需要的背景
 
@@ -571,6 +580,219 @@ $$
 
 等于 0 当且仅当样本不相关（两个斜率都是 0），等于 1 当且仅当所有点在一条斜率非零的直线上。一个斜率的倒数是另一个除以 $r^2$，所以一般更陡：两个回归各自"向均值回归"。过原点时乘积变成未中心化的 $\cos^2\theta$，端点条件变成"成比例"和"正交"；某个方差为 0 时，以它为自变量的回归不可识别，另一个方向的斜率是 0。
 
+## 第 9 问：PCA 怎么实现
+
+```{python}
+#| include: false
+import pca_exam as PE
+import pcademo as PD
+XF = PD.factor_data()
+```
+
+### 直觉
+
+第 7 问说明了第一主成分是"点到直线的垂直距离平方和最小"的方向，也就是数据散得最开的方向。实现 PCA 就是把这件事一步步做出来：先把数据搬到原点（中心化），必要时统一单位（标准化），然后找散得最开的方向；再在和它垂直的方向里找散得最开的，依次类推。数值上不去算协方差矩阵，而是直接对数据矩阵做奇异值分解（SVD），一次得到所有方向和它们各自的方差。
+
+### 推导
+
+用一个具体的数据贯穿：5 只股票 500 天的日收益（单位：%），由一个市场因子、一个行业因子（前 3 只同行业，后 2 只反向）和各自的噪声组成。前 4 行：
+
+```{python}
+#| output: asis
+nb.table(["天", "股票 1", "股票 2", "股票 3", "股票 4", "股票 5"], [[str(i + 1)] + [f"{v:+.2f}" for v in XF[i]] for i in range(4)], ["r"] * 6)
+```
+
+**步骤 1：中心化。** 每一列减去自己的平均：
+
+$$
+X_c=X-\mathbf 1\,\bar x^\top
+$$
+
+PCA 关心的是"围绕中心散得多开"。不减平均，找到的第一个方向会指向数据的中心（离原点远的那个方向），而不是散开的方向。
+
+```{python}
+#| output: asis
+mu = XF.mean(0)
+nb.table(["", "股票 1", "股票 2", "股票 3", "股票 4", "股票 5"],
+         [["平均"] + [f"{v:+.3f}" for v in mu]] + [[f"第 {i + 1} 天，中心化后"] + [f"{v:+.2f}" for v in XF[i] - mu] for i in range(2)], ["l"] + ["r"] * 5)
+```
+
+**步骤 2：要不要标准化。** 如果各列单位不同（价格和成交量），或者量级差很多，就再除以各列的标准差，等于对相关系数矩阵做 PCA。否则量级最大的那一列会独占第一主成分。例子：把股票 1 的收益改用基点（乘 100），第一主成分几乎就是股票 1 自己；标准化以后结果和原来一样（见检查）。本例 5 列单位相同、量级相近，可以不标准化。
+
+**步骤 3：要找的是协方差矩阵的特征向量。** 样本协方差矩阵
+
+$$
+C=\frac1{n-1}X_c^\top X_c
+$$
+
+数据在单位方向 $u$ 上的投影是 $X_cu$，投影的样本方差是
+
+$$
+\frac1{n-1}\lVert X_cu\rVert^2=u^\top Cu
+$$
+
+由背景 5，让它最大的 $u$ 是 $C$ 最大特征值的特征向量，最大方差就是那个特征值。第二个方向要求和第一个垂直，同样的拉格朗日推导给出第二大特征值的特征向量，依次类推。
+
+**步骤 4：用 SVD 一次求出来。** 对中心化的数据矩阵做奇异值分解：
+
+$$
+X_c=US V^\top
+$$
+
+其中 $U$ 是 $n\times p$、各列正交且长度为 1，$V$ 是 $p\times p$ 的正交矩阵，$S$ 是对角矩阵，对角线上是从大到小排好的奇异值：
+
+$$
+S=\operatorname{diag}(s_1,s_2,\dots,s_p),\qquad s_1\ge s_2\ge\dots\ge s_p\ge0
+$$
+
+代进 $C$：
+
+$$
+C=\frac1{n-1}VSU^\top USV^\top=V\,\frac{S^2}{n-1}\,V^\top
+$$
+
+这正是 $C$ 的特征分解：
+
+- 主成分方向是 $V$ 的列；
+- 第 $k$ 个方向上的方差是 $\dfrac{s_k^2}{n-1}$；
+- 每个样本在主成分上的坐标（得分）是
+
+$$
+X_cV=US
+$$
+
+为什么不直接算 $C$ 再做特征分解？两条路数学上相同，但 $X_c^\top X_c$ 的条件数是 $X_c$ 的平方（第 300 题第 4 问），很小的奇异值会被舍入误差淹没。例子：两列几乎相同（差 $10^{-9}$ 量级），最小奇异值的理论值约 $6.9\times10^{-9}$：
+
+```{python}
+s_svd, s_eig, truth = PD.precision_demo()
+print(f"理论值 {truth:.3e}；直接对 X 做 SVD：{s_svd[1]:.3e}；先算 XᵀX 再求特征值开方：{s_eig[1]:.3e}")
+```
+
+SVD 是对的，绕道 $X^\top X$ 差了一个数量级以上。本例的结果：
+
+```{python}
+#| output: asis
+comps, var, ratio, scores, mu_, sd_ = PE.pca(XF, 5)
+nb.table(["", "股票 1", "股票 2", "股票 3", "股票 4", "股票 5", "方差", "占总方差"],
+         [[f"第 {k + 1} 主成分"] + [f"{v:+.3f}" for v in comps[k]] + [f"{var[k]:.3f}", f"{ratio[k]:.1%}"] for k in range(5)], ["l"] + ["r"] * 7)
+```
+
+第一主成分的 5 个系数同号、大小相近：这是市场因子，解释了约 72% 的方差。第二主成分前 3 只和后 2 只符号相反：这是行业因子，约 18%。剩下三个方向是各自的噪声，每个只有 3% 左右。
+
+**步骤 5：选几个主成分。** 看累计的方差占比，
+
+$$
+\frac{s_1^2+\dots+s_K^2}{s_1^2+\dots+s_p^2}
+$$
+
+取到足够大（比如 90%）为止，或者看"碎石图"里方差突然变平的拐点（见检查）。如果主成分是给后面的回归用的（主成分回归），就用交叉验证选 $K$。本例 $K=2$：前两个占约 90%，第三个以后都是噪声的水平。
+
+**步骤 6：新数据怎么变换，几个容易错的地方。**
+
+- 新样本要用**训练集**的平均和标准差中心化、标准化，再乘同一个 $V$：
+
+$$
+z_{\text{新}}=V_K^\top\,\frac{x_{\text{新}}-\bar x}{\text{sd}}
+$$
+
+- 在全部数据（含测试集）上拟合 PCA 再做回测，是信息泄漏。
+- 每个主成分的符号不确定：$v$ 和 $-v$ 都是特征向量。上表第一主成分全是负号，sklearn 会把符号翻成正的，两者等价。比较不同时期的主成分时要先对齐符号。
+- 重构：用前 $K$ 个主成分近似原数据，
+
+$$
+\hat x=\bar x+\sum_{k=1}^Kz_kv_k
+$$
+
+**步骤 7：只要前几个、而且 $p$ 很大时。** 完整的 SVD 需要 $O(np\min(n,p))$ 次运算。只要第一个方向时，可以用幂迭代：随便取一个向量，反复乘 $C$ 再归一化。把初始向量按特征向量展开，
+
+$$
+v^{(0)}=\sum_ka_kv_k\quad\Longrightarrow\quad C^tv^{(0)}=\sum_ka_k\lambda_k^tv_k=\lambda_1^t\Big(a_1v_1+\sum_{k\ge2}a_k\Big(\frac{\lambda_k}{\lambda_1}\Big)^tv_k\Big)
+$$
+
+除了第一项，其余都按 $(\lambda_2/\lambda_1)^t$ 缩小。本例
+
+$$
+\frac{\lambda_2}{\lambda_1}=\frac{1.417}{5.761}\approx0.25
+$$
+
+每迭代一次，偏差大约变成四分之一：
+
+```{python}
+#| output: asis
+ang, _ = PD.power_trace(np.cov(XF.T))
+nb.table(["迭代次数", "0", "1", "2", "3", "4", "5", "6"], [["和第一主成分的夹角（度）"] + [f"{a:.2f}" for a in ang[:7]]], ["l"] + ["r"] * 7)
+```
+
+求出第一个以后，从数据里减去它的投影（"收缩"），再迭代得到第二个。更大的问题用随机化 SVD 或 Lanczos 方法，思路相同：只在前几个方向组成的小子空间里算。
+
+### 代码
+
+考场上的实现：
+
+```{python}
+#| output: asis
+nb.show_code("code/pca_exam.py")
+```
+
+| 行 | 代码 | 做什么 |
+|---|---|---|
+| 4 | `def pca(X, k, standardize=False):` | `X` 是 $n\times p$，每行一个样本；`k` 是要几个主成分。 |
+| 5–6 | `mu = X.mean(axis=0)`、`Xc = X - mu` | 步骤 1：每列的平均（长度 $p$），减掉以后每列平均为 0。`axis=0` 表示沿着行的方向求平均，也就是每列一个数。 |
+| 7–8 | `sd = ... if standardize else np.ones(...)`、`Z = Xc / sd` | 步骤 2：要标准化就除以每列的样本标准差（`ddof=1` 表示除以 $n-1$），否则除以 1。 |
+| 9 | `U, s, Vt = np.linalg.svd(Z, full_matrices=False)` | 步骤 4：$Z=USV^\top$。`full_matrices=False` 只要 $n\times p$ 的 $U$，省内存。`s` 从大到小排好；`Vt` 是 $V^\top$，它的第 $k$ 行就是第 $k$ 个主成分方向。 |
+| 10 | `var = s ** 2 / (len(X) - 1)` | 每个方向上的方差 $s_k^2/(n-1)$。 |
+| 11–12 | `comps = Vt[:k]`、`scores = Z @ comps.T` | 前 $k$ 个方向（$k\times p$）；每个样本的得分 $ZV_K$（$n\times k$），等于 $U_KS_K$。 |
+| 13 | `return comps, var[:k], var[:k] / var.sum(), scores, mu, sd` | 方向、方差、方差占比、得分，以及变换新数据要用的平均和标准差。 |
+| 16–17 | `def transform(...)`、`return ((Xnew - mu) / sd) @ comps.T` | 步骤 6：新数据用训练集的 `mu`、`sd`。 |
+| 20–25 | `power_iteration` | 步骤 7：反复乘 $C$、归一化；返回方向和瑞利商 $v^\top Cv$（就是对应的特征值）。 |
+
+### 检查
+
+```{python}
+#| fig-cap: "左：二维的例子（200 个点，沿 (2, 1) 方向拉长，中心在 (3, 2) 附近）。白点是样本中心。橙色箭头是第一主成分，蓝色是第二主成分，都从样本中心出发，长度是 2 倍标准差。右：5 只股票例子的碎石图，每个主成分解释的方差占比（柱）和累计占比（折线）：前两个之后突然变平。"
+X2 = PD.two_d()
+c2, v2, _, _, m2, _ = PE.pca(X2, 2)
+fig, axes = plt.subplots(1, 2, figsize=(7.6, 3.1), layout="constrained")
+ax = axes[0]
+ax.plot(X2[:, 0], X2[:, 1], ".", ms=3, color=ps.MUTED, alpha=0.8)
+for k, col in [(0, ps.ORANGE), (1, ps.BLUE)]:
+    d = c2[k] * 2 * np.sqrt(v2[k]) * np.sign(c2[k][0] if abs(c2[k][0]) > 1e-9 else 1)
+    ax.annotate("", xy=m2 + d, xytext=m2, arrowprops=dict(arrowstyle="-|>", color=col, lw=2))
+ax.plot(*m2, "o", color=ps.TEXT, ms=4)
+ax.set_aspect("equal"); ax.set_xlabel("x₁"); ax.set_ylabel("x₂")
+ax = axes[1]
+_, _, rat, _, _, _ = PE.pca(XF, 5)
+ax.bar(np.arange(1, 6), rat, color=ps.BLUE, width=0.6)
+ax.plot(np.arange(1, 6), np.cumsum(rat), "o-", color=ps.ORANGE, ms=4)
+ax.set_xticks(range(1, 6)); ax.set_xlabel("主成分"); ax.set_ylabel("方差占比"); ax.set_ylim(0, 1.05)
+plt.show()
+```
+
+::: {.callout-note collapse="true"}
+## 展开：和 sklearn、特征分解路线、幂迭代对比；标准化的作用
+
+```{python}
+from sklearn.decomposition import PCA
+sk = PCA(n_components=2).fit(XF)
+comps, var, ratio, scores, mu_, sd_ = PE.pca(XF, 2)
+print("方向（考场代码）：\n", comps.round(4))
+print("方向（sklearn，符号可能相反）：\n", sk.components_.round(4))
+print("方差：", var.round(4), sk.explained_variance_.round(4))
+w, V = PD.eig_route(XF)
+print("协方差矩阵特征值：", w.round(4))
+v, lam = PE.power_iteration(np.cov(XF.T))
+print("幂迭代：", v.round(4), round(lam, 4))
+print("新数据变换和得分一致：", np.allclose(PE.transform(XF, comps, mu_, sd_), scores))
+Xb = XF.copy(); Xb[:, 0] *= 100
+print("股票 1 改用基点，不标准化的第一主成分：", PE.pca(Xb, 1)[0].round(3))
+print("股票 1 改用基点，标准化后：", PE.pca(Xb, 1, standardize=True)[0].round(3), "；原数据标准化后：", PE.pca(XF, 1, standardize=True)[0].round(3))
+```
+:::
+
+### 结论
+
+实现 PCA 四步：中心化（必要时标准化）；对数据矩阵做 SVD，$X_c=USV^\top$；$V$ 的列是主成分方向，$s_k^2/(n-1)$ 是各方向的方差，$US$ 是得分；按累计方差占比或交叉验证选前 $K$ 个。用 SVD 而不是先算 $X^\top X$，是为了不把条件数平方。新数据用训练集的平均、标准差和同一个 $V$ 变换；只要前几个方向时用幂迭代或随机化 SVD。
+
 ## 代码核对
 
 ::: {.callout-note collapse="true"}
@@ -593,4 +815,6 @@ print("主成分直线方向：", [round(R.line_angle_after_rotation(x, y, np.ra
 
 - Karl Pearson, “On lines and planes of closest fit to systems of points in space”（1901），垂直距离拟合和主成分的起点。
 - Francis Galton, “Regression towards mediocrity in hereditary stature”（1886），两条回归线和“向均值回归”。
-- 本站第 77 题（正交回归）、第 92 题（R² 什么时候是负的）。
+- Ian T. Jolliffe, *Principal Component Analysis*, 第 2 版（Springer, 2002）。
+- Nathan Halko, Per-Gunnar Martinsson, Joel A. Tropp, "Finding Structure with Randomness: Probabilistic Algorithms for Constructing Approximate Matrix Decompositions", *SIAM Review*（2011）：随机化 SVD。
+- 本站第 77 题（正交回归）、第 92 题（R² 什么时候是负的）、第 300 题（条件数和 $\kappa(X^\top X)=\kappa(X)^2$）。

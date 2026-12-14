@@ -1,0 +1,458 @@
+---
+title: "自变量高度相关的数据：先诊断共线性，再用 Lasso 选变量，最后用选出的变量重新拟合"
+subtitle: '共线性看相关矩阵、VIF $=1/(1-R_j^2)$ 和条件数；Lasso 的 $L_1$ 惩罚在一维是软阈值，所以能把系数压成 0；按交叉验证误差最小选的 $\lambda$ 往往留下太多变量，1-SE 规则更稀疏；重新拟合去掉了收缩偏差，但同一份数据上的 $p$ 值会偏小；相关的一组变量里 Lasso 选谁并不稳定。'
+categories: [GQS, onsite]
+code-line-numbers: true
+---
+
+```{python}
+#| include: false
+import sys
+sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
+import numpy as np
+import pandas as pd
+import matplotlib.pyplot as plt
+import plotstyle as ps
+plt.rcParams["axes.axisbelow"] = True
+import nb
+import lassorefit as L
+import lasso_refit_exam as E
+X, y, Xt, yt, BETA = L.make_data()
+GCOL = {c: (ps.BLUE if c in L.GROUPS["A"] else ps.ORANGE if c in L.GROUPS["B"] else ps.VIOLET if c in L.GROUPS["C"] else ps.AQUA) for c in X.columns}
+def fmt(v, d=3):
+    return f"{v:+.{d}f}"
+```
+
+## 题目
+
+GQS onsite 的另一份面经，第一轮白板之后的上机部分（面经原文）：
+
+> then given a dataset and asked to fit a regression model. The predictor variables in the dataset were fairly highly correlated, so involved recognizing the multicollinearity issue and using Lasso regression for feature selection. then refit a regression model using the selected features.
+
+给一份数据，拟合回归模型。自变量之间相关性很高，要识别出共线性，用 Lasso 选变量，再用选出的变量重新拟合一个回归。（同一轮白板问的 OLS 假设、共线性、岭回归见第 216 题第 6、7 问，PCA 的实现见第 217 题第 9 问。）
+
+面经没有给出数据。本页用一份**合成**数据演示，好处是知道真相，可以检查每一步选得对不对：150 个训练样本、12 个自变量，分成三组高度相关的变量（每组 3 个，组内相关系数约 0.95、0.9、0.9）和 3 个独立变量；真正起作用的只有 3 个：
+
+$$
+y=1.0\,x_1-0.8\,x_4+0.6\,x_{10}+\varepsilon,\qquad \varepsilon\sim N(0,1)
+$$
+
+$x_2,x_3$ 是 $x_1$ 的"兄弟"，$x_5,x_6$ 是 $x_4$ 的兄弟，$x_7,x_8,x_9$ 是一组和 $y$ 无关但彼此高度相关的变量。另有 2000 个测试样本，只在最后检验时使用。把任务拆成五问：
+
+1. 拿到数据先看什么？怎么确认自变量高度相关？共线性对全部变量的 OLS 有什么影响？
+2. Lasso 怎么选变量：为什么 $L_1$ 惩罚会把系数压成 0？要先做什么预处理？惩罚强度 $\lambda$ 怎么选？
+3. 为什么要用选出的变量再做一次 OLS？重新拟合以后的系数和 $p$ 值能直接相信吗？
+4. 自变量高度相关时，Lasso 选出来的变量稳定吗？怎么检查、怎么改进？
+5. 怎么验证整个流程确实比"全部变量做 OLS"好？考场上最简洁的代码怎么写？
+
+## 答案一览
+
+| 问 | 答案 |
+|---|---|
+| 第 1 问 | 看相关矩阵（成块的高相关）、VIF（$1/(1-R_j^2)$，即相关矩阵的逆的对角元，大于 10 算严重）、标准化后的条件数。全部变量的 OLS 在相关的组里系数很大、符号乱、标准误是独立变量的 3 到 4 倍，真变量的兄弟甚至显著 |
+| 第 2 问 | 一维时 $L_1$ 惩罚的解是软阈值：$\lvert z\rvert\le\lambda$ 就是 0。先标准化（否则惩罚依赖单位），截距不惩罚。$\lambda$ 用交叉验证：误差最小的 $\lambda$ 偏向预测、留下太多变量（本例 10 个）；1-SE 规则取误差在"最小值 + 一个标准误"以内的最大 $\lambda$，本例留下 5 个，包含全部 3 个真变量 |
+| 第 3 问 | Lasso 把留下的系数也往 0 收缩了 $\lambda$，重新拟合去掉这个偏差（本例 $x_{10}$ 从 0.41 变成 0.56，$x_4$ 从 −0.69 变成 −0.76，更接近真值 0.6、−0.8；$x_1$ 则因为"在这份样本里看起来最强才被选中"而偏大）。但在同一份数据上选完再算的 $p$ 值偏小：所有真系数为 0 时，被选中变量约有 31% 的 $p<0.05$；先用一半数据选、另一半数据拟合，回到约 4% |
+| 第 4 问 | 不稳定：一组高度相关的变量里，Lasso 倾向于随意留一个，换一份样本就换人。用 bootstrap 统计每个变量被选中的频率（本例 $x_1,x_4,x_{10}$ 约 100%，兄弟们 1% 到 53%）；稳定性选择只保留频率高的；Elastic Net 会把一组一起选进来；或者先把一组合并成一个因子 |
+| 第 5 问 | 选择必须在训练数据里完成，用没碰过的测试集比较。本例 40 份数据平均：$n=60$ 时，全部变量 OLS 的测试 $R^2$ 0.578，1-SE 选择再重新拟合 0.620，只用真变量（做不到的基准）0.646；$n=150$ 时差距变小。代码见第 5 问 |
+
+## 需要的背景
+
+### 背景 1：$L_1$ 惩罚为什么会给出 0
+
+最简单的情形：一个系数 $b$，数据给出的"不加惩罚的估计"是 $z$。最小化
+
+$$
+f(b)=\frac12(z-b)^2+\lambda\lvert b\rvert,\qquad \lambda>0
+$$
+
+分三种情况。
+
+- $b>0$：$\lvert b\rvert=b$，求导得 $b-z+\lambda=0$，即 $b=z-\lambda$。要和 $b>0$ 相符，需要 $z>\lambda$。
+- $b<0$：同理 $b=z+\lambda$，需要 $z<-\lambda$。
+- 两种都不成立，也就是 $\lvert z\rvert\le\lambda$ 时，最小值只能在折点 $b=0$。
+
+合起来就是"软阈值"：
+
+$$
+\hat b=\operatorname{sign}(z)\max\big(\lvert z\rvert-\lambda,\ 0\big)
+$$
+
+例子：$\lambda=0.5$。$z=0.3$ 时 $\hat b=0$；$z=1.7$ 时 $\hat b=1.2$。小的直接变成 0，大的整体往 0 挪 $\lambda$。对比岭回归的一维情形，
+
+$$
+\min_b\ \frac12(z-b)^2+\frac\lambda2b^2\quad\Longrightarrow\quad \hat b=\frac{z}{1+\lambda}
+$$
+
+只按比例缩小，永远不会正好是 0。多个变量、各列标准化且互相正交时，Lasso 对每个系数分别做软阈值；不正交时用坐标下降，每次固定其他系数、对一个系数做软阈值（第 300 题第 3 问）。sklearn 的 `Lasso` 最小化的是
+
+$$
+\frac1{2n}\lVert y-Zb\rVert^2+\alpha\lVert b\rVert_1
+$$
+
+它的 $\alpha$ 就是这里的 $\lambda$（按每个样本平均的尺度）。
+
+### 背景 2：交叉验证和 1-SE 规则
+
+把训练数据分成 5 份，轮流用 4 份拟合、1 份算误差，对每个候选的 $\lambda$ 得到 5 个误差，取平均就是这个 $\lambda$ 的交叉验证误差。误差最小的 $\lambda$ 记作 $\lambda_{\min}$。
+
+5 个误差本身有波动，平均值的标准误是
+
+$$
+\text{SE}=\frac{\text{5 个误差的标准差}}{\sqrt5}
+$$
+
+和 $\lambda_{\min}$ 相差不到一个标准误的那些 $\lambda$，在统计上分不出好坏。1-SE 规则在它们里面选**最大**的 $\lambda$（最简单、变量最少的模型）：
+
+$$
+\lambda_{1\text{SE}}=\max\big\{\lambda:\ \text{CV}(\lambda)\le\text{CV}(\lambda_{\min})+\text{SE}(\lambda_{\min})\big\}
+$$
+
+### 背景 3：VIF 就是相关矩阵的逆的对角元
+
+第 216 题第 7 问推出：第 $j$ 个系数的方差是
+
+$$
+\operatorname{Var}(\hat\beta_j)=\frac{\sigma^2}{\text{SST}_j\,(1-R_j^2)}
+$$
+
+另一方面，由第 216 题第 6 问（$X_c$ 是中心化的自变量），它也等于
+
+$$
+\operatorname{Var}(\hat\beta_j)=\sigma^2\big[(X_c^\top X_c)^{-1}\big]_{jj}
+$$
+
+各列标准化后
+
+$$
+X_c^\top X_c=(n-1)R,\qquad \text{SST}_j=n-1
+$$
+
+$R$ 是相关系数矩阵。两个式子相等：
+
+$$
+\frac{\sigma^2}{(n-1)(1-R_j^2)}=\frac{\sigma^2}{n-1}\big(R^{-1}\big)_{jj}\quad\Longrightarrow\quad \text{VIF}_j=\frac1{1-R_j^2}=\big(R^{-1}\big)_{jj}
+$$
+
+所以不用跑 $p$ 个辅助回归，求一次相关矩阵的逆就得到全部 VIF。
+
+### 背景 4：先挑最好看的，再检验它，会高估显著性
+
+10 个互相独立、真值都是 0 的系数，每个的 $t$ 统计量近似标准正态。单看一个，$\lvert t\rvert>1.96$ 的概率是 5%。但如果先挑出 $\lvert t\rvert$ 最大的那个再检验，它超过 1.96 的概率是
+
+$$
+1-0.95^{10}\approx0.40
+$$
+
+变量选择就是"先挑"：被 Lasso 选中，本身就说明它在这份数据里看起来和 $y$ 有关。在同一份数据上再算 $p$ 值，就会系统地偏小。
+
+## 第 1 问：先看什么，怎么确认共线性
+
+### 直觉
+
+共线性不是"错误"，而是信息不够：几个变量总是一起动，数据分不清作用该归谁。要先把它找出来，因为它决定了后面的系数能不能解释、选变量会不会不稳定。三个工具从粗到细：相关矩阵看哪些变量成块地相关；VIF 看每个系数的方差被放大了多少倍；条件数看整体有多病态。
+
+### 推导
+
+**步骤 1：看数据长什么样。** 训练集的前 5 行（12 个自变量都已经是均值约 0、方差约 1 的量）：
+
+```{python}
+#| output: asis
+nb.table(["y"] + list(X.columns), [[fmt(y.iloc[i], 2)] + [fmt(v, 2) for v in X.iloc[i]] for i in range(5)], ["r"] * 13)
+```
+
+**步骤 2：相关矩阵。**
+
+```{python}
+#| fig-cap: "训练集 12 个自变量的相关系数矩阵。对角线外有三个深色的 3×3 方块：x1–x3、x4–x6、x7–x9 组内的相关系数都在 0.9 左右；块与块之间、以及 x10–x12 和其他变量之间几乎不相关。"
+corr, vif, kappa = E.diagnose(X)
+fig, ax = plt.subplots(figsize=(5.0, 4.2), layout="constrained")
+im = ax.imshow(corr.to_numpy(), cmap="Blues", vmin=-0.2, vmax=1)
+ax.grid(False)
+ax.set_xticks(range(12)); ax.set_xticklabels(X.columns, fontsize=8, rotation=90)
+ax.set_yticks(range(12)); ax.set_yticklabels(X.columns, fontsize=8)
+for i in range(12):
+    for j in range(12):
+        v = corr.iloc[i, j]
+        if abs(v) >= 0.5 and i != j:
+            ax.text(j, i, f"{v:.2f}", ha="center", va="center", fontsize=6, color="white")
+fig.colorbar(im, ax=ax, shrink=0.8)
+plt.show()
+```
+
+**步骤 3：VIF 和条件数。** 由背景 3，VIF 是相关矩阵的逆的对角元：
+
+```{python}
+#| output: asis
+nb.table(["变量"] + list(X.columns), [["VIF"] + [f"{v:.1f}" for v in vif]], ["l"] + ["r"] * 12)
+print(f"\n标准化后的条件数（最大奇异值 / 最小奇异值）：{kappa:.1f}")
+```
+
+$x_1$ 到 $x_9$ 的 VIF 在 7 到 14 之间：它们的系数方差是"其他变量都和它无关"时的 7 到 14 倍，标准误是 2.6 到 3.8 倍。$x_{10}$ 到 $x_{12}$ 约等于 1。
+
+**步骤 4：全部变量的 OLS。**
+
+```{python}
+#| output: asis
+tab = L.ols_table(X, y)
+nb.table(["", "真系数", "估计", "标准误", "t", "p"],
+         [[c, fmt(BETA[i - 1], 1) if i > 0 else "", fmt(tab.coef.iloc[i]), f"{tab.se.iloc[i]:.3f}", f"{tab.t.iloc[i]:+.2f}", f"{tab.p.iloc[i]:.3f}"] for i, c in enumerate(tab.index)],
+         ["l", "r", "r", "r", "r", "r"])
+```
+
+几个典型症状：
+
+- $x_1$ 的估计 1.76 远大于真值 1，它的兄弟 $x_3$ 是 −0.61：两者之和约 1.1，接近真值，但分法是错的（第 216 题第 7 问：和准、差不准）。
+- 相关组里的标准误约 0.22 到 0.33，独立变量只有 0.085 左右，比值正好约是 VIF 的平方根。
+- 无关组里的 $x_7$、$x_9$ 估计是 −0.38 和 +0.51，符号相反、互相抵消，$x_9$ 的 $p$ 值 0.027 看起来"显著"。
+
+### 结论
+
+先看相关矩阵（成块的高相关）、VIF（相关矩阵的逆的对角元，大于 10 严重、大于 5 值得注意）和条件数。共线性下全部变量的 OLS 仍然无偏，但相关组里的系数方差大、互相抵消、符号不可信，单个系数的显著性不能用来决定留谁。
+
+## 第 2 问：Lasso 怎么选变量，$\lambda$ 怎么选
+
+### 直觉
+
+Lasso 在平方误差上加一个"系数绝对值之和"的惩罚。由背景 1，惩罚对每个系数的作用像一个门槛：对 $y$ 的解释力不够大的系数直接被压成 0，够大的也被往 0 拉一点。$\lambda$ 越大门槛越高，留下的变量越少。所以只要把 $\lambda$ 从大往小扫一遍，就能看到变量一个一个地"进场"，进场的顺序大致就是重要性的顺序。
+
+### 推导
+
+**步骤 1：预处理。** 每一列减去均值、除以标准差。惩罚的是系数的大小，而系数的大小依赖于单位：同一个变量用"元"和"万元"表示，系数差一万倍，不标准化时惩罚的强弱就由单位决定了。截距不惩罚（中心化以后截距就是 $\bar y$）。标准化用的均值和标准差只能从训练数据算。
+
+**步骤 2：画出整条路径。** 对一串从大到小的 $\lambda$ 各解一次，看每个系数怎么变：
+
+```{python}
+#| fig-cap: "上：Lasso 路径，横轴是惩罚强度 λ（对数，从右往左变小），每条线是一个标准化后的系数，颜色表示所属的组（蓝 x1–x3，橙 x4–x6，紫 x7–x9，青 x10–x12）。λ 很大时全是 0；最先进场的是 x1、x10、x4。下：5 折交叉验证的平均误差和一个标准误的范围；左边的虚线是误差最小的 λ，右边的虚线是 1-SE 规则选的 λ。"
+alphas, coefs = L.path(X, y)
+cv, sc = L.lasso_cv(X, y)
+a_min, a_1se = cv.alpha_, L.one_se_alpha(cv)
+fig, axes = plt.subplots(2, 1, figsize=(7.0, 5.2), sharex=True, layout="constrained", height_ratios=[1.6, 1])
+labs = []
+for j, c in enumerate(X.columns):
+    axes[0].plot(alphas, coefs[j], color=GCOL[c], lw=1.4)
+    if abs(coefs[j, -1]) > 0.25:
+        labs.append([coefs[j, -1], c])
+labs.sort()
+for k in range(1, len(labs)):
+    labs[k][0] = max(labs[k][0], labs[k - 1][0] + 0.12)
+for yv, c in labs:
+    axes[0].text(alphas[-1] * 0.8, yv, c, fontsize=8, color=GCOL[c], va="center", ha="right")
+m = cv.mse_path_.mean(1); se = cv.mse_path_.std(1, ddof=1) / np.sqrt(5)
+axes[1].plot(cv.alphas_, m, color=ps.TEXT, lw=1.4)
+axes[1].fill_between(cv.alphas_, m - se, m + se, color=ps.MUTED, alpha=0.4)
+for ax in axes:
+    ax.set_xscale("log"); ax.axvline(a_min, color=ps.EDGE, ls="--", lw=1); ax.axvline(a_1se, color=ps.ORANGE, ls="--", lw=1)
+axes[0].set_ylabel("标准化后的系数"); axes[0].axhline(0, color=ps.EDGE, lw=0.7)
+axes[1].set_ylabel("交叉验证均方误差"); axes[1].set_xlabel("λ（sklearn 的 alpha）")
+axes[1].set_xlim(alphas.max() * 1.2, alphas.min() / 1.5)
+plt.show()
+```
+
+**步骤 3：交叉验证选 $\lambda$。** 由背景 2：
+
+```{python}
+#| output: asis
+sel_min, m_min, _ = L.selected(X, y, alpha=a_min)
+sel_1se, m_1se, _ = L.selected(X, y, alpha=a_1se)
+nb.table(["规则", "λ", "留下的变量", "个数"],
+         [["交叉验证误差最小", f"{a_min:.4f}", "、".join(sel_min), str(len(sel_min))],
+          ["1-SE 规则", f"{a_1se:.4f}", "、".join(sel_1se), str(len(sel_1se))]], ["l", "r", "l", "r"])
+```
+
+误差最小的 $\lambda$ 留下了 10 个变量，包括 $x_7,x_9,x_{11},x_{12}$ 这些无关变量。原因：以预测为目标时，多放几个系数很小的无关变量几乎不增加误差，交叉验证分辨不出来，于是选得偏小。1-SE 规则选的 $\lambda$ 大约大 8 倍，留下 5 个：3 个真变量，加上 $x_4$ 的两个兄弟 $x_5,x_6$（系数只有 −0.02 和 −0.003）。
+
+**步骤 4：选出来的系数。**
+
+```{python}
+#| output: asis
+nb.table(["变量"] + list(X.columns),
+         [["真系数"] + [fmt(b, 1) for b in BETA],
+          ["Lasso（误差最小）"] + [fmt(v / s, 3) for v, s in zip(m_min.coef_, sc.scale_)],
+          ["Lasso（1-SE）"] + [fmt(v / s, 3) for v, s in zip(m_1se.coef_, sc.scale_)]], ["l"] + ["r"] * 12)
+```
+
+（表里把标准化的系数除以各列的标准差，换回原来的单位，以便和真系数比。）
+
+### 结论
+
+先标准化、截距不惩罚。$L_1$ 惩罚在一维就是软阈值，小的系数被压成 0，所以 Lasso 能选变量。$\lambda$ 用交叉验证选：误差最小的 $\lambda$ 偏重预测、往往留下太多变量；要做选择时用 1-SE 规则，模型更简单，本例正好留下全部真变量和两个几乎为 0 的兄弟。
+
+## 第 3 问：为什么重新拟合，重新拟合以后的结果能信吗
+
+### 直觉
+
+Lasso 做了两件事：决定留谁，以及把留下的系数往 0 拉。第二件事是代价：由背景 1，留下的系数都被减掉了大约 $\lambda$，系统性地偏小。重新用选出的变量做一次普通 OLS，相当于"用 Lasso 选人，用 OLS 定系数"，把收缩去掉。
+
+但"选人"这一步用掉了数据里的信息：一个变量能被选中，部分原因就是它在这份数据里碰巧看起来更有用。在同一份数据上再做 OLS，它的 $t$ 统计量偏大、$p$ 值偏小（背景 4）。
+
+### 推导
+
+**步骤 1：收缩的大小。** 在各列标准化、互相正交的情形下，由背景 1，Lasso 的系数是 OLS 系数做软阈值：
+
+$$
+\hat b_j^{\text{Lasso}}=\operatorname{sign}(\hat b_j^{\text{OLS}})\big(\lvert\hat b_j^{\text{OLS}}\rvert-\lambda\big)\quad\text{（留下的变量）}
+$$
+
+每个留下的系数都偏小 $\lambda$（在标准化的尺度上）。重新拟合把它恢复成 $\hat b_j^{\text{OLS}}$。
+
+**步骤 2：本例的重新拟合。** 用 1-SE 规则选出的 5 个变量做 OLS：
+
+```{python}
+#| output: asis
+ref = L.ols_table(X[sel_1se], y)
+lasso_orig = {c: v / s for c, v, s in zip(X.columns, m_1se.coef_, sc.scale_)}
+nb.table(["", "真系数", "Lasso（1-SE）", "重新拟合", "标准误", "p"],
+         [[c, fmt(BETA[list(X.columns).index(c)], 1), fmt(lasso_orig[c]), fmt(ref.coef[c]), f"{ref.se[c]:.3f}", f"{ref.p[c]:.3f}"] for c in sel_1se],
+         ["l", "r", "r", "r", "r", "r"])
+```
+
+$x_{10}$ 从 0.41 变成 0.56、$x_4$ 从 −0.69 变成 −0.76，收缩去掉了，更接近真值 0.6 和 −0.8。$x_1$ 的标准误从全部变量时的 0.33 降到 0.09：它的兄弟 $x_2,x_3$ 不在模型里了，VIF 不再放大它。不过 $x_1$ 从 1.07 变成 1.25，离真值 1 更远了，大约差 2.6 个标准误。兄弟们的真系数是 0，去掉它们本身不会造成偏差；偏差来自选择：三个几乎一样的变量里，$x_1$ 被留下，正是因为它在这份样本里和 $y$ 的关系看起来最强（全部变量的 OLS 里它是 1.76），这是背景 4 说的"先挑最好看的"，重新拟合继承了这个偏差。$x_4$ 和兄弟 $x_5,x_6$ 一起留在模型里，标准误仍然大，$x_5,x_6$ 的 $p$ 值 0.8、0.6：可以再删掉它们，或者把这一组合成一个变量。
+
+**步骤 3：选择以后的 $p$ 值偏小。** 让所有真系数都是 0（$y$ 是纯噪声），重复 300 次：每次用 Lasso（交叉验证）选变量，再在同一份数据上 OLS，记下被选中变量的 $p$ 值。对照组先用前一半数据选、再用后一半数据拟合和检验：
+
+```{python}
+#| fig-cap: "所有真系数都是 0 时，被 Lasso 选中的变量在重新拟合后的 p 值分布（直方图，每格宽 0.05）。左：选和检验用同一份数据，p 值堆在 0 附近，约三成小于 0.05。右：一半数据选、另一半数据检验，p 值基本均匀，约 4% 小于 0.05。虚线是均匀分布的高度。"
+p_same, p_split, frac_any = L.post_selection_null(reps=300)
+fig, axes = plt.subplots(1, 2, figsize=(7.4, 2.8), sharey=True, layout="constrained")
+for ax, p_, ttl, col in [(axes[0], p_same, "同一份数据：选 + 检验", ps.ORANGE), (axes[1], p_split, "样本拆分：一半选、一半检验", ps.BLUE)]:
+    ax.hist(p_, bins=np.linspace(0, 1, 21), density=True, color=col, edgecolor=ps.BG)
+    ax.axhline(1, color=ps.EDGE, ls="--", lw=1)
+    ax.set_title(f"{ttl}\np < 0.05 的比例 {np.mean(p_ < 0.05):.1%}（共 {len(p_)} 个）", fontsize=9)
+    ax.set_xlabel("p 值")
+axes[0].set_ylabel("密度")
+plt.show()
+```
+
+### 结论
+
+重新拟合（post-Lasso OLS）去掉了 Lasso 对留下的系数的收缩，独立变量的系数更接近真值，标准误也因为去掉了兄弟变量而变小；但被选中的变量带着"赢家偏差"（本例的 $x_1$），一个变量代表整组时也要按"这一组"来解释。但同一份数据上的 $p$ 值和置信区间偏乐观：纯噪声时被选中变量约三成 $p<0.05$。要做推断，就把样本拆开（一半选、一半拟合和检验），或者用专门的选择后推断方法；只关心预测时，用交叉验证或测试集评价整个"选 + 拟合"流程。介于两者之间的做法是 relaxed Lasso：在 Lasso 系数和重新拟合系数之间取加权平均，权重也用交叉验证选。
+
+## 第 4 问：选出来的变量稳定吗
+
+### 直觉
+
+一组高度相关的变量里，任何一个都能代表这一组。$L_1$ 惩罚偏爱"用一个变量做完一组的事"（两个系数各一半的惩罚和一个系数全部的惩罚相同，但多一个非零系数没有任何好处），所以 Lasso 倾向于随意留一个、把其他压成 0。留下谁取决于样本里的细微差别，换一份数据就可能换人。
+
+### 推导
+
+**步骤 1：为什么只留一个。** 两个完全相同的变量 $x_a=x_b$，真系数和为 $c$。任何分法 $(t,\ c-t)$ 的拟合都一样，惩罚是
+
+$$
+\lambda\big(\lvert t\rvert+\lvert c-t\rvert\big)
+$$
+
+当 $t$ 在 0 和 $c$ 之间时，惩罚恒等于 $\lambda\lvert c\rvert$：Lasso 对分法无所谓，解不唯一，算法停在哪里由样本和计算顺序决定。两个变量只是高度相关（不完全相同）时，数据会轻微偏向某一个，偏向谁取决于噪声。对比岭回归的惩罚
+
+$$
+\lambda\big(t^2+(c-t)^2\big)
+$$
+
+在 $t=c/2$ 时最小：岭回归平均分配，所以"稳定"但不稀疏。
+
+**步骤 2：用 bootstrap 量出稳定性。** 有放回地重抽 150 个样本，用同一个 $\lambda$（1-SE）跑 Lasso，重复 100 次，统计每个变量被选中的比例：
+
+```{python}
+#| fig-cap: "bootstrap 100 次里每个变量被 Lasso（1-SE 的 λ）选中的比例，颜色表示所属的组，带星号的是真变量。三个真变量几乎每次都被选中；它们的兄弟时有时无（x5、x6 约一半）；无关的 x7–x9 几乎不进；独立的无关变量 x11、x12 约四成。"
+freq = L.bootstrap_freq(X, y, alpha=a_1se)
+fig, ax = plt.subplots(figsize=(6.8, 2.8), layout="constrained")
+ax.bar(range(12), freq.to_numpy(), color=[GCOL[c] for c in X.columns], width=0.7)
+ax.set_xticks(range(12)); ax.set_xticklabels([c + ("*" if c in L.BETA else "") for c in X.columns], fontsize=9)
+ax.axhline(0.8, color=ps.EDGE, ls="--", lw=0.9)
+ax.set_ylabel("被选中的比例"); ax.set_ylim(0, 1.05)
+plt.show()
+```
+
+**步骤 3：改进的办法。**
+
+- **稳定性选择**（Meinshausen 和 Bühlmann）：像上面那样重抽很多次，只保留被选中比例超过阈值（比如 0.8，图中虚线）的变量。本例正好留下 $x_1,x_4,x_{10}$。
+- **Elastic Net**：惩罚是 $L_1$ 和 $L_2$ 的混合，
+
+$$
+\lambda\Big(\theta\lVert b\rVert_1+\frac{1-\theta}2\lVert b\rVert_2^2\Big)
+$$
+
+$L_2$ 部分让相关的变量分到相近的系数（步骤 1 的岭回归），所以一组变量倾向于一起进、一起出（"成组效应"）。
+- **先合并再选**：用领域知识或者 PCA（第 217 题第 9 问）把一组高度相关的变量合成一个因子，再对因子做选择。解释时说"这一组"而不是"其中某一个"。
+- **报告时诚实**：如果一组里只留了一个，要说明它代表整组，不能说其他变量"没用"。
+
+### 结论
+
+不稳定。在一组高度相关的变量里，$L_1$ 惩罚对怎么分配系数几乎无所谓，Lasso 会随意留一个，换样本就换人。用 bootstrap 的选择频率检查；需要稳定的答案时用稳定性选择、Elastic Net，或先把相关的组合并成一个变量。
+
+## 第 5 问：怎么验证整个流程，考场代码怎么写
+
+### 直觉
+
+整个"诊断 → 选 → 重新拟合"是一个流程，评价它要用这个流程从没见过的数据。最常见的错误是在全部数据上选变量，再用交叉验证评价重新拟合的模型：选择已经偷看了验证集，结果偏乐观。
+
+### 推导
+
+**步骤 1：划分。** 先留出测试集，所有决定（标准化的参数、$\lambda$、选哪些变量、重新拟合）都只用训练集；最后在测试集上算一次 $R^2$。数据有时间顺序时，按时间切，不能随机打乱（第 324 题）。
+
+**步骤 2：本例的测试结果。** 用 2000 个测试样本：
+
+```{python}
+#| output: asis
+res1 = L.fit_methods(X, y, Xt, yt)
+nb.table(["方法", "测试 R²", "变量个数"], [[k, f"{v:.3f}", str(m)] for k, (v, m) in res1.items()], ["l", "r", "r"])
+```
+
+**步骤 3：多份数据平均。** 一份数据的结果有运气成分。重新生成 40 份训练集（每份配 1000 个测试样本），对两种样本量取平均：
+
+```{python}
+#| output: asis
+cmp60, cmp150 = L.compare(reps=40, n=60), L.compare(reps=40, n=150)
+nb.table(["方法", "n = 60：测试 R²", "平均变量个数", "n = 150：测试 R²", "平均变量个数"],
+         [[k, f"{cmp60[k][0]:.3f}", f"{cmp60[k][1]:.1f}", f"{cmp150[k][0]:.3f}", f"{cmp150[k][1]:.1f}"] for k in cmp60], ["l", "r", "r", "r", "r"])
+```
+
+样本少（$n=60$）时，全部变量的 OLS 最差，1-SE 选择再重新拟合最好，离"只用真变量"的基准不远；样本多（$n=150$）时 12 个变量对 OLS 不算多，各方法差距只有一两个百分点。Lasso 的主要价值在于得到一个更小、更好解释的模型，而预测上的收益在样本相对变量数少时才明显。
+
+### 代码
+
+考场上最简洁的写法（`X` 是 DataFrame，`y` 是 Series）：
+
+```{python}
+#| output: asis
+nb.show_code("code/lasso_refit_exam.py")
+```
+
+| 行 | 代码 | 做什么 |
+|---|---|---|
+| 8–9 | `def diagnose(X):`、`corr = X.corr()` | 第 1 问：相关系数矩阵。 |
+| 10 | `vif = pd.Series(np.diag(np.linalg.inv(corr.to_numpy())), ...)` | 背景 3：VIF 是相关矩阵的逆的对角元。`np.linalg.inv` 求逆，`np.diag` 取对角线。 |
+| 11 | `s = np.linalg.svd(StandardScaler().fit_transform(X), compute_uv=False)` | 标准化后的奇异值；`compute_uv=False` 只要奇异值。 |
+| 12 | `return corr, vif, s[0] / s[-1]` | 条件数 = 最大奇异值 / 最小奇异值（奇异值从大到小排）。 |
+| 15–16 | `def lasso_select(...)`、`Z = StandardScaler().fit_transform(X)` | 第 2 问步骤 1：每列减均值、除以标准差。 |
+| 17 | `cv = LassoCV(cv=KFold(5, shuffle=True, random_state=seed)).fit(Z, y)` | 5 折交叉验证，自动生成 100 个 $\lambda$（`alphas_`）；`mse_path_` 是每个 $\lambda$、每一折的误差。数据有时间顺序时把 `KFold` 换成按时间切的划分。 |
+| 18 | `alpha = cv.alpha_` | 交叉验证误差最小的 $\lambda$。 |
+| 20–21 | `m = ...mean(axis=1)`、`se = ...std(axis=1, ddof=1) / np.sqrt(...)` | 背景 2：每个 $\lambda$ 的平均误差和它的标准误。 |
+| 22 | `alpha = cv.alphas_[m <= m.min() + se[m.argmin()]].max()` | 1-SE 规则：误差不超过"最小值 + 它的标准误"的 $\lambda$ 里取最大的。 |
+| 23–24 | `coef = Lasso(alpha=alpha).fit(Z, y).coef_`、`return list(X.columns[coef != 0]), alpha` | 用选好的 $\lambda$ 拟合一次，非零系数对应的列就是选出的变量。 |
+| 27–28 | `def refit(X, y, chosen):`、`return LinearRegression().fit(X[chosen], y)` | 第 3 问：只用选出的列做普通 OLS（带截距、不惩罚、原始单位）。 |
+
+用法：
+
+```{python}
+corr, vif, kappa = E.diagnose(X)
+chosen, alpha = E.lasso_select(X, y)
+model = E.refit(X, y, chosen)
+print("选出：", chosen, "；λ =", round(alpha, 4))
+print("重新拟合的系数：", {c: round(float(v), 3) for c, v in zip(chosen, model.coef_)}, "；截距", round(float(model.intercept_), 3))
+print("测试集 R²：", round(model.score(Xt[chosen], yt), 3))
+```
+
+### 结论
+
+所有决定只用训练数据，用没碰过的测试集（或者把"选 + 拟合"整个放进交叉验证的每一折里）评价。本例中，样本少时"1-SE Lasso 选 + OLS 重新拟合"的测试 $R^2$ 明显好于全部变量的 OLS，样本多时差别很小；它的主要好处是模型小而且好解释。考场代码就是三个函数：诊断、用 Lasso 选、重新拟合。
+
+## 参考资料
+
+- Robert Tibshirani, "Regression Shrinkage and Selection via the Lasso", *JRSS B*（1996）。
+- Trevor Hastie, Robert Tibshirani, Jerome Friedman, *The Elements of Statistical Learning*, 第 3、7 章：Lasso、交叉验证和 1-SE 规则。
+- Alexandre Belloni, Victor Chernozhukov, "Least Squares after Model Selection in High-Dimensional Sparse Models", *Bernoulli*（2013）：post-Lasso OLS。
+- Nicolai Meinshausen, "Relaxed Lasso", *Computational Statistics & Data Analysis*（2007）。
+- Nicolai Meinshausen, Peter Bühlmann, "Stability Selection", *JRSS B*（2010）。
+- Hui Zou, Trevor Hastie, "Regularization and Variable Selection via the Elastic Net", *JRSS B*（2005）。
+- Richard Berk 等, "Valid Post-Selection Inference", *Annals of Statistics*（2013）。
+- 本站第 216 题（OLS 的假设、共线性和 VIF）、第 217 题（PCA 的实现）、第 300 题（Lasso 的坐标下降）、第 324 题（时间序列的交叉验证）。

@@ -1,6 +1,6 @@
 ---
-title: "OLS 的向量写法、闭式解、什么时候是最大似然、X 的列线性相关怎么办、岭回归的闭式解"
-subtitle: "残差要和 X 的每一列垂直，这就是闭式解；正态误差下平方误差就是负对数似然；列线性相关时加一个 λI 让矩阵可逆。"
+title: "OLS 的向量写法、闭式解、什么时候是最大似然、X 的列线性相关怎么办、岭回归的闭式解；OLS 的假设各保证什么；列高度相关时系数为什么不稳定"
+subtitle: '残差要和 $X$ 的每一列垂直，这就是闭式解；正态误差下平方误差就是负对数似然；列线性相关时加一个 $\lambda I$ 让矩阵可逆。外生换来无偏，同方差换来 $\sigma^2(X^\top X)^{-1}$ 和高斯–马尔可夫；列高度相关时方差放大 $1/(1-R_j^2)$ 倍，岭回归按 $d_k^2/(d_k^2+\lambda)$ 收缩不准的方向。'
 categories: [GQS, onsite]
 ---
 
@@ -32,6 +32,17 @@ GQS onsite 第一位面试官的第 3 题，前半部分（面经原文；后半
 4. 如果 $X$ 的列不是线性无关的，怎么办？
 5. 岭回归（为了解决上一问的问题而做的修正）的闭式解是什么？
 
+另一份 GQS 面经（白板环节）问了相近的一串问题，多出两个追问：
+
+> The interviewer first asked about the assumptions underlying ordinary least squares (OLS) regression. This involved discussing the standard assumptions behind the linear regression model and the conditions under which the OLS estimator has desirable statistical properties. From there, I was asked to derive the optimal regression coefficients for OLS … then moved to multicollinearity. interviewer asked what happens when the columns of the design matrix are highly correlated and what problems this creates for OLS. discussed why correlated predictors can make coefficient estimates unstable … led into ridge regression asked to derive the ridge regression estimator starting from the regularized least-squares objective and explain how the L_2 penalty changes the solution relative to standard OLS.
+
+推导 OLS 和岭回归的闭式解就是上面的第 2、5 问；新的两问是：
+
+6. OLS 的标准假设是什么？在什么条件下 OLS 估计量有好的统计性质（无偏、方差最小、能做检验、大样本里收敛到真值）？
+7. 设计矩阵的列高度相关（但不完全线性相关）时会出什么问题？为什么系数估计会不稳定？$L_2$ 惩罚相对 OLS 怎样改变了解？
+
+（同一份面经接下来问了"PCA 怎么实现"，见第 217 题第 9 问；最后给一份自变量高度相关的数据，用 Lasso 选变量再重新拟合，见第 328 题。）
+
 ## 答案一览
 
 | 问 | 答案 |
@@ -41,6 +52,8 @@ GQS onsite 第一位面试官的第 3 题，前半部分（面经原文；后半
 | 第 3 问 | 给定 $X$，误差独立、同方差、均值为 0 的正态 |
 | 第 4 问 | $X^\top X$ 不可逆，系数不唯一：删列、伪逆取最小范数解、或加惩罚 |
 | 第 5 问 | $\hat\beta_{\text{ridge}} = (X^\top X + \lambda I)^{-1} X^\top y$ |
+| 第 6 问 | A1 线性、A2 列满秩：解唯一。加 A3 外生：无偏。加 A4 同方差不相关：方差 $\sigma^2(X^\top X)^{-1}$，高斯–马尔可夫定理说它是线性无偏估计里方差最小的（BLUE）。加 A5 正态：$t$、$F$ 检验精确，也是 MLE。大样本里只要 $x$ 和误差不相关就一致，不要正态；异方差时用稳健标准误；外生不成立（遗漏变量）时有偏，样本再大也不消失 |
+| 第 7 问 | 不违反假设，仍然无偏，但第 $j$ 个系数的方差放大 $1/(1-R_j^2)$ 倍（VIF）。数据只能确定系数的某些组合（如两列系数之和），确定不了怎么分（之差）：系数大、变号、换样本就变，预测在类似数据上仍可靠。岭回归在 $X^\top X$ 的每个特征方向上把 OLS 乘以 $d_k^2/(d_k^2+\lambda)$，主要收缩不准的方向，用偏差换方差 |
 
 ## 需要的背景
 
@@ -446,14 +459,435 @@ $$
 
 $\lambda > 0$ 时矩阵的每个特征值至少是 $\lambda$，总是可逆，解唯一；$\lambda \to 0$ 时趋于伪逆给出的最小范数解。
 
+## 第 6 问：OLS 的标准假设，各自保证什么性质
+
+```{python}
+#| include: false
+import olsprops as OP
+MC = {s: OP.monte_carlo(s) for s in OP.SCENARIOS}
+```
+
+### 直觉
+
+假设像一级一级的台阶，每多加一条，就多换来一个好性质：
+
+- 模型是线性的、$X$ 列满秩：公式算得出来，系数有唯一的定义。
+- 误差和自变量无关（外生）：平均来说估得准，也就是无偏。
+- 误差同方差、互不相关：常用的标准误公式是对的，而且在所有"线性、无偏"的估计里，OLS 的方差最小。
+- 误差是正态的：小样本里 $t$ 检验、$F$ 检验是精确的，OLS 也是最大似然（第 3 问）。
+
+样本很大时，正态可以不要（中心极限定理），同方差也可以不要（换成稳健标准误），但外生这一条去不掉：它一旦不成立，估计就是有偏的，样本再大也没用。
+
+### 推导
+
+记模型为
+
+$$
+y=X\beta+\varepsilon
+$$
+
+$X$ 是 $n\times p$。五条假设：
+
+- A1 线性：上式成立。
+- A2 列满秩：$X^\top X$ 可逆。
+- A3 外生：$E[\varepsilon\mid X]=0$。
+- A4 同方差、不相关：$\operatorname{Var}(\varepsilon\mid X)=\sigma^2I$。
+- A5 正态：$\varepsilon\mid X\sim N(0,\sigma^2I)$。
+
+**步骤 1：把估计量写成"真值 + 误差的线性组合"。** 由第 2 问（用到 A2），
+
+$$
+\hat\beta=(X^\top X)^{-1}X^\top y
+$$
+
+把 A1 代进去：
+
+$$
+\hat\beta=(X^\top X)^{-1}X^\top(X\beta+\varepsilon)=\beta+(X^\top X)^{-1}X^\top\varepsilon
+$$
+
+后面的所有性质都从这一行来。记
+
+$$
+A=(X^\top X)^{-1}X^\top
+$$
+
+它只依赖于 $X$。
+
+**步骤 2：无偏（A1–A3）。** 给定 $X$ 取期望，$A$ 当常数：
+
+$$
+E[\hat\beta\mid X]=\beta+A\,E[\varepsilon\mid X]=\beta
+$$
+
+**步骤 3：方差（再加 A4）。** 常数矩阵乘随机向量，方差是"左乘、右乘转置"：
+
+$$
+\operatorname{Var}(\hat\beta\mid X)=A\operatorname{Var}(\varepsilon\mid X)A^\top=\sigma^2(X^\top X)^{-1}X^\top X(X^\top X)^{-1}=\sigma^2(X^\top X)^{-1}
+$$
+
+最简单的例子：只有一个自变量、没有截距，
+
+$$
+\operatorname{Var}(\hat\beta)=\frac{\sigma^2}{\sum_ix_i^2}
+$$
+
+$x$ 越分散、样本越多，斜率越准。标准误就是把 $\sigma^2$ 换成第 3 问的无偏估计
+
+$$
+s^2=\frac{\text{RSS}}{n-p}
+$$
+
+以后取对角线开方。没有 A4 时，中间的 $\operatorname{Var}(\varepsilon\mid X)$ 不是 $\sigma^2I$，这个公式就错了。
+
+**步骤 4：高斯–马尔可夫，OLS 是最好的线性无偏估计（A1–A4）。** 任取另一个线性估计 $\tilde\beta=Cy$，把它写成
+
+$$
+C=A+D
+$$
+
+它对所有 $\beta$ 都无偏，要求
+
+$$
+E[Cy\mid X]=CX\beta=\beta\quad\text{对所有}\ \beta\quad\Longleftrightarrow\quad CX=I
+$$
+
+而 $AX=I$，所以
+
+$$
+DX=0
+$$
+
+它的方差是
+
+$$
+\operatorname{Var}(\tilde\beta\mid X)=\sigma^2CC^\top=\sigma^2\big(AA^\top+AD^\top+DA^\top+DD^\top\big)
+$$
+
+交叉项为 0，因为
+
+$$
+DA^\top=DX(X^\top X)^{-1}=0
+$$
+
+所以
+
+$$
+\operatorname{Var}(\tilde\beta\mid X)=\sigma^2(X^\top X)^{-1}+\sigma^2DD^\top
+$$
+
+$DD^\top$ 半正定，任何方向上的方差都不比 OLS 小。例子：用 $x$ 最小和最大的两个点连线的斜率，也是线性无偏的，但扔掉了中间的点，方差更大（见检查）。
+
+**步骤 5：正态时可以做精确的检验（再加 A5）。** 由步骤 1，$\hat\beta$ 是正态误差的线性组合，所以
+
+$$
+\hat\beta\mid X\sim N\big(\beta,\ \sigma^2(X^\top X)^{-1}\big)
+$$
+
+残差是误差在 $X$ 列空间的正交补上的投影，$\hat\beta$ 只用到误差在列空间里的部分；正态向量互相正交的两部分是独立的，所以 $s^2$ 和 $\hat\beta$ 独立，并且
+
+$$
+\frac{(n-p)s^2}{\sigma^2}\sim\chi^2_{n-p}
+$$
+
+于是
+
+$$
+\frac{\hat\beta_j-\beta_j}{\operatorname{se}(\hat\beta_j)}\sim t_{n-p}
+$$
+
+是精确的，不依赖样本大小。
+
+**步骤 6：大样本，一致性和渐近正态。** 把步骤 1 改写成平均数：
+
+$$
+\hat\beta-\beta=\Big(\frac1nX^\top X\Big)^{-1}\Big(\frac1nX^\top\varepsilon\Big)=\Big(\frac1n\sum_ix_ix_i^\top\Big)^{-1}\Big(\frac1n\sum_ix_i\varepsilon_i\Big)
+$$
+
+由大数定律，第一个平均趋于一个可逆矩阵 $Q$；第二个趋于 $E[x_i\varepsilon_i]$。只要
+
+$$
+E[x_i\varepsilon_i]=0
+$$
+
+（比 A3 弱），$\hat\beta\to\beta$，这叫一致。再由中心极限定理，第二个平均乘 $\sqrt n$ 近似正态，所以不要 A5 也有
+
+$$
+\sqrt n(\hat\beta-\beta)\ \approx\ N\big(0,\ Q^{-1}SQ^{-1}\big),\qquad S=E\big[\varepsilon_i^2x_ix_i^\top\big]
+$$
+
+同方差时 $S=\sigma^2Q$，回到步骤 3。异方差时就用这个"三明治"形式，并且用残差 $e_i$ 估计中间那块：
+
+$$
+\hat S=\frac1n\sum_ie_i^2\,x_ix_i^\top
+$$
+
+这就是稳健（White）标准误。
+
+**步骤 7：外生不成立会怎样。** 最常见的原因是遗漏了一个和 $x$ 相关、又影响 $y$ 的变量 $z$。真模型
+
+$$
+y=\beta x+\gamma z+u
+$$
+
+只用 $x$ 回归时，$\gamma z$ 进了误差，误差和 $x$ 相关。斜率的极限是
+
+$$
+\hat\beta\ \to\ \beta+\gamma\,\frac{\operatorname{Cov}(x,z)}{\operatorname{Var}(x)}
+$$
+
+样本再大也不会消失。
+
+### 检查
+
+每种情形各模拟 4000 份样本（$n=50$，真斜率 1）：
+
+```{python}
+#| output: asis
+nb.table(["情形", "斜率的平均", "斜率的真实标准差", "经典标准误的平均", "稳健标准误的平均", "经典 95% 区间覆盖率", "稳健区间覆盖率"],
+         [[s, f"{MC[s]['mean']:.3f}", f"{MC[s]['sd']:.3f}", f"{MC[s]['se']:.3f}", f"{MC[s]['se_rob']:.3f}", f"{MC[s]['cover']:.1%}", f"{MC[s]['cover_rob']:.1%}"] for s in OP.SCENARIOS],
+         ["l"] + ["r"] * 6)
+```
+
+- 全部成立：无偏，标准误和真实的标准差一致，覆盖率约 95%。
+- 误差不正态（自由度 3 的 $t$ 分布，尾巴很厚）：仍然无偏，覆盖率仍然接近 95%（$n=50$ 时中心极限定理已经起作用）。
+- 异方差（$x$ 大的地方误差大）：仍然无偏，但经典标准误只有真实标准差的六成左右，名义 95% 的区间只盖住了大约 77%；稳健标准误基本修正了。
+- 遗漏变量（$z$ 和 $x$ 的相关系数 0.7、$\gamma=0.5$）：斜率平均 1.35，偏了
+
+$$
+\gamma\cdot0.7=0.35
+$$
+
+标准误再准也没用，区间几乎总是盖不住真值。
+
+```{python}
+v_ols, t_ols, v_two, t_two = OP.gauss_markov_check()
+print(f"高斯–马尔可夫的例子（n = 30）：OLS 斜率的方差 {v_ols:.4f}（公式 {t_ols:.4f}），两端点连线斜率的方差 {v_two:.4f}（公式 {t_two:.4f}）")
+```
+
+### 结论
+
+| 假设 | 换来的性质 |
+|---|---|
+| A1 线性 + A2 列满秩 | 解存在且唯一 |
+| + A3 外生 | 无偏；大样本里只要 $x$ 和误差不相关就一致 |
+| + A4 同方差、不相关 | 方差是 $\sigma^2(X^\top X)^{-1}$，经典标准误正确；高斯–马尔可夫：线性无偏估计里方差最小（BLUE） |
+| + A5 正态 | 小样本的 $t$、$F$ 检验精确；OLS 就是 MLE |
+
+大样本里可以去掉 A5（中心极限定理），A4 不成立时改用稳健标准误；A3 不成立（遗漏变量、测量误差、反向因果）时估计有偏，要从设计上解决（加入遗漏的变量、工具变量等）。更多的蒙特卡洛和诊断见第 54 题。
+
+## 第 7 问：列高度相关时，系数为什么不稳定；岭回归怎么改变解
+
+### 直觉
+
+两列几乎一样（比如同一类股票的两个动量信号），数据能告诉你"两列加起来"对 $y$ 的作用有多大，却几乎没法告诉你这个作用怎么分给两列：多给第一列一点、少给第二列一点，拟合几乎不变。于是噪声稍微一变，分法就大幅改变：两个系数一个变大、一个变小，甚至变号。
+
+这不违反任何假设（列仍然满秩），OLS 仍然无偏、仍然是 BLUE，只是"最小的方差"本身就很大。第 4 问是完全相关的极端情形：分法完全不确定。
+
+### 推导
+
+**步骤 1：两列标准化、相关系数为 $r$。** 中心化、每列平方和为 $n$，那么
+
+$$
+X^\top X=n\begin{pmatrix}1&r\\r&1\end{pmatrix}
+$$
+
+2×2 矩阵求逆（对角线互换、非对角线变号、除以行列式）：
+
+$$
+(X^\top X)^{-1}=\frac1{n(1-r^2)}\begin{pmatrix}1&-r\\-r&1\end{pmatrix}
+$$
+
+由第 6 问的步骤 3，
+
+$$
+\operatorname{Var}(\hat\beta_1)=\frac{\sigma^2}{n(1-r^2)},\qquad \operatorname{Corr}(\hat\beta_1,\hat\beta_2)=-r
+$$
+
+$r=0.99$ 时
+
+$$
+\frac1{1-0.99^2}\approx50.3
+$$
+
+方差是两列不相关时的 50 倍，标准差是 7 倍；两个系数几乎完全负相关：一个高估，另一个必然低估。
+
+**步骤 2：一般情形，方差膨胀因子。** 把第 $j$ 列写成"能被其他列解释的部分 + 剩下的部分"：
+
+$$
+x_j=Z\gamma+\tilde x_j,\qquad \tilde x_j\perp Z
+$$
+
+$Z$ 是其他各列（含截距）。OLS 的残差 $e$ 和 $X$ 的每一列都垂直（第 2 问），所以
+
+$$
+\tilde x_j^\top e=x_j^\top e-\gamma^\top Z^\top e=0
+$$
+
+拟合式是
+
+$$
+y=x_j\hat\beta_j+Z\hat\beta_Z+e
+$$
+
+两边左乘 $\tilde x_j^\top$。第二项因为 $\tilde x_j$ 和 $Z$ 垂直是 0，最后一项刚才证明了也是 0：
+
+$$
+\tilde x_j^\top y=\hat\beta_j\,\tilde x_j^\top x_j=\hat\beta_j\,\tilde x_j^\top\tilde x_j
+\quad\Longrightarrow\quad
+\hat\beta_j=\frac{\tilde x_j^\top y}{\tilde x_j^\top\tilde x_j}
+$$
+
+（这叫 Frisch–Waugh–Lovell 定理：第 $j$ 个系数只用到 $x_j$ 里"其他列解释不了"的部分。）于是
+
+$$
+\operatorname{Var}(\hat\beta_j)=\frac{\sigma^2}{\lVert\tilde x_j\rVert^2}=\frac{\sigma^2}{\text{SST}_j\,(1-R_j^2)}
+$$
+
+其中 $\text{SST}_j$ 是 $x_j$ 的中心化平方和，$R_j^2$ 是 $x_j$ 对其他列回归的 $R^2$（剩下部分的平方和正是 $\text{SST}_j(1-R_j^2)$）。和"其他列都与它无关"相比，方差放大了
+
+$$
+\text{VIF}_j=\frac1{1-R_j^2}
+$$
+
+倍。经验上 VIF 超过 10（$R_j^2>0.9$）就说明这一列的系数很难估准。
+
+**步骤 3：哪个方向准，哪个方向不准。** 回到两列的例子。$X^\top X$ 的特征向量是
+
+$$
+v_+=\tfrac1{\sqrt2}(1,1),\qquad v_-=\tfrac1{\sqrt2}(1,-1)
+$$
+
+特征值分别是
+
+$$
+n(1+r),\qquad n(1-r)
+$$
+
+$\hat\beta$ 在某个特征方向上的分量，方差是 $\sigma^2$ 除以那个特征值。"两个系数之和"的方向特征值大，估得准；"两个系数之差"的方向特征值是 $n(1-r)$，$r$ 接近 1 时很小，估得很差。系数的不稳定全部集中在"差"这个方向上。
+
+**步骤 4：预测为什么还行。** 新样本如果也满足 $x_1\approx x_2$，预测值
+
+$$
+x_1\hat\beta_1+x_2\hat\beta_2\approx x_1(\hat\beta_1+\hat\beta_2)
+$$
+
+只用到准的那个方向。只有当新样本里两列明显不同（外推到训练数据里没见过的组合）时，预测才会受"差"方向的大方差影响。
+
+**步骤 5：岭回归怎么改变解。** 写 $X^\top X$ 的特征分解
+
+$$
+X^\top X=V\Lambda V^\top,\qquad \Lambda=\operatorname{diag}(d_1^2,\dots,d_p^2)
+$$
+
+OLS 和岭回归分别是
+
+$$
+\hat\beta_{\text{OLS}}=V\Lambda^{-1}V^\top X^\top y,\qquad \hat\beta_{\text{ridge}}=V(\Lambda+\lambda I)^{-1}V^\top X^\top y
+$$
+
+所以在每个特征方向 $v_k$ 上，
+
+$$
+v_k^\top\hat\beta_{\text{ridge}}=\frac{d_k^2}{d_k^2+\lambda}\;v_k^\top\hat\beta_{\text{OLS}}
+$$
+
+$d_k^2\gg\lambda$ 的方向几乎不动，$d_k^2$ 小的方向被大幅缩向 0。这个方向上的方差从
+
+$$
+\frac{\sigma^2}{d_k^2}
+$$
+
+变成
+
+$$
+\Big(\frac{d_k^2}{d_k^2+\lambda}\Big)^2\frac{\sigma^2}{d_k^2}
+$$
+
+代价是这个方向上有了偏差（真值的分量也被缩小了同样的比例）。例子：$n=100$、$r=0.99$，两个特征值是 199 和 1。取 $\lambda=1$，"和"的方向乘
+
+$$
+\frac{199}{200}\approx0.995
+$$
+
+几乎不变；"差"的方向乘
+
+$$
+\frac{1}{1+1}=\frac12
+$$
+
+标准差减半、方差变成四分之一。
+
+### 检查
+
+$n=100$，真系数 $(1.5,\ 0.5)$，$\sigma=1$，固定 $X$、重复抽 2000 次误差：
+
+```{python}
+#| fig-cap: "2000 份样本的系数估计 (β̂₁, β̂₂)，十字是真值 (1.5, 0.5)。左：两列不相关，估计是一个小圆。中：相关系数 0.99，OLS 的估计沿着 β̂₁ + β̂₂ = 2 的方向拉成一条长带（和准、差不准），有 24% 的样本 β̂₂ 是负的。右：同样的数据用岭回归（λ = 1），带子在“差”的方向上缩短一半，整体被拉向 β̂₁ = β̂₂，有偏但离真值平均更近。"
+fig, axes = plt.subplots(1, 3, figsize=(7.8, 2.9), sharex=True, sharey=True, layout="constrained")
+for ax, (r, lam, ttl, col) in zip(axes, [(0.0, 0.0, "r = 0，OLS", ps.MUTED), (0.99, 0.0, "r = 0.99，OLS", ps.BLUE), (0.99, 1.0, "r = 0.99，岭 λ = 1", ps.ORANGE)]):
+    B, _ = OP.collinear_sim(r, beta=(1.5, 0.5), lam=lam)
+    ax.plot(B[:, 0], B[:, 1], ".", ms=1.5, color=col, alpha=0.5)
+    ax.plot([1.5], [0.5], "+", ms=12, mew=2, color=ps.TEXT)
+    ax.set_title(ttl, fontsize=9.5); ax.set_xlabel("β̂₁")
+    ax.set_xlim(-1, 4); ax.set_ylim(-2, 3)
+axes[0].set_ylabel("β̂₂")
+plt.show()
+```
+
+```{python}
+#| output: asis
+rows = []
+for r, lam, name in [(0.0, 0.0, "r = 0，OLS"), (0.99, 0.0, "r = 0.99，OLS"), (0.99, 1.0, "r = 0.99，岭 λ = 1")]:
+    B, X = OP.collinear_sim(r, beta=(1.5, 0.5), lam=lam)
+    s, d = B[:, 0] + B[:, 1], B[:, 0] - B[:, 1]
+    rows.append([name, f"({B[:, 0].mean():.2f}, {B[:, 1].mean():.2f})", f"{B[:, 0].std():.3f}", f"{s.std():.3f}", f"{d.mean():.2f}", f"{d.std():.3f}", f"{np.mean(B[:, 1] < 0):.1%}", f"{((B - [1.5, 0.5]) ** 2).sum(1).mean():.3f}"])
+nb.table(["", "系数的平均", "β̂₁ 的标准差", "和的标准差", "差的平均（真值 1）", "差的标准差", "β̂₂ < 0 的比例", "平均平方误差"], rows, ["l"] + ["r"] * 7)
+```
+
+公式的预测：$r=0.99$ 时 $\hat\beta_1$ 的标准差
+
+$$
+\sqrt{\frac1{100(1-0.99^2)}}\approx0.709
+$$
+
+"和"的标准差
+
+$$
+\sqrt{\frac{2}{100\cdot1.99}}\approx0.100
+$$
+
+"差"的标准差
+
+$$
+\sqrt{\frac{2}{100\cdot0.01}}\approx1.414
+$$
+
+岭回归让"差"的平均从 1 缩到 0.5、标准差减半，平均平方误差从约 1.0 降到约 0.38。
+
+### 结论
+
+列高度相关不违反 OLS 的假设，估计仍然无偏，但第 $j$ 个系数的方差被放大 $1/(1-R_j^2)$ 倍：数据只能确定各列系数的某些组合（大特征值方向，比如"和"），确定不了它们之间怎么分（小特征值方向，比如"差"）。表现是系数很大、符号和直觉相反、换一份样本就变；预测在训练数据类似的区域里基本不受影响。岭回归在每个特征方向上把 OLS 乘以
+
+$$
+\frac{d_k^2}{d_k^2+\lambda}
+$$
+
+几乎只收缩不准的方向，用一点偏差换来大幅降低的方差。另外的办法：删掉或合并高度相关的列、主成分回归（第 217 题第 9 问）、用 Lasso 选列（第 328 题）。
+
 ## 代码核对
 
 ::: {.callout-note collapse="true"}
-## 展开：例子里的每个数
+## 展开：例子里的每个数，以及第 6、7 问的模拟代码
 
 ```{python}
 #| output: asis
 nb.show_code("code/olschain.py")
+```
+
+```{python}
+#| output: asis
+nb.show_code("code/olsprops.py")
 ```
 
 ```{python}
@@ -471,4 +905,6 @@ for lam in (0.01, 10, 40):
 
 - Arthur E. Hoerl, Robert W. Kennard, “Ridge Regression: Biased Estimation for Nonorthogonal Problems”, *Technometrics*（1970）。
 - Trevor Hastie, Robert Tibshirani, Jerome Friedman, *The Elements of Statistical Learning*, 第 3 章。
-- 本站第 27 题（用 OLS 求解器做岭回归）、第 54 题（OLS 的假设）、第 91 题（最大似然的解析解）。
+- Ragnar Frisch, Frederick V. Waugh, "Partial Time Regressions as Compared with Individual Trends", *Econometrica*（1933）；Michael C. Lovell, "Seasonal Adjustment of Economic Time Series and Multiple Regression Analysis", *JASA*（1963）。
+- Halbert White, "A Heteroskedasticity-Consistent Covariance Matrix Estimator and a Direct Test for Heteroskedasticity", *Econometrica*（1980）。
+- 本站第 27 题（用 OLS 求解器做岭回归）、第 54 题（OLS 的假设）、第 91 题（最大似然的解析解）、第 300 题（条件数、岭回归和 Lasso）。
