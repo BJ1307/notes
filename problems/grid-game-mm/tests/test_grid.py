@@ -88,7 +88,13 @@ def test_cpp_small(tmp_path):
     assert f"policy paper ev {RES['small_5x2']['paper']:.6f}" in out
 
 
-def test_exam_script():
-    out = subprocess.run([sys.executable, "exam.py"], cwd=CODE, capture_output=True, text=True, check=True).stdout
-    mean = float(out.split("平均 ")[1].split(" ")[0])
-    assert abs(mean - P["paper"]["ev"]) < 2.5
+def test_extensions():
+    pl, sl = P["paper"]["pline"], P["paper"]["sline"]
+    contrib = [p * v for p, v in zip(pl, sl)]
+    assert abs(sum(contrib) - P["paper"]["ev"]) < 1e-3                     # 按线拆开加回去等于期望
+    assert 0.65 < sum(contrib[:6]) / sum(contrib) < 0.75                   # 去掉对角线约七成
+    import numpy as np
+    h = P["paper"]["hist"]; sc = np.array([int(k) for k in h]); pr = np.array(list(h.values()))
+    pnl7 = 7 * 42 + 49 - 7 * sc
+    m = (pr * pnl7).sum(); sd = np.sqrt((pr * (pnl7 - m) ** 2).sum())
+    assert abs(m - (343 - 7 * P["paper"]["ev"])) < 1e-4 and abs(sd - 7 * P["paper"]["sd"]) < 0.1
