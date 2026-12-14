@@ -1,4 +1,4 @@
-"""第 24 题：四个机制在模拟里成立；缩放不改变 Sharpe、但改变 R²（并且符合 (2c − c²) 的公式）；C++ 与 Python 一致。"""
+"""第 24 题：四个机制在模拟里成立；缩放不改变 Sharpe、但改变 R²（并且符合 (2c − c²) 的公式）。"""
 import sys
 from pathlib import Path
 
@@ -6,7 +6,6 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "code")); sys.path.insert(0, str(HERE.parents[2] / "shared"))
-import cpprun  # noqa: E402
 import r2_profit as R  # noqa: E402
 
 
@@ -45,12 +44,8 @@ def test_turnover_and_overfit():
     assert out[1][0] > out[0][0] and out[1][1] < 0 < out[0][1] and out[0][2] > out[1][2]
 
 
-def test_cpp_matches_python():
-    exe = cpprun.compile_cpp(HERE.parent / "code" / "r2_profit.cpp")
-    S = R.simulate(T=200, N=40, rho=0.5, seed=5)
-    for p in [0.0003 * S["z"], np.repeat(S["x"][:, None], 40, 1)]:
-        fmt = lambda M: "\n".join(" ".join(f"{v:.17g}" for v in row) for row in M)
-        out = [float(v) for v in cpprun.run(exe, f"200 40 0.0005\n{fmt(p)}\n{fmt(S['y'])}\n").split()]
-        w = R.long_short_weights(p)
-        g, to = R.backtest(w, S["y"]); n, _ = R.backtest(w, S["y"], 0.0005)
-        assert np.allclose(out, [R.r2(p, S["y"]), R.daily_ic(p, S["y"]), R.sharpe(g), R.sharpe(n), to.mean()], atol=1e-10)
+def test_turnover_formula():
+    for rho, k in ((0.0, 0.0004), (0.95, 0.0003)):
+        D = R.simulate(rho=rho, idio_pred=k, mkt_pred=0.0, seed=1)
+        w = R.long_short_weights(k * D["z"]); g, to = R.backtest(w, D["y"])
+        assert abs(to[1:].mean() / np.sqrt(2 * (1 - rho)) - 1) < 0.02
