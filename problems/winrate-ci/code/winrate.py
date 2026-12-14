@@ -7,7 +7,7 @@
   coverage_iid      模拟：交易独立时，p̂ ± 2% 盖住真实胜率的比例
   coverage_markov   模拟：相邻交易的输赢正相关时（马尔可夫链），同样的 ±2% 只盖住多少
   n_power           想证明"胜率 > 50%"而不只是"区间宽 ±2%"时需要的 n
-随机数用 splitmix64，和 C++ 逐位一致。
+随机数用 splitmix64，固定种子，结果可复现。
 """
 from math import ceil, erf, exp, lgamma, log, sqrt
 
@@ -119,7 +119,7 @@ def uniforms_range(seed, start, count):
 
 
 def binom_cdf_table(n, p):
-    """[P(X ≤ 0), ..., P(X ≤ n)]，逐项累加（和 C++ 同样的顺序）。"""
+    """[P(X ≤ 0), ..., P(X ≤ n)]，逐项累加。"""
     out, s = [], 0.0
     lp, lq = log(p), log(1 - p)
     for k in range(n + 1):
