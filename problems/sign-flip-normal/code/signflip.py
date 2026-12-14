@@ -62,3 +62,25 @@ def estimator_spread(reps=200, n=500, beta=1.5, seed=10):
         out["sq"].append(square_regression(X, Y)[0])
         out["em"].append(abs(em(X, Y)[0]))
     return {k: (float(np.mean(v)), float(np.std(v))) for k, v in out.items()}
+
+
+# ---------- 拓展 ----------
+
+def simulate_p(n, beta=1.5, p=0.7, sx=1.0, se=0.5, seed=0):
+    """拓展 1：Z 以概率 p 取 1、1 − p 取 −1。"""
+    rng = np.random.default_rng(seed)
+    X = rng.normal(0, sx, n)
+    Z = np.where(rng.random(n) < p, 1.0, -1.0)
+    return X, X * Z * beta + rng.normal(0, se, n)
+
+
+def identify_p(X, Y):
+    """拓展 1：OLS 斜率估 β(2p − 1)，平方回归估 |β|。返回 (β(2p−1) 的估计, |β| 的估计, |2p − 1| 的估计)。"""
+    b1 = ols_slope(X, Y)
+    b2, _ = square_regression(X, Y)
+    return b1, b2, abs(b1) / b2
+
+
+def corr_squares(beta=1.5, sx=1.0, se=0.5):
+    """拓展 2：μ = 0 时 Corr(X², Y²) = β²σx² / (β²σx² + σe²)。"""
+    return beta ** 2 * sx ** 2 / (beta ** 2 * sx ** 2 + se ** 2)
