@@ -21,3 +21,14 @@ def test_epsilon_strategy_and_undo_reading():
     assert abs(R.win_vs_stationary(eps, 0) - (1 - eps)) < 1e-12
     assert min(R.win_vs_stationary(eps, q / 100) for q in range(101)) >= 1 - eps - 1e-12
     assert R.value(10, undo=True) == 0
+
+
+def test_opponent_target():
+    vals = {}
+    for T in (25, 30, 35, 40, 45, 50):
+        R.T2 = T
+        vals[T] = R.value(12)
+    R.T2 = 40
+    assert vals[25] == 0 and vals[30] == 0
+    assert abs(vals[35] - 0.9) < 1e-9 and abs(vals[40] - 0.9) < 1e-9
+    assert abs(vals[45] - 1) < 1e-9 and abs(vals[50] - 1) < 1e-9
