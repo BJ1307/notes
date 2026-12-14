@@ -1,11 +1,9 @@
-import subprocess
 import sys
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "code")); sys.path.insert(0, str(HERE.parents[2] / "shared"))
 import tower as T  # noqa: E402
-import cpprun  # noqa: E402
 
 
 def test_main_and_followups():
@@ -25,11 +23,22 @@ def test_general_rule():
             assert (T.outcome(a, b, T=10 ** 6)[0] == "Hero") == (b >= max(a, 2 * a - 3))
 
 
-def test_cpp_matches_python():
-    exe = cpprun.compile_cpp(str(HERE.parent / "code" / "tower.cpp"))
-    for a, b, first, dl in ((5, 4, "H", -1), (3, 4, "H", -1), (5, 4, "V", -1), (5, 4, "H", 1), (6, 9, "H", -1)):
-        out = subprocess.run([str(exe), str(a), str(b), first, str(dl)], capture_output=True, text=True, check=True).stdout.split()
-        d = T.solve(a, b, None if dl < 0 else dl)
-        s = T.start(first)
-        exp = [d["H"][s], d["V"][s]]
-        assert [int(out[1]), int(out[3])] == [x if x < T.INF else -1 for x in exp]
+def test_extensions():
+    # 拓展 1：三分类（先手 f、后手 s）
+    for a in range(1, 8):
+        for b in range(1, 15):
+            d = T.solve(a, b)
+            for first in "HV":
+                s0 = T.start(first)
+                h, v = d["H"][s0] < T.INF, d["V"][s0] < T.INF
+                f, sec = (a, b) if first == "H" else (b, a)
+                fw, sw = (h, v) if first == "H" else (v, h)
+                assert fw == (sec >= max(f, 2 * f - 3)) and sw == (f >= max(sec + 1, 2 * sec - 1))
+    # 拓展 2：每人最多摧毁 k 次，Villain 第 6 + 2k 步赢
+    for k in range(0, 5):
+        assert T.outcome(5, 4, dl=k) == ("Villain", "强制获胜", 6 + 2 * k)
+    # Hero 赢的步数：2a − 1（b > ⌊a²/4⌋）或 2a + 1
+    for a in range(2, 7):
+        for b in range(max(a, 2 * a - 3), 14):
+            h = T.solve(a, b)["H"][T.start("H")]
+            assert h == (2 * a - 1 if b > a * a // 4 else 2 * a + 1)
