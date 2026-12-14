@@ -211,3 +211,44 @@ def valid(take):
     w3 = c[3:] - c[:-3] if len(take) >= 3 else c[-1:]
     w10 = c[10:] - c[:-10] if len(take) >= 10 else c[-1:]
     return (w3 <= 2).all() and (w10 <= 5).all()
+
+
+# ---------- 拓展 ----------
+
+def run_bot(bot, p):
+    """让一个 bot 按顺序看完报价，返回成交总额。"""
+    return float(np.asarray(p)[np.array([bot.decide(v) for v in p])].sum())
+
+
+def regime_community(n, factor, rng, sigma=0.5):
+    """拓展 2：报价独立、对数正态，但在一半人数处价格水平乘以 factor。"""
+    p = rng.lognormal(0, sigma, n)
+    p[n // 2:] *= factor
+    return p
+
+
+def window_bot(n, window=200, every=50):
+    """拓展 2：考场版的变体：只用最近 window 个报价，每 every 人重算一次门槛表。"""
+    import selling_exam as E
+
+    class WBot(E.Bot):
+        def decide(self, price):
+            self.seen.append(price); self.t += 1
+            if not E.ok(self.s):
+                a = False
+            elif self.t <= 8:
+                a = price >= np.median(self.seen)
+            else:
+                if self.c is None or self.t % every == 0:
+                    full = self.seen
+                    self.seen = full[-window:]
+                    lp = np.log(self.seen)
+                    r = np.corrcoef(lp[:-1], lp[1:])[0, 1]
+                    self.mode = "fill" if r > 0.7 else "iid"
+                    self.c = self.thresholds(min(self.n - self.t + 1, 300))
+                    self.seen = full
+                k = min(self.n - self.t, len(self.c) - 1)
+                a = True if self.mode == "fill" else price >= self.c[k][self.s]
+            self.s = ((self.s << 1) | int(a)) & 511
+            return a
+    return WBot(n)
