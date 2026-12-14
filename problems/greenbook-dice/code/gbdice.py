@@ -32,9 +32,9 @@ def up_to(n):
     return E, keep
 
 
-def continuous(n):
-    """U[0,1] 版本：a_1 = 1/2，a_{k+1} = (1 + a_k²)/2。"""
-    a = [F(1, 2)]
+def continuous(n, exact=True):
+    """U[0,1] 版本：a_1 = 1/2，a_{k+1} = (1 + a_k²)/2。分数的位数每步翻倍，n 大时用 exact=False。"""
+    a = [F(1, 2) if exact else 0.5]
     for _ in range(n - 1):
         a.append((1 + a[-1] ** 2) / 2)
     return a
@@ -50,3 +50,38 @@ def simulate_continue(trials=200_000, seed=1):
             if x <= 3:
                 break
     return tot / trials
+
+
+# ---------- 第 3 问：门槛变成 6 以后 ----------
+
+def gap_to_six(n):
+    """6 − E_n；E_k 超过 5 以后门槛是 6，6 − E_{k+1} = (5/6)(6 − E_k)。"""
+    E, _ = up_to(n)
+    return [6 - e for e in E]
+
+
+# ---------- 拓展 ----------
+
+def pig(cap=200):
+    """拓展 1：每次把点数加到总数上；掷出 1 总数清零并结束；可以随时停下拿走总数。
+    V(S) = max(S, (1/6)·0 + (1/6)·Σ_{v=2..6} V(S + v))，S 很大时一定停。返回 V(0) 和停下的门槛。"""
+    V = {}
+    for S in range(cap + 6, -1, -1):
+        if S > cap:
+            V[S] = F(S)
+            continue
+        roll = sum(V[S + v] for v in range(2, 7)) / 6
+        V[S] = max(F(S), roll)
+    stop = min(S for S in range(1, cap) if V[S] == S and all(V[t] == t for t in range(S, cap)))
+    return V[0], stop
+
+
+def pig_threshold_value(T=20, cap=400):
+    """固定策略“总数不少于 T 就停”的期望（核对用）。"""
+    W = {}
+    for S in range(cap + 6, -1, -1):
+        if S >= T:
+            W[S] = F(S)
+        else:
+            W[S] = sum(W[S + v] for v in range(2, 7)) / 6
+    return W[0]
