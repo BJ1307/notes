@@ -218,3 +218,32 @@ def cluster_composites(X, lab, score, y):
     cl = np.unique(lab)
     comp = np.column_stack([(Z[:, lab == c] * sgn[lab == c]).mean(1) for c in cl])
     return comp, np.array([score[lab == c].max() for c in cl]), cl
+
+
+# ---------- 拓展 ----------
+
+def gate_rates(IC, need=10):
+    """拓展 1：各类特征通过“12 片里至少 need 片同号”的比例，以及按二项分布算的理论值。
+    纯噪声：每片同号的概率 1/2；只在 m 片有效的局部特征：其余 12 − m 片各 1/2，有效的 m 片都同号；
+    稳定信号：每片同号的概率 Φ(平均 IC / 每片 IC 的噪声标准差)。"""
+    from scipy.stats import binom, norm
+    K = IC.shape[1]
+    fam = np.array([family(j) for j in range(IC.shape[0])])
+    sgn = np.sign(IC.mean(1))
+    ok = (np.sign(IC) == sgn[:, None]).sum(1) >= need
+    sd = 1 / np.sqrt(2000)
+    mu = np.abs(IC.mean(1))[fam == "signal"].mean()
+    theory = {"signal": binom.sf(need - 1, K, norm.cdf(mu / sd)), "regime": binom.sf(need - 6 - 1, K - 6, 0.5),
+              "decay": binom.sf(need - 4 - 1, K - 4, 0.5), "asset": binom.sf(need - 6 - 1, K - 6, 0.5),
+              "market": float("nan"), "noise": 2 * binom.sf(need - 1, K, 0.5)}
+    return {f: (float(ok[fam == f].mean()), float(theory[f])) for f in FAM}, float(mu)
+
+
+def stop_curve(Xtr, ytr, Xte, yte, ks=(10, 20, 30, 40, 60, 80, 100, 120)):
+    """拓展 2：前向选择加到 k 个时，训练集和测试期的 R²。"""
+    order = forward_orth(Xtr, ytr, max(ks))
+    out = []
+    for k in ks:
+        f = fit_ridge(Xtr[:, order[:k]], ytr)
+        out.append((k, r2(ytr, f(Xtr[:, order[:k]])), r2(yte, f(Xte[:, order[:k]]))))
+    return out
