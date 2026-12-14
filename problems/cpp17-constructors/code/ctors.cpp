@@ -43,6 +43,30 @@ Tracer make_moved() {
 void take_by_value(Tracer t) { std::printf("  (in take_by_value, got #%d)\n", t.id); }
 void take_by_ref(const Tracer& t) { std::printf("  (in take_by_ref, got #%d)\n", t.id); }
 
+void sink(Tracer&& t) {                                  // t 的类型是右值引用，但 t 有名字，表达式 t 是左值
+    Tracer u = t;                                       // 拷贝
+    Tracer w = std::move(t);                            // 要移动必须再写一次 std::move
+}
+
+struct Legacy {                                         // 用户写了析构函数：编译器不再生成移动构造
+    Tracer t;
+    ~Legacy() {}
+};
+
+struct ByValue {                                        // 按值接收，再 move 进成员
+    Tracer t;
+    explicit ByValue(Tracer x) : t(std::move(x)) {}
+};
+struct ByConstRef {                                     // 按常量引用接收，再拷贝进成员
+    Tracer t;
+    explicit ByConstRef(const Tracer& x) : t(x) {}
+};
+struct TwoOverloads {                                   // 左值、右值各写一个重载
+    Tracer t;
+    explicit TwoOverloads(const Tracer& x) : t(x) {}
+    explicit TwoOverloads(Tracer&& x) : t(std::move(x)) {}
+};
+
 #define SCENE(name) std::printf("== %s\n", name);
 
 int main() {
@@ -120,6 +144,31 @@ int main() {
         std::string s1(3, 'a');
         std::string s2{3, 'a'};
         std::printf("  s1=\"%s\" (size %zu)  s2 size %zu (chars 3 and 'a')\n", s1.c_str(), s1.size(), s2.size());
+    }
+    {
+        SCENE("sink(Tracer{});  (named rvalue reference is an lvalue)")
+        sink(Tracer{});
+        SCENE("Legacy a2; Legacy b2 = std::move(a2);  (user-declared destructor: no implicit move)")
+        Legacy a2;
+        Legacy b2 = std::move(a2);
+        SCENE("end of block")
+    }
+    {
+        SCENE("Tracer w;  (an lvalue to pass in)")
+        Tracer w;
+        SCENE("ByValue h1(w);")
+        ByValue h1(w);
+        SCENE("ByValue h2(Tracer{});")
+        ByValue h2(Tracer{});
+        SCENE("ByConstRef h3(w);")
+        ByConstRef h3(w);
+        SCENE("ByConstRef h4(Tracer{});")
+        ByConstRef h4(Tracer{});
+        SCENE("TwoOverloads h5(w);")
+        TwoOverloads h5(w);
+        SCENE("TwoOverloads h6(Tracer{});")
+        TwoOverloads h6(Tracer{});
+        SCENE("end of block")
     }
     return 0;
 }

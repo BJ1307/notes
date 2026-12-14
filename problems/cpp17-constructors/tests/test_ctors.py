@@ -33,6 +33,14 @@ def test_which_constructor():
     assert find(d, "v.emplace_back();") == "default×1"
     assert find(d, "v.push_back(Tracer{}) when full").startswith("default×1，move×5")
     assert find(d, "vector growth when move ctor is NOT noexcept") == "copy×2"
+    assert find(d, "sink(Tracer{});") == "default×1，copy×1，move×1，destroy×3"     # 有名字的右值引用是左值
+    assert find(d, "Legacy a2;") == "default×1，copy×1"                              # 写了析构：没有移动
+    assert find(d, "ByValue h1(w);") == "copy×1，move×1，destroy×1"
+    assert find(d, "ByValue h2(Tracer{});") == "default×1，move×1，destroy×1"
+    assert find(d, "ByConstRef h3(w);") == "copy×1"
+    assert find(d, "ByConstRef h4(Tracer{});") == "default×1，copy×1，destroy×1"
+    assert find(d, "TwoOverloads h5(w);") == "copy×1"
+    assert find(d, "TwoOverloads h6(Tracer{});") == "default×1，move×1，destroy×1"
 
 
 def test_cpp17_demo_and_bench():
@@ -49,3 +57,13 @@ def test_python_analog():
     rows = L.python_analog()
     assert rows[0][1:] == (1, True) and rows[1][1:] == (2, False)
     assert rows[2][1:] == ([100], True) and rows[3][1:] == ([100], False)
+
+
+def test_guaranteed_elision(tmp_path):
+    logs = L.elision_logs(str(HERE.parent / "code" / "elision.cpp"), str(tmp_path))
+    c14 = {k: L.summarize(v) for k, v in L.parse_log(logs["c++14"])}
+    c17 = {k: L.summarize(v) for k, v in L.parse_log(logs["c++17"])}
+    assert c14["T a = T{};"] == "default×1，move×1，destroy×1"
+    assert c14["T b = make_prvalue();"] == "default×1，move×2，destroy×2"
+    assert c17["T a = T{};"] == c17["T b = make_prvalue();"] == "default×1"     # 关不掉
+    assert c17["T c = make_named();"] == "default×1，move×1，destroy×1"            # NRVO 被关掉了

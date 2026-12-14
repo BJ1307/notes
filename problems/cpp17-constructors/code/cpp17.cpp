@@ -37,7 +37,7 @@ std::string describe(const T& x) {
 std::optional<double> parse_price(std::string_view s) {
     double v = 0;
     auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), v);    // 结构化绑定 + from_chars
-    if (ec != std::errc() || ptr != s.data() + s.size()) return std::nullopt;
+    if (ec != std::errc() or ptr != s.data() + s.size()) return std::nullopt;
     return v;
 }
 

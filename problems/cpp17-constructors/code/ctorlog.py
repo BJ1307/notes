@@ -3,6 +3,7 @@
   parse_log(text)     把 C++ 程序 ctors 的输出切成 [(场景, [调用, …]), …]，方便做表和测试
   summarize(calls)    把一串调用压成 "default×1, move×1, destroy×1" 这样的摘要
   python_analog()     Python 里对应的事情是怎么发生的：赋值只是绑定名字，从不拷贝；拷贝要显式调用 copy 模块
+  elision_logs(src)   用 -fno-elide-constructors 分别按 C++14 和 C++17 编译 elision.cpp，返回两份日志
 """
 import copy
 import re
@@ -67,6 +68,17 @@ def python_analog():
     out.append(("deepcopy 之后再改 a，d.fills", list(d.fills), d.fills is a.fills))
     return out
 
+
+
+def elision_logs(src, out_dir="/tmp"):
+    """关掉可选的复制省略，对比两个标准：C++17 的纯右值初始化没有临时对象，关不掉。"""
+    import subprocess
+    logs = {}
+    for std in ("c++14", "c++17"):
+        exe = f"{out_dir}/elision_{std.replace('+', 'p')}"
+        subprocess.run(["g++", f"-std={std}", "-O2", "-fno-elide-constructors", src, "-o", exe], check=True)
+        logs[std] = subprocess.run([exe], capture_output=True, text=True, check=True).stdout
+    return logs
 
 if __name__ == "__main__":
     import subprocess
