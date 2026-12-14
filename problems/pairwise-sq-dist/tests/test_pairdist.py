@@ -1,4 +1,4 @@
-"""第 51 题：恒等式、各种写法一致、均值不为 0 和大偏移时的表现；C++ 一致。"""
+"""第 51 题：恒等式、各种写法一致、均值不为 0 和大偏移时的表现；考场版 Python 与 C++ 一致。"""
 import sys
 from pathlib import Path
 
@@ -46,3 +46,19 @@ def test_cpp():
     assert abs(float(v[9]) - float(v[11])) <= 1e-9 * float(v[9])
     o = cpprun.run(exe, "offset 300 4 1e6\n").split()
     assert float(o[5]) < 1e-12 and float(o[7]) > 1e-6
+
+
+def test_exam_python_and_cpp():
+    import pairdist_exam as E
+    exe = cpprun.compile_cpp(HERE.parent / "code" / "pairdist_exam.cpp")
+    rng = np.random.default_rng(8)
+    for N, d in [(0, 3), (1, 2), (3, 2), (17, 4), (200, 5)]:
+        X = rng.integers(-9, 10, (N, d)).astype(float)
+        truth = sum(float(((X[i] - X[j]) ** 2).sum()) for i in range(N) for j in range(N))
+        assert abs(E.sum_pairwise_squared_distances(X) - truth) <= 1e-12 * max(1.0, truth)
+        assert abs(E.sum_pairwise_squared_distances(X, block=3) - truth) <= 1e-12 * max(1.0, truth)
+        inp = f"{N} {d}\n" + " ".join(map(str, X.ravel())) + "\n"
+        assert abs(float(cpprun.run(exe, inp)) - truth) <= 1e-12 * max(1.0, truth)
+    Y = P.make(300, 5, offset=1e6)
+    assert abs(E.sum_pairwise_squared_distances(Y) - P.exact_fsum(Y)) <= 1e-10 * P.exact_fsum(Y)
+
