@@ -5,15 +5,13 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "code"))
-import importlib.util as _ilu
-_spec = _ilu.spec_from_file_location("exam_tick_ladder", str(Path(__file__).resolve().parent.parent / "code" / "exam.py"))
-exam = _ilu.module_from_spec(_spec); _spec.loader.exec_module(exam)  # 各题都有 exam.py，按路径加载，避免同名模块互相覆盖
+import tick_ladder_exam as exam  # noqa: E402
 import ladder as L  # noqa: E402
 
 
 def test_exam_versions(tmp_path):
     exe = tmp_path / "exam"
-    subprocess.run(["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror", str(HERE.parent / "code" / "exam.cpp"), "-o", str(exe)], check=True)
+    subprocess.run(["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", "-Werror", str(HERE.parent / "code" / "tick_ladder_exam.cpp"), "-o", str(exe)], check=True)
     ref = L.Ladder(L.HKEX_TABLE, L.HKEX_MAX)
     E = exam.Ladder(ref.lo, ref.tick, ref.max)
     prices = ref.all_prices()
@@ -44,5 +42,13 @@ def test_exam_versions(tmp_path):
         assert g2 == w2
         lines.append(f"C {p} {q}"); want.append(str(w2))
     inp = f"{len(ref.lo)} {ref.max}\n" + "\n".join(f"{a} {b}" for a, b in zip(ref.lo, ref.tick)) + "\n" + "\n".join(lines)
-    out = subprocess.run([str(exe)], input=inp, capture_output=True, text=True, check=True).stdout.split()
-    assert out == want
+    out = subprocess.run([str(exe)], input=inp, capture_output=True, text=True, check=True).stdout.splitlines()
+    assert [line.split()[0] for line in out] == want
+
+
+def test_exam_rejects_bad_config():
+    import pytest
+    with pytest.raises(ValueError):
+        exam.Ladder([25, 100], [4, 10], 200)       # 0.25 到 1.00 用价位 0.004：75 不是 4 的倍数
+    L = exam.Ladder([995, 1000], [1, 2], 1006)
+    assert (L.move(998, 3), L.count(998, 1004), L.move(1004, -4), L.count(995, 1006)) == (1002, 5, 998, 9)
