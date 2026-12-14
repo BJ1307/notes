@@ -21,3 +21,23 @@ def value_iteration(n, d, iters=100000):
             break
         V = V_new
     return V
+
+
+def limited(n, d, m):
+    """最多重掷 m 次：倒推 V_0 = (n + 1)/2，V_{j+1} = E[max(f, V_j − d)]。返回 [V_0, ..., V_m]（精确分数）。"""
+    d = F(d)
+    vals = [F(n + 1, 2)]
+    for _ in range(m):
+        v = vals[-1] - d
+        vals.append(sum(max(F(f), v) for f in range(1, n + 1)) / n)
+    return vals
+
+
+def reservation_gap(n, d, r):
+    """保留价 r 处“再掷一次的期望改善” E[(f − r)^+] − d；最优时为 0。"""
+    return sum(max(F(f) - F(r), 0) for f in range(1, n + 1)) / n - F(d)
+
+
+def expected_rolls(n, t):
+    """门槛 t：平均掷几次 n/(n − t + 1)。"""
+    return F(n, n - t + 1)
