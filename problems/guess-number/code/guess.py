@@ -148,3 +148,17 @@ def layout(roots, i, j, choose=None, d=1, parent=None):
 def middle(i, j, opts):
     """在所有最优的猜法里取中间那个（画图好看）。"""
     return opts[len(opts) // 2]
+
+
+def hot_at(k, q=F(2, 5), n=11):
+    """P(k) = q，其余 n − 1 个数平分 1 − q。返回 (最优期望, 所有最优的第一次猜法)。"""
+    p = [(1 - F(q)) / (n - 1)] * n
+    p[k - 1] = F(q)
+    cost, roots = optimal(p)
+    return cost[(1, n)], roots[(1, n)]
+
+
+def no_info_cost(probs):
+    """只告诉你"不对"、不告诉大小：最好按概率从大到小一个一个猜。"""
+    ps = sorted((F(x) for x in probs), reverse=True)
+    return sum(i * x for i, x in enumerate(ps, 1))
