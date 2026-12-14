@@ -5,7 +5,9 @@
   tls(x, y)            垂直距离平方和最小：协方差矩阵最大特征值的特征向量方向（= 第一主成分）
   deming(x, y, delta)  x、y 都有测量误差，误差方差之比 delta = var(y 的误差) / var(x 的误差) 已知时的最大似然
                        b = [s_yy − δ s_xx + √((s_yy − δ s_xx)² + 4 δ s_xy²)] / (2 s_xy)；δ = 1 就是 tls
-随机数用 splitmix64 + Box–Muller，和 C++ 版本相同。
+  iv_two_measurements  同一个 x* 测两次：用第二次测量当工具变量，斜率不再被压缩
+  tls_multi(X, y)      多元的总体最小二乘：对中心化的 [X, y] 做奇异值分解，取最小奇异值的右奇异向量
+随机数用 splitmix64 + Box–Muller，固定种子，结果可以复现。
 """
 import numpy as np
 
@@ -107,6 +109,38 @@ def hedged_var(a, b, h):
     r = a - h * b
     return float(np.var(r))
 
+
+
+def iv_two_measurements(n=20000, slope=2.0, sd_err=0.7, sd_y=0.5, seed=7):
+    """x* ~ N(0,1) 测了两次：x1 = x* + u1，x2 = x* + u2（误差独立、同方差）；y = slope·x* + v。
+    返回 (OLS 斜率, 工具变量斜率, 信度的估计, 误差方差的估计)。"""
+    z = normals(seed, 4 * n)
+    xs = z[:n]
+    x1, x2 = xs + sd_err * z[n:2 * n], xs + sd_err * z[2 * n:3 * n]
+    y = slope * xs + sd_y * z[3 * n:]
+    c = np.cov(np.vstack([x1, x2, y]))
+    return float(c[0, 2] / c[0, 0]), float(c[1, 2] / c[1, 0]), float(c[0, 1] / c[0, 0]), float(np.var(x1 - x2, ddof=1) / 2)
+
+
+def tls_multi(X, y):
+    """多元 TLS：中心化后对 [X, y] 做奇异值分解，最小奇异值的右奇异向量 v 是超平面的法向量，系数 = -v[:p] / v[p]。"""
+    Z = np.column_stack([X, y])
+    Z = Z - Z.mean(0)
+    v = np.linalg.svd(Z, full_matrices=False)[2][-1]
+    return -v[:-1] / v[-1]
+
+
+def multi_example(n=20000, beta=(1.0, -0.5, 2.0), sd=0.5, seed=9):
+    """三个真实的自变量 X* ~ N(0, I)，观测到的 X 和 y 都加了标准差 sd 的独立噪声。返回 (OLS 系数, TLS 系数)。"""
+    beta = np.asarray(beta)
+    p = len(beta)
+    z = normals(seed, (2 * p + 1) * n).reshape(2 * p + 1, n).T
+    Xs = z[:, :p]
+    X = Xs + sd * z[:, p:2 * p]
+    y = Xs @ beta + sd * z[:, 2 * p]
+    Xc = np.column_stack([np.ones(n), X])
+    ols = np.linalg.lstsq(Xc, y, rcond=None)[0][1:]
+    return ols, tls_multi(X, y)
 
 if __name__ == "__main__":
     x, y, _ = errors_in_variables(5000, 2.0, 0.7, 0.5, 1)

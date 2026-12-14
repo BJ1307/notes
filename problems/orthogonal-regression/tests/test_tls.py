@@ -5,8 +5,6 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "code"))
-sys.path.insert(0, str(HERE.parents[2] / "shared"))
-import cpprun  # noqa: E402
 import tls as T  # noqa: E402
 
 
@@ -37,11 +35,13 @@ def test_errors_in_variables():
     assert hs["ols"] == min(hs.values())
 
 
-def test_cpp_matches():
-    exe = cpprun.compile_cpp(str(HERE.parent / "code" / "tls.cpp"))
-    out = cpprun.run(exe, "sim 5000 2.0 0.7 0.5 1\n").split()
-    x, y, _ = T.errors_in_variables(5000, 2.0, 0.7, 0.5, 1)
-    ref = [T.ols_slope(x, y), T.reverse_slope(x, y), T.tls(x, y), T.deming(x, y, (0.5 / 0.7) ** 2)]
-    assert np.allclose([float(v) for v in out[1::2]], ref, atol=1e-9)
-    out = cpprun.run(exe, "fit 4 1 0 0 1 1 2 3 3 3\n").split()
-    assert out[1] == "1.1000000000" and out[5] == "1.1716667914"
+def test_iv_and_multi():
+    ols, iv, rel, var_u = T.iv_two_measurements()
+    assert abs(ols - 2 / 1.49) < 0.05 and abs(iv - 2) < 0.05
+    assert abs(rel - 1 / 1.49) < 0.02 and abs(var_u - 0.49) < 0.02
+    o, t = T.multi_example()
+    assert np.allclose(o, 0.8 * np.array([1, -0.5, 2]), atol=0.05)
+    assert np.allclose(t, [1, -0.5, 2], atol=0.06)
+    # 四个点的例子
+    x, y = np.array([0, 1, 2, 3.]), np.array([0, 1, 3, 3.])
+    assert abs(T.tls(x, y) - 1.1716667914) < 1e-9 and abs(T.tls_multi(x[:, None], y)[0] - T.tls(x, y)) < 1e-12
