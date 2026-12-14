@@ -154,3 +154,28 @@ def client_flow(fair0, lots, info_step=0.0, skew=1.0):
         fair += info_step
         rows.append((ask,) + quote(fair, inv, skew) + (fair,))
     return rows
+
+
+# ---------- 净胜球的假设和拓展 ----------
+
+def margin_pmf(kmax=80):
+    """赢球时净胜几个球的假设分布：净胜 k 球的概率 2^-k（k = 1, 2, ...）。"""
+    return {k: 0.5 ** k for k in range(1, kmax + 1)}
+
+
+def _ahead(diff):
+    """比较两队的净胜球差 diff：领先算 1，相同（再比进球）按一半算，落后算 0。"""
+    return 1.0 if diff > 0 else 0.5 if diff == 0 else 0.0
+
+
+def czechia_ahead():
+    """A 组捷克、南非都赢、同积 4 分：捷克赢墨西哥 a 球、南非赢韩国 b 球，净胜球 a − 1 对 b − 2。"""
+    pm = margin_pmf()
+    return sum(pa * pb * _ahead((a - 1) - (b - 2)) for a, pa in pm.items() for b, pb in pm.items())
+
+
+def b_upset():
+    """拓展 1：瑞士赢加拿大 m 球、波黑赢卡塔尔 n 球（这一组合的概率 1/9）时，加拿大和波黑同积 4 分、
+    相互之间 1:1，比全部净胜球 6 − m 对 n − 3。返回波黑出线的概率；卡塔尔挤掉瑞士的概率一样。"""
+    pm = margin_pmf()
+    return sum(pa * pb * _ahead((n - 3) - (6 - m)) for m, pa in pm.items() for n, pb in pm.items()) / 9

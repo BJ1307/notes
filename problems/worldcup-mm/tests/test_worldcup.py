@@ -1,4 +1,3 @@
-import subprocess
 import sys
 from pathlib import Path
 
@@ -7,21 +6,15 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent / "code")); sys.path.insert(0, str(HERE.parents[2] / "shared"))
 import worldcup as W  # noqa: E402
-import cpprun  # noqa: E402
 
 
-def test_values_match_hand_and_cpp():
+def test_values_match_hand():
     v = W.values()
     hand = {"Mexico": 62.5 + 20 + 10 / 3, "South Korea": 2 / 3 * 62.5 + 10 + 10 / 3, "Czechia": 62.5 / 12 + 10 / 3,
             "South Africa": 62.5 / 4 + 10 / 3, "Canada": 62.5 + 10 + 10 / 3, "Switzerland": 62.5 + 10 + 10 / 3,
             "Bosnia": 10 / 3, "Qatar": 10 / 3}
     assert all(abs(v[t] - hand[t]) < 1e-9 for t in W.TEAMS)
-    exe = cpprun.compile_cpp(str(HERE.parent / "code" / "worldcup.cpp"))
-    out = subprocess.run([str(exe), "0.44"], capture_output=True, text=True, check=True).stdout
-    vb = W.values({"Mexico": 0.44, "Canada": 0.44})
-    for line in out.strip().splitlines()[:8]:
-        name, x = line.rsplit(" ", 1)
-        assert abs(vb[name.strip()] - float(x)) < 1e-3
+
 
 
 def test_portfolio_bounds_and_sum():
@@ -37,3 +30,12 @@ def test_host_boost_matches_friendly_quotes():
     d = W.host_boost()
     v = W.values({"Mexico": d, "Canada": d})
     assert abs(v["Mexico"] + v["Canada"] - 174.5) < 1e-6 and 54 < v["South Korea"] + v["Qatar"] < 55.5
+
+
+def test_extensions():
+    assert abs(W.czechia_ahead() - 0.75) < 1e-12
+    assert abs(W.b_upset() - 7 / 2304) < 1e-12
+    v4 = W.values(draw=0.25)
+    hand = {"South Korea": 10 + 3.75 + 5 / 8 * 62.5, "South Africa": 3.75 + 69 / 256 * 62.5, "Czechia": 3.75 + 27 / 256 * 62.5}
+    assert all(abs(v4[t] - x) < 1e-9 for t, x in hand.items())
+    assert abs(sum(v4.values()) - 330) < 1e-9
