@@ -28,3 +28,18 @@ def test_small_examples():
     for opp in (2, 3):
         V, pol = H.solve(opp)
         assert all(pol[x, y] == 1 for x in (2, 5, 8, 11) for y in range(12))
+
+
+def test_edgeworth_hand_approximation():
+    import math
+    phi0 = 1 / math.sqrt(2 * math.pi)
+    def cum(k, goal):
+        n, p = goal // k, H.OPT[k]
+        return n * (1 - p) / p**2, n * (1 - p) * (2 - p) / p**3
+    for goal in (12, 24, 48):
+        for a, b in ((3, 1), (3, 2), (2, 1), (1, 3)):
+            (va, ka), (vb, kb) = cum(a, goal), cum(b, goal)
+            s = math.sqrt(va + vb); g = (ka - kb) / s**3
+            w, t, l = H.head_to_head(a, b, goal=goal)
+            assert abs(0.5 + g * phi0 / 6 - phi0 / (2 * s) - w) < 0.004
+            assert abs(g * phi0 / 3 - (w - l)) < 0.002
