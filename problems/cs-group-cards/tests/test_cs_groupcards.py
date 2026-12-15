@@ -36,3 +36,13 @@ def test_round4_intervals():
                 assert len(v) == 0
             else:
                 assert v.min() == iv[0] and v.max() == iv[1] and len(v) == iv[1] - iv[0] + 1
+
+
+def test_winners_curse_and_sixths():
+    rng = np.random.default_rng(1)
+    z2 = np.sort(rng.standard_normal((200_000, 8)), axis=1)[:, 1].mean()
+    assert abs(z2 + 0.852) < 0.01
+    N = 100
+    a = np.arange(1, N + 1); l, h = np.triu_indices(N, 1); l, h = a[l], a[h]
+    b, s = l + h > N + 1, l + h < N + 1
+    assert abs(h[b].mean() - 84) < 1e-9 and abs(l[s].mean() - 17) < 1e-9 and abs(l[b].mean() - 50.5) < 1e-9
