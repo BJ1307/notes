@@ -52,3 +52,25 @@ def test_exam_matches_and_constants():
         with pytest.raises(ValueError):
             E.rpn(bad)
     assert R.heights("1 2 3 * +".split()) == [1, 2, 3, 2, 1]
+
+
+def test_cpp_exam_matches_python():
+    import random
+    import subprocess
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "shared"))
+    import cpprun
+    exe = str(cpprun.compile_cpp(Path(__file__).resolve().parents[1] / "code" / "rpn_exam.cpp"))
+    run = lambda toks: subprocess.run([exe] + toks, capture_output=True, text=True)
+    assert float(run(["1", "2", "-", "3", "*"]).stdout) == -3
+    assert float(run(["1", "2", "pi", "*", "+"]).stdout) == 1 + 2 * 3.1415926
+    for bad in (["1", "+"], ["1", "2"], ["1", "x"], ["1_000", "1", "+"]):
+        r = run(bad)
+        assert r.returncode == 1 and r.stdout.startswith("错误")
+    rng = random.Random(1)
+    for _ in range(60):
+        toks = R.random_infix(rng)
+        try:
+            v = eval(" ".join(toks))
+        except ZeroDivisionError:
+            continue
+        assert float(run(R.to_rpn(toks)).stdout) == pytest.approx(v, rel=1e-12, abs=1e-12)
