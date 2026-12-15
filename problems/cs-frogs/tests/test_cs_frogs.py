@@ -31,3 +31,16 @@ def test_dp_and_followup():
     pu, au = F.p_fresh_better(8, "u")
     pn, an = F.p_fresh_better(16, "n")
     assert abs(pu - 0.1) < 1e-3 and pn < 0.03 and an < au
+
+
+def test_marginal_jump_value_and_pseudo_counts():
+    import math
+    for n in (50, 100, 200, 400):
+        d = F.e_longest(n + 1) - F.e_longest(n)
+        assert abs(d * n * math.log(2) - 1) < 0.05
+    for a in (1, 2, 3, 5):
+        k = 0
+        while (a + k) / (2 * a + k) < 0.9 - 1e-12:
+            k += 1
+        assert k == 8 * a
+    assert F.successes_to_reach(0.9, "n") == 16
