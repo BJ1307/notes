@@ -107,3 +107,20 @@ def test_jl_ratios_concentrate_with_k():
     spread = [np.std(s.jl_ratios(Xp, k, rng)) for k in [10, 40, 160]]
     assert spread[0] > spread[1] > spread[2]
     assert abs(np.mean(s.jl_ratios(Xp, 100, rng)) - 1) < 0.05                    # 乘 sqrt(n/k) 后平均不缩
+
+
+def test_extensions():
+    rng = np.random.default_rng(5)
+    g = rng.standard_normal((100_000, 5)); u = g / np.linalg.norm(g, axis=1, keepdims=True)
+    M = (u[:, :, None] * u[:, None, :]).mean(0)
+    assert np.abs(M - np.eye(5) / 5).max() < 0.005                       # k = 1：单位化的正态向量就是均匀方向
+    x = s.random_basis(2000, 5, 1, rng, sign_fix=False)[:, 0, 0]
+    assert abs(x.mean() + 0.375) < 4 * 0.2 / np.sqrt(2000) + 0.01 and (x < 0).all()   # 不修正时 U₁₁ 永远为负，平均负 3/8
+
+
+def test_unbiased_reconstruction_has_larger_mse():
+    rng = np.random.default_rng(10)
+    v = np.array([3.0, -1.0, 2.0, 0.5, 1.0]); n, k = 5, 2
+    vh = s.project(s.random_basis(100_000, n, k, rng), v)
+    assert abs(((n / k * vh - v) ** 2).sum(1).mean() / (v @ v) - (n / k - 1)) < 0.03
+    assert abs(((vh - v) ** 2).sum(1).mean() / (v @ v) - (1 - k / n)) < 0.01

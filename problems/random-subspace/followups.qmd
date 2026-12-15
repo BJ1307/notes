@@ -1,16 +1,18 @@
 ---
 title: "随机子空间：追问与用途"
 subtitle: "无偏重建、长度的分布和随机投影降维。"
+categories: [Headlands, 第一轮, 线性代数]
 ---
 
 ```{python}
 #| include: false
-import sys, inspect
+import sys
 sys.path.insert(0, "code"); sys.path.insert(0, "../../shared")
 import numpy as np
 import matplotlib.pyplot as plt
 from scipy import stats
 import plotstyle as ps
+plt.rcParams["axes.axisbelow"] = True
 import nb
 import subspace as s
 
@@ -18,83 +20,193 @@ V = np.array([3.0, -1.0, 2.0, 0.5, 1.0])
 N, K = 5, 2
 ```
 
-## 1 怎么得到无偏的重建 {#unbiased}
+## 题目
 
-乘 $n/k$ 就行：
+这是“随机子空间投影”的第三页。[第一页](index.qmd)推出了平均投影是 $\frac kn v$，[第二页](engineering.qmd)讲代码和测试。这一页回答面试官接着会问的问题：怎么无偏、单次有多准、长度服从什么分布、证明到底要哪些对称性、在量化里有什么用。原题：
+
+> Suppose we are given a fixed vector $v$ in an $n$-dimensional Euclidean space. We uniformly randomly select a $k$-dimensional subspace, where $k \le n$. Let $U$ be an $n\times k$ matrix whose columns form an orthonormal basis of this randomly selected subspace, so $U^\top U = I_k$. We project $v$ onto the subspace, $y = U^\top v$, then map it back, $\hat v = U U^\top v$. What is $\mathbb E[U U^\top v]$, the expectation taken over the uniformly random subspace?
+
+**中文翻译**
+
+> 给定 $n$ 维欧氏空间里一个固定的向量 $v$。我们均匀随机地选一个 $k$ 维子空间（$k \le n$）。设 $U$ 是 $n\times k$ 的矩阵，它的列是这个随机子空间的一组标准正交基，所以 $U^\top U = I_k$。把 $v$ 投影到这个子空间上，$y = U^\top v$，再映射回去，$\hat v = U U^\top v$。对均匀随机的子空间取期望，$\mathbb E[U U^\top v]$ 是什么？
+
+### 先把题干拆清楚
+
+- **已知**：平均重建是 $\frac kn v$，方向不变、长度缩小。
+- **追问的方向**：怎么修正缩小；单次重建的波动；投影长度的完整分布；结论成立需要多少对称性；随机投影降维；回归里用随机子空间的效果和代价。
+- **最小的例子**：$n$ 为 2、$k$ 为 1，$v$ 是 $(1, 0)$。随机直线方向角 $\theta$ 均匀，投影长度的平方是 $\cos^2\theta$，平均一半，就是 $k/n$；它在 0 和 1 之间来回变，这就是单次重建的波动。
+
+### 编号的问题
+
+1. 怎么得到无偏的重建？
+2. $U^\top v$ 的期望是多少？
+3. 投影长度的平方服从什么分布？
+4. 证明真正需要哪些对称性？
+5. 随机投影降维要保留多少维？
+6. 在白化的特征上做压缩回归再平均，会得到什么？
+7. 直接挑原始特征子集做回归，效果怎样？
+8. 预测的大小被缩了，为什么要紧、怎么修？
+
+### 读法和假设
+
+- 第 6 到 8 问用第 4 题（Three Red Partners 代码测试）的 5 天订单簿数据：每秒一个样本，40 个特征，目标是 5 秒后的中点变化（单位 tick），前 4 天训练、第 5 天测试。
+- “均匀”指在旋转下分布不变；第 4 问讨论更弱的对称性。
+
+**面试时要确认的问题。**要的是平均意义上的无偏，还是每一次都准？随机子空间是怎么生成的（均匀旋转、还是挑坐标轴）？回归里关心的是排序（IC）还是预测的大小？
+
+## 答案一览
+
+| 问题 | 答案 |
+|:---|:---|
+| 1. 无偏重建 | 乘 $n/k$；降维时用 $\sqrt{n/k}\,U^\top v$，期望长度不变 |
+| 2. $U^\top v$ 的期望 | $U$ 本身均匀时是 0；`np.linalg.qr` 直接生成的不是，要做符号修正 |
+| 3. 长度的分布 | 投影长度平方占比服从 Beta(k/2, (n − k)/2)，均值 k/n，相对误差约 $\sqrt{2/k}$，和 $n$ 无关 |
+| 4. 对称性 | 只要“换序”和“翻号”下不变；随机挑坐标轴也满足，但二阶量取决于 $v$ 的形状 |
+| 5. 降维 | $N$ 个点保持所有距离在 1 加减 $\varepsilon$ 倍以内，约需 $8 \ln N / \varepsilon^2$ 维，和原维数无关 |
+| 6. 白化压缩回归 | 每次的系数正好是 $UU^\top\gamma$，平均是 $\frac kn \gamma$；真实数据上斜率 0.126、0.248、0.500 |
+| 7. 特征子集 | 缩得比 k/n 少；样本少时 IC 比 OLS 高一倍以上、和调过的岭回归相当；样本多时没有优势 |
+| 8. 预测被缩 | IC 看不出来，但报价偏移、吃单门槛依赖预测的大小；要在验证集上校准（白化时乘 $n/k$） |
+
+## 需要的背景
+
+### 背景 1：卡方之比是 Beta 分布
+
+**它是什么。**$A$ 服从自由度 $a$ 的卡方、$B$ 服从自由度 $b$ 的卡方、两者独立时，$A/(A + B)$ 服从 Beta($a/2$, $b/2$)。
+
+**最小的手算例子。**$a$ 和 $b$ 都是 2：两个独立的均值 2 的指数变量，$A/(A + B)$ 是 0 到 1 均匀，正是 Beta(1, 1)。
+
+**一般公式和推导。**卡方 $a$ 就是 Gamma($a/2$, 2)，两个同尺度的独立 Gamma 的“占比”是 Beta（Gamma 和 Beta 的标准关系）。Beta($\alpha$, $\beta$) 的均值和方差是
+
+$$
+\frac{\alpha}{\alpha + \beta} , \qquad \frac{\alpha\beta}{(\alpha + \beta)^2(\alpha + \beta + 1)} .
+$$
+
+**这一题里用在哪。**第 3、5 问。
+
+### 背景 2：集中不等式和并集界
+
+**它是什么。**一个量偏离均值超过若干个标准差的概率按指数下降（集中不等式）；很多事件里至少一个发生的概率，不超过各自概率之和（并集界）。
+
+**最小的手算例子。**每对点出错的概率是百万分之一，一万对点里至少一对出错的概率不超过百分之一。
+
+**一般公式和推导。**对随机投影，距离平方的变化倍数落在 $1 \pm \varepsilon$ 之外的概率不超过约 $2e^{-k\varepsilon^2/4}$（Dasgupta 和 Gupta 2003）。$N$ 个点不到 $N^2/2$ 对，并集界给出“至少一对出错”的概率不超过 $N^2 e^{-k\varepsilon^2/4}$。
+
+**这一题里用在哪。**第 5 问，拓展 2。
+
+### 背景 3：白化
+
+**它是什么。**把相关的特征变成互不相关、方差为 1 的新特征 $Z$，训练集上 $Z^\top Z$ 除以样本数 $m$ 是单位矩阵。
+
+**最小的手算例子。**两个特征的协方差矩阵是 $\Sigma$，乘以 $\Sigma^{-1/2}$ 以后协方差变成单位矩阵。
+
+**一般公式和推导。**对中心化的数据做特征分解 $\Sigma = Q\Lambda Q^\top$，取 $W = Q\Lambda^{-1/2}$，$Z = XW$。白化后最小二乘的系数就是 $\gamma$，即 $Z^\top y / m$。
+
+**这一题里用在哪。**第 6、8 问。
+
+### 背景 4：校准斜率
+
+**它是什么。**把真实值对预测值做回归得到的斜率。1 表示预测的大小是对的；大于 1 表示预测偏小。
+
+**最小的手算例子。**预测总是真实值的四分之一，校准斜率就是 4；IC 仍然是 1。
+
+**一般公式和推导。**斜率等于协方差除以预测的方差，即 IC 乘以真实值的标准差、再除以预测的标准差。把预测乘一个常数 $c$，IC 不变，斜率除以 $c$。所以 IC 衡量排序，校准斜率衡量大小。
+
+**这一题里用在哪。**第 8 问。
+
+## 第 1 问：怎么得到无偏的重建
+
+### 直觉
+
+平均缩小到 $k/n$，乘回 $n/k$ 就行。
+
+### 推导
 
 $$
 \mathbb E\left[\tfrac nk UU^\top v\right] = v .
 $$
 
-**随机投影降维里的写法也是这个道理。** 只保留 $k$ 维坐标时，通常用 $\sqrt{n/k}\,U^\top v$ 作为降维后的向量 $y$。这样长度平方在期望下不变（主讲义拓展）：
+随机投影降维里只保留 $k$ 维坐标时，用 $\sqrt{n/k}\,U^\top v$ 作为降维后的向量 $y$，长度平方在期望下不变：
 
 $$
 \mathbb E\lVert y\rVert^2 = \tfrac nk\,\mathbb E\lVert U^\top v\rVert^2 = \tfrac nk\cdot\tfrac kn\lVert v\rVert^2 = \lVert v\rVert^2 .
 $$
 
-**深度学习里的 dropout 是同一件事。** 训练时每个神经元以概率 $q$ 保留，相当于随机挑一部分坐标，平均下来输出缩成 $q$ 倍；所以常见的"inverted dropout"在训练时把保留下来的值除以 $q$，推断时就不用再改。这里的 $q$ 就对应 $k/n$。
+深度学习里的 dropout 是同一件事：训练时每个神经元以概率 $q$ 保留，相当于随机挑一部分坐标，平均下来输出缩成 $q$ 倍；inverted dropout 在训练时把保留的值除以 $q$，推断时就不用改。$q$ 对应 $k/n$。但无偏不等于更准，见拓展 1。
 
-**什么时候缩小本身就是问题，什么时候不是**：用第 4 题的真实数据看，见第 6 节。
-
-## 2 $\mathbb E[U^\top v]$ 是多少 {#signs}
-
-如果 $U$ 本身是"均匀"的（不只是它张成的子空间均匀），答案是 0：$U$ 和 $-U$（甚至把任意一列换号）张成同一个子空间、出现的可能性一样，而 $U^\top v$ 对 $U$ 是一次的，正负抵消。$UU^\top v$ 对 $U$ 是二次的，符号消掉了，所以期望不是 0。
-
-**这里有一个真实的陷阱。** 很多人（包括主讲义的代码）用 `np.linalg.qr` 对正态矩阵做 QR 来生成 $U$。张成的子空间确实是均匀的，所以 $UU^\top$ 的一切结论都对；但 $U$ 本身**不是**均匀的：LAPACK 的 QR 分解对 $R$ 对角元的符号有固定约定，导致 $Q$ 的每一列的符号不是随机的。
+### 检查
 
 ```{python}
+#| echo: false
+rng = np.random.default_rng(1)
+U = s.random_basis(200_000, N, K, rng); vh = s.project(U, V)
+print(f"乘 n/k 以后的平均：{np.round((N / K * vh).mean(0), 3)}；v = {V}")
+```
+
+### 结论
+
+乘 $n/k$；降维时用 $\sqrt{n/k}\,U^\top v$。
+
+## 第 2 问：U 转置乘 v 的期望
+
+### 直觉
+
+$U$ 和 $-U$ 张成同一个子空间、可能性一样，而 $U^\top v$ 对 $U$ 是一次的，正负抵消；$UU^\top v$ 是二次的，符号消掉了。
+
+### 推导
+
+如果 $U$ 本身是均匀的（不只是它张成的子空间均匀），答案是 0。陷阱：用 `np.linalg.qr` 对正态矩阵做 QR 生成 $U$ 时，子空间是均匀的，所以 $UU^\top$ 的一切结论都对；但 LAPACK 对 $R$ 对角元的符号有固定约定，$Q$ 每一列的符号不是随机的，$U^\top v$ 的期望不为 0。修正是 Mezzadri（2007）的：每一列乘上 $R$ 对应对角元的符号（见[第二页第 2 问](engineering.qmd)）。面试时先答 0 和理由，再补一句“前提是 $U$ 本身均匀”。
+
+### 检查
+
+```{python}
+#| echo: false
 #| output: asis
 rng = np.random.default_rng(2)
 raw = s.random_basis(100_000, N, K, rng, sign_fix=False)
 fix = s.random_basis(100_000, N, K, rng, sign_fix=True)
 fmt = lambda a: "(" + ", ".join(f"{x:+.3f}" for x in a) + ")"
-nb.table(["生成方法", r"$\mathbb E[U^\top v]$ 的模拟值", r"$\mathbb E[UU^\top]$ 离 $\frac kn I$ 的最大偏差", r"$U$ 第一列第一个元素为负的比例"], [
+nb.table(["生成方法", "Uᵀv 的平均", "UUᵀ 的平均离 (k/n)I 的最大偏差", "U₁₁ 为负的比例"], [
     ["`np.linalg.qr` 直接用", fmt(np.einsum("tjk,j->tk", raw, V).mean(0)), f"{np.abs(s.mean_P(raw) - K / N * np.eye(N)).max():.4f}", f"{(raw[:, 0, 0] < 0).mean():.1%}"],
     ["每列乘上 R 对角元的符号", fmt(np.einsum("tjk,j->tk", fix, V).mean(0)), f"{np.abs(s.mean_P(fix) - K / N * np.eye(N)).max():.4f}", f"{(fix[:, 0, 0] < 0).mean():.1%}"],
 ], align=["l", "l", "r", "r"])
 ```
 
-直接用 `np.linalg.qr` 时，$U$ 第一列的第一个元素**永远**是负的，$\mathbb E[U^\top v]$ 离 0 很远；投影矩阵却完全不受影响。修正方法是 Mezzadri（2007）给出的：把 $Q$ 的每一列乘上 $R$ 对应对角元的符号。修正后 $U$ 服从真正的均匀分布（在正交矩阵上叫 Haar 分布）。`scipy.stats.ortho_group` 已经做了这个修正。
+### 结论
 
-**面试时怎么用**：被问到 $\mathbb E[U^\top v]$ 时，先答 0 和理由，再补一句"前提是 $U$ 本身均匀；用 QR 生成时要做符号修正，否则这个期望不是 0，但 $UU^\top$ 不受影响"。
+$U$ 本身均匀时是 0；QR 直接生成的 $U$ 要做符号修正，$UU^\top$ 不受影响。
 
-## 3 长度平方服从什么分布 {#beta}
+## 第 3 问：投影长度的平方服从什么分布
 
-$$\frac{\|U^\top v\|^2}{\|v\|^2}=\frac{\|\hat v\|^2}{\|v\|^2}\ \sim\ \mathrm{Beta}\Big(\frac k2,\ \frac{n-k}{2}\Big),\qquad\text{均值 }\frac kn,\qquad\text{方差 }\frac{2k(n-k)}{n^2(n+2)}$$
+### 直觉
 
-**为什么。** 两步：
+固定向量投到随机子空间，等于随机方向投到固定子空间；随机方向可以用正态向量单位化得到，于是变成两个卡方的占比。
 
-1. **固定向量投影到随机子空间，和随机向量投影到固定子空间，是同一个分布。** 把整个空间转一下，让随机子空间转到"前 $k$ 个坐标轴"，固定的 $v$ 就变成了一个随机方向的向量。所以只需要看：球面上一个均匀随机的单位向量，前 $k$ 个坐标的平方和是多少。
-2. **球面上的均匀随机单位向量，可以用正态向量除以它的长度得到**：$g$ 的 $n$ 个分量独立标准正态，$u$ 取 $g$ 除以它的长度。于是前 $k$ 个坐标的平方和是
+### 推导
 
-$$
-\frac{g_1^2+\dots+g_k^2}{g_1^2+\dots+g_n^2} = \frac{A}{A+B} , \qquad A \sim \chi^2_k , \quad B \sim \chi^2_{n-k} \ \text{独立} .
-$$
-
-   "一个卡方除以它和另一个独立卡方的和"正好是 Beta 分布的定义之一：
+两步。第一，把整个空间转一下，让随机子空间转到“前 $k$ 个坐标轴”，固定的 $v$ 就变成一个随机方向的向量；所以只需要看球面上均匀随机的单位向量前 $k$ 个坐标的平方和。第二，均匀随机的单位向量可以用 $n$ 维标准正态向量 $g$ 除以它的长度得到，前 $k$ 个坐标的平方和是
 
 $$
-\frac{\chi^2_a}{\chi^2_a+\chi^2_b} \sim \mathrm{Beta}\left(\frac a2, \frac b2\right) .
+\frac{g_1^2 + \dots + g_k^2}{g_1^2 + \dots + g_n^2} = \frac{A}{A + B} , \qquad A \sim \chi^2_k , \quad B \sim \chi^2_{n - k} .
 $$
 
-**均值和方差从 Beta 的公式代出来。**
+由背景 1，它服从 Beta($k/2$, $(n - k)/2$)，均值 $k/n$，方差
 
 $$
-\mathrm{Beta}(\alpha,\beta):\quad \text{均值 } \frac{\alpha}{\alpha+\beta} , \qquad \text{方差 } \frac{\alpha\beta}{(\alpha+\beta)^2(\alpha+\beta+1)} .
+\frac{\frac k2\cdot\frac{n - k}{2}}{\frac{n^2}{4}\cdot\frac{n + 2}{2}} = \frac{2k(n - k)}{n^2(n + 2)} .
 $$
 
-代入 $\alpha$ 为 $\frac k2$、$\beta$ 为 $\frac{n-k}2$（两者之和 $\frac n2$）：
-
-- 均值是 $\dfrac{k/2}{n/2}$，即 $\dfrac kn$（和主讲义一致）；
-- 方差：
+标准差除以均值得到相对误差
 
 $$
-\frac{\frac k2\cdot\frac{n-k}2}{\frac{n^2}{4}\cdot\frac{n+2}{2}} = \frac{k(n-k)/4}{n^2(n+2)/8} = \frac{2k(n-k)}{n^2(n+2)} .
+\sqrt{\frac{2(n - k)}{k(n + 2)}} \approx \sqrt{\frac 2k} \qquad (n \gg k) ,
 $$
+
+只取决于保留的维数 $k$，和原来的维数 $n$ 无关：保留 200 维，长度的相对误差就在 10% 左右，不管原来是一千维还是一百万维。
+
+### 检查
 
 ```{python}
-#| label: fig-beta
-#| fig-cap: "‖Uᵀv‖²/‖v‖² 的模拟分布（浅色直方图）和 Beta(k/2, (n−k)/2) 的密度（深蓝线）。维数越高，越集中在 k/n 附近。"
+#| fig-cap: "投影长度平方占比的模拟分布（浅色直方图）和 Beta(k/2, (n − k)/2) 的密度（深蓝线）。维数越高，越集中在 k/n 附近。"
 rng = np.random.default_rng(3)
 cases = [(5, 2), (20, 5), (200, 20)]
 fig, axs = plt.subplots(1, 3, figsize=(10, 2.9), layout="constrained")
@@ -114,30 +226,38 @@ plt.show()
 ```
 
 ```{python}
+#| echo: false
 #| output: asis
 nb.table(["n", "k", "模拟均值", "k/n", "模拟标准差", "公式标准差"], rows)
 ```
 
-**这就是随机投影能保持长度的原因。** 标准差除以均值，得到相对误差：
+### 结论
 
-$$\frac{\sqrt{2k(n-k)/(n^2(n+2))}}{k/n}=\sqrt{\frac{2k(n-k)}{n^2(n+2)}\cdot\frac{n^2}{k^2}}=\sqrt{\frac{2(n-k)}{k(n+2)}}$$
+Beta($k/2$, $(n - k)/2$)，均值 $k/n$，相对误差约 $\sqrt{2/k}$，和 $n$ 无关。
 
-$n\gg k$ 时 $\frac{n-k}{n+2}\approx1$，相对误差约为 $\sqrt{2/k}$：**相对误差只取决于保留的维数 $k$，和原来的维数 $n$ 无关**。保留 200 维，长度的相对误差就在 10% 左右，不管原来是一千维还是一百万维。
+## 第 4 问：证明真正需要哪些对称性
 
-## 4 证明真正需要哪些对称性 {#symmetry}
+### 直觉
 
-主讲义的证明只用了两种变换：翻转一个坐标的符号、交换两个坐标。所以 $\mathbb E[P]=\frac kn I$ 对**任何**在这两种变换下分布不变的随机子空间都成立，不需要完整的旋转不变性。反过来，如果连这两种对称性都没有，结论就会错。下面比较四种生成子空间的方法：
+证明里只用了“翻转一个坐标的符号”推出非对角为 0、“交换两个坐标”推出对角相等，所以只要这两种对称性就够。
+
+### 推导
+
+平均投影矩阵是 $\frac kn I$ 对任何在这两种变换下分布不变的随机子空间都成立，不需要完整的旋转不变性。反过来，连这两种都没有时结论会错：$[0, 1]$ 均匀矩阵做 QR，元素全为正，子空间偏向 $(1, 1, \dots, 1)$，非对角元明显大于 0。$[-1, 1]$ 均匀矩阵做 QR 在一般旋转下分布会变，但在换序、翻号下不变，平均仍然是 $\frac kn I$。随机挑 $k$ 个坐标轴（随机子空间方法，Ho 1998；随机森林每次只看一部分特征也是这个思路）的投影矩阵是“挑中的位置为 1 的对角阵”，平均也是 $\frac kn I$。
+
+但二阶量不一样：随机挑坐标轴时，长度平方占比的方差取决于 $v$ 的形状。$v$ 的能量集中在一个坐标上，要么全挑中、要么全错过，波动最大；能量均匀分散时，挑哪 $k$ 个都一样，波动为 0。所以随机投影降维要用均匀的随机方向（或者先随机旋转再挑坐标），因为数据里常有少数几个特别重要的坐标。
+
+### 检查
 
 ```{python}
-#| label: fig-symmetry
-#| fig-cap: "四种生成方法下 E[UUᵀ] 的模拟值（n = 5、k = 2，各 10 万次）。理论上应该是对角线 0.4、其余 0 的矩阵。"
+#| fig-cap: "四种生成方法下 UUᵀ 的平均（n 为 5、k 为 2，各 10 万次）。理论上应该是对角线 0.4、其余 0 的矩阵。"
 rng = np.random.default_rng(4)
 kinds = [("gauss", "正态矩阵做 QR\n（均匀，正确）"), ("unifpm", "[−1,1] 均匀矩阵做 QR\n（只有换序、翻号对称）"),
          ("coord", "随机挑 2 个坐标轴\n（随机子空间方法）"), ("unif01", "[0,1] 均匀矩阵做 QR\n（全是正数，错误）")]
 Ms = {kd: s.mean_P(s.random_basis(100_000, N, K, rng, kd)) for kd, _ in kinds}
 fig, axs = plt.subplots(1, 4, figsize=(11, 3.2), layout="constrained")
 for ax, (kd, title) in zip(axs, kinds):
-    im = ax.imshow(Ms[kd], cmap=ps.SEQ, vmin=0, vmax=0.45)
+    ax.imshow(Ms[kd], cmap=ps.SEQ, vmin=0, vmax=0.45)
     for i in range(N):
         for j in range(N):
             val = Ms[kd][i, j] if abs(Ms[kd][i, j]) >= 0.005 else 0.0
@@ -147,13 +267,8 @@ for ax, (kd, title) in zip(axs, kinds):
 plt.show()
 ```
 
-- **[0,1] 均匀矩阵做 QR**：所有元素都是正的，生成的子空间偏向 $(1,1,\dots,1)$ 这个方向，非对角元明显大于 0。没有"翻转符号"这条对称性，证明的第 2 步就不成立。
-- **[−1,1] 均匀矩阵做 QR**：在一般旋转下分布会变，但在换序、翻号下不变，所以平均仍然是 $\frac kn I$。
-- **随机挑 $k$ 个坐标轴**：这正是机器学习里的**随机子空间方法**（Ho，1998；也叫特征袋装，随机森林里每次只看一部分特征也是这个思路）。它的投影矩阵就是"挑中的坐标位置为 1 的对角阵"，平均当然是 $\frac kn I$。
-
-**但二阶量就不一样了。** 平均只用到一阶对称性；重建的波动要用到更多结构。随机挑坐标轴时，$\|Pv\|^2/\|v\|^2$ 的方差取决于 $v$ 的"形状"：
-
 ```{python}
+#| echo: false
 #| output: asis
 rng = np.random.default_rng(5)
 Ug = s.random_basis(100_000, N, K, rng, "gauss")
@@ -166,30 +281,35 @@ for name, v in [("只有一个分量非零 (1,0,0,0,0)", np.eye(N)[0]), ("各分
 nb.table(["v", "均匀子空间：方差", "随机挑坐标轴：方差"], rows, align=["l", "r", "r"])
 ```
 
-均匀子空间对所有方向一视同仁，方差和 $v$ 的形状无关。随机挑坐标轴时：$v$ 的能量集中在一个坐标上，要么全挑中、要么全错过，波动最大；能量均匀分散时，挑哪 $k$ 个都一样，波动为 0。这就是为什么随机投影降维要用"均匀"的随机方向（或者先把数据随机旋转一下再挑坐标），而不是直接挑坐标：数据里常常有少数几个特别重要的坐标。
+### 结论
 
-## 5 随机投影降维：Johnson–Lindenstrauss {#jl}
+换序加翻号就够；随机挑坐标轴平均也对，但波动取决于 $v$ 的形状。
 
-第 3 节说长度的相对误差约为 $\sqrt{2/k}$，和 $n$ 无关。把它用到一堆点**两两之间的距离**上（差向量也是一个向量），再加上一个概率论里的集中不等式，就得到 **Johnson–Lindenstrauss 引理**。推理分三步：
+## 第 5 问：随机投影降维要保留多少维
 
-1. **一对点。** 集中不等式说：距离平方的变化倍数落在 $[1-\varepsilon,1+\varepsilon]$ 之外的概率，不超过约 $2e^{-k\varepsilon^2/4}$（$\varepsilon$ 较小时；Dasgupta 和 Gupta 2003 年给出了初等证明）。相对误差的典型大小是 $\sqrt{2/k}$，偏出 $\varepsilon$ 要"偏出好几个标准差"，所以概率按指数下降。
-2. **所有点对。** $N$ 个点的点对不到 $N^2/2$ 个。"至少一对出错"的概率不超过每对出错概率之和（并集界）：
+### 直觉
+
+一对点的距离平方的相对误差约 $\sqrt{2/k}$；偏出 $\varepsilon$ 要偏好几个标准差，概率按指数下降；再对所有点对用并集界。
+
+### 推导
+
+用背景 2。$N$ 个点、不到 $N^2/2$ 对，
 
 $$
 P(\text{至少一对出错}) < \frac{N^2}{2}\cdot 2e^{-k\varepsilon^2/4} = N^2 e^{-k\varepsilon^2/4} .
 $$
-3. **令它小于 1。**
+
+令它小于 1：
 
 $$
-N^2 e^{-k\varepsilon^2/4} < 1 \iff k > \frac{8\ln N}{\varepsilon^2} .
+k > \frac{8\ln N}{\varepsilon^2} .
 $$
 
-   这时"所有点对都不出错"的概率大于 0，所以这样的映射一定存在；$k$ 再大一些，随机投影一次就成功的概率接近 1。
+这时“所有点对都不出错”的概率大于 0，所以这样的映射一定存在；$k$ 再大一些，随机投影一次就成功的概率接近 1。这就是 Johnson–Lindenstrauss 引理：保留的维数只和点数的对数有关，和原始维数无关。$k$ 接近 $n$ 时 $\sqrt{2/k}$ 会高估，精确的相对标准差由第 3 问的公式给出。
 
-结论：$N$ 个点，只要 $k\gtrsim\frac{8\ln N}{\varepsilon^2}$，就存在（而且随机投影以很大概率就是）一个到 $k$ 维的映射，让所有点对的距离平方都在 $1\pm\varepsilon$ 倍以内。保留的维数只和点数的对数有关，和原始维数无关。
+### 检查
 
 ```{python}
-#| label: fig-jl
 #| fig-cap: "200 个 1000 维的随机点，投影到 k 维后（乘 √(n/k)），所有点对距离平方的变化倍数。k 越大越集中在 1 附近。"
 rng = np.random.default_rng(6)
 Xp = rng.standard_normal((200, 1000))
@@ -206,17 +326,36 @@ plt.show()
 ```
 
 ```{python}
+#| echo: false
 #| output: asis
-nb.table(["k", "平均倍数", "标准差", r"公式 $\sqrt{2(n-k)/(k(n+2))}$", r"$n\gg k$ 时近似 $\sqrt{2/k}$", f"{len(Xp) * (len(Xp) - 1) // 2:,} 个点对里的范围"], rows)
+nb.table(["k", "平均倍数", "标准差", "精确公式", "近似 √(2/k)", f"{len(Xp) * (len(Xp) - 1) // 2:,} 个点对里的范围"], rows)
 ```
 
-$k$ 接近 $n$ 时，近似 $\sqrt{2/k}$ 会高估，精确的相对标准差是 $\sqrt{2(n-k)/(k(n+2))}$（由第 3 节的 Beta 方差除以均值得到）；$k=n$ 时它是 0，因为这时根本没有投影。
+### 结论
 
-**在量化里**：几千只股票的收益矩阵、几百个特征的订单簿状态，都可以先随机投影到低维，再做最近邻搜索（"历史上哪些时刻的盘口状态和现在最像"）、聚类或者协方差估计。大矩阵的近似奇异值分解（randomized SVD，Halko、Martinsson、Tropp 2011）的第一步，也是用随机矩阵把矩阵的列空间压到低维，找出"大部分作用发生在哪个子空间"。
+约 $8\ln N / \varepsilon^2$ 维，和原始维数无关；量化里用于最近邻搜索、聚类、randomized SVD。
 
-## 6 实际用途：用第 4 题的真实数据看回归 {#quant}
+## 第 6 问：白化特征上的压缩回归
 
-这一节回答一个具体问题：**在回归里用随机子空间，会发生什么？** 数据用[第 4 题](../lob-code-test/eda.qmd)的 5 天数据，每秒取一个样本：40 个订单簿特征，目标是 5 秒后的中点变化（tick），前 4 天训练，第 5 天测试。
+### 直觉
+
+白化以后特征正交，压缩到子空间里做最小二乘，就等于把 OLS 系数投影到这个子空间上，平均起来正是这道题。
+
+### 推导
+
+在白化特征 $Z$ 上（背景 3），OLS 系数是 $\gamma$。随机选一个 $k$ 维子空间 $U$，只用 $ZU$（$k$ 列）做最小二乘得到 $c$，再映射回去 $\beta_U = Uc$。因为
+
+$$
+(ZU)^\top(ZU) = U^\top(Z^\top Z)U = mU^\top U = mI_k ,
+$$
+
+所以
+
+$$
+c = \frac1m U^\top Z^\top y = U^\top\gamma , \qquad \beta_U = UU^\top\gamma .
+$$
+
+每一次压缩回归的系数正好是 OLS 系数在随机子空间上的投影，平均就是 $\frac kn \gamma$：方向和 OLS 一样，整体缩小。
 
 ```{python}
 #| include: false
@@ -234,29 +373,10 @@ nF = Xs.shape[1]
 yc = yclip - yclip[tr].mean()
 ```
 
-### 6.1 白化之后，"压缩回归的平均"就是这道题
-
-**白化**是指先把特征变成互不相关、方差为 1 的一组新特征 $Z$（训练集上 $Z^\top Z$ 除以样本数 $m$ 是单位矩阵）。在 $Z$ 上做普通最小二乘，系数公式是 $(Z^\top Z)^{-1}Z^\top y$，代入后就是 $\gamma$，等于 $Z^\top y$ 除以 $m$。
-
-现在做"压缩回归"：随机选一个 $k$ 维子空间 $U$，只用压缩后的特征 $ZU$（$k$ 列）做最小二乘，得到 $k$ 个系数 $c$，再映射回原来的 $n$ 维：$\beta_U=Uc$。一步步算：
-
-1. 新特征的"$X^\top X$"：
-
-$$
-(ZU)^\top(ZU) = U^\top(Z^\top Z)U = U^\top(mI)U = mU^\top U = mI_k .
-$$
-2. 最小二乘系数：
-
-$$
-c = \left((ZU)^\top ZU\right)^{-1}(ZU)^\top y = \frac1m U^\top Z^\top y = U^\top\left(\tfrac{Z^\top y}{m}\right) = U^\top\gamma .
-$$
-3. 映射回去：
-
-$$\beta_U=Uc=UU^\top\gamma$$
-
-**每一次压缩回归的系数，正好就是 OLS 系数在随机子空间上的投影。** 所以把很多次压缩回归平均起来，由这道题的答案，结果是 $\frac kn\gamma$：方向和 OLS 一样，整体缩小到 $k/n$。
+### 检查
 
 ```{python}
+#| echo: false
 #| output: asis
 mu_w, W = s.whiten(Xs[tr])
 Z = (Xs - mu_w) @ W
@@ -264,7 +384,7 @@ gamma = np.linalg.lstsq(Z[tr], yc[tr], rcond=None)[0]
 rng = np.random.default_rng(7)
 Ucheck = s.random_basis(5, nF, 10, rng)
 diff = max(np.abs(s.compressed_fit(Z[tr], yc[tr], u) - u @ u.T @ gamma).max() for u in Ucheck)
-print(f"在真实数据上抽 5 个子空间，直接做压缩回归和 $UU^\\top\\gamma$ 的最大差别：{diff:.1e}（只有浮点误差）。\n")
+print(f"在真实数据上抽 5 个子空间，直接做压缩回归和 UUᵀγ 的最大差别：{diff:.1e}（只有浮点误差）。\n")
 avg = {}
 for k in [5, 10, 20]:
     Ub = s.random_basis(4000, nF, k, rng)
@@ -274,7 +394,6 @@ nb.table(["k", "k/n", "平均系数对 OLS 系数的回归斜率", "两者的相
 ```
 
 ```{python}
-#| label: fig-compressed
 #| fig-cap: "白化后的 40 个特征。横轴：OLS 系数；纵轴：4000 次压缩回归系数的平均。虚线是斜率 k/n 的直线。"
 fig, ax = ps.small((6.2, 3.6))
 for (k, a), c in zip(avg.items(), [ps.ORANGE, ps.AQUA, ps.BLUE]):
@@ -286,11 +405,26 @@ ax.set_xlabel("OLS 系数（白化特征）"); ax.set_ylabel("压缩回归平均
 plt.show()
 ```
 
-### 6.2 不白化、直接挑特征子集：缩得比 k/n 少
+### 结论
 
-实际中更常用的是随机子空间方法：每次随机挑 $k$ 个**原始**特征做最小二乘，没挑到的系数记 0，再平均。原始特征是相关的，这时结果不再是精确的 $\frac kn\beta$：
+每一次的系数是 $UU^\top\gamma$，平均是 $\frac kn\gamma$；真实数据上斜率正好是 $k/n$。
+
+## 第 7 问：直接挑原始特征子集
+
+### 直觉
+
+原始特征相关时，没被挑中的特征的作用会被和它相关的、挑中的特征“背”走一部分（遗漏变量），所以缩得比 $k/n$ 少；但每个成员只用少数特征、方差小，平均以后像岭回归。
+
+### 推导
+
+每次随机挑 $k$ 个原始特征做最小二乘，没挑到的系数记 0，再平均。相关越强的一组特征缩得越少，各个系数缩的比例也不一样。LeJeune、Javadi、Baraniuk（AISTATS 2020）证明，在特征独立同分布的理想情况下，这种“每个成员都不加正则的最小二乘集成”在风险上等价于最优的岭回归。
+
+在真实数据上，从前 4 天里随机截取连续的 $L$ 秒训练（47 个特征，含交互项），第 5 天测试，每种长度重复 12 次。样本少时，集成大幅好过 OLS，和调过强度的岭回归几乎一样；样本多时优势消失，甚至略差，因为 OLS 本身不过拟合，集成的“缩小”只剩副作用。
+
+### 检查
 
 ```{python}
+#| echo: false
 #| output: asis
 beta_ols = np.linalg.lstsq(Xs[tr], yc[tr], rcond=None)[0]
 rng = np.random.default_rng(8)
@@ -299,16 +433,11 @@ nb.table(["k", "k/n", "平均系数对 OLS 系数的回归斜率", "两者的相
          [[k, f"{k / nF:.3f}", f"{np.polyfit(beta_ols, b, 1)[0]:.3f}", f"{np.corrcoef(beta_ols, b)[0, 1]:.3f}"] for k, b in ens.items()])
 ```
 
-斜率比 $k/n$ 大，方向也不再和 OLS 完全一致。原因是**遗漏变量**：某个特征没被挑中时，和它相关的、被挑中的特征会替它"背"一部分作用，系数变大。所以相关性越强的一组特征，缩得越少；各个系数缩的比例也不一样。LeJeune、Javadi、Baraniuk（AISTATS 2020）证明了，在特征独立同分布的理想情况下，这种"每个成员都不加正则的最小二乘集成"在风险上等价于最优的岭回归。下一节在真实数据上验证这一点。
-
-### 6.3 什么时候它真的有用：样本少的时候
-
-岭回归的价值在于样本少、特征多时防止过拟合。下面从前 4 天里随机截取一段**连续的** $L$ 秒做训练（47 个特征，含交互项），在第 5 天测试，每种长度重复 12 次取平均。岭回归的强度用紧接着的下一段 $L$ 秒来选，随机子空间集成的 $k$ 不调。
-
 ```{python}
+#| echo: false
 #| output: asis
 from sklearn.linear_model import Ridge
-X47 = lm.prep(G, inter=True).to_numpy(float); n47 = X47.shape[1]
+X47 = lm.prep(G, inter=True).to_numpy(float)
 dev_idx = np.where(tr)[0]
 rng = np.random.default_rng(9)
 IC = lambda p: np.corrcoef(p, yraw[te])[0, 1]
@@ -328,19 +457,27 @@ for L in [300, 1000, 3000, 10000]:
     rows.append([f"{L:,} 秒"] + [f"{np.nanmean(v):.3f}" for v in r.values()])
 full_ols = Xs[te] @ beta_ols
 rows.append(["前 4 天全部（40 个特征）", f"{IC(full_ols):.3f}", f"{IC(Xs[te] @ ens[10]):.3f}", f"{IC(Xs[te] @ ens[20]):.3f}", ""])
-nb.table(["训练数据"] + list(r.keys()), rows)
+nb.table(["训练数据（测试日 IC）"] + list(r.keys()), rows)
 ```
 
-- **样本少时，随机子空间集成大幅好过 OLS，和调过强度的岭回归几乎一样。** 几百到几千秒的数据配 47 个特征，OLS 严重过拟合，测试日几乎没有预测力；每个集成成员只用 10 到 20 个特征，自身方差小，平均后还抵消了一部分。
-- **样本多时，优势消失，甚至略差。** 用满 4 天（14 万多个样本）时 OLS 本身不过拟合，集成的"缩小"只剩副作用：它丢掉了特征之间的联合信息。
+### 结论
 
-数据量足够时，正则化帮不上忙；在同一份每秒样本上，Ridge、Elastic Net 也都没有超过 Lasso。
+缩得比 $k/n$ 少；样本少时 IC 比 OLS 高一倍以上，和岭回归相当；样本多时没有优势。
 
-### 6.4 IC 看不出来的问题：预测的大小被缩了
+## 第 8 问：预测的大小被缩了
 
-IC 是相关系数，把预测整体乘一个常数，IC 不变。所以第 6.1 节"缩到 $k/n$"在 IC 上完全看不出来。但在高频交易里，**预测的大小本身要用**：
+### 直觉
+
+IC 是相关系数，把预测整体乘一个常数不变，所以“缩到 $k/n$”在 IC 上完全看不出来；但做市时预测的大小本身要用。
+
+### 推导
+
+做市商用短期预测移动报价：预测要涨，就把买卖报价一起往上挪（Avellaneda–Stoikov 这类模型里的保留价格加上预期漂移）；或者只在预测的变化超过半个价差时才主动吃单。这些规则用的都是预测值的大小（单位 tick）。预测被系统性地缩小 4 倍时，报价只挪了该挪的四分之一，吃单门槛几乎永远达不到，可 IC 上什么都看不出来。所以用随机子空间、dropout、或任何“平均很多个只看部分信息的模型”的方法时，最后一步要校准（背景 4）：在验证集上把真实值对预测值做回归，用这个斜率把预测放大回来，白化时就是精确的 $n/k$。
+
+### 检查
 
 ```{python}
+#| echo: false
 #| output: asis
 calib = lambda p: np.polyfit(p, yraw[te], 1)[0]
 rows = [["OLS", f"{IC(full_ols):.3f}", f"{full_ols.std():.4f}", f"{calib(full_ols):.2f}"]]
@@ -352,23 +489,107 @@ rows.append(["白化后压缩回归的平均，k=10", f"{IC(pw):.3f}", f"{pw.std
 pw2 = Z[te] @ (avg[10] * nF / 10)
 rows.append(["同上，再乘 n/k", f"{IC(pw2):.3f}", f"{pw2.std():.4f}", f"{calib(pw2):.2f}"])
 nb.table(["模型（训练用前 4 天全部）", "测试日 IC", "预测值的标准差（tick）", "校准斜率"], rows, align=["l", "r", "r", "r"])
-print("校准斜率：把测试日的真实变化对预测值做回归得到的斜率。1 表示预测的大小是对的；大于 1 表示预测偏小，实际变化是预测的这么多倍。")
 ```
 
-- 白化后压缩回归的平均，IC 和 OLS 几乎一样（只差抽样带来的一点噪声），但校准斜率是 OLS 的约 $n/k=4$ 倍：**预测整体小了 4 倍**。乘回 $n/k$，校准就恢复了。
-- 特征子集集成也偏小，只是缩的比例不是精确的 $k/n$（6.2 节）。
+白化后压缩回归的平均，IC 和 OLS 几乎一样，但校准斜率是 OLS 的约 $n/k$，即 4 倍；乘回 $n/k$ 就恢复了。特征子集集成也偏小，只是比例不是精确的 $k/n$。
 
-**为什么做市时这很要紧。** 做市商用短期预测来移动报价：预测要涨，就把买卖报价一起往上挪一点（相当于 Avellaneda–Stoikov 这类模型里的"保留价格"加上预期漂移）；或者只在预测的变化超过半个价差时才主动吃单。这些规则用的都是**预测值的大小（单位 tick）**。如果预测被系统性地缩小了 4 倍，报价只挪了该挪的四分之一，吃单门槛也几乎永远达不到，可 IC 上什么都看不出来。
+### 结论
 
-所以用随机子空间、dropout、或任何"平均很多个只看部分信息的模型"的方法时，最后一步要做**校准**：在验证集上把真实值对预测值做一次回归，用这个斜率把预测放大回来（白化时就是精确的 $n/k$）。
+IC 看不出预测被缩小；报价偏移和吃单门槛依赖预测的大小，所以要校准。
 
-## 7 追问速答
+## 考官的多种问法
 
-| 追问 | 回答要点 |
-|---|---|
-| 无偏重建？ | 乘 $n/k$；随机投影降维里用 $\sqrt{n/k}\,U^\top v$ 保持期望长度 |
-| $\mathbb E[U^\top v]$？ | 0，因为 $U$ 和 $-U$ 等可能。但 `np.linalg.qr` 直接生成的 $U$ 不满足这一点，要做符号修正 |
-| 单次重建多准？ | $\mathbb E\|\hat v-\frac kn v\|^2=\frac kn(1-\frac kn)\|v\|^2$；典型长度 $\sqrt{k/n}\|v\|$ |
-| 长度的分布？ | $\|\hat v\|^2/\|v\|^2\sim\mathrm{Beta}(\frac k2,\frac{n-k}2)$，相对误差约 $\sqrt{2/k}$，和 $n$ 无关 |
-| 证明需要完整的旋转不变吗？ | 不需要，换序 + 翻号就够。随机挑坐标轴也满足，但二阶量取决于 $v$ 的形状 |
-| 量化里有什么用？ | 随机投影降维（JL）、randomized SVD、随机子空间集成；集成相当于岭回归，样本少时有用；预测会被缩小，要校准 |
+- **“单次重建多准？”**（第 1 问）
+
+  离平均重建的平方误差的平均是 $\frac kn(1 - \frac kn)\lVert v\rVert^2$；单次的典型长度是 $\sqrt{k/n}\,\lVert v\rVert$，比平均重建的长度 $\frac kn \lVert v\rVert$ 大。
+
+- **“无偏的重建是不是更准？”**（第 1 问）
+
+  不是。乘 $n/k$ 以后平均对了，但波动也放大了，均方误差反而更大（拓展 1）。
+
+- **“dropout 和这道题有什么关系？”**（第 1 问）
+
+  训练时随机保留一部分神经元，相当于随机挑坐标，输出平均缩成保留比例；inverted dropout 在训练时除以保留比例，正是乘 $n/k$。
+
+- **“为什么相对误差和 n 无关？”**（第 3 问）
+
+  投影长度平方占比的标准差除以均值约为 $\sqrt{2/k}$，只由保留的维数决定；这就是随机投影能把一百万维压到几百维还保持距离的原因。
+
+- **“随机挑坐标轴可以代替随机旋转吗？”**（第 4 问）
+
+  平均可以，波动不行：能量集中在少数坐标上时，挑坐标轴的波动最大。先随机旋转再挑坐标就没有这个问题。
+
+- **“为什么随机子空间集成像岭回归？”**（第 7 问）
+
+  每个成员只用少数特征，方差小；平均以后系数整体收缩，和岭回归的收缩方向一致；在特征独立同分布的理想情况下两者的风险等价。
+
+- **“IC 一样，为什么还要校准？”**（第 8 问）
+
+  IC 只看排序；报价偏移和吃单门槛看大小。预测小了 4 倍，交易规则就几乎不动。
+
+- **“在量化研究里，这道题对应什么？”**
+
+  三件事。第一，随机投影降维：几千只股票的收益矩阵、几百个订单簿特征，可以先投到低维再做最近邻（“历史上哪些时刻的盘口和现在最像”）、聚类或协方差估计；randomized SVD 的第一步也是随机投影。第二，随机子空间集成在样本少、特征多时相当于岭回归，能显著减少过拟合。第三，任何平均很多个部分模型的方法都会把预测缩小，IC 看不出来，但用预测大小做交易决定时必须校准。
+
+- **“两分钟讲一下。”**
+
+  ::: {.oneliner}
+  平均重建是 k/n 乘 v，所以乘 n/k 就无偏，降维时用根号 n/k 乘 Uᵀv 保持期望长度，dropout 是同一件事。Uᵀv 的期望在 U 本身均匀时是 0，因为 U 和负 U 一样可能；但 NumPy 的 QR 直接生成的 U 符号不随机，要每列乘 R 对角元的符号。投影长度平方的占比服从 Beta(k/2, (n − k)/2)：把子空间转到前 k 个坐标轴，固定向量就变成随机方向，前 k 个坐标的平方和占总的比例是两个卡方的占比。均值 k/n，相对误差约根号 2/k，和 n 无关，这就是 JL 引理：N 个点只要约 8 ln N 除以 ε 平方维就能保持所有距离。证明只需要换序和翻号两种对称性，随机挑坐标轴平均也对，但波动取决于 v 的形状。在白化的特征上，每次压缩回归的系数正好是 OLS 系数的投影，平均缩到 k/n；直接挑原始特征子集缩得少一些，样本少时 IC 比 OLS 高一倍、和岭回归相当。缩小在 IC 上看不出来，但做市的报价偏移和吃单门槛用的是预测的大小，所以最后要校准。
+  :::
+
+## 拓展
+
+### 拓展 1：无偏的重建反而更不准
+
+**推导。**记 $P$ 为 $UU^\top$。无偏估计 $\frac nk Pv$ 的均方误差：
+
+$$
+\mathbb E\Big\lVert \tfrac nk Pv - v\Big\rVert^2 = \tfrac{n^2}{k^2}\mathbb E\lVert Pv\rVert^2 - 2\tfrac nk \mathbb E[v^\top Pv] + \lVert v\rVert^2 = \Big(\frac nk - 1\Big)\lVert v\rVert^2 ,
+$$
+
+用到 $\mathbb E\lVert Pv\rVert^2$ 和 $\mathbb E[v^\top P v]$ 都是 $\frac kn\lVert v\rVert^2$。不放大的 $Pv$ 有偏，但均方误差是
+
+$$
+\mathbb E\lVert Pv - v\rVert^2 = \Big(1 - \frac kn\Big)\lVert v\rVert^2 .
+$$
+
+$n$ 为 5、$k$ 为 2 时，无偏的是 1.5 倍、有偏的是 0.6 倍：偏差和方差的权衡。所以要的是“平均对”时乘 $n/k$，要的是“单次准”时不该放大，甚至应该往 0 收缩。
+
+**检查。**
+
+```{python}
+#| echo: false
+rng = np.random.default_rng(10)
+U = s.random_basis(200_000, N, K, rng); vh = s.project(U, V)
+print(f"无偏 (n/k)Pv 的均方误差 / ‖v‖²：{((N / K * vh - V) ** 2).sum(1).mean() / (V @ V):.3f}（理论 {N / K - 1:.3f}）；"
+      f"Pv：{((vh - V) ** 2).sum(1).mean() / (V @ V):.3f}（理论 {1 - K / N:.3f}）")
+```
+
+### 拓展 2：JL 的维数够不够
+
+**推导。**200 个点、要所有距离平方在 1 加减 0.5 倍以内，第 5 问的公式给出
+
+$$
+k > \frac{8\ln 200}{0.5^2} \approx 170 .
+$$
+
+这个界是保守的（并集界把所有点对当成最坏情况相加），所以随机投影一次通常就成功，而且实际范围比要求的窄。
+
+**检查。**1000 维的 200 个随机点，$k$ 取 170，看全部 19900 对的变化倍数范围：
+
+```{python}
+#| echo: false
+rng = np.random.default_rng(11)
+r = s.jl_ratios(rng.standard_normal((200, 1000)), 170, rng)
+print(f"k = 170：变化倍数 {r.min():.3f} 到 {r.max():.3f}，全部在 0.5 到 1.5 之内：{bool((r > 0.5).all() and (r < 1.5).all())}")
+```
+
+## 参考资料
+
+- W. B. Johnson, J. Lindenstrauss (1984), *Extensions of Lipschitz mappings into a Hilbert space*, Contemporary Mathematics 26, 189–206。
+- S. Dasgupta, A. Gupta (2003), *An elementary proof of a theorem of Johnson and Lindenstrauss*, Random Structures & Algorithms 22(1), 60–65。
+- F. Mezzadri (2007), *How to Generate Random Matrices from the Classical Compact Groups*, Notices of the AMS 54(5)。<https://arxiv.org/abs/math-ph/0609050>
+- T. K. Ho (1998), *The random subspace method for constructing decision forests*, IEEE TPAMI 20(8), 832–844。
+- D. LeJeune, H. Javadi, R. Baraniuk (2020), *The Implicit Regularization of Ordinary Least Squares Ensembles*, AISTATS 2020。
+- N. Halko, P.-G. Martinsson, J. Tropp (2011), *Finding Structure with Randomness*, SIAM Review 53(2), 217–288。
+- 本站：[第一页](index.qmd)；[第二页：代码与自测](engineering.qmd)；[Three Red Partners 代码测试的数据](../lob-code-test/eda.qmd)。
