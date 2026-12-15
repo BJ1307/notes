@@ -38,3 +38,26 @@ def test_exam_code_and_milp():
     assert sorted(picks) == sorted(g)
     p, mw = A.mgn_sim(45, customers=40_000)
     assert abs(p - A.erlang_c(45 / 60, 1 / 60, 55)[0]) < 0.03
+
+
+def test_cpp_exam_matches_python():
+    import subprocess
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "shared"))
+    import cpprun
+    import ambulance_exam as E
+    Z = A.city(); home = A.base_fleet(Z)
+    cover = A.coverage_matrix(Z, hour=18, target=10); w = A.zone_weight(Z, range(17, 23))
+    _, k = A.mexclp_gain(Z, home, 0.7, cover, w)
+    picks = A.greedy_add(Z, home, 3, 0.7, cover, w)
+    exe = str(cpprun.compile_cpp(Path(__file__).resolve().parents[1] / "code" / "ambulance_exam.cpp"))
+    inp = f"{len(Z)} 3 0.7\n" + " ".join(f"{v:.17g}" for v in w) + "\n" + " ".join(str(int(v)) for v in k) + "\n" + "\n".join(" ".join(str(int(v)) for v in r) for r in cover)
+    out = subprocess.run([exe], input=inp, capture_output=True, text=True, check=True).stdout.split("\n")
+    assert [int(l.split()[1]) for l in out if l.startswith("pick")] == [j for j, _ in picks]
+    erl = [float(l.split()[2]) for l in out if l.startswith("erlang")]
+    assert max(abs(a - E.erlang_c(x, 55)) for a, x in zip(erl, (40, 45, 48, 52))) < 1e-7
+
+
+def test_pooling_loss():
+    import ambulance_exam as E
+    assert E.erlang_c(9, 11) > 4 * E.erlang_c(45, 55)
+    assert E.erlang_c(9, 14) <= E.erlang_c(45, 55) < E.erlang_c(9, 13)
