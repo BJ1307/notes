@@ -28,3 +28,11 @@ def test_simple_strategy_and_swap_stats():
     assert 650 < s.mean() < 800
     big, small, rest = P.swap_stats(20_000)
     assert abs(big - 10.5) < 0.3 and abs(small - 2) < 0.15 and rest > 7.5
+
+
+def test_covariance_shortcut_and_one_round():
+    from itertools import combinations, permutations
+    v = range(1, 14)
+    cov = np.mean([(a - 7) * (b - 7) for a, b in permutations(v, 2)])
+    assert abs(cov + 14 / 12) < 1e-12
+    assert abs(343 + 7 * 3 * cov - np.mean([a * b * c for a, b, c in combinations(v, 3)])) < 1e-9
