@@ -44,3 +44,13 @@ def test_min_norm_and_cg_small():
 def test_null_max_t():
     m, frac = F.null_max_t(trials=5000)
     assert 2.6 < m < 2.9 and frac > 0.97
+
+
+def test_bonferroni_and_suppressor():
+    from scipy.stats import norm
+    assert abs(norm.isf(0.025 / 100) - 3.48) < 0.01
+    X, Y = F.hourly_panel(); _, _, T = F.single_stats(X, Y)
+    assert abs(T[15]) > 3.48 and abs(T[42]) < 3.48
+    r1, r12 = 0.2, 0.5
+    b1, b2 = r1 / (1 - r12**2), -r12 * r1 / (1 - r12**2)
+    assert abs(b1 * r1 + b2 * 0 - r1**2 / (1 - r12**2)) < 1e-12
