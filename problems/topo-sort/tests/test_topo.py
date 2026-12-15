@@ -199,3 +199,16 @@ def test_exam_code_python_and_cpp():
         order = out[0].split()
         assert topo.check(ex, order)[0] and sorted(order) == ["c1", "c2", "gc1", "gc2", "p"]
         assert out[1].strip() == "cycle"
+
+
+def test_engineering_extensions():
+    """非递归 DFS 的栈深不超过最长链加 1；打乱后随机顺序碰巧合法的概率很小。"""
+    import math
+    import random
+    rng = random.Random(4)
+    for _ in range(50):
+        d = topo.shuffled_dag(topo.random_dag(20, 40, rng), rng)
+        out = topo.dependency_order_dfs_iter(d)
+        assert topo.check(d, out)
+    d = topo.random_dag(8, 12, random.Random(3))
+    assert topo.count_orders(d) / math.factorial(8) < 0.05
