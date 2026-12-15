@@ -45,3 +45,30 @@ def test_drop_and_mse():
 def test_variance_bias():
     a, b = G.variance_bias(3, trials=100_000)
     assert abs(a - 2 / 3) < 0.01 and abs(b - 1) < 0.015
+
+
+def test_cpp_exam_matches_python():
+    import subprocess
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "shared"))
+    import cpprun
+    import regchain_exam as E
+    X, Y = G.make_data()
+    exe = str(cpprun.compile_cpp(Path(__file__).resolve().parents[1] / "code" / "regchain_exam.cpp"))
+    inp = f"{len(Y)} {X.shape[1]}\n" + "\n".join(" ".join(f"{v:.17g}" for v in list(r) + [y]) for r, y in zip(X, Y))
+    out = subprocess.run([exe], input=inp, capture_output=True, text=True, check=True).stdout.split("\n")
+    res = {l.split()[0]: np.array([float(v) for v in l.split()[1:]]) for l in out if l}
+    py = {"ols": E.ols(X, Y), "ridge": E.ridge(X, Y, 10), "vif": E.vif(X), "lasso": E.lasso_cd(X, Y, 0.1)}
+    for k, v in py.items():
+        assert np.abs(res[k] - v).max() < 1e-8
+
+
+def test_ridge_df_and_variance_divisor():
+    X, Y = G.make_data()
+    ev = np.linalg.eigvalsh(X.T @ X)
+    for lam in (1, 10, 50):
+        H = X @ np.linalg.solve(X.T @ X + lam * np.eye(6), X.T)
+        assert abs(np.trace(H) - (ev / (ev + lam)).sum()) < 1e-9
+    n = 5
+    mse = lambda c: 2 * (n - 1) * c**2 + ((n - 1) * c - 1) ** 2
+    cs = np.linspace(0.1, 0.3, 20001)
+    assert abs(cs[np.argmin(mse(cs))] - 1 / (n + 1)) < 1e-4
