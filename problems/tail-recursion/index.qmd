@@ -444,29 +444,29 @@ CPython 不做尾调用优化；C++ 在 `-O2` 下通常会做，`-O0` 不做；�
 
   看汇编里递归调用处是 `call` 还是 `jmp`；或者用 Clang 的 `[[clang::musttail]]` 让编译器在做不到时报错。
 
-- **“在量化研究里哪里会碰到？”**
+- **“要你写几行代码？”**
+
+  ```python
+  def sum_tail(n, acc=0):          # 尾递归：累加器
+      return acc if n == 0 else sum_tail(n - 1, acc + n)
+
+  def sum_loop(n):                 # 机械地改成循环：参数变成循环变量，同时更新
+      acc = 0
+      while n:
+          n, acc = n - 1, acc + n
+      return acc
+  ```
+
+  ```cpp
+  long sum_tail(long n, long acc) { return n == 0 ? acc : sum_tail(n - 1, acc + n); }   // -O2 下变成循环
+  ```
+
+- **“在量化研究里，这道题对应什么？”**
 
   - 递归下降的解析器：解析 FIX 消息、配置文件、表达式时，递归的深度由输入决定，恶意或异常的输入可能造成栈溢出；热路径上一般写成循环加显式的栈。protobuf 的 upb 解析器用 `musttail` 让各个字段的处理函数互相跳转，比大 `switch` 循环更快。
   - 低延迟系统的线程栈：交易线程的栈常常设得很小，调试版本（`-O0`）不做尾调用优化，递归在测试时就会崩，在发布版本里却正常，行为不一致。
   - 析构函数的坑：在递归函数里放一个 `std::lock_guard` 或者日志对象，就会悄悄让尾调用优化失效。
   - 研究代码里的 Python：树、图的遍历用递归写在 Python 里，数据一大就撞到递归上限，改成循环加显式的栈。
-
-- **“要你写几行代码？”**
-
-```python
-def sum_tail(n, acc=0):          # 尾递归：累加器
-    return acc if n == 0 else sum_tail(n - 1, acc + n)
-
-def sum_loop(n):                 # 机械地改成循环：参数变成循环变量，同时更新
-    acc = 0
-    while n:
-        n, acc = n - 1, acc + n
-    return acc
-```
-
-```cpp
-long sum_tail(long n, long acc) { return n == 0 ? acc : sum_tail(n - 1, acc + n); }   // -O2 下变成循环
-```
 
 - **“两分钟讲一下。”**
 

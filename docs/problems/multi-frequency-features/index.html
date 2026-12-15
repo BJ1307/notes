@@ -3455,7 +3455,7 @@ h^* \approx \frac{\beta_F T}{(1 - \phi)\kappa_S} = \frac{0.05 \times 2000}{0.1 \
 </tbody>
 </table>
 <p>左：IC 随周期的变化；右：两天的时间线，慢特征整天不变、快特征每秒都在变：</p>
-<div id="25059506" class="cell" data-execution_count="4">
+<div id="a7ae405e" class="cell" data-execution_count="4">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb1"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a>fig, axs <span class="op">=</span> plt.subplots(<span class="dv">1</span>, <span class="dv">2</span>, figsize<span class="op">=</span>(<span class="fl">8.6</span>, <span class="fl">3.4</span>), layout<span class="op">=</span><span class="st">"constrained"</span>)</span>
@@ -3808,7 +3808,16 @@ h^* \approx \frac{\beta_F T}{(1 - \phi)\kappa_S} = \frac{0.05 \times 2000}{0.1 \
 <p>不一定。财报、宏观数据公布后的几分钟里慢信息被快速消化，之后才是缓慢的漂移；可以给慢特征加“距离公布时间”的交互项。</p></li>
 <li><p><strong>“慢特征的公布时间不确定（另类数据有延迟）？”</strong></p>
 <p>用保守的可用时间，并在回测里加上随机延迟，检查结果对延迟是否敏感（<a href="../../problems/feed-delay-500ms/index.html">第 60 题</a>）。</p></li>
-<li><p><strong>“在量化研究里哪里会碰到？”</strong></p>
+<li><p><strong>“要你写几行代码？”</strong></p>
+<p>对齐、目标、多窗口聚合：</p>
+<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a>fast <span class="op">=</span> fast.sort_values(<span class="st">"ts"</span>)<span class="op">;</span> slow <span class="op">=</span> slow.sort_values(<span class="st">"available_ts"</span>)    <span class="co"># 慢特征按可用时间排序</span></span>
+<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a>df <span class="op">=</span> pd.merge_asof(fast, slow, left_on<span class="op">=</span><span class="st">"ts"</span>, right_on<span class="op">=</span><span class="st">"available_ts"</span>, direction<span class="op">=</span><span class="st">"backward"</span>)</span>
+<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a>df[<span class="st">"age"</span>] <span class="op">=</span> df[<span class="st">"ts"</span>] <span class="op">-</span> df[<span class="st">"available_ts"</span>]                                 <span class="co"># 慢特征已经多旧</span></span>
+<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a>df[<span class="st">"y"</span>] <span class="op">=</span> df[<span class="st">"mid"</span>].shift(<span class="op">-</span>h) <span class="op">-</span> df[<span class="st">"mid"</span>]                                  <span class="co"># 往后 h 步的收益</span></span>
+<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> w <span class="kw">in</span> (<span class="dv">1</span>, <span class="dv">60</span>, <span class="dv">3600</span>):                                                    <span class="co"># HAR 式的多窗口聚合</span></span>
+<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a>    df[<span class="ss">f"fast_</span><span class="sc">{</span>w<span class="sc">}</span><span class="ss">"</span>] <span class="op">=</span> df[<span class="st">"fast"</span>].rolling(w).mean()</span>
+<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a><span class="co"># 慢特征的标准误按天聚类：statsmodels 的 cov_type="cluster", cov_kwds={"groups": df["date"]}</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div></li>
+<li><p><strong>“在量化研究里，这道题对应什么？”</strong></p>
 <ul>
 <li>做市：报价的中心用快信号（订单簿失衡、成交流），报价的宽度和库存上限用慢信号（日内波动率、当天的新闻、隔夜的大盘）。</li>
 <li>执行算法：母单（今天要买多少）由慢信号决定，子单在什么时候、主动还是被动地下，由快信号决定。</li>
@@ -3816,17 +3825,6 @@ h^* \approx \frac{\beta_F T}{(1 - \phi)\kappa_S} = \frac{0.05 \times 2000}{0.1 \
 <li>风险模型：慢的协方差矩阵（按日估计）和快的波动率调整（按分钟更新）分层组合。</li>
 <li>研究流程：每个新特征都先画 IC 期限结构，判断它该放进哪一层的模型。</li>
 </ul></li>
-<li><p><strong>“要你写几行代码？”</strong></p>
-<p>对齐、目标、多窗口聚合：</p></li>
-</ul>
-<div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a>fast <span class="op">=</span> fast.sort_values(<span class="st">"ts"</span>)<span class="op">;</span> slow <span class="op">=</span> slow.sort_values(<span class="st">"available_ts"</span>)    <span class="co"># 慢特征按可用时间排序</span></span>
-<span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a>df <span class="op">=</span> pd.merge_asof(fast, slow, left_on<span class="op">=</span><span class="st">"ts"</span>, right_on<span class="op">=</span><span class="st">"available_ts"</span>, direction<span class="op">=</span><span class="st">"backward"</span>)</span>
-<span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a>df[<span class="st">"age"</span>] <span class="op">=</span> df[<span class="st">"ts"</span>] <span class="op">-</span> df[<span class="st">"available_ts"</span>]                                 <span class="co"># 慢特征已经多旧</span></span>
-<span id="cb2-4"><a href="#cb2-4" aria-hidden="true" tabindex="-1"></a>df[<span class="st">"y"</span>] <span class="op">=</span> df[<span class="st">"mid"</span>].shift(<span class="op">-</span>h) <span class="op">-</span> df[<span class="st">"mid"</span>]                                  <span class="co"># 往后 h 步的收益</span></span>
-<span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a><span class="cf">for</span> w <span class="kw">in</span> (<span class="dv">1</span>, <span class="dv">60</span>, <span class="dv">3600</span>):                                                    <span class="co"># HAR 式的多窗口聚合</span></span>
-<span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a>    df[<span class="ss">f"fast_</span><span class="sc">{</span>w<span class="sc">}</span><span class="ss">"</span>] <span class="op">=</span> df[<span class="st">"fast"</span>].rolling(w).mean()</span>
-<span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a><span class="co"># 慢特征的标准误按天聚类：statsmodels 的 cov_type="cluster", cov_kwds={"groups": df["date"]}</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
-<ul>
 <li><p><strong>“两分钟讲一下。”</strong></p>
 <div class="oneliner">
 <p>我会分四步。第一是对齐：每个时刻只能用那一刻已经公布的值，快特征取最近一个，日频特征按公布时间而不是数据日期做 as-of 对齐，必要时加一个数据已经多旧的特征，否则会偷看未来，我模拟过，按日期合并一个收盘后才算出的特征，样本外 R 方能虚高到 4%，而真实可得的只有 1% 左右。第二是看预测周期：快特征比如订单流，只管接下来几秒到几分钟，贡献很快饱和；慢特征每秒只贡献一点漂移，但随周期线性累积，所以两者的信息系数会在某个周期交叉，我会先问清楚决策周期，再画每个特征的 IC 期限结构。第三是合并：最干净的是各自在自己的频率上估计，快特征用逐秒数据估计系数和衰减速度，慢特征用日数据估计每天的贡献，然后按决策周期换算后相加；也可以像 HAR 那样把快特征按几个窗口聚合，或者用 MIDAS 给高频滞后加权；实盘里常常分层，慢信号决定目标仓位，快信号决定什么时候下单，有交易成本时衰减慢的信号权重更大。第四是统计：慢特征一天只有一个值，有效样本数是天数而不是秒数，标准误按天聚类，在决策周期上做样本外评估，按天分块交叉验证。</p>

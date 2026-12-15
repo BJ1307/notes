@@ -3422,7 +3422,7 @@ X\hat\beta_0 + \hat\gamma\,(Z - \hat c - X\hat d) = X\beta + \gamma Z - \gamma c
 </tbody>
 </table>
 <p>左图是各种做法比“只用老特征”多出的平均 IC：</p>
-<div id="af1e6663" class="cell" data-execution_count="5">
+<div id="036bc21f" class="cell" data-execution_count="5">
 <details class="code-fold">
 <summary>看代码</summary>
 <div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb1"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb1-1"><a href="#cb1-1" aria-hidden="true" tabindex="-1"></a>fig, axs <span class="op">=</span> plt.subplots(<span class="dv">1</span>, <span class="dv">2</span>, figsize<span class="op">=</span>(<span class="fl">8.6</span>, <span class="fl">3.5</span>), layout<span class="op">=</span><span class="st">"constrained"</span>, gridspec_kw<span class="op">=</span>{<span class="st">"width_ratios"</span>: [<span class="fl">1.05</span>, <span class="dv">1</span>]})</span>
@@ -3608,15 +3608,7 @@ P(\bar D \le 0) = \Phi\Big(-\frac{\mu\sqrt W}{\sigma}\Big)
 <p>横截面越宽，每天的 IC 噪声越小（约为股票数平方根分之一），需要的天数越少（<a href="../../problems/validate-predictor/index.html">第 25 题</a>）。</p></li>
 <li><p><strong>“什么时候应该直接放弃？”</strong></p>
 <p>正交化后的增量接近 0（冗余），或者扣掉成本、复杂度之后的期望收益不值得；事先写好“观察多少天、IC 增量低于多少就停”，到期严格执行。</p></li>
-<li><p><strong>“在量化研究里哪里会碰到？”</strong></p>
-<ul>
-<li>接入新的数据源：新的另类数据、新的行情字段（比如新增的订单类型）、新的盘口深度，历史都很短。标准流程就是两步法：老模型冻结，新特征正交化后估计增量，小权重上线。</li>
-<li>新上市的股票、新合约：只有几个月的数据，它的 beta、波动率、信号系数都向同行业的老股票收缩（同样是“长历史做先验、短历史做增量”）。</li>
-<li>交易所规则改变之后：最小价位、费率改了，改之前的历史对某些特征不再适用，相当于新特征只有改之后的短历史。</li>
-<li>上线评估：新信号上线后的第一个季度没有赚钱，是否下线，用检验力计算决定观察期，事先写好标准。</li>
-</ul></li>
-<li><p><strong>“要你写几行代码？”</strong></p></li>
-</ul>
+<li><p><strong>“要你写几行代码？”</strong></p>
 <div class="code-copy-outer-scaffold"><div class="sourceCode" id="cb2"><pre class="sourceCode python code-with-copy"><code class="sourceCode python"><span id="cb2-1"><a href="#cb2-1" aria-hidden="true" tabindex="-1"></a>b_old <span class="op">=</span> np.linalg.lstsq(np.c_[np.ones(<span class="bu">len</span>(X)), X], y, rcond<span class="op">=</span><span class="va">None</span>)[<span class="dv">0</span>]          <span class="co"># 老模型：长历史</span></span>
 <span id="cb2-2"><a href="#cb2-2" aria-hidden="true" tabindex="-1"></a>Xo, Zo, yo <span class="op">=</span> X[ov], Z[ov], y[ov]                                                <span class="co"># 重叠期</span></span>
 <span id="cb2-3"><a href="#cb2-3" aria-hidden="true" tabindex="-1"></a>d <span class="op">=</span> np.linalg.lstsq(np.c_[np.ones(<span class="bu">len</span>(Xo)), Xo], Zo, rcond<span class="op">=</span><span class="va">None</span>)[<span class="dv">0</span>]</span>
@@ -3624,8 +3616,14 @@ P(\bar D \le 0) = \Phi\Big(-\frac{\mu\sqrt W}{\sigma}\Big)
 <span id="cb2-5"><a href="#cb2-5" aria-hidden="true" tabindex="-1"></a>resid <span class="op">=</span> yo <span class="op">-</span> np.c_[np.ones(<span class="bu">len</span>(Xo)), Xo] <span class="op">@</span> b_old                                <span class="co"># 老模型没解释的部分</span></span>
 <span id="cb2-6"><a href="#cb2-6" aria-hidden="true" tabindex="-1"></a>gamma <span class="op">=</span> z_perp <span class="op">@</span> resid <span class="op">/</span> (z_perp <span class="op">@</span> z_perp <span class="op">+</span> lam)                                <span class="co"># lam &gt; 0：向 0 收缩</span></span>
 <span id="cb2-7"><a href="#cb2-7" aria-hidden="true" tabindex="-1"></a>diff <span class="op">=</span> ic_new_daily <span class="op">-</span> ic_old_daily                                              <span class="co"># 配对差</span></span>
-<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a>need <span class="op">=</span> ((<span class="fl">1.96</span> <span class="op">+</span> <span class="fl">0.84</span>) <span class="op">*</span> diff.std(ddof<span class="op">=</span><span class="dv">1</span>) <span class="op">/</span> diff.mean()) <span class="op">**</span> <span class="dv">2</span>                    <span class="co"># 需要的天数</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div>
+<span id="cb2-8"><a href="#cb2-8" aria-hidden="true" tabindex="-1"></a>need <span class="op">=</span> ((<span class="fl">1.96</span> <span class="op">+</span> <span class="fl">0.84</span>) <span class="op">*</span> diff.std(ddof<span class="op">=</span><span class="dv">1</span>) <span class="op">/</span> diff.mean()) <span class="op">**</span> <span class="dv">2</span>                    <span class="co"># 需要的天数</span></span></code></pre></div><button title="复制到剪贴板" class="code-copy-button"><i class="bi"></i></button></div></li>
+<li><p><strong>“在量化研究里，这道题对应什么？”</strong></p>
 <ul>
+<li>接入新的数据源：新的另类数据、新的行情字段（比如新增的订单类型）、新的盘口深度，历史都很短。标准流程就是两步法：老模型冻结，新特征正交化后估计增量，小权重上线。</li>
+<li>新上市的股票、新合约：只有几个月的数据，它的 beta、波动率、信号系数都向同行业的老股票收缩（同样是“长历史做先验、短历史做增量”）。</li>
+<li>交易所规则改变之后：最小价位、费率改了，改之前的历史对某些特征不再适用，相当于新特征只有改之后的短历史。</li>
+<li>上线评估：新信号上线后的第一个季度没有赚钱，是否下线，用检验力计算决定观察期，事先写好标准。</li>
+</ul></li>
 <li><p><strong>“两分钟讲一下。”</strong></p>
 <div class="oneliner">
 <p>第一问，我会先查这个新特征是不是当时就能拿到的数据，供应商回填的历史常常偷看未来，再看覆盖和缺失的规律。然后我不会用那段短历史重估整个模型，因为老特征的系数也只剩那一小段数据，噪声会把新特征的好处吃掉，我模拟过，只有二十天重叠时这样做反而比不加还差。我的做法是老模型不动，继续用长历史估计；在重叠的那段里，先把新特征对老特征回归取残差，只保留它带来的新信息，再把老模型的残差对这个残差回归，只估计一个系数，也就是新特征的增量，再向零收缩一些。这样短历史只用来估一个数。如果用缺失填零加指示列，在线性模型里会有偏：缺失期里老特征替新特征说话，新特征的系数被压成伽马乘以一减 rho 平方。上线时先给小权重，证据积累后再加。第二问，最近没变好，我先算检验力：新特征的真实增量往往很小，我模拟过 IC 提升零点零零六的情况，六十天里有一成多的概率看起来没变好，要一年多才有八成把握看出来，所以要用同一天的新旧模型配对比较。再排查实现是否一致、模型有没有用上它、是不是和老特征重复、是不是只在某些状态下有用、有没有把别的系数改坏。最后按事先定好的观察期和标准决定保留、降权还是去掉。</p>

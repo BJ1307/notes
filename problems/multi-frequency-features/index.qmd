@@ -531,27 +531,27 @@ nb.table(["估计方式", "κ_S 的估计值", "标准误", "t 值"], [[k, f"{b:
 
   用保守的可用时间，并在回测里加上随机延迟，检查结果对延迟是否敏感（[第 60 题](../feed-delay-500ms/index.qmd)）。
 
-- **“在量化研究里哪里会碰到？”**
+- **“要你写几行代码？”**
+
+    对齐、目标、多窗口聚合：
+
+  ```python
+  fast = fast.sort_values("ts"); slow = slow.sort_values("available_ts")    # 慢特征按可用时间排序
+  df = pd.merge_asof(fast, slow, left_on="ts", right_on="available_ts", direction="backward")
+  df["age"] = df["ts"] - df["available_ts"]                                 # 慢特征已经多旧
+  df["y"] = df["mid"].shift(-h) - df["mid"]                                  # 往后 h 步的收益
+  for w in (1, 60, 3600):                                                    # HAR 式的多窗口聚合
+      df[f"fast_{w}"] = df["fast"].rolling(w).mean()
+  # 慢特征的标准误按天聚类：statsmodels 的 cov_type="cluster", cov_kwds={"groups": df["date"]}
+  ```
+
+- **“在量化研究里，这道题对应什么？”**
 
   - 做市：报价的中心用快信号（订单簿失衡、成交流），报价的宽度和库存上限用慢信号（日内波动率、当天的新闻、隔夜的大盘）。
   - 执行算法：母单（今天要买多少）由慢信号决定，子单在什么时候、主动还是被动地下，由快信号决定。
   - 中频选股：日频的因子决定横截面上的目标权重，日内的特征决定当天调仓的时机和幅度。
   - 风险模型：慢的协方差矩阵（按日估计）和快的波动率调整（按分钟更新）分层组合。
   - 研究流程：每个新特征都先画 IC 期限结构，判断它该放进哪一层的模型。
-
-- **“要你写几行代码？”**
-
-  对齐、目标、多窗口聚合：
-
-```python
-fast = fast.sort_values("ts"); slow = slow.sort_values("available_ts")    # 慢特征按可用时间排序
-df = pd.merge_asof(fast, slow, left_on="ts", right_on="available_ts", direction="backward")
-df["age"] = df["ts"] - df["available_ts"]                                 # 慢特征已经多旧
-df["y"] = df["mid"].shift(-h) - df["mid"]                                  # 往后 h 步的收益
-for w in (1, 60, 3600):                                                    # HAR 式的多窗口聚合
-    df[f"fast_{w}"] = df["fast"].rolling(w).mean()
-# 慢特征的标准误按天聚类：statsmodels 的 cov_type="cluster", cov_kwds={"groups": df["date"]}
-```
 
 - **“两分钟讲一下。”**
 

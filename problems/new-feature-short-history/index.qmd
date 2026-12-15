@@ -437,25 +437,25 @@ print(f"\n每天“新 − 老”的 IC 差，标准差约 {sd250:.4f}。要以 
 
   正交化后的增量接近 0（冗余），或者扣掉成本、复杂度之后的期望收益不值得；事先写好“观察多少天、IC 增量低于多少就停”，到期严格执行。
 
-- **“在量化研究里哪里会碰到？”**
+- **“要你写几行代码？”**
+
+  ```python
+  b_old = np.linalg.lstsq(np.c_[np.ones(len(X)), X], y, rcond=None)[0]          # 老模型：长历史
+  Xo, Zo, yo = X[ov], Z[ov], y[ov]                                                # 重叠期
+  d = np.linalg.lstsq(np.c_[np.ones(len(Xo)), Xo], Zo, rcond=None)[0]
+  z_perp = Zo - np.c_[np.ones(len(Xo)), Xo] @ d                                   # 新特征里的新信息
+  resid = yo - np.c_[np.ones(len(Xo)), Xo] @ b_old                                # 老模型没解释的部分
+  gamma = z_perp @ resid / (z_perp @ z_perp + lam)                                # lam > 0：向 0 收缩
+  diff = ic_new_daily - ic_old_daily                                              # 配对差
+  need = ((1.96 + 0.84) * diff.std(ddof=1) / diff.mean()) ** 2                    # 需要的天数
+  ```
+
+- **“在量化研究里，这道题对应什么？”**
 
   - 接入新的数据源：新的另类数据、新的行情字段（比如新增的订单类型）、新的盘口深度，历史都很短。标准流程就是两步法：老模型冻结，新特征正交化后估计增量，小权重上线。
   - 新上市的股票、新合约：只有几个月的数据，它的 beta、波动率、信号系数都向同行业的老股票收缩（同样是“长历史做先验、短历史做增量”）。
   - 交易所规则改变之后：最小价位、费率改了，改之前的历史对某些特征不再适用，相当于新特征只有改之后的短历史。
   - 上线评估：新信号上线后的第一个季度没有赚钱，是否下线，用检验力计算决定观察期，事先写好标准。
-
-- **“要你写几行代码？”**
-
-```python
-b_old = np.linalg.lstsq(np.c_[np.ones(len(X)), X], y, rcond=None)[0]          # 老模型：长历史
-Xo, Zo, yo = X[ov], Z[ov], y[ov]                                                # 重叠期
-d = np.linalg.lstsq(np.c_[np.ones(len(Xo)), Xo], Zo, rcond=None)[0]
-z_perp = Zo - np.c_[np.ones(len(Xo)), Xo] @ d                                   # 新特征里的新信息
-resid = yo - np.c_[np.ones(len(Xo)), Xo] @ b_old                                # 老模型没解释的部分
-gamma = z_perp @ resid / (z_perp @ z_perp + lam)                                # lam > 0：向 0 收缩
-diff = ic_new_daily - ic_old_daily                                              # 配对差
-need = ((1.96 + 0.84) * diff.std(ddof=1) / diff.mean()) ** 2                    # 需要的天数
-```
 
 - **“两分钟讲一下。”**
 
