@@ -18,8 +18,14 @@ import nb
 import cs_olscase as O
 import olscase_exam as E
 import olscase_reg_exam as RG
+import subprocess, tempfile, os, cpprun
+
+EXE = str(cpprun.compile_cpp("code/olscase_exam.cpp"))
+_csv = os.path.join(tempfile.mkdtemp(), "data.csv")
 
 df = O.make_data()
+df.to_csv(_csv, index=False, float_format="%.17g")
+CPP_OUT = subprocess.run([EXE, _csv], capture_output=True, text=True).stdout.strip().split("\n")
 y = df.y
 X0 = E.design(df)
 FIT0, RES0 = E.ols(X0, y)
@@ -61,7 +67,31 @@ def show(d, n=5, dec=3):
 
 > Data Analysis. The Setup: Build a predictive regression model using 5 variables (x1 through x5). Two of these variables are categorical and must be one-hot encoded. You do not have access to statsmodels or similar libraries; you only have matplotlib, numpy, and pandas. You must calculate the coefficients manually using the closed-form Ordinary Least Squares (OLS) formula: beta_hat = (X^TX)^-1 X^T y. The Process: Checked scatter plots of each variable against the target variable. Checked categorical histograms. Noticed that one variable had a polynomial relationship, so I added a squared column for it. Added the required intercept column. Checked for outliers and plotted residuals vs. fitted values. Evaluated the model using a provided function that shows the correlation of y_hat vs. y (meaning R^2 is the square of that correlation). My initial R^2 was roughly 0.25. To improve it, I plotted scatter plots of independent variables against one another to look for collinearity or motivating interaction terms. I also graphed the target variable stratified by the categorical groups. I noticed one target variable had different histogram distributions under different categories of another column, so I added an interaction term. However, it didn't change the R^2 at all. Since I had exhausted standard transformations and didn't have the tools/code to run Ridge or Lasso regularization, I finalized the model with those features.
 
-给一张表：5 个自变量 x1 到 x5、一个目标 y，其中两个是类别变量。只能用 numpy、pandas、matplotlib，系数要自己用最小二乘的闭式解算。面试官给一个打分函数，输出 $\hat y$ 和 $y$ 的相关系数（平方就是 $R^2$）。要求边做边讲思路。
+**中文翻译**
+
+> 数据分析。设定：用 5 个变量（x1 到 x5）建一个预测用的回归模型。其中两个是类别变量，必须做独热编码。你没有 statsmodels 这类库，只有 matplotlib、numpy 和 pandas。系数必须用最小二乘的闭式公式自己算：beta_hat = (X^TX)^-1 X^T y。过程：画了每个变量对目标的散点图。看了类别变量的直方图。发现一个变量是多项式关系，于是为它加了一列平方。加上必需的截距列。检查离群值，画了残差对拟合值的图。用面试官给的函数评估模型，它给出 y_hat 和 y 的相关系数（所以 R^2 是这个相关系数的平方）。我一开始的 R^2 大约是 0.25。为了提高它，我画了自变量两两之间的散点图，找共线性或者值得加的交互项。我还按类别分组画了目标变量。我发现目标变量在另一列的不同类别下直方图分布不一样，于是加了一个交互项。但它完全没有改变 R^2。因为标准的变换都试完了，又没有工具或代码做岭回归、Lasso 正则化，我就用这些特征定了模型。
+
+### 先把题干拆清楚
+
+- 给一张表：5 个自变量 x1 到 x5、一个目标 y，其中两个是类别变量。只能用 numpy、pandas、matplotlib，系数要自己用最小二乘的闭式解算。面试官给一个打分函数，输出 $\hat y$ 和 $y$ 的相关系数（平方就是 $R^2$）。要求边做边讲思路。
+- **“闭式解”**：系数等于（X 转置 X）的逆乘 X 转置 y；代码里解方程，不显式求逆。
+- **“独热编码”**：一个有 m 类的类别变量变成 m 列 0/1；带截距时要去掉一列（背景 2）。
+- **打分函数**：给的是拟合值和 y 的相关系数，平方后在样本内等于 R 方（第 4 问）。
+- **最小的例子**：三行数据 x 为 0、1、2，y 为 1、2、4，拟合直线的斜率是 1.5，截距是六分之五（背景 1 手算）。
+- **容易误读的地方**：面经最后说“没有工具做岭回归、Lasso”，其实两者手写都很短（第 7 问）；而且这里它们本来也帮不上忙。
+
+### 编号的问题
+
+1. 只用 numpy 和 pandas，怎么把 5 个变量（两个类别）变成设计矩阵、加截距、用闭式解算系数？类别变量为什么要去掉一列？
+2. 怎么从图里发现"某个变量是多项式关系"？为什么加平方项？
+3. 怎么检查离群值？残差对拟合值的图看什么？
+4. 打分函数给的是 $\mathrm{corr}(\hat y,y)$，它的平方什么时候等于 $R^2$？
+5. 初始 $R^2$ 约 0.25。自变量之间的散点图看什么——共线性会不会压低 $R^2$？
+6. "y 的直方图在另一列的不同类别下不一样"，加了交互项，$R^2$ 却完全没变，为什么？
+7. 没有现成的库，岭回归和 Lasso 能不能手写？会不会提高 $R^2$？
+8. 所有变换都试完了，$R^2$ 还停在 0.25，这说明什么？
+
+### 读法和假设
 
 面经没有给数据。本页用一份**模拟数据**（3000 行）重现同样的情形，所有数字都可以复现：
 
@@ -75,29 +105,20 @@ $$
 y=0.5x_1+0.3x_2+0.3x_1^2+(\text{x4 的效应})+(\text{x5 的效应})+\text{噪声}
 $$
 
-要回答的问题：
-
-1. 只用 numpy 和 pandas，怎么把 5 个变量（两个类别）变成设计矩阵、加截距、用闭式解算系数？类别变量为什么要去掉一列？
-2. 怎么从图里发现"某个变量是多项式关系"？为什么加平方项？
-3. 怎么检查离群值？残差对拟合值的图看什么？
-4. 打分函数给的是 $\mathrm{corr}(\hat y,y)$，它的平方什么时候等于 $R^2$？
-5. 初始 $R^2$ 约 0.25。自变量之间的散点图看什么——共线性会不会压低 $R^2$？
-6. "y 的直方图在另一列的不同类别下不一样"，加了交互项，$R^2$ 却完全没变，为什么？
-7. 没有现成的库，岭回归和 Lasso 能不能手写？会不会提高 $R^2$？
-8. 所有变换都试完了，$R^2$ 还停在 0.25，这说明什么？
+**面试时要确认的问题。**评分用样本内还是样本外？可以删行（离群值）吗？目标是预测还是解释系数？时间顺序重要吗（要不要按时间切分）？
 
 ## 答案一览
 
 | 问 | 答案 |
 |---|---|
-| 第 1 问 | 设计矩阵 = 截距列 + 连续变量 + 每个类别变量去掉一类后的 0/1 列。全部保留的话，每个类别变量的各列之和等于截距列，$X^\top X$ 奇异。解 $(X^\top X)\beta=X^\top y$，标准误用 $\hat\sigma^2(X^\top X)^{-1}$ |
-| 第 2 问 | 散点图点太多看不出弯，要看分箱平均。残差按 x1 分箱平均呈 U 形，就缺 $x_1^2$；加上后 $R^2$ 从 0.186 到 0.243，样本外同样提高 |
-| 第 3 问 | 看标准化残差（大于 4 可疑）、杠杆值和 Cook 距离。一行录入错误就能把 $x_1^2$ 的系数从 0.30 拉到 0.23，它的 Cook 距离 1.35，其余各行都小于 0.01。残差对拟合值呈喇叭形是异方差 |
-| 第 4 问 | 样本内、带截距的最小二乘下，残差均值为 0 且和 $\hat y$ 正交，所以相等；样本外不等，相关系数不惩罚整体偏差和尺度 |
-| 第 5 问 | 共线性不降低 $R^2$，只让单个系数的标准误变大（乘 $\sqrt{\text{VIF}}$）。这里 x1、x3 相关 0.5，VIF 只有 1.3 |
-| 第 6 问 | 各类别 y 的均值不同是主效应，哑变量已经吸收；宽度不同是噪声大小不同，不改变最佳预测。交互项只捕捉"斜率不同"，这里两列交互的 $t$ 值是 −0.2 和 1.1，F 检验 $p=0.44$，$R^2$ 只多 0.0004 |
-| 第 7 问 | 能。岭回归是闭式解里加 $\lambda D$，一行；Lasso 是坐标下降加软阈值，十几行。3000 行 10 列时最小二乘的估计误差本来就小，样本外 $R^2$ 不提高；Lasso 能告诉你哪些列可以去掉 |
-| 第 8 问 | $R^2$ 的上限是 $\mathrm{Var}(f)/\mathrm{Var}(y)$，$f$ 是真实的条件均值。这份数据约 0.24，模型已经到顶，剩下的是噪声 |
+| 第 1 问 | 设计矩阵是截距列、连续变量、每个类别变量去掉一类后的 0/1 列。全部保留的话，每个类别变量的各列之和等于截距列，X 转置 X 奇异。解正规方程，标准误用噪声方差乘（X 转置 X）的逆。Python 和 C++ 各写一遍 |
+| 第 2 问 | 散点图点太多看不出弯，要看分箱平均。残差按 x1 分箱平均呈 U 形，就缺 x1 的平方；加上后 R 方从 0.186 到 0.243，样本外同样提高 |
+| 第 3 问 | 看标准化残差（大于 4 可疑）、杠杆值和 Cook 距离。一行录入错误就能把平方项的系数从 0.30 拉到 0.23，它的 Cook 距离 1.35，其余各行都小于 0.01。残差对拟合值呈喇叭形是异方差 |
+| 第 4 问 | 样本内、带截距的最小二乘下，残差均值为 0 且和拟合值正交，所以相等；样本外不等，相关系数不惩罚整体偏差和尺度 |
+| 第 5 问 | 共线性不降低 R 方，只让单个系数的标准误变大（乘 VIF 的平方根）。这里 x1、x3 相关 0.5，VIF 只有 1.3 |
+| 第 6 问 | 各类别 y 的均值不同是主效应，哑变量已经吸收；宽度不同是噪声大小不同，不改变最佳预测。交互项只捕捉“斜率不同”，这里两列交互的 t 值是负 0.2 和 1.1，F 检验 p 为 0.44，R 方只多 0.0004 |
+| 第 7 问 | 能。岭回归是闭式解里对角线加 λ（截距除外），一行；Lasso 是坐标下降加软阈值，十几行。3000 行 10 列时最小二乘的估计误差本来就小，样本外 R 方不提高；Lasso 能告诉你哪些列可以去掉 |
+| 第 8 问 | R 方的上限是真实条件均值的方差除以 y 的方差，这份数据约 0.24，模型已经到顶，剩下的是噪声 |
 
 ## 需要的背景
 
@@ -109,7 +130,7 @@ $$
 \mathrm{SSR}(\beta)=\sum_{i=1}^{n}(y_i-x_i^\top\beta)^2=(y-X\beta)^\top(y-X\beta)
 $$
 
-**最小的例子。**三行数据，$x=0,1,2$，$y=1,2,4$，拟合 $y=a+bx$。残差平方和是
+**最小的手算例子。**三行数据，$x=0,1,2$，$y=1,2,4$，拟合 $y=a+bx$。残差平方和是
 
 $$
 \mathrm{SSR}(a,b)=(1-a)^2+(2-a-b)^2+(4-a-2b)^2
@@ -127,7 +148,7 @@ $$
 
 两式相减得 $2b=3$，所以 $b=1.5$，再代回第一式得 $a=\tfrac56$。
 
-**一般公式。**把上面两个方程写成矩阵形式。$X$ 的第一列全是 1（截距），第二列是 $x$：
+**一般公式和推导。**把上面两个方程写成矩阵形式。$X$ 的第一列全是 1（截距），第二列是 $x$：
 
 $$
 X=\begin{pmatrix}1&0\\1&1\\1&2\end{pmatrix},\qquad X^\top X=\begin{pmatrix}3&3\\3&5\end{pmatrix},\qquad X^\top y=\begin{pmatrix}7\\10\end{pmatrix}
@@ -167,7 +188,7 @@ SSR 是开口向上的碗，导数为 0 的点就是最低点。
 
 **它是什么。**线性回归只能吃数字。类别变量（比如颜色：红、蓝）要变成 0/1 列，每一类一列，属于这一类就是 1。这叫 one-hot 编码。
 
-**最小的例子。**四行数据，颜色是红、红、蓝、蓝。截距列和两列哑变量：
+**最小的手算例子。**四行数据，颜色是红、红、蓝、蓝。截距列和两列哑变量：
 
 | 行 | 截距 | 红 | 蓝 |
 |---|---|---|---|
@@ -178,7 +199,7 @@ SSR 是开口向上的碗，导数为 0 的点就是最低点。
 
 每一行的红、蓝两列加起来都是 1，也就是说红列和蓝列相加正好等于截距列。三列线性相关，$X$ 的秩只有 2。这时 $X^\top X$ 不可逆：任何 $\beta$ 加上 $c\,(1,-1,-1)$，$X\beta$ 都不变，解不唯一。
 
-**解决办法。**每个类别变量去掉一类（叫基准类），只留其余各列。比如去掉"红"，模型是 $y=\beta_0+\beta_{\text{蓝}}\cdot[\text{蓝}]$：红色的预测是 $\beta_0$，蓝色是 $\beta_0+\beta_{\text{蓝}}$，所以 $\beta_{\text{蓝}}$ 的意思是"蓝比红高多少"。pandas 里是 `pd.get_dummies(..., drop_first=True)`。
+**一般公式和推导。**每个类别变量去掉一类（叫基准类），只留其余各列。比如去掉"红"，模型是 $y=\beta_0+\beta_{\text{蓝}}\cdot[\text{蓝}]$：红色的预测是 $\beta_0$，蓝色是 $\beta_0+\beta_{\text{蓝}}$，所以 $\beta_{\text{蓝}}$ 的意思是"蓝比红高多少"。pandas 里是 `pd.get_dummies(..., drop_first=True)`。
 
 **这一题里用在哪。**x4（4 类）和 x5（3 类）各去掉一类，分别留 3 列和 2 列哑变量。
 
@@ -186,7 +207,7 @@ SSR 是开口向上的碗，导数为 0 的点就是最低点。
 
 **它是什么。**$\hat\beta$ 是从有噪声的数据里算出来的，换一批数据会不一样。标准误衡量它会晃多少；$t$ 值是系数除以标准误，衡量它离 0 有几个标准误。
 
-**推导。**设真实模型 $y=X\beta+\varepsilon$，噪声各行独立、方差都是 $\sigma^2$。代入闭式解：
+**一般公式和推导。**设真实模型 $y=X\beta+\varepsilon$，噪声各行独立、方差都是 $\sigma^2$。代入闭式解：
 
 $$
 \hat\beta=(X^\top X)^{-1}X^\top(X\beta+\varepsilon)=\beta+(X^\top X)^{-1}X^\top\varepsilon
@@ -212,7 +233,7 @@ $$
 
 第 $j$ 个系数的标准误是 $\hat\sigma^2(X^\top X)^{-1}$ 第 $j$ 个对角元的平方根。$|t|$ 小于 2 左右，说明这个系数和 0 分不开。
 
-**最小的例子。**只有一个自变量加截距时，斜率的标准误化简成
+**最小的手算例子。**只有一个自变量加截距时，斜率的标准误化简成
 
 $$
 \mathrm{se}(\hat b)=\frac{\hat\sigma}{\sqrt{\sum_i(x_i-\bar x)^2}}
@@ -236,7 +257,7 @@ $$
 R^2=1-\frac{\mathrm{SSR}}{\mathrm{SST}}=\frac{\mathrm{SSE}}{\mathrm{SST}}
 $$
 
-**推导。**正规方程说的是：残差 $e=y-X\hat\beta$ 和 $X$ 的每一列正交，即
+**一般公式和推导。**正规方程说的是：残差 $e=y-X\hat\beta$ 和 $X$ 的每一列正交，即
 
 $$
 X^\top e=0
@@ -256,7 +277,7 @@ $$
 
 分解成立。
 
-**最小的例子。**背景 1 的三行：拟合值 $0.83,2.33,3.83$，残差 $0.17,-0.33,0.17$。SSR $=\tfrac16$，$\bar y=\tfrac73$，SST $=\tfrac{14}{3}$：
+**最小的手算例子。**背景 1 的三行：拟合值 $0.83,2.33,3.83$，残差 $0.17,-0.33,0.17$。SSR $=\tfrac16$，$\bar y=\tfrac73$，SST $=\tfrac{14}{3}$：
 
 $$
 R^2=1-\frac{1/6}{14/3}=\frac{27}{28}\approx0.964
@@ -266,7 +287,11 @@ $$
 
 ### 背景 5：交叉验证
 
-**它是什么。**样本内 $R^2$ 加列只会变大（第 5 问证明），不能用来判断一列有没有用。把数据随机分成 5 份，每次用 4 份拟合、在剩下 1 份上算 $R^2$，取 5 次的平均，估计的是"模型在新数据上的 $R^2$"。
+**它是什么。**样本内 $R^2$ 加列只会变大（第 5 问证明），不能用来判断一列有没有用；交叉验证估计的是“模型在新数据上的 $R^2$”。
+
+**最小的手算例子。**10 行数据分成 5 份、每份 2 行：轮流拿出 2 行当测试，用另外 8 行拟合，一共拟合 5 次，每行恰好当过一次测试。
+
+**一般公式和推导。**把数据随机分成 $K$ 份，第 $k$ 次用其余 $K - 1$ 份拟合、在第 $k$ 份上算 $R^2$，取 $K$ 次的平均。因为测试的行没有参与拟合，过拟合得来的那部分 $R^2$ 在这里拿不到。数据有时间顺序时不能随机分，要按时间切。
 
 **这一题里用在哪。**每一步加列前后都比较 5 折 $R^2$；第 7 问用它选 $\lambda$。
 
@@ -313,11 +338,13 @@ show(X0)
 nb.table(["列", "系数", "标准误", "t 值"], [[i, f3(r.beta), f3(r.se), f2(r.t)] for i, r in FIT0.iterrows()])
 ```
 
-$R^2$ 是 `{python} f3(R2_0)`。
+```{python}
+#| echo: false
+#| output: asis
+print(rf"""$R^2$ 是 {f3(R2_0)}。""")
+```
 
-### 代码
-
-考场上写的版本（第 1 到第 5 问都用它）：
+**步骤 4：考场代码。**第 1 到第 5 问都用它：
 
 ```{python}
 #| output: asis
@@ -336,6 +363,46 @@ nb.show_code("code/olscase_exam.py")
 | 23–25 | `def r2(y, pred):` | $R^2=1-\mathrm{SSR}/\mathrm{SST}$。 |
 | 28–29 | `def binned(x, r, k=10):` | 按 x 的分位数切 10 箱，每箱算残差的平均（第 2 问）。 |
 | 32–41 | `def cv_r2(X, y, k=5, seed=0):` | 5 折交叉验证（背景 5）：打乱行号，切 5 份；每份用其余 4 份解正规方程，在这一份上算 $R^2$，最后取平均。 |
+
+**步骤 5：C++ 版。**同样的事：读 CSV、做哑变量、加截距和平方项、解正规方程、算标准误和 R 方；第 7 问的岭回归和 Lasso 也在里面。
+
+```{python}
+#| echo: false
+#| output: asis
+nb.show_code("code/olscase_exam.cpp")
+```
+
+| 行 | 代码 | 做什么 |
+|---|---|---|
+| 13–14 | `using Vec = ...; using Mat = ...;` | 向量和按行存的矩阵 |
+| 16–37 | `solve` | 高斯消元、按列选主元、回代，解正规方程 |
+| 39–42 | `ridge` | 第 7 问：对角线加 λ，从第 1 列开始（截距不惩罚）；`XtX` 按值传入，改的是副本 |
+| 44–60 | `lasso` | 第 7 问：先把第 j 列的贡献加回残差，算 z，截距直接取最小二乘解、其余做软阈值，再用新系数更新残差 |
+| 63 | `std::ifstream in(argc > 1 ? argv[1] : "data.csv");` | 文件名从命令行读，没给就用 data.csv |
+| 65 | `std::getline(in, line);` | 读掉表头 |
+| 66 | `L4 = {"B", "C", "D"}, L5 = {"mid", "high"}` | 只给非基准类建列：x4 的 A、x5 的 low 是基准 |
+| 69–72 | 拆一行 | `std::stringstream` 把一行当成输入流，`getline(ss, cell, ',')` 按逗号切 |
+| 73–74 | `std::stod`、`Vec row = {1.0, ...}` | 字符串转浮点；行的第一个数是截距 1 |
+| 75–76 | 哑变量 | 和某一类相同记 1，否则 0 |
+| 77 | `row.push_back(x1 * x1);` | 第 2 问的平方项 |
+| 81–88 | 累加 X 转置 X 和 X 转置 y | 一遍扫完所有行，不用存转置 |
+| 89 | `solve(XtX, Xty)` | 闭式解 |
+| 90–97 | 残差平方和、总平方和 | 算 R 方和噪声方差要用 |
+| 98 | `static_cast<double>(n - k)` | 噪声方差除以行数减列数；两个无符号整数先相减再转成浮点 |
+| 100–105 | 标准误 | 对单位向量解一次方程，得到逆矩阵的一列，取对角元；乘噪声方差再开方 |
+| 106–111 | 输出 | R 方、岭回归（λ 为 100）、Lasso（λ 为 0.05）的系数 |
+
+```{python}
+#| echo: false
+#| output: asis
+cb = np.array([float(l.split()[1]) for l in CPP_OUT[:10]]); cs = np.array([float(l.split()[2]) for l in CPP_OUT[:10]])
+A1, yv1 = X1.to_numpy(), y.to_numpy()
+rd = np.array([float(v) for v in CPP_OUT[11].split()[1:]]); ls = np.array([float(v) for v in CPP_OUT[12].split()[1:]])
+nb.table(["结果", "C++ 和 Python 的最大差"], [["系数", f"{np.abs(cb - FIT1.beta.to_numpy()).max():.1e}"], ["标准误", f"{np.abs(cs - FIT1.se.to_numpy()).max():.1e}"],
+          ["R 方", f"{abs(float(CPP_OUT[10].split()[1]) - R2_1):.1e}"], ["岭回归", f"{np.abs(rd - RG.ridge(A1, yv1, 100)).max():.1e}"], ["Lasso", f"{np.abs(ls - RG.lasso(A1, yv1, 0.05)).max():.1e}"]], ["l", "r"])
+```
+
+两边只差打印的舍入（C++ 输出 8 位小数）。
 
 ### 检查
 
@@ -389,7 +456,11 @@ nb.table(["x1 的区间", "这一箱残差的平均"], [[str(i), f3(v)] for i, v
 nb.table(["列", "系数", "标准误", "t 值"], [[i, f3(r.beta), f3(r.se), f2(r.t)] for i, r in FIT1.iterrows()])
 ```
 
-$x_1^2$ 的系数 `{python} f3(FIT1.beta["x1^2"])`、$t$ 值 `{python} f2(FIT1.t["x1^2"])`。$R^2$ 从 `{python} f3(R2_0)` 到 `{python} f3(R2_1)`，5 折 $R^2$ 从 `{python} f3(CV_0)` 到 `{python} f3(CV_1)`。
+```{python}
+#| echo: false
+#| output: asis
+print(rf"""$x_1^2$ 的系数 {f3(FIT1.beta["x1^2"])}、$t$ 值 {f2(FIT1.t["x1^2"])}。$R^2$ 从 {f3(R2_0)} 到 {f3(R2_1)}，5 折 $R^2$ 从 {f3(CV_0)} 到 {f3(CV_1)}。""")
+```
 
 ```{python}
 #| fig-cap: "左：线性模型（没有 x1²）的残差对 x1，灰点是 3000 个残差，橙线是 10 箱的平均，呈 U 形。右：加上 x1² 之后，同样的分箱平均（蓝线）贴着 0。"
@@ -406,7 +477,11 @@ plt.show()
 
 ### 检查
 
-加了 $x_1^2$ 以后再做一次分箱：如果平方项就是缺的那部分，各箱平均应该都在 0 附近（正负 0.1 以内，和步骤 1 算的噪声大小一致），右图确实如此。另外，模拟时真实的平方项系数是 0.3，估计值 `{python} f3(FIT1.beta["x1^2"])`，在两个标准误以内。
+```{python}
+#| echo: false
+#| output: asis
+print(rf"""加了 $x_1^2$ 以后再做一次分箱：如果平方项就是缺的那部分，各箱平均应该都在 0 附近（正负 0.1 以内，和步骤 1 算的噪声大小一致），右图确实如此。另外，模拟时真实的平方项系数是 0.3，估计值 {f3(FIT1.beta["x1^2"])}，在两个标准误以内。""")
+```
 
 ### 结论
 
@@ -486,7 +561,7 @@ plt.show()
 
 ### 检查
 
-三个检查。第一，杠杆值之和等于列数，因为矩阵的迹满足 $\operatorname{tr}(AB)=\operatorname{tr}(BA)$：
+三个检查。第一，杠杆值之和等于列数，因为矩阵乘积的迹和相乘的顺序无关（$AB$ 和 $BA$ 的迹相等）：
 
 $$
 \sum_ih_{ii}=\operatorname{tr}(P)=\operatorname{tr}\big((X^\top X)^{-1}X^\top X\big)=\operatorname{tr}(I_k)=k
@@ -599,7 +674,11 @@ nb.table([""] + list(C.columns), [[i] + [f3(v) for v in r] for i, r in C.iterrow
 nb.table(["列"] + list(VIF.index), [["VIF"] + [f2(v) for v in VIF]])
 ```
 
-x1 和 x3 相关 0.5，VIF 只有 1.33，标准误放大约 15%，不算问题。x3 的 $t$ 值 `{python} f2(FIT1.t["x3"])` 正好在边缘——它真实的系数是 0，10 列里有一列的 $|t|$ 碰巧接近 2 并不奇怪。
+```{python}
+#| echo: false
+#| output: asis
+print(rf"""x1 和 x3 相关 0.5，VIF 只有 1.33，标准误放大约 15%，不算问题。x3 的 $t$ 值 {f2(FIT1.t["x3"])} 正好在边缘——它真实的系数是 0，10 列里有一列的 $|t|$ 碰巧接近 2 并不奇怪。""")
+```
 
 **步骤 4：自变量之间的散点图还能看什么。**面经还用它找交互项的线索。但两个自变量之间的关系说明不了"一个变量的效果是否依赖另一个"，交互要直接看斜率（第 6 问）。
 
@@ -658,7 +737,11 @@ $$
 nb.table(["列", "系数", "标准误", "t 值"], [[i, f3(r.beta), f3(r.se), f2(r.t)] for i, r in FITI.iterrows() if "*" in i])
 ```
 
-两个 $t$ 值都小于 2。样本内 $R^2$ 从 `{python} f"{R2_1:.4f}"` 到 `{python} f"{R2_I:.4f}"`，只多 `{python} f"{R2_I - R2_1:.4f}"`（第 5 问步骤 1：加列总会多一点点）；5 折 $R^2$ 从 `{python} f"{CV_1:.4f}"` 降到 `{python} f"{CV_I:.4f}"`。
+```{python}
+#| echo: false
+#| output: asis
+print(rf"""两个 $t$ 值都小于 2。样本内 $R^2$ 从 {f"{R2_1:.4f}"} 到 {f"{R2_I:.4f}"}，只多 {f"{R2_I - R2_1:.4f}"}（第 5 问步骤 1：加列总会多一点点）；5 折 $R^2$ 从 {f"{CV_1:.4f}"} 降到 {f"{CV_I:.4f}"}。""")
+```
 
 **步骤 4：一起检验两列——F 检验。**同时问"两个交互系数是否都为 0"，比较加列前后的残差平方和。记加列前后的残差平方和为 $\mathrm{SSR}_r$、$\mathrm{SSR}_u$，多了 $q$ 列，加列后有 $k$ 列：
 
@@ -666,7 +749,11 @@ $$
 F=\frac{(\mathrm{SSR}_r-\mathrm{SSR}_u)/q}{\mathrm{SSR}_u/(n-k)}
 $$
 
-分子是"每多一列平均减少了多少残差平方和"，分母是"每个自由度的噪声"。如果新列没用，$F$ 应该在 1 附近（服从 $F(q,n-k)$ 分布）。这份数据的 F 统计量是 `{python} f2(F_INT)`，$p$ 值是 `{python} f2(P_INT)`，没有证据说明斜率随类别变化。
+```{python}
+#| echo: false
+#| output: asis
+print(rf"""分子是"每多一列平均减少了多少残差平方和"，分母是"每个自由度的噪声"。如果新列没用，$F$ 应该在 1 附近（服从 $F(q,n-k)$ 分布）。这份数据的 F 统计量是 {f2(F_INT)}，$p$ 值是 {f2(P_INT)}，没有证据说明斜率随类别变化。""")
+```
 
 **步骤 5：异方差能做什么。**用加权最小二乘（每行按 $1/\sigma^2$ 加权，本站第 216 题第 8 问）能让系数更准、$t$ 值更可信，但最佳预测没变，$R^2$ 也不会提高。
 
@@ -779,7 +866,11 @@ nb.show_code("code/olscase_reg_exam.py")
 | 17 | `beta[j] = ... np.sign(z) * max(abs(z) - lam, 0.0) / c[j]` | 截距直接取最小二乘解；其余做软阈值（步骤 2）。 |
 | 18–19 | `r -= A[:, j] * beta[j]`、`return beta` | 用新系数更新残差。 |
 
-**步骤 4：交叉验证的结果。**在"平方项 + x1·x2"这 11 列上（x3 和 x1·x2 真实系数为 0），最小二乘的 5 折 $R^2$ 是 `{python} f"{OLS_CV:.4f}"`：
+```{python}
+#| echo: false
+#| output: asis
+print(rf"""**步骤 4：交叉验证的结果。**在"平方项 + x1·x2"这 11 列上（x3 和 x1·x2 真实系数为 0），最小二乘的 5 折 $R^2$ 是 {f"{OLS_CV:.4f}"}：""")
+```
 
 ```{python}
 #| output: asis
@@ -800,7 +891,7 @@ $$
 g_j=\frac1n\sum_ix_{ij}e_i
 $$
 
-按步骤 2 的推导，非零系数处 $g_j=\lambda\,\mathrm{sign}(\beta_j)$，零系数处 $|g_j|\le\lambda$。如果坐标下降写错（比如软阈值的方向反了），这两个条件就不成立。
+按步骤 2 的推导，非零系数处，$g_j$ 等于 $\lambda$ 乘 $\beta_j$ 的符号；零系数处，$g_j$ 的绝对值不超过 $\lambda$。如果坐标下降写错（比如软阈值的方向反了），这两个条件就不成立。
 
 ::: {.callout-note collapse="true"}
 ## 展开：岭 λ = 0 等于最小二乘；Lasso 的最优性条件
@@ -858,7 +949,11 @@ $$
 R^2_{\max}=\frac{0.728}{0.728+2.32}\approx0.239
 $$
 
-**步骤 3：和模型比。**这份样本上用真实的 $f$ 去"预测"，$R^2$ 是 `{python} f3(ORACLE)`；我们的模型样本内 `{python} f3(R2_1)`、样本外 `{python} f3(CV_1)`，已经到顶。面经里"各种变换都试完了，$R^2$ 还是 0.25"，最可能的解释就是到了噪声的天花板。
+```{python}
+#| echo: false
+#| output: asis
+print(rf"""**步骤 3：和模型比。**这份样本上用真实的 $f$ 去"预测"，$R^2$ 是 {f3(ORACLE)}；我们的模型样本内 {f3(R2_1)}、样本外 {f3(CV_1)}，已经到顶。面经里"各种变换都试完了，$R^2$ 还是 0.25"，最可能的解释就是到了噪声的天花板。""")
+```
 
 ```{python}
 #| fig-cap: "各模型的 R²：蓝色是样本内，橙色是 5 折交叉验证（样本外）。虚线是用真实条件均值预测的 R²（只有模拟数据才知道）。加平方项是唯一有用的一步，之后都贴着天花板。"
@@ -894,8 +989,130 @@ print("Var(f) =", round(fb.var(), 4), "，Var(y) =", round(big.y.var(), 4), "，
 
 $R^2$ 的上限是 $\mathrm{Var}(f)/\mathrm{Var}(y)$，这份数据约 0.24。模型已经到顶，剩下的是噪声，不是少了什么技巧。在量化里，样本外 $R^2$ 0.24 已经很高（日收益的预测常常不到 0.01）。
 
+## 考官的多种问法
+
+- **“类别变量为什么要去掉一列？”**（第 1 问）
+
+  带截距时，一个类别变量的所有 0/1 列加起来恰好是全 1 列，和截距完全共线，X 转置 X 奇异，系数不唯一。去掉的那一类当基准，其余系数是“和基准类的差”。
+
+- **“不让你用 inv，系数怎么算？”**（第 1 问）
+
+  解正规方程（`np.linalg.solve`，或者自己写高斯消元）；标准误需要逆矩阵的对角线时，对每个单位向量解一次方程。
+
+- **“散点图看不出弯，怎么办？”**（第 2 问）
+
+  按 x 分 10 箱，画每箱残差的平均。漏了平方项时，残差约等于 0.3 乘（x1 平方减 1），中间一箱约负 0.3，两端约正 0.7（拓展 1 手算）。
+
+- **“加了平方项，R 方能涨多少？”**（第 2 问）
+
+  0.3 乘 x1 平方的方差是 0.09 乘 2，即 0.18；y 的方差约 3，所以约涨 0.06（实际从 0.186 到 0.243）。
+
+- **“一行录入错误能有多大影响？怎么找？”**（第 3 问）
+
+  看 Cook 距离：它同时考虑残差大不大、这一行是不是离群的 x（杠杆值）。这里一行就把平方项系数从 0.30 拉到 0.23，Cook 距离 1.35，其余都小于 0.01。
+
+- **“打分函数给的是相关系数，平方就是 R 方吗？”**（第 4 问）
+
+  样本内、带截距的最小二乘下是；样本外不是，相关系数对整体偏移和尺度不敏感。
+
+- **“x1 和 x3 相关 0.5，R 方会被压低吗？”**（第 5 问）
+
+  不会。共线性只让单个系数的标准误变大，VIF 是 1 除以（1 减 0.25），约 1.33，标准误只放大约 15%。
+
+- **“high 组的 y 更散，加交互项为什么没用？”**（第 6 问）
+
+  散不散是噪声的大小，不是均值随 x 的变化；交互项只能捕捉“斜率不同”。噪声大小不同影响的是标准误（拓展 2），不是预测。
+
+- **“手写岭回归？”**（第 7 问）
+
+  正规方程的对角线加 λ，截距那一格不加；C++ 版第 39 到 42 行。
+
+- **“R 方停在 0.25，还能做什么？”**（第 8 问）
+
+  先估天花板：真实条件均值的方差除以 y 的方差，这里约 0.24，已经到顶；剩下的是噪声，再加特征只会过拟合。
+
+- **“在量化研究里，这道题对应什么？”**
+
+  这是信号研究的基本功：横截面回归里行业、市值档这类类别变量要做哑变量并去掉基准类；收益和特征的非线性关系用分箱平均看；一笔错误的价格（拆股没复权、错报价）能左右整个回归，所以要看 Cook 距离、做截尾；收益的噪声随市况、行业变化（异方差），t 值要用稳健标准误（拓展 2）；R 方只有零点几是常态，要知道天花板在哪，别为了往上挤去过拟合。
+
+- **“两分钟讲一下。”**
+
+  ::: {.oneliner}
+  先看数据：类别变量每类有几百行，y 的均值和离散程度在 x5 的各类下不同。设计矩阵是截距列、三个连续变量、每个类别变量去掉基准类的 0/1 列，全保留会和截距共线；系数解正规方程，标准误是噪声方差乘（X 转置 X）的逆的对角线开方，噪声方差除以 n 减列数。按 x1 分箱看残差，是 U 形，说明缺 x1 平方，加上后 R 方从 0.19 到 0.24，交叉验证也提高。离群值看标准化残差、杠杆值和 Cook 距离。打分用的相关系数平方在样本内带截距时就是 R 方。共线性不压低 R 方，只放大单个系数的标准误。y 在各类下宽度不同是噪声大小不同，交互项只抓斜率不同，所以 R 方不动；但它说明有异方差，t 值要用稳健标准误。岭回归和 Lasso 手写都很短，这里 3000 行 10 列，估计误差本来就小，帮不上忙。R 方停在 0.24 是因为真实条件均值只能解释这么多，模型已经到顶。
+  :::
+
+## 拓展
+
+### 拓展 1：漏了平方项时，残差的 U 形有多深
+
+**推导。**真实模型里有 $0.3 x_1^2$，模型里没有。$x_1$ 是标准正态，$x_1^2$ 的均值是 1，和 $x_1$ 的协方差是 $E[x_1^3]$，等于 0。所以最小二乘用截距吸收掉均值 0.3，$x_1$ 的斜率不受影响，残差里剩下
+
+$$
+0.3\,(x_1^2 - 1) .
+$$
+
+分 10 箱时，中间一箱 $x_1$ 约为 0，残差平均约负 0.3。最外面一箱是最大的 10%，$x_1$ 大于 1.28；标准正态在这一段上 $x_1^2$ 的平均是
+
+$$
+1 + 1.28 \times \frac{\varphi(1.28)}{0.1} \approx 1 + 1.28 \times 1.76 \approx 3.25 ,
+$$
+
+残差平均约 0.3 乘 2.25，即 0.68。加上平方项，R 方多出 $0.3^2 \times \mathrm{Var}(x_1^2)$，即 0.09 乘 2，再除以 y 的方差（约 3），约 0.06。
+
+**检查。**不加平方项时的分箱残差，和公式比：
+
+```{python}
+#| echo: false
+#| output: asis
+from scipy.stats import norm
+bins_ = pd.qcut(df.x1, 10)
+emp = pd.Series(RES0, index=df.index).groupby(bins_, observed=True).mean()
+theo = (0.3 * (df.x1 ** 2 - 1)).groupby(bins_, observed=True).mean()
+nb.table(["x1 的箱"] + [str(i + 1) for i in range(10)], [["残差平均（实际）"] + [f"{v:+.2f}" for v in emp], ["0.3 乘（x1 方减 1）的平均"] + [f"{v:+.2f}" for v in theo]], ["l"] + ["r"] * 10)
+print(f"\n最外一箱 x1 平方的平均，公式 {1 + 1.28 * norm.pdf(1.28) / 0.1:.2f}；R 方的增加：公式 {0.09 * 2 / df.y.var():.3f}，实际 {R2_1 - R2_0:.3f}。")
+```
+
+### 拓展 2：噪声大小随类别变时，标准误要换
+
+**推导。**普通的标准误假设所有行的噪声方差一样，用一个平均的噪声方差。x5 为 high 的系数，近似是“high 组 y 的均值减 low 组 y 的均值”（控制其他变量以后）。两组各自的噪声标准差是 2.0 和 1.3，行数约 600 和 1500，所以它的真实方差约
+
+$$
+\frac{2.0^2}{600} + \frac{1.3^2}{1500} \approx 0.0067 + 0.0011 = 0.0078 ,
+$$
+
+标准误约 0.088。普通公式用三组平均的噪声方差，约 0.5 乘 1.69 加 0.3 乘 2.25 加 0.2 乘 4，即 2.32，算出
+
+$$
+\frac{2.32}{600} + \frac{2.32}{1500} \approx 0.0054 ,
+$$
+
+标准误约 0.074：低估了约 15%，t 值被高估。修正办法是稳健（White）标准误：把中间的“噪声方差乘 X 转置 X”换成每行残差平方加权的版本，
+
+$$
+\widehat{\mathrm{Var}}(\hat\beta) = (X^\top X)^{-1} \Big(\sum_i e_i^2\, x_i x_i^\top\Big) (X^\top X)^{-1} .
+$$
+
+**检查。**用不同的随机种子重新生成 400 份数据，看系数真实的标准差和两种标准误的平均：
+
+```{python}
+#| echo: false
+#| output: asis
+Bs, SEs, Ws = [], [], []
+for s_ in range(400):
+    d_ = O.make_data(seed=100 + s_); Ad = E.design(d_, {"x1^2": d_.x1 ** 2}).to_numpy(); yd = d_.y.to_numpy()
+    Ki = np.linalg.inv(Ad.T @ Ad); bd = Ki @ Ad.T @ yd; ed = yd - Ad @ bd
+    Bs.append(bd); SEs.append(np.sqrt(np.diag(ed @ ed / (len(yd) - Ad.shape[1]) * Ki))); Ws.append(np.sqrt(np.diag(Ki @ ((Ad * ed[:, None] ** 2).T @ Ad) @ Ki)))
+Bs, SEs, Ws = map(np.array, (Bs, SEs, Ws))
+cols_ = list(X1.columns)
+rows = [[c, f"{Bs[:, j].std():.4f}", f"{SEs[:, j].mean():.4f}", f"{Ws[:, j].mean():.4f}"] for j, c in enumerate(cols_) if c in ("x1", "x2", "x5_mid", "x5_high", "x1^2")]
+nb.table(["列", "系数的真实标准差", "普通标准误（平均）", "稳健标准误（平均）"], rows)
+```
+
+x5 为 high 的系数，普通标准误明显偏小，稳健标准误接近真实值；不随 x5 变化的 x1、x2，两种标准误一样。
+
 ## 参考资料
 
+- H. White (1980). A heteroskedasticity-consistent covariance matrix estimator and a direct test for heteroskedasticity. *Econometrica* 48(4), 817–838.
 - T. Hastie, R. Tibshirani, J. Friedman (2009). *The Elements of Statistical Learning*, 2nd ed., Springer. 第 3 章（最小二乘、岭回归、Lasso）。
 - J. Friedman, T. Hastie, R. Tibshirani (2010). Regularization paths for generalized linear models via coordinate descent. *Journal of Statistical Software* 33(1).
 - R. D. Cook (1977). Detection of influential observation in linear regression. *Technometrics* 19(1), 15–18.

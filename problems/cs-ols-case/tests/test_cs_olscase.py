@@ -55,3 +55,34 @@ def test_exam_code_and_diagnostics():
     As = (A - mu) / sd
     assert np.allclose(RG.ridge(As, df.y.to_numpy(), 0.0), np.linalg.lstsq(As, df.y.to_numpy(), rcond=None)[0])
     assert np.allclose(RG.lasso(As, df.y.to_numpy(), 0.03), O.lasso(As, df.y.to_numpy(), 0.03, 200), atol=1e-8)
+
+
+def test_cpp_exam_matches_python():
+    import os
+    import subprocess
+    import tempfile
+    sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "shared"))
+    import cpprun
+    import olscase_exam as E
+    import olscase_reg_exam as RG
+    df = O.make_data()
+    fn = os.path.join(tempfile.mkdtemp(), "data.csv"); df.to_csv(fn, index=False, float_format="%.17g")
+    exe = str(cpprun.compile_cpp(Path(__file__).resolve().parents[1] / "code" / "olscase_exam.cpp"))
+    out = subprocess.run([exe, fn], capture_output=True, text=True, check=True).stdout.strip().split("\n")
+    X1 = E.design(df, {"x1^2": df.x1 ** 2}); fit, _ = E.ols(X1, df.y)
+    assert np.abs(np.array([float(l.split()[1]) for l in out[:10]]) - fit.beta.to_numpy()).max() < 1e-6
+    assert np.abs(np.array([float(l.split()[2]) for l in out[:10]]) - fit.se.to_numpy()).max() < 1e-6
+    A, y = X1.to_numpy(), df.y.to_numpy()
+    assert np.abs(np.array([float(v) for v in out[11].split()[1:]]) - RG.ridge(A, y, 100)).max() < 1e-6
+    assert np.abs(np.array([float(v) for v in out[12].split()[1:]]) - RG.lasso(A, y, 0.05)).max() < 1e-6
+
+
+def test_white_se_beats_classical_for_high_noise_group():
+    import olscase_exam as E
+    B, S, W = [], [], []
+    for s in range(150):
+        d = O.make_data(seed=100 + s); A = E.design(d, {"x1^2": d.x1 ** 2}).to_numpy(); y = d.y.to_numpy()
+        K = np.linalg.inv(A.T @ A); b = K @ A.T @ y; e = y - A @ b
+        B.append(b[8]); S.append(np.sqrt(e @ e / (len(y) - A.shape[1]) * K[8, 8])); W.append(np.sqrt((K @ ((A * e[:, None] ** 2).T @ A) @ K)[8, 8]))
+    true = np.std(B)
+    assert abs(np.mean(W) - true) < abs(np.mean(S) - true)
