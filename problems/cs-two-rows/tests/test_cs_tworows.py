@@ -43,3 +43,14 @@ def test_book_and_moments(DX):
     log, pos, final, pnl = T.play_example(D, X, (10, 4, 8, 3, 12, 6))
     book, n = T.book_after(D, X, (10, 4, 8, 3, 12, 6), log, pos)
     assert n > 0 and book["二元"]["仓位"] == -1 and abs(book["二元"]["期望盈亏"] - (52.2 - book["二元"]["公允"])) < 1e-9
+
+
+def test_breakeven_width_and_binary_update():
+    from scipy.optimize import brentq
+    D = T.deals(); X = T.contracts(D)
+    th = T.group_mean(D, ["a1", "b1"], X["和"]); dev = np.abs(th - 42)
+    s = brentq(lambda s: 0.5 * s - 0.5 * np.maximum(dev - s, 0).mean(), 0.01, 60)
+    assert 1.3 < s < 1.6
+    thb = T.group_mean(D, ["a1", "b1"], X["二元"]); buy = thb > X["二元"].mean()
+    assert ((D[buy, 0] - D[buy, 3]) > 0).all()
+    assert abs(X["二元"][buy].mean() - 68.5) < 0.1 and abs(X["和"][buy].mean() - 42) < 1e-9
